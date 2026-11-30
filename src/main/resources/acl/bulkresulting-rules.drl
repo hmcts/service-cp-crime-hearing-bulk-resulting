@@ -8,8 +8,7 @@ global uk.gov.moj.cpp.authz.http.providers.UserAndGroupProvider userAndGroupProv
 // INTERIM RULE. It admits any caller the gateway has identified (a request without CJSCPPUID is
 // refused with 401 before any rule runs). It must be replaced by the permission rule below once
 // the "Bulk resulting" role and the "Bulk resulting for Enforcement" permission exist in
-// usersgroups (CRA-394). Until then the service still checks the court boundary itself: the court
-// searched must be one of the caller's court centres.
+// usersgroups (CRA-394).
 rule "Allow - interim - any identified caller"
 when
   $o: Outcome()

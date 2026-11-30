@@ -14,7 +14,6 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -30,7 +29,6 @@ import uk.gov.hmcts.cp.bulkresulting.cp.ListingClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ListingResult;
 import uk.gov.hmcts.cp.bulkresulting.cp.ProgressionClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataClient;
-import uk.gov.hmcts.cp.bulkresulting.cp.UsersGroupsClient;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.BusinessType;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
 
@@ -42,7 +40,6 @@ class HearingSearchServiceTest {
     private static final UUID ROOM = UUID.randomUUID();
     private static final Court COURT = new Court(UUID.randomUUID(), "B01AA00", Map.of(ROOM, "Courtroom 01"));
 
-    private final UsersGroupsClient usersGroups = mock(UsersGroupsClient.class);
     private final ReferenceDataClient referenceData = mock(ReferenceDataClient.class);
     private final ListingClient listing = mock(ListingClient.class);
     private final HearingQueryClient hearings = mock(HearingQueryClient.class);
@@ -51,7 +48,7 @@ class HearingSearchServiceTest {
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     private final HearingSearchService service = new HearingSearchService(
-            new HearingSearchService.Clients(usersGroups, referenceData, listing, hearings, progression),
+            new HearingSearchService.Clients(referenceData, listing, hearings, progression),
             batchState, new BoundedParallel(executor, 2), Caffeine.newBuilder().build(), Caffeine.newBuilder().build(),
             new HearingSearchService.Limits(4000, 2));
 
@@ -72,7 +69,6 @@ class HearingSearchServiceTest {
     }
 
     private void courtAllowed() {
-        when(usersGroups.courtOuCodes(CALLER)).thenReturn(Set.of("B01AA00"));
         when(referenceData.court("B01AA00", CALLER)).thenReturn(Optional.of(COURT));
     }
 
@@ -84,7 +80,6 @@ class HearingSearchServiceTest {
 
     @Test
     void search_should_fail_with_502_kind_when_reference_data_has_no_court() {
-        when(usersGroups.courtOuCodes(CALLER)).thenReturn(Set.of("B01AA00"));
         when(referenceData.court("B01AA00", CALLER)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.search(CALLER, filter(1)))

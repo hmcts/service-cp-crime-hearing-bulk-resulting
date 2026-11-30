@@ -180,13 +180,6 @@ class HearingSearchIT {
     }
 
     @Test
-    void search_should_refuse_a_court_outside_the_users_court_centres() throws Exception {
-        final HttpResponse<String> response = call("/hearings?ouCode=C99XX00&startDate=2026-12-01", USER);
-
-        assertProblem(response, 403, "COURT_NOT_PERMITTED");
-    }
-
-    @Test
     void search_should_refuse_dates_outside_the_window() throws Exception {
         assertProblem(call("/hearings?ouCode=B01AA00&startDate=2026-11-26", USER), 400, "INVALID_FILTER");
         assertProblem(call("/hearings?ouCode=B01AA00&startDate=2026-12-01&endDate=2026-12-26", USER), 400,
@@ -209,12 +202,9 @@ class HearingSearchIT {
     void any_identified_caller_should_pass_authorisation_and_the_permissions_lookup_should_be_made_as_them()
             throws Exception {
         final String stranger = UUID.randomUUID().toString();
-        WIREMOCK.stubFor(get(urlPathEqualTo("/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/roles"))
-                .withHeader("CJSCPPUID", equalTo(stranger))
-                .willReturn(okJson("{\"allRoles\":[]}")));
 
         assertThat(call("/config", stranger).statusCode()).isEqualTo(200);
-        assertProblem(call("/hearings?ouCode=B01AA00&startDate=2026-12-01", stranger), 403, "COURT_NOT_PERMITTED");
+        assertThat(call("/hearings?ouCode=B01AA00&startDate=2026-12-01", stranger).statusCode()).isEqualTo(200);
         WIREMOCK.verify(getRequestedFor(urlPathEqualTo(
                 "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions"))
                 .withHeader("CJSCPPUID", equalTo(stranger)));

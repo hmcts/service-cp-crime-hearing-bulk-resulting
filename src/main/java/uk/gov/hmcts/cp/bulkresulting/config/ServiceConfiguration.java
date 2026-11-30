@@ -16,7 +16,6 @@ import uk.gov.hmcts.cp.bulkresulting.cp.HearingQueryClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ListingClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ProgressionClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataClient;
-import uk.gov.hmcts.cp.bulkresulting.cp.UsersGroupsClient;
 import uk.gov.hmcts.cp.bulkresulting.search.BoundedParallel;
 import uk.gov.hmcts.cp.bulkresulting.search.CandidateHearing;
 import uk.gov.hmcts.cp.bulkresulting.search.HearingSearchService;
@@ -106,8 +105,8 @@ public class ServiceConfiguration {
                 .maximumSize(search.candidateCacheMaxEntries())
                 .build();
         return new HearingSearchService(
-                new HearingSearchService.Clients(new UsersGroupsClient(http), new ReferenceDataClient(http),
-                        new ListingClient(http), new HearingQueryClient(http), new ProgressionClient(http)),
+                new HearingSearchService.Clients(new ReferenceDataClient(http), new ListingClient(http),
+                        new HearingQueryClient(http), new ProgressionClient(http)),
                 batchState, new BoundedParallel(executor, properties.cp().parallelism()), candidates, courts,
                 new HearingSearchService.Limits(search.listingMaxResults(), search.pageSize()));
     }
