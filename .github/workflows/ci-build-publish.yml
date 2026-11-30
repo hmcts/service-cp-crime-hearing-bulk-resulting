@@ -302,6 +302,13 @@ jobs:
           build-args: |
             BASE_IMAGE=eclipse-temurin:25-jre-noble@sha256:398f810215757dc1926390014272579fb0e57c41ef1c8aa4f64ae761613a168b
             JAR_FILENAME=${{ needs.Build.outputs.artefact_name }}.jar
+          # TEMPORARY, same pin as docker-compose.yml: Canonical's Ubuntu mirrors are not accepting
+          # connections on 2026-11-30, so the hostnames point at Canonical's Azure mirror
+          # (azure.archive.ubuntu.com). Remove once `curl http://archive.ubuntu.com/ubuntu/dists/`
+          # answers again.
+          add-hosts: |
+            archive.ubuntu.com:51.132.212.186
+            security.ubuntu.com:51.132.212.186
 
       - name: Run Trivy vulnerability scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

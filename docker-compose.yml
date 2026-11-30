@@ -19,6 +19,14 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      # TEMPORARY (30 Nov 2026): Canonical's Ubuntu mirrors are not accepting connections, so
+      # `apt-get update` in the image build fails. Both hostnames are pinned to Canonical's Azure
+      # mirror (azure.archive.ubuntu.com) for the image build only. Same pin in
+      # ci-build-publish.yml Build-Docker. Remove both once
+      # `curl http://archive.ubuntu.com/ubuntu/dists/` answers again.
+      extra_hosts:
+        - "archive.ubuntu.com:51.132.212.186"
+        - "security.ubuntu.com:51.132.212.186"
     ports:
       - "4550:4550"
     environment:
