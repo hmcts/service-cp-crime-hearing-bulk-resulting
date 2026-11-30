@@ -5,9 +5,10 @@
 # Usage: scripts/deploy-ste.sh <env> <stack> [--tag <image tag>] [--dry-run] [--yes]
 #   e.g. scripts/deploy-ste.sh ste 42 --dry-run
 #
-# Every setting has a default from the CP naming patterns (namespace ns-<env>-ccm-<NN>, hosts
-# <env>ccm<NN>.ingress01.<env>.nl.cjscp.org.uk, ...). Override any of them in an optional file
-# ~/.config/bulkresulting/<env>-<NN>.env (see scripts/ste-deploy.env.example), or in the shell.
+# Environment-specific values (domain, registry, key vault, secret names, cluster) are not kept in
+# this repository. Put them in ~/.config/bulkresulting/<env>-<NN>.env (see
+# scripts/ste-deploy.env.example) or export them in the shell; the script stops and lists any that
+# are missing. Host names follow the stack pattern <env>ccm<NN>[-internal].ingress01.<DOMAIN>.
 # No secret values are used: Key Vault objects are referenced by name only.
 set -euo pipefail
 
@@ -43,31 +44,28 @@ for tool in az kubectl helm envsubst curl; do
   command -v "$tool" >/dev/null || die "$tool is not installed"
 done
 
-# ---- settings: optional override file, then defaults --------------------------------------
-OVERRIDE_FILE="${BULKRESULTING_DEPLOY_ENV_FILE:-$HOME/.config/bulkresulting/${ENV_NAME}-${STACK}.env}"
-if [[ -f "$OVERRIDE_FILE" ]]; then
-  info "Overrides from $OVERRIDE_FILE"
+# ---- settings: private per-stack file, then derived values -------------------------------
+SETTINGS_FILE="${BULKRESULTING_DEPLOY_ENV_FILE:-$HOME/.config/bulkresulting/${ENV_NAME}-${STACK}.env}"
+if [[ -f "$SETTINGS_FILE" ]]; then
+  info "Settings from $SETTINGS_FILE"
   # shellcheck source=/dev/null
-  source "$OVERRIDE_FILE"
+  source "$SETTINGS_FILE"
 fi
 
-ENV_UPPER="${ENV_NAME^^}"
+required=(DOMAIN ACR_NAME KEY_VAULT_NAME DATASOURCE_PASSWORD_SECRET PG_ADMIN_PASSWORD_SECRET
+          PGSQLADMIN_PASSWORD_SECRET PG_READONLY_PASSWORD_SECRET EXPECTED_CONTEXT AKS_RESOURCE_GROUP)
+missing_settings=()
+for name in "${required[@]}"; do
+  [[ -n "${!name:-}" ]] || missing_settings+=("$name")
+done
+[[ ${#missing_settings[@]} -eq 0 ]] \
+  || die "missing settings: ${missing_settings[*]}. Set them in $SETTINGS_FILE (see scripts/ste-deploy.env.example)."
+
 : "${NAMESPACE:=ns-${ENV_NAME}-ccm-${STACK}}"
-: "${DOMAIN:=${ENV_NAME}.nl.cjscp.org.uk}"
 : "${INGRESS_HOST:=${ENV_NAME}ccm${STACK}.ingress01.${DOMAIN}}"
 : "${CP_BASE_URL:=http://${ENV_NAME}ccm${STACK}-internal.ingress01.${DOMAIN}}"
 : "${DB_HOST:=postgres-postgresql}"
-: "${ACR_NAME:=crmdvrepo01}"
-: "${KEY_VAULT_NAME:=KV-${ENV_UPPER}-CCM-01}"
-: "${DATASOURCE_PASSWORD_SECRET:=CP-${ENV_UPPER}CCM01-BULKRES-DATASOURCE-PASSWORD}"
-: "${PG_ADMIN_PASSWORD_SECRET:=pg-admin-pass}"
-: "${PGSQLADMIN_PASSWORD_SECRET:=pgsqladmin-password}"
-: "${PG_READONLY_PASSWORD_SECRET:=PG-${ENV_UPPER}CCM01-READONLY-SECRET}"
-# The cluster hosting the stack. STE stacks are on K8-STE-CS01-CL01 today (cpp-flux-config
-# clusters/ste/cs01-cl01/apps.yaml); set EXPECTED_CONTEXT in the override file for anything else.
-: "${EXPECTED_CONTEXT:=K8-${ENV_UPPER}-CS01-CL01}"
 : "${AKS_NAME:=$EXPECTED_CONTEXT}"
-: "${AKS_RESOURCE_GROUP:=RG-${AKS_NAME#K8-}}"
 
 # ---- 1. cluster and namespace -------------------------------------------------------------
 CURRENT_CONTEXT="$(kubectl config current-context)"
