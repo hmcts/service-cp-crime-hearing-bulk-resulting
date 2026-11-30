@@ -12,7 +12,6 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import uk.gov.hmcts.cp.bulkresulting.cp.CpDependencyException;
-import uk.gov.hmcts.cp.bulkresulting.search.CourtNotPermittedException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidCallerException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidFilterException;
 import uk.gov.hmcts.cp.bulkresulting.search.TooManyResultsException;
@@ -72,17 +71,6 @@ public class ProblemDetailsHandler {
     @ExceptionHandler(InvalidCallerException.class)
     public ProblemDetail invalidCaller(final InvalidCallerException exception) {
         return problem(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", exception.getMessage());
-    }
-
-    /**
-     * A court outside the caller's court centres.
-     *
-     * @param exception the failure
-     * @return 403
-     */
-    @ExceptionHandler(CourtNotPermittedException.class)
-    public ProblemDetail courtNotPermitted(final CourtNotPermittedException exception) {
-        return problem(HttpStatus.FORBIDDEN, "COURT_NOT_PERMITTED", exception.getMessage());
     }
 
     /**

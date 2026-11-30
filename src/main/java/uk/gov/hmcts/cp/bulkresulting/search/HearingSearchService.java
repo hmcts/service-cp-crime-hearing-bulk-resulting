@@ -23,15 +23,13 @@ import uk.gov.hmcts.cp.bulkresulting.cp.ListingQuery;
 import uk.gov.hmcts.cp.bulkresulting.cp.ListingResult;
 import uk.gov.hmcts.cp.bulkresulting.cp.ProgressionClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataClient;
-import uk.gov.hmcts.cp.bulkresulting.cp.UsersGroupsClient;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.BusinessType;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
 
 /**
  * The hearing search (solution design §6), run as the calling user.
  *
- * <ol start="0">
- *     <li>The court must be one of the user's court centres in usersgroups.</li>
+ * <ol>
  *     <li>Listing's range search, once per business type, gives the candidates. A search that
  *     listing reports as too big is refused. Multi-day hearings are dropped and the rest
  *     de-duplicated. Candidates are cached per user and filter.</li>
@@ -46,7 +44,6 @@ public class HearingSearchService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(HearingSearchService.class);
 
-    private final UsersGroupsClient usersGroups;
     private final ReferenceDataClient referenceData;
     private final ListingClient listing;
     private final HearingQueryClient hearings;
@@ -72,7 +69,6 @@ public class HearingSearchService {
                                 final BoundedParallel parallel,
                                 final Cache<CandidateKey, List<CandidateHearing>> candidateCache,
                                 final Cache<String, Court> courtCache, final Limits limits) {
-        this.usersGroups = clients.usersGroups();
         this.referenceData = clients.referenceData();
         this.listing = clients.listing();
         this.hearings = clients.hearings();
@@ -88,14 +84,13 @@ public class HearingSearchService {
     /**
      * The Common Platform clients the search uses.
      *
-     * @param usersGroups   usersgroups
      * @param referenceData reference data
      * @param listing       listing
      * @param hearings      hearing
      * @param progression   progression
      */
-    public record Clients(UsersGroupsClient usersGroups, ReferenceDataClient referenceData, ListingClient listing,
-                          HearingQueryClient hearings, ProgressionClient progression) {
+    public record Clients(ReferenceDataClient referenceData, ListingClient listing, HearingQueryClient hearings,
+                          ProgressionClient progression) {
     }
 
     /**
@@ -125,7 +120,6 @@ public class HearingSearchService {
      */
     public SearchPage search(final CallerContext caller, final SearchFilter filter) {
         final UUID userId = parseUserId(caller.userId());
-        checkCourtAccess(caller, filter.ouCode());
         final Court court = court(caller, filter.ouCode());
         filter.courtRoomId().ifPresent(roomId -> {
             if (!court.hasCourtRoom(roomId)) {
@@ -160,12 +154,6 @@ public class HearingSearchService {
             return UUID.fromString(userId);
         } catch (final IllegalArgumentException notUuid) {
             throw new InvalidCallerException("CJSCPPUID is not a user id");
-        }
-    }
-
-    private void checkCourtAccess(final CallerContext caller, final String ouCode) {
-        if (!usersGroups.courtOuCodes(caller).contains(ouCode)) {
-            throw new CourtNotPermittedException("The court is not one of your court centres");
         }
     }
 

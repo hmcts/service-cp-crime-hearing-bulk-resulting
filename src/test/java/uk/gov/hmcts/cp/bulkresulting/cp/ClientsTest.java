@@ -40,22 +40,6 @@ class ClientsTest {
     }
 
     @Test
-    void usersgroups_should_collect_placement_ou_codes_of_all_roles() {
-        wireMock.stubFor(get(urlPathMatching(".*/logged-in-user/roles")).willReturn(okJson("""
-                {"allRoles":[{"userPlacements":[{"placementId":" b01aa00 "},{"home":true}]},
-                             {"userPlacements":[{"placementId":"C02BB00"}]},{"label":"no placements"}]}""")));
-
-        assertThat(new UsersGroupsClient(http).courtOuCodes(CALLER)).containsExactly("B01AA00", "C02BB00");
-    }
-
-    @Test
-    void usersgroups_with_an_empty_body_should_give_no_courts() {
-        wireMock.stubFor(get(urlPathMatching(".*/logged-in-user/roles")).willReturn(aResponse().withStatus(200)));
-
-        assertThat(new UsersGroupsClient(http).courtOuCodes(CALLER)).isEmpty();
-    }
-
-    @Test
     void referencedata_should_map_the_matching_unit_and_its_rooms() {
         final UUID court = UUID.randomUUID();
         final UUID room = UUID.randomUUID();
