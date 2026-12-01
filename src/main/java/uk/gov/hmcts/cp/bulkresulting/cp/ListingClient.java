@@ -52,8 +52,8 @@ public class ListingClient {
         params.put("allocated", true);
         params.put("jurisdictionType", "MAGISTRATES");
         params.put("ouCode", query.ouCode());
-        params.put("startDate", query.startDate().toString());
-        params.put("endDate", query.endDate().toString());
+        params.put("startDate", query.hearingDate().toString());
+        params.put("endDate", query.hearingDate().toString());
         params.put("courtRoomId", query.courtRoomId().orElse(null));
         params.put("courtSession", query.courtSession().orElse(null));
         params.put("businessType", query.businessType());

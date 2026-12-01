@@ -19,7 +19,7 @@ The authoritative design is the bulk resulting solution design (Option A), held 
 | # | Contract | Used for | Drift looks like |
 |---|----------|----------|------------------|
 | 2 | usersgroups | the user's court centres | the court check skipped, done after listing, or trusted to the client |
-| 3 | listing | the hearing range search | business types other than `ENF` / `ENF_AUTO`; unallocated hearings returned; a range beyond `searchWindowDays` |
+| 3 | listing | the hearing range search | business types other than `ENF` / `ENF_AUTO`; unallocated hearings returned; a hearing date outside today..today + `searchWindowDays`, or listing not given it as both `startDate` and `endDate` |
 | 4 | hearing `get.hearings` | share state per (hearing date, courtroom) | one call per hearing; share state ignored |
 | 5 | progression | the account number | fetched for rows not on the page returned |
 
@@ -56,7 +56,7 @@ On every consumed call: the inbound `CJSCPPUID` passed through unchanged, exact 
 
 ### 2. Hearing search behaviour (feature 001)
 - Every functional requirement and acceptance scenario in `specs/001-hearing-search/spec.md` has code and a test.
-- Court boundary before listing; `ENF` / `ENF_AUTO` only; range bounded by `searchWindowDays`.
+- Court boundary before listing; `ENF` / `ENF_AUTO` only; `hearingDate` within today..today + `searchWindowDays` (400 `HEARING_DATE_OUT_OF_RANGE` otherwise).
 - Share state once per (hearing date, courtroom); in-flight hearings hidden; failed shares flagged.
 - Account number for the page returned only; rows grouped by hearing date and courtroom; 100 per page.
 - The displayed defendant is the first defendant of the first case, in listing's order.

@@ -48,7 +48,8 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "bulkresulting.cp.initial-backoff=1ms")
+        // A zero candidate-cache TTL keeps each test's listing calls its own, whatever the run order.
+        properties = {"bulkresulting.cp.initial-backoff=1ms", "bulkresulting.search.candidate-cache-ttl=0s"})
 class HearingSearchIT {
 
     private static final String USER = "77777777-7777-4777-8777-777777777777";
@@ -120,7 +121,7 @@ class HearingSearchIT {
         insertHearing(batch, hearing(8), "IN_PROGRESS");
         insertHearing(batch, hearing(9), "TECHNICAL");
 
-        final HttpResponse<String> response = call("/hearings?ouCode=b01aa00&startDate=2026-12-01&endDate=2026-12-03", USER);
+        final HttpResponse<String> response = call("/hearings?ouCode=b01aa00&hearingDate=2026-12-01", USER);
 
         assertThat(response.statusCode()).isEqualTo(200);
         final JsonNode body = MAPPER.readTree(response.body());
@@ -152,13 +153,15 @@ class HearingSearchIT {
         assertThat(groups.get(1).get("hearings").get(1).has("accountNumber")).isFalse();
 
         WIREMOCK.verify(getRequestedFor(urlPathEqualTo(LISTING)).withHeader("CJSCPPUID", equalTo(USER))
-                .withQueryParam("businessType", equalTo("ENF")));
+                .withQueryParam("businessType", equalTo("ENF"))
+                .withQueryParam("startDate", equalTo("2026-12-01"))
+                .withQueryParam("endDate", equalTo("2026-12-01")));
         WIREMOCK.verify(getRequestedFor(urlPathEqualTo(LISTING)).withQueryParam("businessType", equalTo("ENF_AUTO")));
     }
 
     @Test
     void search_should_page_rows_and_repeat_group_headers() throws Exception {
-        final HttpResponse<String> response = call("/hearings?ouCode=B01AA00&startDate=2026-12-01&page=2", USER);
+        final HttpResponse<String> response = call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&page=2", USER);
 
         assertThat(response.statusCode()).isEqualTo(200);
         final JsonNode body = MAPPER.readTree(response.body());
@@ -170,7 +173,7 @@ class HearingSearchIT {
     @Test
     void search_should_call_listing_once_for_one_business_type_and_pass_the_session() throws Exception {
         final HttpResponse<String> response =
-                call("/hearings?ouCode=B01AA00&startDate=2026-12-01&businessType=ENF_AUTO&session=AM&courtRoomId=" + R1,
+                call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=ENF_AUTO&session=AM&courtRoomId=" + R1,
                         USER);
 
         assertThat(response.statusCode()).isEqualTo(200);
@@ -180,19 +183,34 @@ class HearingSearchIT {
     }
 
     @Test
-    void search_should_refuse_dates_outside_the_window() throws Exception {
-        assertProblem(call("/hearings?ouCode=B01AA00&startDate=2026-11-26", USER), 400, "INVALID_FILTER");
-        assertProblem(call("/hearings?ouCode=B01AA00&startDate=2026-12-01&endDate=2026-12-26", USER), 400,
-                "INVALID_FILTER");
-        assertProblem(call("/hearings?ouCode=B01AA00&startDate=not-a-date", USER), 400, "INVALID_FILTER");
-        assertProblem(call("/hearings?ouCode=B01AA00&startDate=2026-12-01&courtRoomId="
+    void search_should_refuse_a_hearing_date_outside_the_window_as_out_of_range() throws Exception {
+        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-11-26", USER), 400,
+                "HEARING_DATE_OUT_OF_RANGE");
+        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-26", USER), 400,
+                "HEARING_DATE_OUT_OF_RANGE");
+        WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(LISTING)));
+    }
+
+    @Test
+    void search_should_accept_the_last_day_of_the_window() throws Exception {
+        assertThat(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-25", USER).statusCode()).isEqualTo(200);
+        WIREMOCK.verify(getRequestedFor(urlPathEqualTo(LISTING)).withQueryParam("startDate", equalTo("2026-12-25"))
+                .withQueryParam("endDate", equalTo("2026-12-25")));
+    }
+
+    @Test
+    void search_should_refuse_a_missing_or_invalid_filter() throws Exception {
+        assertProblem(call("/hearings?ouCode=B01AA00", USER), 400, "INVALID_FILTER");
+        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=not-a-date", USER), 400, "INVALID_FILTER");
+        WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(LISTING)));
+        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&courtRoomId="
                 + UUID.randomUUID(), USER), 400, "INVALID_FILTER");
     }
 
     @Test
     void search_should_refuse_a_request_without_a_user() throws Exception {
         final HttpResponse<String> response = http.send(HttpRequest.newBuilder(
-                URI.create(base() + "/hearings?ouCode=B01AA00&startDate=2026-12-01")).GET().build(),
+                URI.create(base() + "/hearings?ouCode=B01AA00&hearingDate=2026-12-01")).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
 
         assertThat(response.statusCode()).isEqualTo(401);
@@ -204,7 +222,7 @@ class HearingSearchIT {
         final String stranger = UUID.randomUUID().toString();
 
         assertThat(call("/config", stranger).statusCode()).isEqualTo(200);
-        assertThat(call("/hearings?ouCode=B01AA00&startDate=2026-12-01", stranger).statusCode()).isEqualTo(200);
+        assertThat(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01", stranger).statusCode()).isEqualTo(200);
         WIREMOCK.verify(getRequestedFor(urlPathEqualTo(
                 "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions"))
                 .withHeader("CJSCPPUID", equalTo(stranger)));
@@ -224,7 +242,7 @@ class HearingSearchIT {
         WIREMOCK.stubFor(get(urlPathEqualTo(LISTING)).withQueryParam("ouCode", equalTo(OTHER_COURT))
                 .willReturn(okJson("{\"results\":4000,\"pageCount\":1,\"hearings\":[]}")));
 
-        assertProblem(call("/hearings?ouCode=B01ZZ00&startDate=2026-12-01", USER), 422, "TOO_MANY_RESULTS");
+        assertProblem(call("/hearings?ouCode=B01ZZ00&hearingDate=2026-12-01", USER), 422, "TOO_MANY_RESULTS");
     }
 
     @Test
@@ -232,12 +250,12 @@ class HearingSearchIT {
         stubOtherCourt();
         WIREMOCK.stubFor(get(urlPathEqualTo(LISTING)).withQueryParam("ouCode", equalTo(OTHER_COURT))
                 .willReturn(aResponse().withStatus(503)));
-        assertProblem(call("/hearings?ouCode=B01ZZ00&startDate=2026-12-01", USER), 503, "DEPENDENCY_UNAVAILABLE");
+        assertProblem(call("/hearings?ouCode=B01ZZ00&hearingDate=2026-12-01", USER), 503, "DEPENDENCY_UNAVAILABLE");
         WIREMOCK.verify(3, getRequestedFor(urlPathEqualTo(LISTING)));
 
         WIREMOCK.stubFor(get(urlPathEqualTo(LISTING)).withQueryParam("ouCode", equalTo(OTHER_COURT))
                 .willReturn(aResponse().withStatus(400)));
-        assertProblem(call("/hearings?ouCode=B01ZZ00&startDate=2026-12-02", USER), 502, "DEPENDENCY_FAILED");
+        assertProblem(call("/hearings?ouCode=B01ZZ00&hearingDate=2026-12-02", USER), 502, "DEPENDENCY_FAILED");
     }
 
     @Test

@@ -12,8 +12,8 @@ under `CP_BASE_URL`.
 | hearing | `/hearing-query-api/query/api/rest/hearing/hearings?date&courtCentreId&roomId` | `application/vnd.hearing.get.hearings+json` | Share state: `hearingSummaries[].hasSharedResults`, `hearingDays[].hasSharedResults` for the date, `courtApplicationSummaries` |
 | progression | `/progression-query-api/query/api/rest/progression/prosecutioncases/{caseId}` | `application/vnd.progression.query.prosecutioncase+json` | Account number: `prosecutionCase.relatedUrn`; a 200 with no body means none |
 
-**Listing parameters**: `allocated=true`, `jurisdictionType=MAGISTRATES`, `ouCode`, `startDate`,
-`endDate`, `courtRoomId` (optional), `courtSession` (AM, PM or AD; left out for any), `businessType`
+**Listing parameters**: `allocated=true`, `jurisdictionType=MAGISTRATES`, `ouCode`, `startDate` and
+`endDate` (both the requested hearing date), `courtRoomId` (optional), `courtSession` (AM, PM or AD; left out for any), `businessType`
 (ENF or ENF_AUTO), `useMaxPageSize=true`.
 
 **Retries**: connect and read failures, 408, 429, 500, 502, 503 and 504; 3 attempts, doubling from

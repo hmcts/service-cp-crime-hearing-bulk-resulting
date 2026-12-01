@@ -9,7 +9,7 @@
 
 ### User Story 1 - Find the enforcement hearings I can bulk result (Priority: P1)
 
-A legal adviser at a magistrates' court chooses their court, a date or date range, and optionally a
+A legal adviser at a magistrates' court chooses their court, a hearing date, and optionally a
 courtroom, a session and a business type. They see the enforcement hearings that can still be
 resulted, grouped by hearing date and courtroom, one row per hearing.
 
@@ -40,7 +40,7 @@ check the rows, their grouping and order.
 **Acceptance Scenarios**:
 
 1. **Given** a court that is not one of the user's court centres in usersgroups, **When** they search it, **Then** the answer is 403 `COURT_NOT_PERMITTED`.
-2. **Given** a start date in the past, an end date beyond today + 28 days, or an end date before the start date, **Then** the answer is 400 `INVALID_FILTER`.
+2. **Given** a hearing date in the past or beyond today + 28 days (Europe/London, inclusive), **Then** the answer is 400 `HEARING_DATE_OUT_OF_RANGE`; a missing or malformed hearing date is 400 `INVALID_FILTER`.
 3. **Given** no `CJSCPPUID`, **Then** the answer is 401.
 4. **Given** a search listing reports 4,000 or more matches for, **Then** the answer is 422 `TOO_MANY_RESULTS` and the user is told to narrow it.
 
@@ -63,7 +63,8 @@ and date picker follow the service.
 ### Functional Requirements
 
 - **FR-001**: The service MUST check the court against the user's court centres (usersgroups `logged-in-user/roles`, `allRoles[].userPlacements[].placementId`) before any other call.
-- **FR-002**: The service MUST call listing's range search with `allocated=true`, `jurisdictionType=MAGISTRATES`, the OU code, the dates, the optional courtroom and session, the business type and `useMaxPageSize=true`, once per business type (ENF and ENF_AUTO when none is given).
+- **FR-002**: The service MUST call listing's range search with `allocated=true`, `jurisdictionType=MAGISTRATES`, the OU code, the hearing date as both `startDate` and `endDate`, the optional courtroom and session, the business type and `useMaxPageSize=true`, once per business type (ENF and ENF_AUTO when none is given).
+- **FR-002a**: The service MUST refuse a hearing date in the past or later than today plus `searchWindowDays` (28), inclusive, with today taken in Europe/London, with 400 `HEARING_DATE_OUT_OF_RANGE` before any listing call; a missing or malformed hearing date is 400 `INVALID_FILTER`.
 - **FR-003**: The service MUST refuse a search for which listing reports `results` at or above the configured maximum (4,000).
 - **FR-004**: The service MUST drop hearings with `hearingDayCount > 1` and de-duplicate by hearing id.
 - **FR-005**: The service MUST cache listing candidates for 5 minutes per user and filter (page excluded), and MUST read the share state and the batch store fresh on every request.
