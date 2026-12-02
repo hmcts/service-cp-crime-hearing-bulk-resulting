@@ -1,6 +1,6 @@
 # Tasks: Hearing search for bulk resulting
 
-All tasks are complete on `001-hearing-search`.
+All tasks up to T015 are complete on `001-hearing-search`; T016–T017 on `feature/single-hearing-date-search`.
 
 ## Phase 1: Setup
 - [x] T001 Scaffold from the crime Spring Boot template with the validator build layout and probation's workflows and tooling (on `main`)
@@ -30,3 +30,8 @@ All tasks are complete on `001-hearing-search`.
 ## Phase N: Polish
 - [x] T014 docker compose stack with shared WireMock stubs; container smoke script
 - [x] T015 Manual STE deployment values and runbook (`doc/runbooks/manual-ste-deploy.md`)
+
+## Change: single hearing date (api PR #7)
+- [x] T016 [US1] [US3] Tests for `hearingDate` in place of `startDate` / `endDate`: window refused as `HEARING_DATE_OUT_OF_RANGE` before any listing call, today and today + 28 accepted, missing or malformed date `INVALID_FILTER`, listing given the date as both `startDate` and `endDate`, candidate cache keyed by hearing date (`SearchFilterFactoryTest`, `ProblemDetailsHandlerTest`, `ClientsTest`, `HearingSearchServiceTest`, `HearingSearchIT`). Red: the out-of-range IT answered `"INVALID_FILTER"`; the factory threw the base `InvalidFilterException`
+- [x] T017 [US1] [US3] `HearingDateOutOfRangeException` and its problem mapping; `SearchFilter` / `ListingQuery` on one `hearingDate`; `HearingsController` on the regenerated `HearingsApi`. Green: `./gradlew build`, 64 tests, 0 failures
+- [x] T018 Bump `api-bulkresulting` to the released `0.1.0` (api release v0.1.0, includes PR #7) (`./gradlew validateApiSpecVersions`)

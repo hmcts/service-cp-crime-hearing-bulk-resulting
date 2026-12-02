@@ -58,7 +58,7 @@ class HearingSearchServiceTest {
     }
 
     private static SearchFilter filter(final int page) {
-        return new SearchFilter("B01AA00", DAY, DAY, Optional.empty(), CourtSession.ANY, Optional.of(BusinessType.ENF),
+        return new SearchFilter("B01AA00", DAY, Optional.empty(), CourtSession.ANY, Optional.of(BusinessType.ENF),
                 page);
     }
 
@@ -118,6 +118,19 @@ class HearingSearchServiceTest {
         assertThat(second.accountNumber(UUID.randomUUID())).isEmpty();
         verify(listing, times(1)).rangeSearch(any(), any());
         verify(referenceData, times(1)).court(anyString(), any());
+    }
+
+    @Test
+    void search_on_another_hearing_date_should_not_be_served_from_the_candidate_cache() {
+        courtAllowed();
+        when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(0, List.of()));
+        final SearchFilter nextDay = new SearchFilter("B01AA00", DAY.plusDays(1), Optional.empty(), CourtSession.ANY,
+                Optional.of(BusinessType.ENF), 1);
+
+        service.search(CALLER, filter(1));
+        service.search(CALLER, nextDay);
+
+        verify(listing, times(2)).rangeSearch(any(), any());
     }
 
     @Test

@@ -183,11 +183,11 @@ public class HearingSearchService {
         final Map<UUID, CandidateHearing> unique = new LinkedHashMap<>();
         int multiDay = 0;
         for (final BusinessType businessType : businessTypes) {
-            final ListingResult result = listing.rangeSearch(new ListingQuery(filter.ouCode(), filter.startDate(),
-                    filter.endDate(), filter.courtRoomId(), session, businessType.getValue()), caller);
+            final ListingResult result = listing.rangeSearch(new ListingQuery(filter.ouCode(), filter.hearingDate(),
+                    filter.courtRoomId(), session, businessType.getValue()), caller);
             if (result.results() >= listingMaxResults) {
                 throw new TooManyResultsException("Too many hearings match. Narrow the search, for example "
-                        + "by date, courtroom, session or business type");
+                        + "by courtroom, session or business type");
             }
             for (final CandidateHearing hearing : result.hearings()) {
                 if (hearing.isMultiDay()) {

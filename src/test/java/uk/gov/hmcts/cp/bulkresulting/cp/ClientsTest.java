@@ -1,7 +1,9 @@
 package uk.gov.hmcts.cp.bulkresulting.cp;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
@@ -133,10 +135,12 @@ class ClientsTest {
                 + "{\"hearingDays\":[{\"hearingDate\":\"2026-12-01\"}]}]}")));
 
         final ListingResult result = new ListingClient(http).rangeSearch(new ListingQuery("B01AA00",
-                LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 1), Optional.empty(), Optional.empty(), "ENF"),
-                CALLER);
+                LocalDate.of(2026, 12, 1), Optional.empty(), Optional.empty(), "ENF"), CALLER);
 
         assertThat(result.results()).isEqualTo(7);
+        wireMock.verify(getRequestedFor(urlPathMatching(".*/range-search"))
+                .withQueryParam("startDate", equalTo("2026-12-01"))
+                .withQueryParam("endDate", equalTo("2026-12-01")));
         assertThat(result.hearings()).singleElement().satisfies(hearing -> {
             final CandidateHearing candidate = hearing;
             assertThat(candidate.courtRoomId()).contains(hearingRoom);
@@ -153,7 +157,7 @@ class ClientsTest {
     @Test
     void listing_without_results_should_count_the_hearings_and_an_empty_body_should_be_no_matches() {
         wireMock.stubFor(get(urlPathMatching(".*/range-search")).willReturn(okJson("{\"hearings\":[]}")));
-        final ListingQuery query = new ListingQuery("B01AA00", LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 1),
+        final ListingQuery query = new ListingQuery("B01AA00", LocalDate.of(2026, 12, 1),
                 Optional.of(UUID.randomUUID()), Optional.of("AM"), "ENF");
 
         assertThat(new ListingClient(http).rangeSearch(query, CALLER).results()).isZero();

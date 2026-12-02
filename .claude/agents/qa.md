@@ -41,7 +41,7 @@ behaviour, not the exact name.
 - **Identity** — a request without `CJSCPPUID` is refused before any downstream call; every CP call carries the inbound value unchanged (asserted on every WireMock stub)
 - **Court boundary** — a court outside the user's court centres from usersgroups is refused (403) and listing is never called
 - **Business types** — only `ENF` and `ENF_AUTO` allocated hearings are returned; other types and unallocated hearings are excluded
-- **Date window** — a range longer than `searchWindowDays` (28) is refused; the boundary day itself is accepted
+- **Date window** — a `hearingDate` in the past or after today + `searchWindowDays` (28), Europe/London, is refused with 400 `HEARING_DATE_OUT_OF_RANGE` before any listing call; today and today + 28 are accepted; a missing or malformed `hearingDate` is 400 `INVALID_FILTER`
 - **Share state** — hearing `get.hearings` called once per (hearing date, courtroom), not per hearing; shared hearings handled as the spec says
 - **Batch state** — a hearing in `bulk_inflight` is hidden; a hearing whose last bulk share failed is flagged "failed to share"
 - **Account number** — progression called only for the rows on the page returned

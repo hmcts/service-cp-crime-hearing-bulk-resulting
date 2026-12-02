@@ -9,8 +9,8 @@ import uk.gov.hmcts.cp.bulkresulting.openapi.model.BusinessType;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
 
 /**
- * Builds a {@link SearchFilter} from the request and checks the date window: from today to today
- * plus the configured number of days. Past dates cannot be searched.
+ * Builds a {@link SearchFilter} from the request and checks the hearing date against the window:
+ * from today to today plus the configured number of days, inclusive. Past dates cannot be searched.
  */
 public class SearchFilterFactory {
 
@@ -34,41 +34,36 @@ public class SearchFilterFactory {
      * Builds and checks the filter.
      *
      * @param ouCode       the court's OU code
-     * @param startDate    the first hearing day
-     * @param endDate      the last hearing day, or null for the start date
+     * @param hearingDate  the hearing date to search
      * @param courtRoomId  the courtroom, or null for all
      * @param session      the session, or null for any
      * @param businessType the business type, or null for both
      * @param page         the page, or null for 1
      * @return the filter
-     * @throws InvalidFilterException when a value is outside what may be searched
+     * @throws HearingDateOutOfRangeException when the hearing date is outside the window
+     * @throws InvalidFilterException          when a value is missing or invalid
      */
-    public SearchFilter create(final String ouCode, final LocalDate startDate, final LocalDate endDate,
-                               final UUID courtRoomId, final CourtSession session,
-                               final BusinessType businessType, final Integer page) {
+    public SearchFilter create(final String ouCode, final LocalDate hearingDate, final UUID courtRoomId,
+                               final CourtSession session, final BusinessType businessType, final Integer page) {
         if (ouCode == null || ouCode.isBlank()) {
             throw new InvalidFilterException("ouCode is required");
         }
-        if (startDate == null) {
-            throw new InvalidFilterException("startDate is required");
+        if (hearingDate == null) {
+            throw new InvalidFilterException("hearingDate is required");
         }
         final LocalDate today = LocalDate.now(clock);
-        if (startDate.isBefore(today)) {
-            throw new InvalidFilterException("startDate must not be in the past");
+        if (hearingDate.isBefore(today)) {
+            throw new HearingDateOutOfRangeException("hearingDate must not be in the past");
         }
-        final LocalDate end = endDate == null ? startDate : endDate;
-        if (end.isBefore(startDate)) {
-            throw new InvalidFilterException("endDate must not be before startDate");
-        }
-        if (end.isAfter(today.plusDays(searchWindowDays))) {
-            throw new InvalidFilterException("endDate must not be more than " + searchWindowDays
+        if (hearingDate.isAfter(today.plusDays(searchWindowDays))) {
+            throw new HearingDateOutOfRangeException("hearingDate must not be more than " + searchWindowDays
                     + " days after today");
         }
         final int pageNumber = page == null ? FIRST_PAGE : page;
         if (pageNumber < FIRST_PAGE) {
             throw new InvalidFilterException("page must be 1 or more");
         }
-        return new SearchFilter(ouCode.trim().toUpperCase(Locale.ROOT), startDate, end,
+        return new SearchFilter(ouCode.trim().toUpperCase(Locale.ROOT), hearingDate,
                 Optional.ofNullable(courtRoomId), session == null ? CourtSession.ANY : session,
                 Optional.ofNullable(businessType), pageNumber);
     }

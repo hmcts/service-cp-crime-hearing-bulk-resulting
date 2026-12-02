@@ -102,7 +102,7 @@ kubectl -n "$NAMESPACE" port-forward deploy/bulkresulting-service-springboot-app
 curl -s http://localhost:4550/bulkresulting/actuator/health/readiness   # {"status":"UP"}
 curl -s -H "CJSCPPUID: <an STE user id>" http://localhost:4550/bulkresulting/config
 curl -s -H "CJSCPPUID: <an STE user id>" \
-  "http://localhost:4550/bulkresulting/hearings?ouCode=<a court the user is placed at>&startDate=<today>"
+  "http://localhost:4550/bulkresulting/hearings?ouCode=<a court the user is placed at>&hearingDate=<today>"
 ```
 
 Then through the gateway, signed in to the STE frontend: `GET /api/bulkresulting/hearings?...`.

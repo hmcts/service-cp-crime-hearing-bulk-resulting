@@ -34,14 +34,13 @@ public class HearingsController implements HearingsApi {
     @Override
     @SuppressWarnings({"PMD.FormalParameterNamingConventions", "checkstyle:ParameterName"})
     public ResponseEntity<HearingSearchResponse> searchHearings(final String CJSCPPUID, final String ouCode,
-                                                                final LocalDate startDate,
+                                                                final LocalDate hearingDate,
                                                                 final String CPPCLIENTCORRELATIONID,
-                                                                final UUID courtRoomId, final LocalDate endDate,
-                                                                final CourtSession session,
+                                                                final UUID courtRoomId, final CourtSession session,
                                                                 final BusinessType businessType,
                                                                 final Integer page) {
         final CallerContext caller = new CallerContext(CJSCPPUID, Optional.ofNullable(CPPCLIENTCORRELATIONID));
         return ResponseEntity.ok(SearchResponseAssembler.toResponse(searchService.search(caller,
-                filterFactory.create(ouCode, startDate, endDate, courtRoomId, session, businessType, page))));
+                filterFactory.create(ouCode, hearingDate, courtRoomId, session, businessType, page))));
     }
 }

@@ -71,8 +71,10 @@ responsibility and what it may depend on; keep them true as code lands.
   usersgroups; otherwise the request is refused (403) before listing is called. The client is never
   trusted to have filtered.
 - **What is searched.** Allocated magistrates' enforcement hearings — business types `ENF` and
-  `ENF_AUTO` — at the requested court, over the requested listing range, bounded by
-  `searchWindowDays` (28).
+  `ENF_AUTO` — at the requested court on the requested hearing date, which must be from today to
+  today plus `searchWindowDays` (28) inclusive, Europe/London (otherwise 400
+  `HEARING_DATE_OUT_OF_RANGE`). Listing's range search is called with that date as both
+  `startDate` and `endDate`.
 - **Share state.** Checked through hearing `get.hearings` once per (hearing date, courtroom), not
   once per hearing.
 - **Own batch state.** Hearings in flight in a bulk batch (`bulk_inflight`) are hidden; hearings

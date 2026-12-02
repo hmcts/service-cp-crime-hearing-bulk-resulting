@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import uk.gov.hmcts.cp.bulkresulting.cp.CpDependencyException;
+import uk.gov.hmcts.cp.bulkresulting.search.HearingDateOutOfRangeException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidCallerException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidFilterException;
 import uk.gov.hmcts.cp.bulkresulting.search.TooManyResultsException;
@@ -35,6 +36,17 @@ public class ProblemDetailsHandler {
     @ExceptionHandler(InvalidFilterException.class)
     public ProblemDetail invalidFilter(final InvalidFilterException exception) {
         return problem(HttpStatus.BAD_REQUEST, "INVALID_FILTER", exception.getMessage());
+    }
+
+    /**
+     * A hearing date in the past or beyond the search window.
+     *
+     * @param exception the failure
+     * @return 400
+     */
+    @ExceptionHandler(HearingDateOutOfRangeException.class)
+    public ProblemDetail hearingDateOutOfRange(final HearingDateOutOfRangeException exception) {
+        return problem(HttpStatus.BAD_REQUEST, "HEARING_DATE_OUT_OF_RANGE", exception.getMessage());
     }
 
     /**

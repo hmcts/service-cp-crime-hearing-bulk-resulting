@@ -8,6 +8,9 @@
 `api-cp-crime-results-bulkresulting` 0.1.0. The search orchestrates five Common Platform reads as the
 user and one read of its own batch store, and shapes a grouped, paged response.
 
+The contract has since replaced `startDate` / `endDate` with one required `hearingDate` and added
+400 `HEARING_DATE_OUT_OF_RANGE` (api PR #7), released as `0.1.0` (T016–T018).
+
 ## Technical Context
 
 **Language/Version**: Java 25

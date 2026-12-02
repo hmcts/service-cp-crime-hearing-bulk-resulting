@@ -6,7 +6,7 @@ of them in one action. Every call it makes to the Common Platform (CP) context A
 the user**: the `CJSCPPUID` header set by the IDAM gateway is passed through unchanged.
 
 Feature 001-hearing-search is built: `GET /hearings` checks the requested court against the user's
-court centres from usersgroups, searches listing over the requested date range, checks each
+court centres from usersgroups, searches listing on the requested hearing date, checks each
 hearing's share state through hearing `get.hearings` per (date, courtroom), hides hearings in
 flight in a bulk batch and flags "failed to share" from the service's own batch tables
 (`bulk_resulting`, `bulk_resulting_hearing`, `bulk_inflight`), adds the account number from

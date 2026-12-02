@@ -65,7 +65,7 @@ With the compose stack up:
 
 ```bash
 curl -H 'CJSCPPUID: 77777777-7777-4777-8777-777777777777' \
-  'http://localhost:4550/bulkresulting/hearings?ouCode=B01AA00&startDate=<a date in the next 28 days>'
+  'http://localhost:4550/bulkresulting/hearings?ouCode=B01AA00&hearingDate=<a date in the next 28 days>'
 ```
 
 ## Deployment
