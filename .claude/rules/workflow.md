@@ -6,14 +6,16 @@ Every non-trivial code change MUST follow this cycle:
 Contract → Failing test → Write → Code Review (agent) → QA (agent) → Contract Validate (agent) → Fix → Ship
 ```
 
-- **Contract:** this service owns one contract and consumes four (constitution Principle I):
+- **Contract:** this service owns one contract and consumes others (constitution Principle I):
   1. the **REST contract** — the OpenAPI document in `hmcts/api-cp-crime-results-bulkresulting`,
      consumed here as generated Spring interfaces and models
      (`uk.gov.hmcts.cp.bulkresulting.openapi.api` / `.model`) through the `apiSpec` Gradle
      configuration;
-  2. consumed, never redefined: the CP context APIs — usersgroups (the user's court centres),
-     listing (the hearing search), hearing (`get.hearings`, share state) and progression (account
-     number).
+  2. consumed, never redefined: the CP context APIs — reference data (the court centre id and
+     courtroom names for an OU code), listing (the hearing search), hearing (`get.hearings`, share
+     state) and progression (account number); later features add only the calls their specs name.
+     usersgroups is read by the authorisation filter for permissions, never for the user's court
+     placements.
 
   A change to the REST contract is made in the api repo FIRST, released, and then picked up here;
   never hand-write a controller signature or model the contract defines. A change to a consumed CP
@@ -54,10 +56,13 @@ A change ships only when all applicable gates are green:
 2. **Acting-as-the-user gate.** Every CP context API call carries the inbound `CJSCPPUID`
    unchanged; a request without it is refused before any downstream call; there is no system-user
    fallback. Asserted in WireMock tests.
-3. **Court-boundary gate.** A court outside the user's court centres (from usersgroups) is refused
-   server-side before listing is called. Proven by test.
-4. **Explicit-failure gate.** A CP dependency failure becomes a 502 or 503 problem detail, never a
-   500, an empty result or a partial page presented as success. No empty catch, no
+3. **Court-consistency gate** (constitution Principle VI; from `003-batch-submit`). Before any
+   hearing of a submit is taken, every hearing is shown, from the CP context APIs read as the
+   submitter, to be at the batch's court centre, on the batch's hearing date and in a session of a
+   bulk business type; any failure refuses the whole submit. Nothing is taken from the request for
+   these facts, and the user's court placements are never checked. Proven by test.
+4. **Explicit-failure gate.** A CP dependency failure becomes a 403 (the API refused the user),
+   502 or 503 problem detail, never a 500, an empty result or a partial page presented as success. No empty catch, no
    catch-and-continue, no success returned from a catch block. Reviewers reject on sight.
 5. **Search-correctness gate.** Only `ENF` / `ENF_AUTO` allocated hearings at the requested court
    on the requested hearing date are returned; in-flight hearings are hidden; failed shares are
@@ -75,7 +80,7 @@ A change ships only when all applicable gates are green:
 - Spawned as sub-agent with Read-only tools
 - Analyses code for: logic errors, null safety, ports-and-adapters violations (infrastructure types
   leaking into the application layer), swallowed exceptions, dependency failures not mapped to
-  502/503, missing `CJSCPPUID` pass-through, secrets, PII in logs, `System.out` usage
+  403/502/503, missing `CJSCPPUID` pass-through, secrets, PII in logs, `System.out` usage
 - Returns: **PASS** or **NEEDS CHANGES** with severity-rated findings
 - NEVER modifies code — reports only
 
@@ -103,14 +108,15 @@ A change ships only when all applicable gates are green:
   - every endpoint implements its generated interface; no contract drift against the api repo
   - consumed CP API calls match what the spec says is read, with `CJSCPPUID` passed through
   - every functional requirement and acceptance scenario in the spec has code and a test
-  - the court boundary, the explicit-failure mapping and the privacy rules above
-  - nothing from a later feature (submit, pipeline, reconcile, AEC booking) built ahead of its spec
+  - court consistency at submit, the explicit-failure mapping and the privacy rules above
+  - nothing from a later feature (the constitution's Increments, `002-search-alignment` to
+    `007-observability`) built ahead of its spec, and no AEC slot booking while it is deferred
 - Returns: **COMPLIANT** or **DRIFT DETECTED** with severity-rated findings
 - NEVER modifies code — reports only
 
 ### research (Read, Glob, Grep, WebSearch)
 - For deep codebase investigation, including the CP context services this service calls
-- Cross-references the bulk resulting solution design (Option A)
+- Cross-references the Confluence page "Bulk resulting for enforcement: solution design"
 - Returns structured findings with citations
 
 ## Critical Principle

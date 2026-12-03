@@ -1,6 +1,6 @@
 # Data Model: Hearing search for bulk resulting
 
-The batch store is created by `V1__batch_store.sql` (solution design §13.1). This feature only reads it.
+The batch store is created by `V1__batch_store.sql`. This feature only reads it.
 
 | Table | Key columns read by the search |
 |---|---|

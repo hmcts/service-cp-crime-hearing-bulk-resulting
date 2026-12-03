@@ -3,7 +3,7 @@
 **Feature Branch**: `001-hearing-search`
 **Created**: 2026-11-27
 **Status**: Implemented
-**Input**: The bulk resulting solution design (Option A), §5 settings, §6 search and eligibility, §12 security, §13.1 tables and §13.2 REST API; stories CRA-395 (search and results table) and CRA-394 (access).
+**Input**: the Confluence page "Bulk resulting for enforcement: solution design" (https://hmcts.atlassian.net/wiki/spaces/CRA/pages/390956203): its settings, search and eligibility, security, tables and REST API; stories CRA-395 (search and results table) and CRA-394 (access).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -80,7 +80,7 @@ and date picker follow the service.
 
 - **Candidate hearing**: a hearing day from listing: id, date, courtroom, hearing type, day count, cases → defendants → offences.
 - **Hearing row**: an eligible candidate with its courtroom name, displayed defendant and failed-to-share flag.
-- **Batch store**: `bulk_resulting`, `bulk_resulting_hearing`, `bulk_inflight` (design §13.1). Read only by this feature; written by submit (a later feature).
+- **Batch store**: `bulk_resulting`, `bulk_resulting_hearing`, `bulk_inflight`. Read only by this feature; written by submit (a later feature).
 
 ## Success Criteria *(mandatory)*
 
@@ -91,6 +91,6 @@ and date picker follow the service.
 ## Assumptions
 
 - Authorisation: until the "Bulk resulting" role and the "Bulk resulting for Enforcement" permission exist in usersgroups, an interim rule admits any identified caller; the court check is the boundary.
-- Listing's and hearing's own access rules currently admit existing groups (for example Legal Advisers), not a bulk-only role. STE testing needs such a user with a placement at the court searched.
+- Listing's and hearing's own access rules currently admit existing groups (for example Legal Advisers), not a bulk-only role. Testing in a test environment needs such a user with a placement at the court searched.
 - Listing has no notion of a principal defendant; the row's displayed defendant is the first defendant of the first case (to be confirmed with the product owner).
 - Hearing's `get.hearings` default time window is 00:00 to 23:59 UTC on the date.

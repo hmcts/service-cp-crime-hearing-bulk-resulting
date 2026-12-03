@@ -1,0 +1,101 @@
+# Consumed Common Platform APIs (pipeline)
+
+Under `CP_BASE_URL`. Every call carries `CJSCPPUID` = the submitter's id stored on the batch.
+Commands also carry `CPPCLIENTCORRELATIONID` = `bulkId:hearingId:hearingDay:attempt:step[:defendantId]`
+(`hearingDay` `yyyy-MM-dd`; `step` `save`, `att` or `share`; defendant on `att` only). Hearing's
+framework maps that header to the command's client correlation id, which its events carry.
+Queries send no correlation id. Connect 2 s, read 15 s, each request also bounded by the run's
+processing deadline; no in-process retry. Commands are sent over HTTP/1.1 with the body serialised
+before the call and an exact `Content-Length`.
+
+## Hearing commands (`/hearing-command-api/command/api/rest/hearing`), all answer 202
+
+| Command | Method and path | Content-Type | Body |
+|---|---|---|---|
+| `hearing.save-draft-result-v2` | `POST /hearings/{hearingId}/{hearingDay}` | `application/vnd.hearing.save-draft-result-v2+json` | `hearingId`, `hearingDay`, `version` (L + 1), `resultLines` (object keyed by line id), `relations[]` (`resultLineId`, `childResultLineIds`, `ruleType`), `shadowListedOffenceIds` `[]`, `__metadata__` `{version: 1}`. Required by hearing: `hearingId`, `version`, `__metadata__` |
+| `hearing.update-defendant-attendance-on-hearing-day` | `POST /hearings` | `application/vnd.hearing.update-defendant-attendance-on-hearing-day+json` | `hearingId`, `defendantId`, `attendanceDay` `{day, attendanceType}`; `attendanceType` IN_PERSON, BY_VIDEO or NOT_PRESENT; no other property allowed |
+| `hearing.share-days-results` | `POST /hearings/{hearingId}/{hearingDay}` | `application/vnd.hearing.shared-results+json` | `courtClerk` `{userId, firstName, lastName}`, `version` (L + 1), `resultLines[]` (min 1) |
+
+**Share line**: required `orderedDate`, `resultLineId`, `isModified`, `isComplete`. Sent:
+`resultLineId`, `childResultLineIds`, `offenceId`, `defendantId`, `masterDefendantId`, `caseId`,
+`resultDefinitionId`, `shortCode`, `resultLabel`, `level` (CASE, DEFENDANT, OFFENCE), `category`,
+`nonStandaloneAncillaryResult`, `autoPopulateBooleanResult`, `prompts[]` (`id`, `promptRef`,
+`label`, `value`, `welshValue`; no other property allowed), `orderedDate` (batch hearing date),
+`sharedDate` (today, Europe/London), `delegatedPowers` (= `courtClerk`), `isComplete` true,
+`isModified` true, `draftResult` `"{}"`, `shadowListed` false. `delegatedPowers` is accepted only
+on a line, never at the top level. `autoPopulateBooleanResult` is carried unchanged from the stored
+template line: in the hearing UI's lines it is a result definition id (a UUID string), which
+contract 0.2.0 must type as such before release (003's contract point).
+
+**Draft line** (FR-025; built only after the draft spike and its golden fixtures): `resultLineId`,
+`orderedDate`, `originalText`, `resultDefinitionId`, `shortCode`, `label`, `resultLevel` (C, D, O),
+`category`, `nonStandaloneAncillaryResult`, `autoPopulateBooleanResult`, `resultPrompts`,
+`unresolvedParts` `[]`, `valid`, `caseId`, `defendantId`, `masterDefendantId`, `offenceId`. No
+`delegatedPowers` flag. `resultPrompts` hold each prompt in the draft's typed form (`promptId`,
+type, typed value, address and one-of prompts nested) as the spike maps it; the share's flattened
+prompts are never copied in.
+
+**Relations**: exactly one entry per line: `resultLineId`, `childResultLineIds` (remapped to this
+hearing's line ids), `ruleType` = `standalone` for a line with no parent, otherwise the child's rule
+type as the spike settles it.
+
+**Draft form**: the uncompressed form only. The hearing UI can also save a compressed form (a
+string `body` holding the compressed draft, plus `__metadata__`, with no top-level `version`);
+bulk never writes it.
+
+**Version rules in hearing** (per hearing day): a save is refused (VERSION_OFF_SEQUENCE) unless
+`version` = last + 1; a share is refused (VERSION_MISMATCH) unless `version` = last, after an
+"all targets already shared" check. Both are skipped while no version is recorded for the day,
+so the service always sends a version. Only while the hearing is SHARED, both are refused when
+every offence they carry is already shared for the day (a save as STATE "201", a share as STATE
+"207"); a share of some offences sets the hearing SHARED, so a partly shared day accepts a share
+of the rest. A save with no user id is dropped with no event. Attendance has no version or state
+check; the last write wins. Hearing does not deduplicate commands by correlation id. The share
+command checks the user's access to the hearing before queueing (403).
+
+## Hearing queries (`/hearing-query-api/query/api/rest/hearing`)
+
+| Query | Path | Accept | Fields read |
+|---|---|---|---|
+| `hearing.get.hearing` | `GET /hearings/{hearingId}` | `application/vnd.hearing.get.hearing+json` | `hearing.id`, `hearing.courtCentre.id`, `hearing.hasSharedResults`, `hearing.hearingDays[]` (`sittingDay`, first 10 characters as the day; `hasSharedResults`), `hearing.courtApplications` (non-empty = application), `hearing.prosecutionCases[].id`, `.defendants[]` (`id`, `masterDefendantId`), `.offences[].id` |
+| `hearing.get-draft-result-v2` | `GET /hearings/{hearingId}/{hearingDay}/draft-result` | `application/vnd.hearing.get-draft-result-v2+json` | Hearing returns the stored payload as saved. Top-level `version` (integer → a draft). A string `body` with `__metadata__` and no `version` → the UI's compressed draft (a draft, never bulk's; not decoded). With no draft hearing returns its targets shape (`targets`, no `version`) → L = 0 |
+| `hearing.get-share-result-v2` | `GET /hearings/{hearingId}/{hearingDay}/share-results` | `application/vnd.hearing.get-share-result-v2+json` | `resultLines[]` (`resultLineId`, `offenceId`, `sharedDate`, `delegatedPowers.userId`). No day-level flag: a line with a `sharedDate` is a shared line; the day is shared only when every target offence has one, partly shared when some have ([row-contract.md](row-contract.md), Shared-day rule); none, or an empty list, means not shared |
+
+## usersgroups (only under the permission rule)
+
+`GET /usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions`,
+Accept `application/vnd.usersgroups.get-logged-in-user-permissions+json`, as the submitter.
+Read: `groups[]`, `permissions[]` (`object`, `action`), given to the service's Drools rules for
+`bulkresulting.submit-batch`. Under the interim rule no call is made.
+
+## Not called
+
+Reference data, the results validator (hearing's share calls it), listing, progression,
+courtscheduler.
+
+## Call results (FR-034)
+
+| Result | Query | Command |
+|---|---|---|
+| 2xx | Use; unreadable or incomplete → TECHNICAL UNREADABLE_RESPONSE | Accepted |
+| 401, 403 | NOT_ELIGIBLE NOT_PERMITTED | NOT_ELIGIBLE NOT_PERMITTED |
+| 408, 429, 5xx, read or request timeout, reset, any failure not shown to be one of the next row's | Back off | Uncertain: not resent, wait |
+| Connection refused, connect timeout, the write guard's own exception (before any body byte) | Back off | Not sent: roll back, back off |
+| Other status (3xx, 400, 404, 409, 415, …) | TECHNICAL REQUEST_REJECTED | TECHNICAL REQUEST_REJECTED |
+
+This table is the pipeline's classification. `PipelineHttpClient` and `HearingReadClient` return a
+`CallResult` and classify nothing: each caller classifies it. 005's STATE "207" read follows its own
+data model; 006's reconcile reads, on their own client instance and timeouts (read 10 s), treat 400,
+404, 409 and 415 as a failed read that leaves the row, never TECHNICAL (006 plan, to confirm with
+the design owner).
+
+## Events (matched by 005, listed for the seam)
+
+`public.hearing.draft-result-saved`, `public.hearing.defendant-attendance-updated`,
+`public.events.hearing.hearing-resulted-success`, `public.hearing.manage-results-failed`,
+`public.hearing.share-results-failed`, `public.hearing.results-validation-failed`; each carries the
+command's client correlation id, which is what 005 matches. `hearing-resulted-success` is raised
+twice for one share, once with an empty payload and once with `{hearingId}`: both match by
+correlation id alone and the second changes nothing (005's hearing-public-events.md). It is the
+lightweight answer that advances the row, not the downstream full hearing-resulted event. Row
+changes on each answer: [row-contract.md](row-contract.md).

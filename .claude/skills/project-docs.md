@@ -1,8 +1,8 @@
 # Skill: Generate Project Documents
 
 > **Mostly not used in this repository.** The design narrative for
-> `service-cp-crime-results-bulkresulting` is the bulk resulting solution design (Option A), held
-> outside this repo, which is the single source of truth. Do **not** generate
+> `service-cp-crime-results-bulkresulting` is the Confluence page "Bulk resulting for enforcement:
+> solution design", held outside this repo, which is the single source of truth. Do **not** generate
 > `doc/SOLUTION_BRIEF.md`, `doc/TECHNICAL_DESIGN.md` or `doc/MIGRATION_PLAN.md` here, and do not copy
 > or summarise the design into the repo. The REST contract lives in
 > `hmcts/api-cp-crime-results-bulkresulting`; this skill does not restate it.

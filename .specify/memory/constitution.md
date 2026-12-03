@@ -1,25 +1,139 @@
 <!--
 SYNC IMPACT REPORT
 ==================
-Version change: (none) → 1.0.0
-Bump rationale: initial ratification (2026-11-27).
+Version change: 1.1.5 → 1.1.6 (PATCH) on 2026-12-03, after 1.1.4 → 1.1.5,
+1.1.3 → 1.1.4,
+1.1.2 → 1.1.3 and 1.1.1 → 1.1.2 (all PATCH) the same day, 1.1.0 → 1.1.1
+(PATCH) and 1.0.0 → 1.1.0 (MINOR), both on 2026-12-02.
 
-Principles defined (1.0.0):
-  I    Contract First
-  II   Test-Driven Development
-  III  SOLID with Ports and Adapters
-  IV   Explicit Failure — Nothing Is Ever Swallowed
-  V    Acting as the User
-  VI   Court Boundary Enforced Server-Side
-  VII  Privacy in Telemetry
-  VIII Estate Conventions
-  IX   Public Repository
-  X    Scope — Search Now, Later Slices as Separate Features
+1.1.6: Principles IV and V worded for paths with no inbound request (the
+pipeline, event handling, reconcile), as 004-hearing-pipeline proposed and
+005 and 006 rely on: such a path acts as the batch's stored submitter and
+records a failure on the hearing row. Principle IV names the status mapping
+001's code and 002's and 003's plans apply (408, 429, 503 and 504 after the
+retries, a connect failure or a timeout → 503; 500, 502 and every other
+error status, or an unreadable body → 502) and RFC 9457. Technology Stack:
+V6 (007) holds `bulk_operational_event`, `bulk_job_status` and the nullable
+`bulk_resulting.first_started_at`, as granted. Increments: the purge
+increment also covers recorded operational events. No practice on main is
+invalidated. Templates: .claude/agents/*.md ✅ updated (403
+DEPENDENCY_ACCESS_DENIED, RFC 9457); CLAUDE.md ✅ updated (version).
 
-Templates requiring updates (1.0.0):
-  - .specify/templates/*.md                   ✅ compatible - no change.
-  - CLAUDE.md, .claude/rules/*.md, .claude/agents/*.md
-                                              ✅ aligned at ratification.
+1.1.5: Technology Stack only, recording what the planned increments add:
+the Flyway migrations V2 (003), V3 (004), V4 (005), V5 (006) and V6 (007;
+002 adds none and reads 004's V3), the REFUSED batch status (003) and the
+template check mode setting (003). No principle changed; Principle VII
+unchanged in meaning (007 logs no date a user typed into a search, which
+the principle already allows). Templates: CLAUDE.md ✅ updated (feature
+summary, Key Documentation, SPECKIT block).
+
+1.1.4: Principle IX allows Jira keys and links and Confluence page links (still no
+other internal hostnames, credentials, names, personal or production data); the
+preamble and Governance name the Confluence design page; references to design
+section and open-question numbers replaced by self-contained wording. No rule changed.
+
+1.1.3: Technology Stack: `GET /config` returns `maxBatchSize` only; no search window.
+
+1.1.2 bump rationale: PATCH, wording only. The design dropped the search
+look-back (any past hearing date may be searched; no setting replaces
+`searchWindowDays`). Increments (002) and the Technology Stack follow-up
+TODO reworded to match; no principle changed.
+
+1.1.1 bump rationale: PATCH. Each change records practice the code on main
+or the specified increments already follow, or clarifies wording; none
+invalidates existing practice or adds a principle.
+
+Modified principles (1.1.1):
+  I    Contract First: the consumed Common Platform interfaces named in
+       full (reference data, and hearing's public events, added).
+  IV   Explicit Failure: a CP context API that refuses the user (401 or
+       403) → 403 DEPENDENCY_ACCESS_DENIED, as 001 specified and main
+       implements (proposed by 003-batch-submit, used by 002 to 006).
+  VII  Privacy in Telemetry: log lines carry the service's own request id;
+       the caller's correlation header is forwarded, never logged; one
+       hearing date, not a date range (007-observability).
+  VIII Estate Conventions: what "additive" allows (a widened check or
+       index may replace the old one, as 002 and 003 state).
+  X    Scope: the AEC deferral covers the RESERVING state and the recovery
+       of a submit that died while reserving.
+
+Modified sections (1.1.1):
+  - Increments: each increment's stories; 006 retitled (the recovery of a
+    dead submit moves to the AEC slice); the purge of old batch data named
+    as a later increment, after 007, once the batch data retention period is
+    decided.
+  - Development Workflow & Quality Gates: the Principle IV reviewer check
+    names 403/502/503.
+
+Templates requiring updates (1.1.1):
+  - CLAUDE.md                                 ✅ updated (stories, Key
+                                                 Documentation, SPECKIT block).
+  - .claude/rules/design_rules.md, technical-rules.md, workflow.md
+                                              ✅ updated (the 403 mapping;
+                                                 the log context; additive
+                                                 migrations).
+  - .claude/agents/*.md                       ✅ updated in 1.1.6 (403
+                                                 DEPENDENCY_ACCESS_DENIED;
+                                                 RFC 9457).
+  - README.md, .claude/workflows/phase-gate.js
+                                              ⚠ pending, as for 1.1.0 below;
+                                                 to clear before
+                                                 002-search-alignment is
+                                                 implemented.
+
+1.1.0 bump rationale: MINOR. Principle VI is replaced and Principle X is
+materially expanded. The retired rule (a check of the user's court
+placements) had already been removed from the code on main before this
+amendment, so no existing practice is invalidated; the replacement governs
+the submit, which is not yet built. By the MAJOR test in Governance
+("invalidates existing practice") the change is therefore MINOR.
+
+Modified principles (1.1.0):
+  VI  Court Boundary Enforced Server-Side
+      → Court Consistency of a Batch (retired and replaced)
+  X   Scope — Search Now, Later Slices as Separate Features
+      → Scope — Specified Increments, AEC Slot Booking Deferred
+
+Modified sections (1.1.0):
+  - Preamble: the increments after 001 named; AEC slot booking deferred;
+    the user interface named as the consumer.
+  - Technology Stack & Deployment › Increments: 001 on main; 002 to 007
+    listed in order; AEC slot booking deferred.
+  - Development Workflow & Quality Gates: the reviewer check for
+    Principle VI is now court consistency at submit; the Principle X check
+    names AEC slot-booking code.
+
+Added sections: none.
+Removed sections: none.
+
+Templates requiring updates (1.1.0):
+  - .specify/templates/*.md                   ✅ compatible - no change (no
+                                                 principle is named in them).
+  - CLAUDE.md                                 ✅ updated (feature summary,
+                                                 Scope Rule, SPECKIT block).
+  - .claude/rules/workflow.md, design_rules.md, technical-rules.md
+                                              ✅ updated (court-consistency
+                                                 gate; scope).
+  - .claude/agents/*.md                       ✅ updated where they named the
+                                                 court boundary or search-only
+                                                 scope.
+  - README.md                                 ⚠ pending: "How the search
+                                                 works" step 1 still describes
+                                                 the retired placement check.
+  - .claude/workflows/phase-gate.js           ⚠ pending: two review prompts
+                                                 still ask for court-boundary
+                                                 checks.
+
+Follow-up TODOs:
+  - specs/001-hearing-search/spec.md FR-001 and User Story 3 scenario 1
+    describe the retired placement check; left unchanged as the record of
+    what 001 specified. Specs 002 to 007 are written against 1.1.0, and
+    1.1.1 records what they rely on.
+  - Technology Stack names main's three batch tables and, since 1.1.5,
+    the planned migrations V2 to V6; a feature whose migration changes
+    from its plan amends that line (PATCH) as it lands.
+  - If the deferred AEC slice keeps courtscheduler calls as the service's
+    own system user, Principles V and X are amended before it is specified.
 -->
 
 # service-cp-crime-results-bulkresulting Constitution
@@ -31,12 +145,17 @@ one action. It owns no hearing, case or defendant data: everything it shows
 comes from the Common Platform (CP) context APIs, which it calls **as the
 user**. It keeps only its own batch state.
 
-Feature 001-hearing-search is the first increment: `GET /hearings` and
-`GET /config`. Submit (`POST /batches`), the per-hearing pipeline (save draft,
-attendance, share through the existing hearing commands as the user),
-reconcile and AEC slot booking follow as separate features. The authoritative
-design is the bulk resulting solution design (Option A), held outside this
-repository.
+Feature 001-hearing-search was the first increment: `GET /hearings` and
+`GET /config`, now on `main`. The next increments are separate features,
+listed in order under Increments: search alignment, batch submit
+(`POST /batches`), the per-hearing pipeline (save draft, attendance and
+share through the existing hearing commands, as the submitter), outcome
+events, reconcile, and observability. AEC next-hearing slot booking is
+deferred until its requirements are final. The user interface is a bulk
+resulting component of the existing hearing user interface; it consumes
+this service's contract and is not specified here. The authoritative design
+is the Confluence page "Bulk resulting for enforcement: solution design"
+(https://hmcts.atlassian.net/wiki/spaces/CRA/pages/390956203).
 
 ## Core Principles
 
@@ -54,10 +173,11 @@ consumes through the `apiSpec` Gradle configuration.
   there, and then picked up here by a version bump.
 - Release builds reject draft `X.Y.Z-<sha>` api versions
   (`./gradlew validateApiSpecVersions`).
-- The CP context APIs this service calls (usersgroups, listing, hearing,
-  progression) are **consumed, never redefined**. Their responses are read
-  into records that model only the fields this service reads; a change to
-  them is a cross-team event, not a spec.
+- The CP context APIs this service calls (usersgroups, reference data,
+  listing, hearing and progression) and the hearing public events it
+  consumes are **consumed, never redefined**. Their responses and payloads
+  are read into records that model only the fields this service reads; a
+  change to them is a cross-team event, not a spec.
 - Generated models stay at the boundary: the controller maps them to and from
   application records.
 
@@ -128,13 +248,20 @@ tested without the network.
 - No empty catch, no catch-log-and-continue, no `return null` or empty
   collection from a catch block, no success value returned on failure. Catch
   only to classify and rethrow.
-- A **CP dependency failure becomes a problem detail**: an error status or an
-  unreadable body from a CP context API → **502**; a connect failure or a
-  timeout → **503**. Never a 500, never an empty result, never a partial page
-  presented as complete.
+- A **CP dependency failure becomes a problem detail**: a CP context API
+  that refuses the user (401 or 403) → **403** `DEPENDENCY_ACCESS_DENIED`;
+  408, 429, 503 or 504 still received after the retries a spec names, a
+  connect failure or a timeout → **503**; 500, 502 and any other error
+  status, or an unreadable body → **502**. Never a 500, never an empty
+  result, never a partial page presented as complete.
+- On a path with no request to answer (the pipeline, event handling,
+  reconcile), a failure is recorded on the batch's hearing row as a bounded
+  status and code, or as a later due time within a bounded retry budget, and
+  logged; it is never dropped. The 403/502/503 mapping applies to request
+  paths.
 - An empty, successful answer from a dependency (no hearings listed) is
   distinct from a failure and is returned as such.
-- One `@ControllerAdvice` maps exceptions to RFC 7807 problem details with
+- One `@ControllerAdvice` maps exceptions to RFC 9457 problem details with
   bounded codes. Exception text, stack traces and downstream bodies never
   reach a response.
 - Every `RestClient` has connect and read timeouts. Retries only where a spec
@@ -152,6 +279,9 @@ the caller and to support.
 - Every call to a CP context API carries the inbound `CJSCPPUID` **unchanged**.
   There is **no system-user fallback** on a user request, and no
   service-held credential substitutes for the user.
+- A path with no inbound request (the pipeline, event handling, reconcile)
+  acts as the batch's submitter: every CP call carries the submitter's id
+  stored on the batch at submit, unchanged; there is no system user.
 - Authorisation is by `cp-auth-rules-filter` (Drools rules in `acl/*.drl`),
   with `ActionHeaderFilter` setting `CPP-ACTION` from the request path. Each
   endpoint's action mapping is pinned by a test.
@@ -161,27 +291,51 @@ the caller and to support.
 **Rationale**: CP context services apply their own permissions to the user.
 Acting as the user keeps those checks in force and the audit trail truthful.
 
-### VI. Court Boundary Enforced Server-Side (NON-NEGOTIABLE)
+### VI. Court Consistency of a Batch (NON-NEGOTIABLE)
 
-- The requested court MUST be one of the user's court centres, read from
-  usersgroups as the user, before listing is called. Otherwise the request is
-  refused (403).
-- The check is made by this service on every request; the client is never
-  trusted to have filtered, and a cached answer never outlives its bounded
-  expiry.
+A batch is for one court centre and one hearing date. Every hearing in it
+MUST belong to that court centre and date, and the service proves it on the
+server; the user's own court placements are not checked.
 
-**Rationale**: the user interface can be bypassed. The boundary holds only if
-the service enforces it.
+- Before any hearing of a submit is taken, the service MUST check, as the
+  submitter, that every hearing in the request is:
+  - at the batch's court centre, as hearing records it;
+  - on the batch's hearing date, as hearing records it; and
+  - in a session of a bulk business type: listed by listing for that court
+    and date under one of the bulk business types (`ENF` and `ENF_AUTO`
+    today; the list comes from reference data).
+- These facts are read from the CP context APIs, never taken from the
+  request or from the search that produced the selection. A cached value is
+  used only where a spec names the cache, and within its bounded expiry.
+- If any hearing fails a check, the whole submit is refused and no hearing
+  is taken. A failure to read the facts is a dependency failure under
+  Principle IV, never a pass.
+- The user's court placements are **not** checked, at search or at submit:
+  there is no placement lookup and no refusal because the user is not placed
+  at the court. Who may use the service is decided by authorisation
+  (Principle V), and each CP context service applies its own permissions to
+  the user. The court boundary of 1.0.0 was retired on 28 Nov 2026; a placement check returns only by amending this principle.
+- The court and date of an AEC next-hearing session are outside this
+  principle; they belong to the deferred AEC slice (Principle X).
+
+**Rationale**: a batch is resulted with one set of results chosen for one
+court's hearings on one date. A hearing from another court, another date or
+another kind of session would be resulted with results nobody chose for it,
+and a request can name any hearing whatever the user interface shows.
+Single-hearing resulting does not check placements on the server, so bulk
+resulting does not add a check the rest of the platform lacks.
 
 ### VII. Privacy in Telemetry (NON-NEGOTIABLE)
 
 - **No defendant names, dates of birth, case URNs or account numbers** in log
   lines at any level, in any profile, in metric labels or in span attributes.
 - No request or response body — this service's or a CP API's — is logged.
-- Log lines carry `requestId` / `correlationId` and non-identifying fields
-  (court centre id, date range, page number, counts, dependency name, HTTP
-  status, elapsed time). `CJSCPPUID` appears only in the estate audit trail,
-  never in an application log line.
+- Log lines carry the service's own `requestId` and non-identifying fields
+  (court centre id, hearing date, page number, counts, dependency name, HTTP
+  status, elapsed time, and the batch, hearing and command references a spec
+  names). The caller's `CPPCLIENTCORRELATIONID` is forwarded on CP calls and
+  never logged. `CJSCPPUID` appears only in the estate audit trail, never in
+  an application log line.
 - JSON logging to stdout, unconditionally (`logback.xml`); SLF4J only — no
   `System.out`, `System.err` or `printStackTrace()`.
 - Personal data from the CP APIs is never persisted beyond what a spec names.
@@ -195,8 +349,11 @@ owners. Identifiers are enough to support the service.
   scaffolded from scratch and never from Spring Initializr. The template's
   `build.gradle` includes, `Dockerfile`, `logback.xml` and workflows are kept
   in its shape.
-- **Gradle, never Maven.** Flyway, never Liquibase; migrations additive and
-  forward-only.
+- **Gradle, never Maven.** Flyway, never Liquibase; migrations forward-only
+  and additive: no column or table is dropped or renamed and no data is
+  deleted, and a check constraint or index is replaced only by one that
+  admits every value the old one admitted (a widening), which the feature's
+  spec states.
 - No wildcard imports; explicit access modifiers; Checkstyle (`google_checks`,
   `maxWarnings = 0`) and PMD clean on main and test sources.
 - Conventional Commits. No tool or assistant attribution in commits, pull
@@ -211,26 +368,47 @@ Shared conventions are what make that possible.
 ### IX. Public Repository (NON-NEGOTIABLE)
 
 This repository is public. Never commit internal hostnames, keys, tokens,
-connection strings, people's names or email addresses, internal Confluence or
-Jira links, personal data or production data. Environment-specific values are
-environment-variable placeholders (for example `CP_BASE_URL`). Test fixtures
-are synthetic. Jira items are cited by key only. The design is referred to by
-name and is not copied, summarised or linked here.
+credentials, connection strings, people's names or email addresses, personal
+data or production data. Environment-specific values are environment-variable
+placeholders (for example `CP_BASE_URL`). Test fixtures are synthetic. Jira
+issues may be cited by key or link, and Confluence pages by title or link
+(the design is the page "Bulk resulting for enforcement: solution design");
+those links are the only hostnames allowed. The design is referred to, not
+copied or summarised here, and nothing cites a local file or private note
+outside this repository.
 
 **Rationale**: everything committed is published, permanently.
 
-### X. Scope — Search Now, Later Slices as Separate Features
+### X. Scope — Specified Increments, AEC Slot Booking Deferred
 
-- Feature 001-hearing-search: `GET /hearings` and `GET /config`. The batch
-  tables are read only, to hide in-flight hearings and flag failed shares.
-- Submit (`POST /batches`), the per-hearing pipeline, reconcile and AEC slot
-  booking are **separate features**, each specified under `specs/<NNN>-*`
-  before any of its code lands. Nothing is built ahead of its spec.
-- Out of scope throughout: changes to the CP context services themselves, and
-  any route that acts as a system user on a user's request.
+- Feature 001-hearing-search is built: `GET /hearings` and `GET /config`.
+- The next increments are separate features, listed in order under
+  Increments: `002-search-alignment`, `003-batch-submit`,
+  `004-hearing-pipeline`, `005-outcome-events`, `006-reconcile` and
+  `007-observability`. Each is specified under `specs/<NNN>-<slug>/` before
+  any of its code lands.
+- **Nothing is built ahead of its spec.** A change builds only what its own
+  feature's spec, and the specs before it, name: no endpoint, table,
+  column, migration, listener, scheduled job or CP call of a later feature,
+  and no stub that pretends to succeed. The batch tables stay read only
+  until `003-batch-submit`; from then on each feature writes only what its
+  spec names.
+- **AEC next-hearing slot booking is deferred** until its requirements are
+  final. No feature specifies or builds AEC session picking, courtscheduler
+  reservations, slot release, a system user for them, a choice between
+  partial and whole submits, the RESERVING state of a submit that reserves,
+  or the recovery of a submit that died while reserving. A spec that touches them says "deferred to a
+  later AEC slice" under Out of scope. AEC slot booking is specified as its
+  own feature once its requirements are final.
+- The user interface is not specified here. Its consumer is a bulk resulting
+  component of the existing hearing user interface, built against the
+  published contract (Principle I).
+- Out of scope throughout: changes to the CP context services themselves,
+  and any route that acts as a system user on a user's request.
 
 **Rationale**: small, specified increments keep each change reviewable and
-keep unfinished behaviour out of production.
+keep unfinished behaviour out of production. Building slot booking before
+its requirements are final would encode guesses that are costly to undo.
 
 ## Technology Stack & Deployment
 
@@ -239,16 +417,30 @@ keep unfinished behaviour out of production.
   `/bulkresulting`. **Port**: 4550.
 - **Contract**: `hmcts/api-cp-crime-results-bulkresulting`, consumed via the
   `apiSpec` Gradle configuration; draft api versions rejected on release.
-- **Persistence**: PostgreSQL with Flyway. This service's own tables:
-  `bulk_resulting`, `bulk_resulting_hearing`, `bulk_inflight`.
+- **Persistence**: PostgreSQL with Flyway, forward-only and additive
+  (Principle VIII). On `main`, V1: `bulk_resulting`, `bulk_resulting_hearing`,
+  `bulk_inflight`. Planned, in delivery order: `V2__batch_submit.sql` (003:
+  the batch's hearing date, template check mode and `batch_ref`, the REFUSED
+  batch status for a submit that took no hearing, the row's
+  `next_attempt_at`); `V3__hearing_pipeline.sql` (004: claims and slots,
+  `bulk_draft_owner`, the VALIDATION_FAILED row status); `V4__outcome_events.sql`
+  (005: `bulk_event_inbox`, unconfirmed times); `V5__reconcile.sql` (006:
+  give-up columns, `bulk_job_lock`); `V6__operational_telemetry.sql` (007:
+  `bulk_operational_event`, `bulk_job_status`, the nullable
+  `bulk_resulting.first_started_at`).
+  002 adds no migration and depends on V3. Each feature's `data-model.md`
+  holds its DDL.
 - **Outbound HTTP**: Spring `RestClient` to the CP context APIs at
   `CP_BASE_URL`, as the user, with connect and read timeouts on every client.
 - **Caching**: Caffeine, only where a spec names it, bounded in size and
   expiry.
 - **Auth**: `cp-auth-rules-filter` 1.0.7 (Drools, `acl/*.drl`) plus
   `ActionHeaderFilter`; `CJSCPPUID` required.
-- **Configuration**: `maxBatchSize` 100 and `searchWindowDays` 28, typed
-  `@ConfigurationProperties`, returned by `GET /config`.
+- **Configuration**: `maxBatchSize` 100, typed `@ConfigurationProperties`;
+  `GET /config` returns `maxBatchSize` only. There is no search window: one
+  hearing date per search, today or any earlier date. The template check
+  mode, `bulkresulting.template-validation.mode` (`enforce` by default,
+  `log-only` or `off`), is recorded on each batch (003).
 - **Tests**: JUnit 5, Mockito, AssertJ; Testcontainers (PostgreSQL); WireMock
   for the CP context APIs. `docker compose up -d` starts PostgreSQL and
   WireMock locally.
@@ -265,9 +457,34 @@ keep unfinished behaviour out of production.
 
 ### Increments
 
-- `001-hearing-search` — specified and implemented on branch
-  `001-hearing-search` (`specs/001-hearing-search/`). Stories CRA-394 …
-  CRA-397 under epic CHD-2035 / CRA-390.
+Listed in order. Each feature's spec names its stories and the Confluence
+design page it implements.
+
+All under epic CHD-2035 / CRA-390.
+
+- `001-hearing-search` — hearing search: `GET /hearings` and `GET /config`.
+  Specified and implemented, on `main` (`specs/001-hearing-search/`).
+  Stories CRA-395 and CRA-394 (access). Since its spec, the check of the
+  user's court placements has been removed from `main` (Principle VI).
+- `002-search-alignment` — align hearing search with the design: past dates
+  with no look-back limit, hide drafted hearings, failed hearings first. Stories
+  CRA-395 and CRA-396.
+- `003-batch-submit` — submit a batch: validate, take the hearings, hand
+  over; and enable the bulk resulting permission rule once the role exists.
+  Stories CRA-397, CRA-398 (submit part) and CRA-394 (the permission rule).
+- `004-hearing-pipeline` — the per-hearing pipeline: save draft, attendance,
+  share, as the submitter. Stories CRA-398 and CRA-401.
+- `005-outcome-events` — learn each step's outcome from hearing's public
+  events. Stories CRA-399 and CRA-395 (AC2, the label).
+- `006-reconcile` — reconcile: waits, give-up and unconfirmed hearings.
+  Story CRA-401.
+- `007-observability` — observability, alerting and operability. No story
+  (non-functional).
+- AEC next-hearing slot booking, with the recovery of a submit that died
+  while reserving — deferred until its requirements are final (Principle X).
+- Retention and purge of old batch data, kept events, draft-ownership
+  records and recorded operational events — not in 002 to 007; specified as its own feature, after 007, once
+  the batch data retention period is decided. Until it lands, nothing is purged.
 
 ## Development Workflow & Quality Gates
 
@@ -297,12 +514,15 @@ keep unfinished behaviour out of production.
 - Reviewers MUST specifically look for: a hand-written model or controller
   duplicating the contract (Principle I); production code with no preceding
   failing test (Principle II); an infrastructure type in the core (Principle
-  III); a swallowed exception or a dependency failure not mapped to 502/503
-  (Principle IV); a CP call without the inbound `CJSCPPUID` or a system-user
-  fallback (Principle V); listing called before the court check (Principle
-  VI); personal data or a body in telemetry (Principle VII); anything internal
-  or personal committed (Principle IX); and later-feature code without a spec
-  (Principle X).
+  III); a swallowed exception or a dependency failure not mapped to
+  403/502/503 (Principle IV); a CP call without the inbound `CJSCPPUID` or a system-user
+  fallback (Principle V); a submit that takes a hearing before the CP context
+  APIs show it at the batch's court centre, on its hearing date and in a
+  session of a bulk business type, a consistency check that trusts the
+  request, or a check of the user's court placements (Principle VI);
+  personal data or a body in telemetry (Principle VII); anything internal or
+  personal committed (Principle IX); and later-feature code without a spec,
+  or AEC slot-booking code while it is deferred (Principle X).
 
 ## Governance
 
@@ -311,8 +531,8 @@ the template-derived guidance in `CLAUDE.md`. Where this document and those
 files disagree, this document wins; they are retained as quick-reference
 material and MUST be kept in sync.
 
-The bulk resulting solution design (Option A), held outside this repository,
-is the source of truth for names and behaviour. Specs restate the rules they
+The Confluence page "Bulk resulting for enforcement: solution design"
+(https://hmcts.atlassian.net/wiki/spaces/CRA/pages/390956203) is the source of truth for names and behaviour. Specs restate the rules they
 need; where a spec and the design differ, the design wins and the difference
 is raised with the design owner. This constitution states the principles the
 design implies; it does not take decisions the design leaves open. A later
@@ -339,4 +559,4 @@ design revision that changes a principle here is adopted by amendment.
 - Reviewers MUST block merges that silently violate a NON-NEGOTIABLE principle
   without a written waiver.
 
-**Version**: 1.0.0 | **Ratified**: 2026-11-27 | **Last Amended**: 2026-11-27
+**Version**: 1.1.6 | **Ratified**: 2026-11-27 | **Last Amended**: 2026-12-03

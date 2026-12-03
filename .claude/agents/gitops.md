@@ -27,12 +27,12 @@ Every commit message follows Conventional Commits:
 ```
 feat(search): group hearings by date and courtroom
 fix(listing): map a listing timeout to 503
-test(usersgroups): refuse a court outside the user's court centres
+test(submit): refuse a hearing at another court centre
 build(deps): bump the api-cp-crime-results-bulkresulting spec
 docs(spec): add feature specification
 ```
 
-Types in use: `feat`, `fix`, `test`, `refactor`, `chore`, `docs`, `build`, `ci`, `style`. Scope is the package or concern (`api`, `search`, `usersgroups`, `listing`, `hearing`, `progression`, `persistence`, `security`, `config`, `build`).
+Types in use: `feat`, `fix`, `test`, `refactor`, `chore`, `docs`, `build`, `ci`, `style`. Scope is the package or concern (`api`, `search`, `submit`, `pipeline`, `events`, `reconcile`, `usersgroups`, `listing`, `hearing`, `progression`, `persistence`, `security`, `config`, `build`).
 
 Subject line imperative, no trailing full stop, ≤ 72 chars. Body explains *why* when the change isn't self-evident.
 

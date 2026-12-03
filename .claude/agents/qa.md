@@ -39,7 +39,7 @@ behaviour, not the exact name.
 
 ### Hearing Search Tests (feature 001)
 - **Identity** — a request without `CJSCPPUID` is refused before any downstream call; every CP call carries the inbound value unchanged (asserted on every WireMock stub)
-- **Court boundary** — a court outside the user's court centres from usersgroups is refused (403) and listing is never called
+- **No placement check** — the search does not depend on the user's court placements (constitution Principle VI); the OU code is resolved to its court centre id and courtroom names through reference data
 - **Business types** — only `ENF` and `ENF_AUTO` allocated hearings are returned; other types and unallocated hearings are excluded
 - **Date window** — a `hearingDate` in the past or after today + `searchWindowDays` (28), Europe/London, is refused with 400 `HEARING_DATE_OUT_OF_RANGE` before any listing call; today and today + 28 are accepted; a missing or malformed `hearingDate` is 400 `INVALID_FILTER`
 - **Share state** — hearing `get.hearings` called once per (hearing date, courtroom), not per hearing; shared hearings handled as the spec says
@@ -49,8 +49,15 @@ behaviour, not the exact name.
 - **Displayed defendant** — the first defendant of the first case, in the order listing returns them; a hearing with several cases and several defendants pins the choice
 - **Config** — `GET /config` returns `maxBatchSize` 100 and `searchWindowDays` 28
 
+### Court Consistency Tests (constitution Principle VI; from 003-batch-submit)
+- A hearing that hearing reports at another court centre, or on another date, refuses the whole submit and no hearing is taken — one test per check
+- A hearing not in a session of a bulk business type, as listing reports it, refuses the whole submit and no hearing is taken
+- The facts come from the CP context APIs, not the request: a request that names the batch's court for a hearing that hearing reports elsewhere is refused
+- A failure to read the facts is a 403 `DEPENDENCY_ACCESS_DENIED`, 502 or 503 problem detail, never a pass
+- No test expects a refusal because of the user's court placements
+
 ### Failure Tests
-- For each CP context API (usersgroups, listing, hearing, progression): an error status → **502** problem detail; an unreadable body → **502**; a connect failure and a read timeout → **503**
+- For each CP context API (usersgroups, reference data, listing, hearing, progression): a refusal of the user (401 or 403) → **403** `DEPENDENCY_ACCESS_DENIED`; a connect failure, a read timeout, or 408/429/503/504 after the named retries → **503**; any other error status → **502** problem detail; an unreadable body → **502**
 - No dependency failure produces a 500, an empty result or a partial page
 - Problem details carry a bounded code and no exception text, stack trace or downstream body
 
@@ -75,7 +82,7 @@ behaviour, not the exact name.
 
 ### Edge Cases to Always Cover
 - Null / missing fields in CP API responses (`path()` over `get()`)
-- A user with no court centres
+- A user with no court placements (the search still runs: placements are not checked)
 - Listing returning no hearings (an empty, successful result — distinct from a failure)
 - A hearing with no case or no defendant
 - Progression returning no account number for a case

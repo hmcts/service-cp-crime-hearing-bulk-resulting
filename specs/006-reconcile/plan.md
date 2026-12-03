@@ -1,0 +1,443 @@
+# Implementation Plan: Reconcile: waits, give-up and unconfirmed hearings
+
+**Branch**: `006-reconcile` | **Date**: 2026-12-03 | **Spec**: [spec.md](spec.md)
+**Input**: Feature specification from `specs/006-reconcile/spec.md`
+
+## Summary
+
+Adds the rule a pipeline poller applies when an event wait runs out (one attendance repeat, else
+UNCONFIRMED), and a scheduled reconcile job that settles UNCONFIRMED hearings from hearing's own
+record, resumes a saved-but-unshared hearing once, gives up after the budget into NOT_SHARED
+("Failed to share"), re-checks unverified give-ups, and frees orphaned in-flight slots. It adds no
+endpoint and no response field: it builds against `api-cp-crime-results-bulkresulting` **0.2.0**
+(the version 002 introduces) and changes nothing in it.
+
+Depends on **002** (labels, leftover-draft recognition), **003** (batch, submitter, `hearing_date`,
+`next_attempt_at`, `batch_ref`), **004** (poller, claims, slots, cap, event wait, `SharedDayRule`,
+`ResultLineIds`, `BatchRollup`, `DraftRule` and the shared `cp/hearing/DraftAnswerParser`, call
+outcomes, attendance repeat, the `ExpiredWaitRule` and `UnconfirmedMove` ports, the dispatch gate)
+and **005** (parks, UNCONFIRMED times, the ownership record on a confirmed save, late answers and
+late successes through 004's `OutcomeSource` port). Ships after 005. It needs nothing of 007, which
+supplies the beans behind 006's hook port (Logging).
+
+Approach in one line per part:
+
+- **Expired waits** run in 004's poller, not on the schedule: 006 supplies the beans behind 004's
+  two ports, `ExpiredWaitRule` (the pure decision) and `UnconfirmedMove` (the write); 004 records
+  and sends a repeat. 004's start-up refuses dispatch `on` while either bean is 004's default, so
+  006's two beans are in every context where dispatch may be on.
+- **One run at a time** through a lease row on the database clock (`lockAtMostFor` 4 min,
+  `lockAtLeastFor` 30 s), acquired and released by the service's own SQL so the run holds the exact
+  identity of its own acquisition.
+- **The run's turn is enforced by the database**: each change holds the lease row `FOR SHARE` where
+  it still matches this acquisition, so no other run can acquire while it is open, and a deferred
+  constraint trigger, the last check before commit, refuses a change whose commit starts after the
+  run's cutoff (lease expiry less a 30 s margin).
+- **Every decision is a compare-and-set** on `row_version` plus predicates on one database time taken
+  after the row locks, so a worker, an event or a late answer that changes the row first always
+  wins, and the instance clock is never used.
+- **Reads as the submitter**: `hearing.get-share-result-v2` for every row read, and
+  `hearing.get-draft-result-v2` only when it can decide a resume or a give-up at the save step;
+  10 s timeout, one attempt, at most 10 in flight, `CJSCPPUID` = the batch's `created_by`.
+
+## Technical Context
+
+**Language/Version**: Java 25
+**Primary Dependencies**: Spring Boot 4.1 (scheduling, JDBC, Flyway); 004's `HearingReadClient` on
+its `PipelineHttpClient` (Spring `RestClient` on the JDK HTTP client); cp-auth-rules-filter 1.0.7
+(unchanged; reconcile has no inbound request). No new library.
+**Storage**: PostgreSQL 15 or later; Flyway **V5** (`V5__reconcile.sql`, see
+[data-model.md](data-model.md)). V2 to V4 are 003 to 005's.
+**Prerequisites before V5**: VALIDATION_FAILED admitted and `bulk_draft_owner` created (no foreign
+key to the batch) by 004's V3, their one owner, which also meets 002 FR-023; 002 ships no migration.
+**Testing**: JUnit 5, AssertJ, Mockito; Testcontainers PostgreSQL 15 with two or three runners on
+one database, migrated by Flyway from V1; WireMock for hearing's two queries
+**Target Platform**: AKS via the shared `springboot-app` chart; every pod schedules reconcile, one
+runs it
+**Project Type**: web service (background job in it)
+**Performance Goals**: threshold workload per run (SC-002): up to 10 orphaned slots, 10 reserved
+give-up checks and 100 overdue UNCONFIRMED rows, each at most two reads, inside the 210 s between
+acquisition and cutoff. Budget with starting values: 10 s to start + 20 s of slot changes + 11
+rounds of 10 reads in flight × 11 s (two 5 s reads, or one 10 s failed read, plus a 1 s change) =
+151 s.
+**Constraints**: no command to any CP context (FR-008); no system user; no personal data, user id
+or body in a log line; every time decision on the database clock; additive migration that leaves
+the previous release working during a rolling deploy
+**Scale/Scope**: at most the cap's worth of hearings in flight (10); UNCONFIRMED rows in the tens
+to low hundreds; one job, two hearing queries, one migration
+
+### Assumed defaults (NEEDS CLARIFICATION and open questions)
+
+| Item | Default taken | Closed by |
+|---|---|---|
+| FR-026: event wait, interval, give-up budget | 60 s (004's setting), 5 min, 30 min | non-functional testing |
+| Reconcile read settings and verification period (spec Assumptions) | 10 s read timeout, 10 reads in flight, 10 give-up checks per run, 24 h | non-functional testing |
+| Ownership evidence (spec FR-020; the FR-028 point below, shared with 002 and 004) | Resume only rows whose save 005 confirmed; no ownership write here | the owner's decision |
+| A give-up on a partly shared day (this plan) | NOT_SHARED, `give_up_check` UNVERIFIED, so later checks can still correct it | this plan; to confirm with the design owner |
+| A refused read on an ALL_TARGETS_SHARED_PENDING row (this plan, spec FR-012) | A failed read, so the park ends SUCCESS or SHARED_ELSEWHERE as 005 FR-015 requires | this plan |
+| Hearing's access rules for the two queries | Hearing authorises each query independently by the submitter's groups; neither is guaranteed by bulk's own submit rule (see consumed-apis.md) | the release gate (004's Dependencies), which includes both reconcile reads by a bulk-only submitter with the same `CJSCPPUID` |
+| A non-2xx read other than 401 or 403 (400, 404, 409 …) | A failed read: row unchanged, or an unverified give-up at the deadline; never TECHNICAL (004 and 005 make the same answers TECHNICAL REQUEST_REJECTED; each caller classifies the shared client's `CallResult`, 004's consumed-apis.md) | this plan; to confirm with the design owner |
+| A refused read (401/403) on a CONFLICT_PENDING row | NOT_ELIGIBLE (NOT_PERMITTED), as on any UNCONFIRMED row not parked ALL_TARGETS_SHARED_PENDING | this plan, from FR-012 |
+
+Decided and applied (no longer open): a give-up of a row parked ALL_TARGETS_SHARED_PENDING ends
+SHARED_ELSEWHERE with failure code UNATTRIBUTED (done in the roll-up, no label, dashboard only, no
+alert; a late share success still makes it SUCCESS); such a row is never checked again, so the
+give-up checks cover NOT_SHARED rows only.
+
+**FR-028** (shared with 002 and 004, stated identically in their plans; spec FR-020):
+[NEEDS CLARIFICATION: what evidence must a resumed attempt's ownership write and 006's give-up and
+give-up-check writes hold before recording a version, and before resuming from that draft?
+Default: evidence of the specific save bulk sent, that is hearing's correlated draft-saved applied
+by 005; without it no ownership is recorded and nothing is resumed: a resumed claim whose record
+does not name the batch ends DRAFT_IN_PROGRESS, a row whose save was never confirmed is given up
+NOT_SHARED at its deadline, and the hearing stays hidden while its draft is unrecorded (fail
+closed).] Under the default 006 resumes only rows
+whose save 005 confirmed (step past DRAFT_SENT, `bulk_draft_owner` already naming this batch at
+`version_read + 1`) and writes no `bulk_draft_owner` from a draft match, at give-up or at the
+give-up check; 004's claim of a resumed attempt then only checks the record, and if no record
+matches the row becomes DRAFT_IN_PROGRESS with nothing sent. Under the alternative (a draft at
+exactly `version_read + 1` whose keys are all this batch's line ids is enough), 006 keeps the
+draft-match resume and the give-up upsert described in data-model.md, and 004 keeps its upsert.
+Writer tests cover a competing clerk save and a crash after (b) and before the send, under the
+branch chosen. Records are never deleted to repair an earlier choice.
+
+## Design decisions
+
+### Run, lock and fence (FR-005, FR-006, FR-010)
+
+- `ReconcileScheduler` fires at a fixed rate (`interval`), first after one interval, on the
+  scheduling set-up 004's poller already uses, and only while 004's `PollGate` port is open (the
+  gate 004's poller uses; 007 supplies a replacement bean) and the context is not closing. It does
+  **not** consult 004's `DispatchGate`: reconcile sends no command, so it keeps settling, giving up
+  and freeing slots while dispatch is off. A firing that cannot acquire the lease is skipped.
+- `JdbcRunLock` acquires `bulk-reconcile` in **one statement** that returns the lease: an upsert on
+  `bulk_job_lock` setting `locked_at = clock_timestamp()`, `lock_until = locked_at +
+  lockAtMostFor`, `locked_by = '<host>/<runId>'` (a new UUID per run), only where the existing
+  `lock_until <= clock_timestamp()`, `RETURNING locked_at, lock_until, locked_by`. No row returned
+  = not acquired. The returned values are the run's `RunLease`; nothing is read back by name.
+  **Cutoff** = `lock_until − runMargin`. The run also notes the monotonic time at acquisition, so
+  "time left" is measured without the instance clock.
+- **Release** in `finally`: `UPDATE bulk_job_lock SET lock_until = GREATEST(locked_at +
+  lockAtLeastFor, clock_timestamp()) WHERE name, locked_by, locked_at, lock_until` all equal this
+  lease. A stale runner whose lease was taken over matches nothing and leaves the successor's lease
+  untouched.
+- **Read admission**: a read starts only if connect timeout + read timeout fit before the cutoff,
+  judged just before sending. A read that outlives the cutoff is never acted on.
+- **Change fence** (`RunFence`, every change; no remote call open):
+  1. `set_config('bulkresulting.run_cutoff', <cutoff>, true)`, and `lock_timeout`,
+     `statement_timeout` and `idle_in_transaction_session_timeout` set to the time left, so a
+     stalled change cannot hold the lease row for long;
+  2. `SELECT … FROM bulk_job_lock … FOR SHARE` matching `name`, `locked_by`, `locked_at` and
+     `lock_until` of this lease and `clock_timestamp() < cutoff`; no row = cut off;
+  3. the change (row locks in the order below, one decision time, compare-and-set);
+  4. commit. V5's deferred constraint trigger on `bulk_resulting_hearing` and `bulk_inflight`
+     (data-model.md) runs at the start of the commit and raises SQLSTATE `BR001` when
+     `clock_timestamp()` has reached the transaction's `run_cutoff`, so a change whose commit
+     starts after the cutoff, whatever the pause before it, is refused. Other writers never set
+     the setting, so the trigger is not queued for them.
+
+  **What FR-006 gets.** The trigger is a pre-commit check, not a commit deadline: PostgreSQL runs
+  deferred triggers before it records the commit, so a server-side stall between the check and
+  the commit record (a slow WAL flush, a paused database) can record a commit after the cutoff.
+  The plan does not claim otherwise. FR-006 is met by two guarantees together:
+  1. **No overlap with another run, absolutely.** The change holds the lease row `FOR SHARE`
+     until it commits or rolls back, and another instance's acquiring upsert must lock that row,
+     so it waits; its `locked_at = clock_timestamp()` and `lock_until <= clock_timestamp()` test
+     are evaluated after the wait. A successor's run therefore starts only after every change of
+     the previous run has ended, however long the stall.
+  2. **The run's own turn, bounded by the margin.** No change starts its commit after the cutoff,
+     and the cutoff is 30 s (`run-margin`) before `lock_until`; only a stall of the commit record
+     itself longer than the margin can carry a commit past the lease expiry, and even then (1)
+     keeps it before any other run.
+
+  The run's turn therefore ends at the later of `lock_until` and the end of its last open change;
+  no change of the run lands after another run has started. A hard commit deadline would need the
+  database to refuse a commit record by time, which PostgreSQL does not offer; it is not needed for
+  FR-006 under this reading.
+- A change refused by the fence (no matching lease row, `BR001`, or a timeout at the cutoff) stops
+  the run as **`cut_off`**; the rest is carried forward. A deadlock (40P01) or serialisation failure
+  (40001) is retried in a new fenced transaction up to 3 times (004's bound) while time is left.
+  Any other database failure stops the run as **`failed`**; a run that ends otherwise is
+  **`completed`**.
+
+### One run (FR-007, FR-011)
+
+`runStart` = the lease's `locked_at` (database time).
+
+1. Free orphaned slots: each taken slot no PENDING or IN_PROGRESS row records.
+2. Expire unverified give-ups past their verification period (no read; warning line each), then
+   check up to the run's reserved number of unverified give-ups with `give_up_checked_at <
+   runStart`, least recently checked first (sizing below).
+3. Take every UNCONFIRMED row, ordered by give-up deadline `D` computed in SQL, then `bulk_id`,
+   `hearing_id`; read and settle, resume or give up each, with at most `reads-in-flight` reads at
+   once.
+4. With time left, check further unverified give-ups with `give_up_checked_at < runStart`.
+
+Every read or give-up sets `give_up_checked_at` to a time at or after `runStart`, so a row checked
+in pass 2, or given up in pass 3, is excluded from pass 4: each row is read at most once per run
+(FR-011).
+
+**Reserved checks, sized from the backlog** (FR-021a, US3 scenario 11). With N unverified give-ups
+counted at the run's start and R = ⌊`verification-period` ÷ (`interval` + `lock-at-most-for`)⌋ runs
+guaranteed within any period (160 at the starting values: 24 hours, runs at most 9 minutes apart),
+the run reserves min(`give-up-checks-max-per-run`, max(`give-up-checks-per-run`, ⌈N ÷ R⌉)) checks,
+least recently checked first, so each give-up is reached within R runs whatever the UNCONFIRMED
+backlog. Supported backlog: R × `give-up-checks-max-per-run`, 8,000 at the starting values (50 a
+run). At 50 reserved checks the worst-case run (every read failing at the 10 s timeout) is 10 s to
+start + 20 s of slot changes + 15 rounds of 10 reads × 11 s = 195 s, inside the 210 s window, with
+the 100 overdue UNCONFIRMED rows of the threshold workload still read. Beyond the supported backlog,
+a give-up not reached before its period ends is expired unverified at that run's pass 2 (warning
+line; 007's `give_up_unverified_expired`, dashboard only): the behaviour is stated, not silent.
+Pass 4 uses any time left for further checks.
+
+Work not reached before the cutoff is left unchanged for the next run; no row is given up without
+a share-result read made on the run that gives it up. The rules for each change are in
+[data-model.md](data-model.md); the reads are in [contracts/consumed-apis.md](contracts/consumed-apis.md).
+
+### Expired waits (FR-001 to FR-004)
+
+006 implements both of 004's ports as written in 004's row-contract.md (package `pipeline.port`)
+and changes no class in `pipeline`. 004's poller calls them on a claimed row at DRAFT_SENT,
+ATTENDANCE_SENT with a defendant, or SHARE_SENT, past its deadline with no outcome:
+
+- **`ReconcileExpiredWaitRule implements ExpiredWaitRule`**:
+  `ExpiredWaitDecision decide(Step step, String currentCorrelationId, String repeatMarker)`, pure,
+  writes nothing. ATTENDANCE_SENT and `repeatMarker` not equal to `currentCorrelationId` →
+  **REPEAT** (004 records and sends it, 004 FR-030; an attendance timed out after sending counts
+  as sent); anything else → **UNCONFIRM**. It never returns WAIT.
+- **`JdbcReconcileStore implements UnconfirmedMove`**:
+  `boolean moveToUnconfirmed(HearingRowRef row, int rowVersion, UUID claimToken)`, called by 004
+  on UNCONFIRM. It runs only under 004's worker claim fence and 004's Transaction bounds, on the
+  connection 004 prepares, never under 006's run lease or cutoff (it does not set
+  `bulkresulting.run_cutoff`, so V5's trigger is never queued for it). One transaction, lock order
+  slot → row (the batch → slot → row → ownership order with no batch lock: the roll-up is
+  unchanged):
+  1. lock the row's slot (`token_id` = the row's `inflight_slot`, holder `hearing_id` and `bulk_id`
+     matching) and the hearing row `FOR UPDATE`;
+  2. **then** read `t = clock_timestamp()`, so a wait on either lock is never counted as claim time;
+  3. CAS the row: `row_version = rowVersion`, `status = 'IN_PROGRESS'`, step one of the three,
+     `claim_token = claimToken` and `claim_deadline_at > t` (004's write fence: the processing
+     deadline, always earlier than `claim_expires_at`, so it also implies a live claim). `now()`
+     (transaction start) is never used: a transaction that waited on a lock past the processing
+     deadline must lose, even while the claim itself is still live;
+  4. applied → free the slot (matched on `token_id`, `hearing_id` and `bulk_id`; all three holder
+     columns cleared) and, in the same transaction, set `status = 'UNCONFIRMED'`, clear the claim,
+     `next_attempt_at` and `inflight_slot`, set `last_unconfirmed_at = t` and, if null,
+     `first_unconfirmed_at = t`, `updated_at = now()`, bump `row_version`; return `true`. Lost (row
+     changed or processing deadline passed at `t`) → roll back, return `false`.
+
+It makes no observer call. Once it returns `true` (committed), 004 calls
+`PipelineObserver.movedToUnconfirmed`. On `false` 004 handles it as any lost write (004 plan,
+Compare-and-set): it releases only its own claim and ends the run; the row is judged afresh on its
+next claim.
+
+004 ships `WaitAgainExpiredWaitRule` (always WAIT) and `UnreachableUnconfirmedMove` (throws if
+called), both `@ConditionalOnMissingBean`. 006's two beans make both defaults step aside; they stay
+in 004's code, unchanged and still tested by 004. 006's beans are unconditional (no setting turns
+them off), because 004's start-up refuses dispatch `on` while either port has 004's default.
+`ReconcileWiringIT` asserts that the context holds exactly 006's two beans for the ports and that
+dispatch `on` then starts. The pipeline never writes UNCONFIRMED itself
+(004 FR-033). The seam is in [contracts/slice-seams.md](contracts/slice-seams.md).
+
+### Concurrency (FR-009)
+
+- Lock order: lease row → batch → in-flight slot → hearing row → draft-ownership record (004's
+  order batch → slot → row → ownership, with the lease row first); each transaction takes only the
+  locks it needs, in that order (data-model.md, Writes).
+- Every write that changes a row's status, step or failure code sets `updated_at = now()` in the
+  same statement. Every slot release frees the slot matched on `token_id`, `hearing_id` and
+  `bulk_id` and clears the row's `inflight_slot` in the same transaction; a resume that takes a
+  slot sets both sides.
+- `command_correlation_id` is treated as sent only while the step shows it sent; share ids are
+  possibly sent exactly when listed in `share_correlation_ids`, which 004 trims on a not-sent
+  rollback and the resume keeps.
+- Reconcile changes only UNCONFIRMED rows (no claim by construction), NOT_SHARED rows under a
+  give-up check (final, never claimed) and orphaned slots. A resume additionally requires no live
+  claim. Every changed row is left unclaimed.
+- Every final status it writes releases nothing (an UNCONFIRMED row holds no slot) and rolls up
+  the batch through 004's `BatchRollup` in the same transaction (FR-014); SHARED_ELSEWHERE
+  (UNATTRIBUTED) counts as done.
+- A lost compare-and-set is dropped; the row is judged again on the next run.
+
+### Settings (FR-026)
+
+Typed under `bulkresulting.reconcile`. The rules live in `reconcile.ReconcileSettingsRules` (core,
+inside the coverage gate); `config.ReconcileSettingsValidator` only calls them at start-up and
+refuses to start naming the setting. None is published by `GET /config`.
+
+| Setting | Env | Default |
+|---|---|---|
+| `interval` | `BULK_RECONCILE_INTERVAL` | 5m |
+| `give-up-budget` | `BULK_RECONCILE_GIVE_UP_BUDGET` | 30m |
+| `lock-at-most-for` | `BULK_RECONCILE_LOCK_AT_MOST_FOR` | 4m |
+| `lock-at-least-for` | `BULK_RECONCILE_LOCK_AT_LEAST_FOR` | 30s |
+| `run-margin` | `BULK_RECONCILE_RUN_MARGIN` | 30s |
+| `connect-timeout` | `BULK_RECONCILE_CONNECT_TIMEOUT` | 2s |
+| `read-timeout` | `BULK_RECONCILE_READ_TIMEOUT` | 10s |
+| `reads-in-flight` | `BULK_RECONCILE_READS_IN_FLIGHT` | 10 |
+| `give-up-checks-per-run` | `BULK_RECONCILE_GIVE_UP_CHECKS_PER_RUN` | 10 |
+| `give-up-checks-max-per-run` | `BULK_RECONCILE_GIVE_UP_CHECKS_MAX_PER_RUN` | 50 |
+| `verification-period` | `BULK_RECONCILE_VERIFICATION_PERIOD` | 24h |
+| settle delay | 004's `bulkresulting.pipeline.event-wait` | 60s |
+
+Rules: every duration positive and every count at least 1; `lock-at-least-for` < `lock-at-most-for`
+< `interval`; `connect-timeout` + `read-timeout` + `run-margin` < `lock-at-most-for`;
+`give-up-budget` > event wait; `verification-period` ≥ `interval`; `give-up-checks-per-run` ≤
+`give-up-checks-max-per-run`; the worst-case run at the maximum (start + slot changes + ⌈(maximum +
+100) ÷ `reads-in-flight`⌉ rounds of (`read-timeout` + 1 s)) inside `lock-at-most-for` − `run-margin`.
+
+### Logging (FR-021, FR-027)
+
+006 writes SLF4J lines with the messages and fields below, its MDC fields spelt as 007's telemetry
+contract names them (bulkId, or `batchRef` where 003 FR-033a withholds it, hearing id, `job`,
+`runId`); never a user id (submitter's or sharer's), a body or personal data. It imports no 007
+type (the seam model of 004's and 007's plans). It owns one hook port, `ReconcileObserver`, with a
+no-op default (`@ConditionalOnMissingBean`), called inside the change's transaction for a give-up,
+a give-up correction and an unverified give-up's period end, and once at the end of each run with
+its `runResult` and counts. `hearingGivenUp` carries the resulting status and failure code
+(NOT_SHARED with OUTCOME_NOT_CONFIRMED, or SHARED_ELSEWHERE with UNATTRIBUTED) and the last command
+reference only when the step shows that command sent. 007's bean records from those calls the
+`hearing_not_shared` (NOT_SHARED only), `late_success` and `give_up_unverified_expired` operational
+events, the job status and the job measurements; 006 writes neither and 007 changes no 006 class.
+007's tables are created by 007's `V6__operational_telemetry.sql`, after V5.
+
+Alerting is 007's: an alert pages only when an engineer must act at once. Of 006's signals, a
+NOT_SHARED give-up (`hearing_not_shared`) and reconcile no longer completing runs (job status)
+page; an UNATTRIBUTED give-up, a correction, an expired unverified give-up and every count are
+shown on the dashboard only. 006 marks no signal with a route: the routes, the recipients (deployment
+configuration) and the 15-minute notification bound are 007's.
+
+| Line | Level | Fields | `ReconcileObserver` call (007 records) |
+|---|---|---|---|
+| `job run finished` (`job` = reconcile) | INFO (WARN when `failed`) | `runId`, start, end, `runResult` (`completed`, `cut_off`, `failed`), counts: settled by status, resumed, given up (verified, unverified), checks made, verified, corrected, expired, carried forward, slots freed, reads failed, reads refused | `runFinished` (job status, `bulk.job.runs`) |
+| `hearing given up` | WARN | bulkId, hearing id, last step, attempt, resulting status, failure code (OUTCOME_NOT_CONFIRMED or UNATTRIBUTED), park (if any), verified (NOT_SHARED only), draft read (alternative only) | `hearingGivenUp` (`hearing_not_shared` for NOT_SHARED; UNATTRIBUTED: counters only) |
+| `give-up corrected` | INFO | bulkId, hearing id, previous status, new status | `giveUpCorrected` (`late_success`) |
+| `give-up unverified at period end` | WARN | bulkId, hearing id, last step, park (if any) | `giveUpExpired` (`give_up_unverified_expired`) |
+| `hearing read failed` | WARN | bulkId, hearing id, operation, HTTP status or failure kind, elapsed | none (004's `CallObserver` on the client) |
+
+`ReconcileHearingReader` alone writes the read-failure line, once per failed or refused read; 004's
+`PipelineHttpClient` returns a `CallResult` and logs nothing.
+
+### Testing
+
+Test classes and levels (unit = JUnit + Mockito; WireMock = client test against stubs; IT =
+Testcontainers PostgreSQL 15, migrated from V1, plus WireMock). Every reconcile IT ends with a
+WireMock verification that no `POST` (no command) reached any stub (FR-008, US6 scenario 4).
+
+| Covers | Class | Level |
+|---|---|---|
+| US1.1–1.3, SC-001 (with a 3 s event wait; starting values in non-functional testing) | `ExpiredWaitIT` (with 004's poller; includes a move whose processing deadline passes while it waits on a test-held row lock and its claim is still live at `t`: lost, nothing written, slot still held, 004 ends its run; a committed move: slot free and `inflight_slot` NULL together, `updated_at` changed, 004's `movedToUnconfirmed` called once and no `ReconcileObserver` call), `ReconcileExpiredWaitRuleTest` (REPEAT / UNCONFIRM over 004's three arguments), `ReconcileWiringIT` (006's beans replace both 004 defaults; dispatch `on` starts with them; a reconcile run settles a row while dispatch is `off`) | IT, unit |
+| US1.4, US3.2, US3.6 (search listing) | `ReconcileSearchIT` (with 002's search) | IT |
+| US2.1–2.5 | `ReconcileSettleIT`, `ReconcileDeciderTest`, over two target offences: SHARED (this batch's, others'), PARTLY_SHARED (not settled; CONFLICT from CONFLICT_PENDING after the delay; never resumed; ALL_TARGETS_SHARED_PENDING waits), NOT_SHARED; a shared line for an offence outside `read_targets` ignored; `updated_at` set on every status change | IT, unit |
+| US2.6, read outcomes, submitter's `CJSCPPUID`, strict body rules | `ReconcileHearingReaderTest`: share lines with `offenceId`; the draft answer through the shared `DraftAnswerParser` (the hearing UI's compressed draft is another writer's draft, never a failed read); a refused read on an ALL_TARGETS_SHARED_PENDING row is a failed read | WireMock |
+| US3.1, 3.3–3.7, 3.9–3.11 | `ReconcileGiveUpIT` (a partly shared day at the deadline: NOT_SHARED, UNVERIFIED; a give-up at DRAFT_SENT writes no ownership record under the default; an ALL_TARGETS_SHARED_PENDING give-up, whether the read showed nothing, part or failed: SHARED_ELSEWHERE, UNATTRIBUTED, no `give_up_check`, done in the roll-up, `hearingGivenUp` with that status and code), `ReconcileRunnerTest` (reserved checks sized from N, once per run, rotation bound, the maximum honoured), and a saturated run in `ReconcileGiveUpIT`: 8,000 unverified give-ups and 300 overdue UNCONFIRMED rows, reads stubbed, run after run on a test clock (the worst-case timing at the maximum is the settings rule above, unit-tested), every give-up checked within its period and the UNCONFIRMED pass still reaching rows each run; at 8,100 the ones not reached expire unverified with a warning line | IT, unit |
+| US3.8, US3.10 (late success), US3.12 | `ReconcileLateSuccessIT` (with 005's listener; an UNATTRIBUTED row turned SUCCESS by a late share success and never changed back) | IT |
+| US4.1–4.6, FR-020 | `ReconcileResumeIT`: under the default, a row whose save 005 confirmed is resumed, a row at DRAFT_SENT with a matching draft and no record is not, a competing clerk save at the same version is not; a crash after (b) and before the send; under the alternative (behind a test profile until decided), the draft-match resume | IT |
+| US5.1–5.2 | `OrphanedSlotIT` (holder columns and `inflight_slot` cleared in one transaction) | IT |
+| US6.1–6.3, 6.5, SC-005 | `ReconcileLockIT`: three runners; a runner killed mid-run; a stale runner returning after another pod acquires (no write lands, its release leaves the successor's lease); a change held across the cutoff by a test row lock; a pause after the last statement and before commit, past the cutoff (commit refused with `BR001` on PostgreSQL 15); a successor's acquisition attempted while a change holds the lease row (it waits and acquires only after that change ends); a deadlock retry near the cutoff; a read delayed past the cutoff; the instance clock ten minutes ahead | IT |
+| US6.6 (settings) | `ReconcileSettingsRulesTest` | unit |
+| US6.6 (run line), SC-006, FR-021, FR-027, Principle VII | `ReconcileLoggingIT`: log capture of the five lines with their fields; no line holds a user id, body or name | IT |
+| SC-002 | `ReconcileThresholdIT`: the threshold workload with 0.5 s stubbed answers, all handled in one run; the 5 s timing in non-functional testing | IT |
+| SC-003 | Fault-injection suite (killed instance, lost, late and replayed events, clerk sharing, slot re-taken, cap lowered): no double share, one final status each, counts match rows, ownership record never goes back, no slot above the cap | IT |
+| SC-003, joint with 004 and 005 | 004's `MixedOutcomeRestartIT`, in which 006 takes part: three hearings through the real submit, 005's listener and 006's writers, one worker stopped at the committed send boundary; the batch ends PARTIAL with counts equal to the rows and every slot released (both sides), and 004's `PipelineInvariants` query passes | IT |
+| V5 | `MigrationV5IT`: the real chain V1 → V5 with rows present; the previous release's statements still succeed; the trigger is not queued for a write without the setting | IT |
+
+Red-run convention (constitution II): each test task first lands the compile-safe seams (ports,
+records, empty adapters), so the recorded red run is a failing assertion, never a compile error.
+
+## Constitution Check
+
+Constitution 1.1.6.
+
+- **I. Contract First**: no endpoint or model change; the hearing queries are consumed and read
+  into records holding only `resultLines[].resultLineId`, `offenceId`, `sharedDate`, `delegatedPowers.userId`
+  and the draft's `version` (and line ids, under the FR-028 alternative only). PASS
+- **II. TDD**: every rule above has a failing test first; the lock and cutoff behaviour is proved
+  in integration tests against a real PostgreSQL, not mocks; the settings rules sit in a covered
+  package; coverage gate unchanged. PASS
+- **III. Ports and Adapters**: `reconcile` (core) owns `ReconcileStore`, `HearingRecordReader` and
+  `RunLock` and imports no JDBC or HTTP type; adapters live in `batch`, `cp` and `scheduling`. PASS
+- **IV. Explicit Failure**: a failed read is classified into a read outcome, logged once and
+  counted, and leaves the row for the next run, as FR-012 requires; a database failure stops the
+  run as failed; nothing is swallowed. The bounded retry (3) of a deadlock or serialisation failure
+  is this plan's, as 004's is; the spec names no retry. With no request to answer, each failure
+  is recorded on the row or left for the next run and logged, as Principle IV (1.1.6) states for
+  such paths. PASS
+- **V. Acting as the User**: reads carry the submitter's id stored on the batch; no system user,
+  no fallback. There is no inbound request; Principle V (1.1.6) has such a path act as the
+  batch's submitter. PASS
+- **VI. Court Consistency**: not touched (submit's rule). PASS
+- **VII. Privacy in Telemetry**: lines carry ids, counts, statuses and HTTP facts only; sharer and
+  submitter ids are stored, never logged; a log-capture test proves it. PASS
+- **VIII. Estate Conventions**: Gradle; Flyway V5 additive (new nullable columns, a new table, a
+  trigger function and two triggers, new indexes, no drop or rename, no data change); British
+  English. PASS
+- **IX. Public Repository**: no hostnames, names or environment values; settings are placeholders.
+  PASS
+- **X. Scope**: only what 006's spec names; AEC slot release, booking ids and the recovery of a
+  submit that died while reserving are deferred to a later AEC slice. PASS
+- **Technology Stack**: the persistence line (1.1.5) already names `V5__reconcile.sql` with the
+  give-up columns and `bulk_job_lock`. No library is added. PASS
+
+## Project Structure
+
+### Documentation (this feature)
+
+```text
+specs/006-reconcile/
+├── spec.md
+├── plan.md                  this file
+├── data-model.md            V5, columns used, transitions, change rules
+├── quickstart.md
+└── contracts/
+    ├── consumed-apis.md     hearing's two queries
+    └── slice-seams.md       what 006 supplies to and uses from 002 to 005
+```
+
+### Source Code
+
+```text
+src/main/java/uk/gov/hmcts/cp/bulkresulting/
+├── reconcile/                     core: no JDBC, HTTP or Spring Web imports
+│   ├── ReconcileExpiredWaitRule   implements pipeline.port.ExpiredWaitRule (004's port): FR-002 pure decision
+│   ├── ReconcileRunner            one run: order, admission, reserved checks, once-per-run, counts, outcome
+│   ├── ReconcileDecider           settle / CONFLICT / resume / give-up / give-up-check outcomes
+│   ├── ReconcileSettingsRules     the FR-026 consistency rules
+│   ├── RunLease, RunCounts, RunOutcome, ReadOutcome (sealed: Shared, PartlyShared, NotShared, Draft, OtherDraft, NoDraft, Failed, Refused)
+│   ├── UnconfirmedRow, GiveUpCheckRow   candidate snapshots (row version, step, times, batch submitter, date)
+│   ├── ReconcileStore, HearingRecordReader, RunLock, ReconcileObserver   ports
+│   └── NoOpReconcileObserver      default for ReconcileObserver (@ConditionalOnMissingBean)
+├── batch/
+│   ├── JdbcReconcileStore         candidate queries, fenced CAS changes, orphaned slots; implements pipeline.port.UnconfirmedMove
+│   └── RunFence                   cutoff setting, timeouts, lease-row match
+├── cp/
+│   └── ReconcileHearingReader     HearingRecordReader over its own 004 HearingReadClient and
+│                                  PipelineHttpClient (reconcile timeouts); share body rules; draft
+│                                  answers through cp/hearing/DraftAnswerParser; read-failure line
+├── scheduling/
+│   ├── ReconcileScheduler         fixed-rate firing, gated by 004's PollGate port only (not DispatchGate)
+│   └── JdbcRunLock                RunLock: acquire with RETURNING, release by lease identity
+└── config/
+    ├── BulkResultingProperties    + Reconcile settings record
+    ├── ReconcileSettingsValidator start-up refusal, delegates to ReconcileSettingsRules
+    └── ReconcileConfiguration     beans: reconcile PipelineHttpClient and HearingReadClient, runner, run lock
+src/main/resources/
+├── application.yaml               bulkresulting.reconcile block
+└── db/migration/V5__reconcile.sql
+```
+
+**Structure Decision**: the single-project layout of 001. The core rules sit in a new `reconcile`
+package behind ports; the store, fence and lock are adapters next to the existing `batch` and `cp`
+adapters. Shared rules are reused from earlier slices, never copied: 004's `SharedDayRule`,
+`ResultLineIds`, `InflightSlots`, `BatchRollup`, `DraftRule`, `HearingReadClient` and
+`PipelineHttpClient`, the shared `cp/hearing/DraftAnswerParser`, and (under the alternative of the
+FR-028 point only) 005's draft-ownership upsert (see [contracts/slice-seams.md](contracts/slice-seams.md)).
+
+## Complexity Tracking
+
+| Item | Why needed | Simpler alternative rejected because |
+|---|---|---|
+| Database-enforced turn (lease row held `FOR SHARE` until each change ends, deferred constraint trigger as the last check before commit, timeouts per change) | FR-006: no change may land after another run starts, however slowly the run proceeds, and none may start committing after the cutoff | Checking the time in Java before commit, or relative timeouts alone, let a pause land a change after the cutoff and alongside a successor. The trigger is a pre-commit check, not a commit deadline (see Run, lock and fence) |
+| The service's own lease SQL instead of a lock library | The run must hold the exact identity of its acquisition and release only that; a library that acquires without returning the lease forces a read-back that can capture a successor's lease | Read-back by job name validates the wrong acquisition after a pause |
+| Per-row read failures carried forward, not raised (Principle IV) | FR-012: one hearing's failure must not stop the run; the give-up bounds the wait | Failing the whole run on one read would starve every other row |
+| `give_up_check` state column instead of a single verified flag | FR-021a needs four states (unverified, verified, corrected, expired), and the index of rows to check is on one of them | Two flags allow combinations with no meaning and make the check query harder to index |

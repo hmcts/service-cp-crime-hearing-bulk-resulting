@@ -2,10 +2,12 @@
 
 This service is a **contract-first REST application**. Its surface is the API defined in
 `hmcts/api-cp-crime-results-bulkresulting` (context path `/bulkresulting`) plus Spring Boot
-Actuator. Feature 001-hearing-search provides `GET /hearings` and `GET /config`; submit
-(`POST /batches`), the per-hearing pipeline, reconcile and AEC slot booking are later features,
-each with its own spec. The authoritative design is the bulk resulting solution design (Option A),
-held outside this repo; specs restate the rules they need.
+Actuator. Feature 001-hearing-search provides `GET /hearings` and `GET /config`. The later
+features, each with its own spec, are listed in order in the constitution's Increments
+(`002-search-alignment` to `007-observability`); AEC next-hearing slot booking is deferred until
+its requirements are final. The authoritative design is the Confluence page "Bulk resulting for
+enforcement: solution design"
+(https://hmcts.atlassian.net/wiki/spaces/CRA/pages/390956203); specs restate the rules they need.
 
 ## Request Architecture (ports and adapters)
 
@@ -19,7 +21,8 @@ Controller                                  implements the generated interface; 
    │                                        models <-> application records ONLY
    ▼
 HearingSearchService                        application core — the use case, no I/O of its own
-   ├─▶ user court centres     «port»       usersgroups, as the user
+   ├─▶ court centre           «port»       reference data: court centre id and courtroom names
+   │                                        for the OU code, as the user
    ├─▶ listed hearings        «port»       listing range search, as the user
    ├─▶ share state            «port»       hearing get.hearings per (date, courtroom), as the user
    ├─▶ batch state            «port»       own tables: in-flight and failed-to-share hearings
@@ -50,7 +53,7 @@ uk.gov.hmcts.cp.bulkresulting
 ├── application/   use cases and port interfaces
 ├── domain/        records and enums
 ├── adapter/
-│   ├── usersgroups/  court centres of the user
+│   ├── referencedata/ court centre id and courtroom names for an OU code
 │   ├── listing/      hearing range search
 │   ├── hearing/      get.hearings share state
 │   └── progression/  account number
@@ -67,9 +70,9 @@ responsibility and what it may depend on; keep them true as code lands.
 
 - **Identity first.** A request without `CJSCPPUID` is refused before any downstream call. Every CP
   call carries that value unchanged. There is no system-user fallback.
-- **Court boundary, server-side.** The requested court must be one of the user's court centres from
-  usersgroups; otherwise the request is refused (403) before listing is called. The client is never
-  trusted to have filtered.
+- **No placement check.** The user's court placements are not checked (constitution Principle VI).
+  The OU code is resolved to its court centre id and courtroom names through reference data, as
+  the user.
 - **What is searched.** Allocated magistrates' enforcement hearings — business types `ENF` and
   `ENF_AUTO` — at the requested court on the requested hearing date, which must be from today to
   today plus `searchWindowDays` (28) inclusive, Europe/London (otherwise 400
@@ -87,26 +90,40 @@ responsibility and what it may depend on; keep them true as code lands.
 - **Config.** `GET /config` returns `maxBatchSize` (100) and `searchWindowDays` (28) from static
   configuration.
 
+## Court Consistency at Submit (constitution Principle VI; from 003-batch-submit)
+
+- A batch is for one court centre and one hearing date.
+- Before any hearing of a submit is taken, every hearing is read back as the submitter and must be
+  at the batch's court centre and on the batch's hearing date (as hearing records them), and in a
+  session of a bulk business type (as listing records it). Any failure refuses the whole submit,
+  and no hearing is taken.
+- These facts are never taken from the request, and the user's court placements are never checked.
+- The court and date of an AEC next-hearing session are not covered here: AEC slot booking is
+  deferred.
+
 ## Failure Handling
 
 - **NO swallowed exceptions, ever.** No empty catch, no `catch (Exception e) { log.debug(...); }`,
   no returning an empty list or a "success" object from a catch block.
-- A CP context API that answers with an error status or an unreadable body → **502** problem
-  detail; one that cannot be reached or times out → **503**. A partial page is never returned as if
-  complete.
+- A CP context API that refuses the user (401 or 403) → **403** `DEPENDENCY_ACCESS_DENIED`; one that
+  cannot be reached, times out or answers 408, 429, 503 or 504 after the named retries → **503**; one
+  that answers with any other error status or an unreadable body → **502** problem detail. A partial page is never returned as if complete.
 - Problem details carry bounded codes; never exception text, stack traces or a downstream body.
 - One `@ControllerAdvice` does the mapping.
 
 ## Persistence
 
-- Flyway — never Liquibase. Migrations are additive and forward-only.
-- The batch tables are this service's own. In feature 001 they are read only; the submit feature
-  and later write them.
+- Flyway — never Liquibase. Migrations are additive and forward-only: nothing is dropped or renamed
+  and no data deleted, apart from replacing a check or index with a wider one that admits every value
+  the old one admitted, which the feature's spec states (constitution Principle VIII).
+- The batch tables are this service's own. They are read only until `003-batch-submit`; from then
+  on each feature writes only what its spec names.
 - Hearing and defendant data from the CP APIs is **never persisted** beyond what a spec names.
 
 ## Privacy and Logging
 
-- Every log line carries `requestId` / `correlationId` (MDC).
+- Every log line of a request carries the service's own `requestId` (MDC). The caller's
+  `CPPCLIENTCORRELATIONID` is forwarded on CP calls and never logged (constitution Principle VII).
 - **Never** log defendant names, dates of birth, case URNs or account numbers, at any level, in any
   profile; never put them in a metric label or span attribute; never log a request or response
   body.
@@ -114,8 +131,14 @@ responsibility and what it may depend on; keep them true as code lands.
 
 ## Out of Scope — do not build here
 
-- Anything of a later feature before its spec exists: submit (`POST /batches`), the per-hearing
-  pipeline (save draft, attendance, share through the existing hearing commands as the user),
-  reconcile, AEC slot booking.
+- Anything of a later feature before its spec exists: the features in the constitution's
+  Increments (`002-search-alignment`, `003-batch-submit`, `004-hearing-pipeline`,
+  `005-outcome-events`, `006-reconcile`, `007-observability`).
+- AEC next-hearing slot booking, deferred until its requirements are final: session picking,
+  courtscheduler reservations, slot release, a system user for them, and partial-versus-whole
+  submit.
+- A check of the user's court placements (constitution Principle VI).
 - Any change to the CP context services themselves, or a redefinition of their APIs.
 - Any route that acts as a system user on a user's request.
+- The user interface: a bulk resulting component of the existing hearing user interface consumes
+  this service and is not specified here.

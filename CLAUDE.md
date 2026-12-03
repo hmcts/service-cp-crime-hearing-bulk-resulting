@@ -5,22 +5,39 @@ hearings (business types `ENF` / `ENF_AUTO`) at their court and, in later featur
 of them in one action. Every call it makes to the Common Platform (CP) context APIs is made **as
 the user**: the `CJSCPPUID` header set by the IDAM gateway is passed through unchanged.
 
-Feature 001-hearing-search is built: `GET /hearings` checks the requested court against the user's
-court centres from usersgroups, searches listing on the requested hearing date, checks each
-hearing's share state through hearing `get.hearings` per (date, courtroom), hides hearings in
-flight in a bulk batch and flags "failed to share" from the service's own batch tables
-(`bulk_resulting`, `bulk_resulting_hearing`, `bulk_inflight`), adds the account number from
-progression for the page shown, and returns rows grouped by hearing date and courtroom, 100 per
-page. `GET /config` returns `maxBatchSize` (100) and `searchWindowDays` (28).
+Feature 001-hearing-search is built and on `main`. `GET /hearings` takes a court's OU code and one
+hearing date, from today to today plus `searchWindowDays` (28) inclusive (a past date is refused),
+with an optional courtroom, session and business type. It does not check the user's court
+placements. It resolves the OU code to the court centre id and courtroom names through reference
+data, searches listing's range search for allocated `ENF` / `ENF_AUTO` hearings with that date as
+both `startDate` and `endDate` (once per business type), drops multi-day hearings, checks each
+hearing's share state through hearing `get.hearings` once per courtroom, hides hearings in flight
+in a bulk batch and flags "failed to share" from the service's own batch tables (`bulk_resulting`,
+`bulk_resulting_hearing`, `bulk_inflight`), adds the account number from progression for the page
+shown, and returns rows grouped by hearing date and courtroom, 100 per page. `GET /config` returns
+`maxBatchSize` (100) and `searchWindowDays` (28).
 
-Not built yet, each a separate feature: submit (`POST /batches`), the per-hearing pipeline (save
-draft, attendance, share through the existing hearing commands as the user), reconcile and AEC
-slot booking.
+Not built yet, each a separate feature specified and planned before any of its code lands, in
+order: `002-search-alignment` (today or any earlier hearing date, a future date refused while the
+business decides; hearings with someone else's draft hidden; failed hearings first),
+`003-batch-submit` (`POST /batches`, batch reads, the REFUSED batch status and the template check
+mode setting), `004-hearing-pipeline` (save draft, attendance and share through the existing
+hearing commands, as the submitter), `005-outcome-events` (outcomes from the shared durable event
+subscription, behind one outcome source port), `006-reconcile` (waits, give-ups and unconfirmed
+hearings) and `007-observability` (readiness, privacy-safe telemetry, alerts that page only when an
+engineer must act at once, and a runbook). Batch reads also admit the existing usersgroups group
+"Second Line Support" for support. AEC next-hearing slot booking, with the recovery of a submit that
+died while reserving, is deferred until its requirements are final.
+The purge of old batch data is a later increment, once the batch data retention period is
+decided. The user
+interface is a bulk resulting component of the
+existing hearing user interface; it consumes this service and is not specified here.
 
 ## Programme
 Crime Common Platform (CPP) — Modern by Default (MbD)
 Organisation: HMCTS / Ministry of Justice — Team: results-validation-service-team (CODEOWNERS)
-Jira: epic CHD-2035 / CRA-390; stories CRA-394 … CRA-397
+Jira: epic CHD-2035 / CRA-390; each feature's stories are named in its spec and in the
+constitution's Increments
 
 ## Stack
 - Spring Boot 4.1, Java 25, **Gradle — never Maven**
@@ -37,9 +54,10 @@ Jira: epic CHD-2035 / CRA-390; stories CRA-394 … CRA-397
 ## Key Documentation
 | Document | Location |
 |---|---|
-| **Design (authoritative)** | The bulk resulting solution design (Option A), held outside this repo. This repo carries **no** design narrative: do not copy, summarise or link it here |
+| **Design (authoritative)** | Confluence: [Bulk resulting for enforcement: solution design](https://hmcts.atlassian.net/wiki/spaces/CRA/pages/390956203). This repo carries **no** design narrative: link the page, do not copy or summarise it |
 | Constitution | `.specify/memory/constitution.md` |
-| Feature 001 | `specs/001-hearing-search/` — spec, plan, research, data model, contracts, tasks and quickstart |
+| Feature 001 | `specs/001-hearing-search/` — spec, plan, data model, contracts, quickstart, tasks and checklist |
+| Features 002 to 007 | `specs/<NNN>-<slug>/` — spec, plan, data model, contracts and quickstart; tasks next, on each feature's own branch |
 | REST contract | `hmcts/api-cp-crime-results-bulkresulting` — the OpenAPI document and the generated Spring interfaces (`uk.gov.hmcts.cp.bulkresulting.openapi.api` / `.model`) |
 
 ## Contract Rule
@@ -55,16 +73,27 @@ them, and a change to them is a cross-team event. The spec-validator agent check
 compliance after implementation.
 
 ## Scope Rule
-Search only, until the next feature is specified. Submit (`POST /batches`), the per-hearing
-pipeline, reconcile and AEC slot booking are separate features with their own `specs/<NNN>-*`
-folder; none of their behaviour is built ahead of its spec. The batch tables exist now only so
-search can hide in-flight hearings and flag failed shares. Out of scope throughout: any change to
-the CP context services themselves, and any route that acts as a system user on a user's request.
+Constitution Principle X. Built: `001-hearing-search`. Next, in order, each a separate feature with
+its own `specs/<NNN>-<slug>/` folder: `002-search-alignment`, `003-batch-submit`,
+`004-hearing-pipeline`, `005-outcome-events`, `006-reconcile`, `007-observability`. None of their
+behaviour is built ahead of its spec. The batch tables are read only until `003-batch-submit`; from
+then on each feature writes only what its spec names. AEC next-hearing slot booking (session
+picking, courtscheduler reservations, slot release, a system user for them, partial-versus-whole
+submit, the RESERVING state and the recovery of a submit that died while reserving) is deferred until its requirements are final; a spec that touches it says "deferred to a
+later AEC slice" under Out of scope.
+
+Court consistency is checked server-side at submit (Principle VI): every hearing must be at the
+batch's court centre, on the batch's hearing date and in a session of a bulk business type, as the
+CP context APIs report it. The user's own court placements are not checked. Out of scope
+throughout: any change to the CP context services themselves, any route that acts as a system user
+on a user's request, and the user interface.
 
 ## Public Repository
-This repository is **public**. Never commit internal hostnames, keys, connection strings, tokens,
-people's names or email addresses, internal Confluence or Jira links, personal data or production
-hearing data. Environment-specific values are environment-variable placeholders (for example
+This repository is **public** (constitution Principle IX). Never commit internal hostnames, keys,
+connection strings, tokens, credentials, people's names or email addresses, personal data or
+production hearing data. Jira issues may be cited by key or link and Confluence pages by title or
+link; those links are the only hostnames allowed. Never cite a local file or private note outside
+this repo. Environment-specific values are environment-variable placeholders (for example
 `CP_BASE_URL`). Test fixtures are synthetic.
 
 ## Deployment
@@ -106,15 +135,38 @@ standing in for the CP context APIs).
 ## Setup
 
 <!-- SPECKIT START -->
-Feature `001-hearing-search` is specified and implemented on branch `001-hearing-search`
-(`specs/001-hearing-search/plan.md`, with `spec.md`, `research.md`, `data-model.md`,
-`contracts/`, `quickstart.md` and `tasks.md` alongside it). The Spec Kit scripts resolve the
-active feature from `SPECIFY_FEATURE_DIRECTORY` if set, then from `.specify/feature.json`
-(currently `specs/001-hearing-search`, rewritten by `/speckit-specify` for each new feature), and
-only then from the branch name's numeric prefix.
-The next feature (submit, `POST /batches`) starts with `/speckit-specify` on its own branch. Specs
-are written against the bulk resulting solution design (Option A); the design wins where they
-differ.
+Features, in order (constitution 1.1.6, Increments):
+1. `001-hearing-search` — specified and implemented, on `main` (`specs/001-hearing-search/`:
+   `spec.md`, `plan.md`, `data-model.md`, `contracts/`, `quickstart.md`, `tasks.md`,
+   `checklists/`).
+2. `002-search-alignment` — align hearing search with the design: past dates with no look-back
+   limit, hide drafted hearings, failed hearings first. Specified and planned; next:
+   `/speckit-tasks`.
+3. `003-batch-submit` — submit a batch: validate, take the hearings, hand over. Specified and
+   planned; next: `/speckit-tasks`.
+4. `004-hearing-pipeline` — per-hearing pipeline: save draft, attendance, share, as the submitter.
+   Specified and planned; next: `/speckit-tasks`.
+5. `005-outcome-events` — learn each step's outcome from hearing's public events. Specified and
+   planned; next: `/speckit-tasks`.
+6. `006-reconcile` — reconcile: waits, give-up and unconfirmed hearings. Specified and planned;
+   next: `/speckit-tasks`.
+7. `007-observability` — observability, alerting and operability. Specified and planned; next:
+   `/speckit-tasks`.
+
+Flyway: V1 on `main`; V2 = 003 (with the REFUSED batch status and the template check mode), V3 = 004
+(also the draft-ownership record and the VALIDATION_FAILED row status), V4 = 005, V5 = 006,
+V6 = 007 (`V6__operational_telemetry.sql`); 002 ships no migration and depends on V3.
+Telemetry seam: each slice owns hook ports with defaults and imports no 007 type; 007 supplies
+the beans.
+
+AEC next-hearing slot booking, with the recovery of a submit that died while reserving, is
+deferred until its requirements are final. The purge of old batch data is a later increment, after
+007, once the batch data retention period is decided. Each feature is specified under `specs/<NNN>-<slug>/` before any of its code lands; `/speckit-plan` and
+`/speckit-tasks` follow on the feature's own branch. The Spec Kit scripts resolve the active
+feature from `SPECIFY_FEATURE_DIRECTORY` if set, then from `.specify/feature.json` (rewritten by
+`/speckit-specify` for each new feature), and only then from the branch name's numeric prefix.
+Specs are written against the Confluence page "Bulk resulting for enforcement: solution design";
+the design wins where they differ.
 <!-- SPECKIT END -->
 
 <!-- BEGIN token-budget compact-backups -->

@@ -9,12 +9,12 @@
 
 ```java
 // CORRECT
-private final UserCourtCentreSource userCourtCentreSource;
+private final CourtCentreSource courtCentreSource;
 private final ListedHearingSource listedHearingSource;
 
-public HearingSearchService(UserCourtCentreSource userCourtCentreSource,
+public HearingSearchService(CourtCentreSource courtCentreSource,
                             ListedHearingSource listedHearingSource) {
-    this.userCourtCentreSource = userCourtCentreSource;
+    this.courtCentreSource = courtCentreSource;
     this.listedHearingSource = listedHearingSource;
 }
 
@@ -40,15 +40,18 @@ private ListingClient listingClient;
 ## Error Handling
 
 - Custom exceptions extending `RuntimeException`, typed by cause (for example
-  `CourtNotPermittedException`, `DependencyUnavailableException`)
+  `HearingDateOutOfRangeException`, `DependencyUnavailableException`)
 - **NEVER swallow exceptions.** No empty catch blocks, no catch-and-log-and-continue, no returning an
   empty list or a success value from a catch block. Catch only to classify and rethrow
-- One `@ControllerAdvice` maps exceptions to RFC 7807 problem details; controllers never build error
+- One `@ControllerAdvice` maps exceptions to RFC 9457 problem details; controllers never build error
   responses themselves
-- A CP context API failure is explicit: an error response or an unreadable body becomes **502**; a
-  connect failure or timeout becomes **503**. Never a 500, never a partial or empty result presented
+- A CP context API failure is explicit: a refusal of the user (401 or 403) becomes **403**
+  `DEPENDENCY_ACCESS_DENIED`; a connect failure, a timeout, or 408, 429, 503 or 504 after the named
+  retries becomes **503**; any other error response or an unreadable body becomes **502**. Never a 500, never a partial or empty result presented
   as success
-- A court the user has no access to is refused server-side (403) before any listing call
+- The user's court placements are not checked (constitution Principle VI). At submit, a hearing
+  that the CP context APIs do not show at the batch's court centre, on its hearing date and in a
+  session of a bulk business type refuses the whole submit before any hearing is taken
 - A missing or blank `CJSCPPUID` is refused before any downstream call
 - Problem details carry bounded codes, never exception text, stack traces or downstream bodies
 
@@ -65,10 +68,12 @@ private ListingClient listingClient;
 ## Persistence
 
 - Flyway migrations at `src/main/resources/db/migration/V<n>__<snake_case_description>.sql`
-- Migrations are additive and forward-only; never edit an applied migration
+- Migrations are additive and forward-only; never edit an applied migration. A check or index may
+  be replaced only by a wider one that admits every value the old one admitted, as the feature's
+  spec states (constitution Principle VIII)
 - The batch tables (`bulk_resulting`, `bulk_resulting_hearing`, `bulk_inflight`) are this service's
-  own; search reads them to hide in-flight hearings and flag failed shares. Writes to them belong to
-  the submit feature and later
+  own; search reads them to hide in-flight hearings and flag failed shares. Writes to them start
+  with `003-batch-submit`, and each feature writes only what its spec names
 - No database triggers: rules live in the Java tier
 - Every CHECK the spec names is in the migration, and an integration test asserts the SQL value sets
   against the Java enums
@@ -85,7 +90,8 @@ private ListingClient listingClient;
 - SLF4J with Logback (via the Spring Boot starter)
 - Lombok `@Slf4j` or `private static final Logger log = LoggerFactory.getLogger(...)` — the only
   allowed forms
-- MDC on every request: `requestId`, `correlationId` (cleared in a `finally`)
+- MDC on every request: the service's own `requestId` (cleared in a `finally`); the caller's
+  `CPPCLIENTCORRELATIONID` is forwarded on CP calls and never logged
 - `LoggingEventCompositeJsonEncoder` emits structured JSON unconditionally (`logback.xml`)
 - A dependency failure is logged once, with the dependency name, HTTP status and elapsed time
 - NEVER use `System.out.println`, `System.err.println`, or `Throwable#printStackTrace()`
@@ -103,7 +109,7 @@ private ListingClient listingClient;
 |------------------|--------------------|----------------------------------|
 | Controller       | `*Controller`      | `HearingSearchController`        |
 | Application svc  | `*Service`         | `HearingSearchService`           |
-| Port (interface) | capability noun    | `UserCourtCentreSource`, `ListedHearingSource` |
+| Port (interface) | capability noun    | `CourtCentreSource`, `ListedHearingSource` |
 | Adapter          | `*Adapter` / `*Client` | `ListingClient`, `ProgressionClient` |
 | Repository       | `*Repository`      | `BulkInflightRepository`         |
 | Exception        | `*Exception`       | `DependencyUnavailableException` |

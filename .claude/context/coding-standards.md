@@ -9,9 +9,10 @@
 >   `hmcts/api-cp-crime-results-bulkresulting` (`uk.gov.hmcts.cp.bulkresulting.openapi.api` /
 >   `.model`). Never hand-write a request or response model the contract defines. Pact
 >   consumer/provider tests do not apply; contract compliance is checked by the spec-validator.
-> - Errors are RFC 7807 problem details from one `@ControllerAdvice`; a CP context API failure
->   becomes 502 (bad or refused response) or 503 (unreachable or timed out), never a 500 or an
->   empty result.
+> - Errors are RFC 9457 problem details from one `@ControllerAdvice`; a CP context API failure
+>   becomes 403 `DEPENDENCY_ACCESS_DENIED` (it refused the user), 503 (unreachable, timed out, or
+>   408/429/503/504 after the named retries) or 502 (any other error or an unreadable answer), never
+>   a 500 or an empty result.
 > - Calls to the CP context APIs go through Spring `RestClient` as the user: the inbound
 >   `CJSCPPUID` is passed through unchanged. There is no system-user fallback on a user request.
 > - Secrets come from **Key Vault via the Secrets Store CSI driver** with workload identity — not an
