@@ -88,7 +88,7 @@ The template is the full result lines the hearing user interface builds for a si
 
 ### User Story 7 - Only holders of the bulk resulting permission can use the service (Priority: P2)
 
-Once the "Bulk resulting" role and "Bulk resulting for Enforcement" permission exist in usersgroups (CRA-394), the interim rule that admits any identified caller is replaced by the permission rule for every endpoint.
+Once the "Bulk resulting for Enforcement" permission exists in usersgroups (CRA-394), the interim rule that admits any identified caller is replaced by the permission rule for every endpoint.
 
 **Why this priority**: no environment beyond the development test environments may run the service until it lands. **Independent Test**: stub usersgroups to grant the permission, the "Second Line Support" group or neither, or to fail; call every endpoint.
 
@@ -196,7 +196,7 @@ Once the "Bulk resulting" role and "Bulk resulting for Enforcement" permission e
 - Batch reads are for support: under the permission rule, holders of the permission and members of "Second Line Support", with no court scope.
 - `days` up to 90 follows the proposed 90-day retention of batch data (not yet decided). SC-001's 10 seconds is a starting value for performance testing. No business-rule validation of results at go-live.
 - The user interface sends the court centre id of the court it searched; the request carries no search filter.
-- A user holding only the bulk role needs hearing's and listing's access rules to admit it; until then such a submit answers 403 `DEPENDENCY_ACCESS_DENIED`, and test users hold an existing resulting group.
+- A user holding only the bulk permission needs hearing's and listing's access rules to admit that permission; until then such a submit answers 403 `DEPENDENCY_ACCESS_DENIED`, and test users hold an existing resulting group.
 - Until 004 is deployed a taken hearing stays PENDING and hidden from search, so the feature is not offered to users before 004 to 006.
 - Stated difference from the solution design's search rules, to raise with the design owner: the design lets the submit's business-type check use the 5-minute listing-candidate cache; FR-009 reads listing fresh, so a session's business type changed since the search is caught (US2 sc 3).
 
@@ -204,8 +204,8 @@ Once the "Bulk resulting" role and "Bulk resulting for Enforcement" permission e
 
 - **Slices**: 001 (on `main`); 002 before this (its reference-data list of bulk business types); 004 processes the PENDING rows and stops a batch with broken template links (004 FR-026a); 005 and 006 are not needed.
 - **REST contract**: `api-cp-crime-results-bulkresulting` 0.2.0, the single release defining search, config and batch endpoints, released before the code (Principle I).
-- **Release restriction and gates**: while the interim rule admits any identified caller, the service stays in the development test environments; it is promoted only after User Story 7. In each environment, search and submit are given to users only once a user holding only the bulk role is shown to complete every search and submit read there; command dispatch is switched on only after 004's release gate (the bulk-only command and reconcile checks), and PENDING rows wait meanwhile.
-- **Hearing, listing, usersgroups**: hearing's single-hearing query and listing's range search, whose access rules must admit the bulk role; usersgroups' logged-in user details, and the "Bulk resulting" role (non-selectable) and permission before User Story 7.
+- **Release restriction and gates**: while the interim rule admits any identified caller, the service stays in the development test environments; it is promoted only after User Story 7. In each environment, search and submit are given to users only once a user holding only the bulk permission is shown to complete every search and submit read there; command dispatch is switched on only after 004's release gate (the bulk-only command and reconcile checks), and PENDING rows wait meanwhile.
+- **Hearing, listing, usersgroups**: hearing's single-hearing query and listing's range search, whose access rules must admit the bulk permission (a permission check); usersgroups' logged-in user details, and the "Bulk resulting for Enforcement" permission (on a role chosen by administrators; non-selectable recommended) before User Story 7.
 - **Reference data**: organisation unit by id; the bulk flag and filter on rota business types, live before deployment; result definitions by id and date; the notepad definition query; `BulkResulting` in each bulk result's group.
 - **Parity fixtures**: synthetic lines from the hearing user interface's share-line builder for each bulk result other than AECB, every prompt type included, supplied by that team or captured once.
 - **Consumer**: the bulk resulting component of the existing hearing user interface shows refusals on the warning screen and NOT_TAKEN hearings on "Results submitted", resends a submission answered 503 with the same `bulkId`, never a new one; it should not offer AECB.

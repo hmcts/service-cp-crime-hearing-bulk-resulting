@@ -311,7 +311,7 @@ of, each with its owner:
   reaching hearing past the send window. Owner: the delivery team, with the platform team.
 - The six golden fixtures from the hearing UI's own builder (gating the save), and the hearing UI's
   bulk resulting component. Owner: the hearing UI's delivery team.
-- A submitter holding only the bulk role completes every read and write the flow needs with one
+- A submitter holding only the bulk permission completes every read and write the flow needs with one
   `CJSCPPUID` (003's listing range search, hearing's six calls and the share's per-hearing access
   check, 005's and 006's reads), in an environment with the permission rule enabled (SC-008 second
   half). Stub tests and the service's own re-check cannot show this. Owners: the listing,

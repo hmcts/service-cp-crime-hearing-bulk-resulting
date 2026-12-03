@@ -196,15 +196,15 @@ The business-type filter accepts only the bulk business types in reference data 
 - Reference data marks bulk business types per entry once its change is made; no bulk type gives 502, to confirm with the design owner.
 - SLOTS_UNAVAILABLE is left out of the label, as in the contract's `BatchHearingStatus`; no slice from 002 to 007 writes it.
 - The latest attempt is the one in the most recently created batch, not the row updated last, so a late change to an older batch's row cannot bring back an old label; to confirm with the design owner.
-- Authorisation is unchanged from 001 (interim rule); a bulk-only user needs the dependencies' rules to admit the bulk role.
+- Authorisation is unchanged from 001 (interim rule); a bulk-only user needs the dependencies' rules to admit the bulk permission (a permission check).
 
 ## Dependencies and prerequisites
 
 - **Slices**: 001-hearing-search (on `main`). Statuses and the ownership record are written by 003 to 006; tests seed them. This feature adds no migration and depends on 004's V3 being applied, which creates the draft-ownership record and the VALIDATION_FAILED status. Its code can be built first: User Story 2 scenario 2 and the VALIDATION_FAILED part of User Story 3 scenario 3 are accepted once V3 is applied, and until then a draft always hides its hearing.
 - **Contract**: `api-cp-crime-results-bulkresulting` 0.2.0 released before this code, the consumer moving in step.
 - **Before planning**: confirm in a test environment that listing and hearing return ended, unshared hearings for a past date.
-- **Deployment gates**, in each environment: reference data's bulk resulting flag and filter on rota business types before User Story 5's reference-data read is deployed there (without them every search and submit answers 502), and in a test environment before it is built; a user holding only the bulk role shown to complete every search and submit read there before either is given to users beyond the development test environments (003); the bulk-only command and reconcile checks before command dispatch is switched on (004's release gate), PENDING rows waiting meanwhile.
-- **Hearing, listing, progression**: access rules that admit the bulk role. **Release restriction**: while the interim authorisation rule is in force, development test environments only (003).
+- **Deployment gates**, in each environment: reference data's bulk resulting flag and filter on rota business types before User Story 5's reference-data read is deployed there (without them every search and submit answers 502), and in a test environment before it is built; a user holding only the bulk permission shown to complete every search and submit read there before either is given to users beyond the development test environments (003); the bulk-only command and reconcile checks before command dispatch is switched on (004's release gate), PENDING rows waiting meanwhile.
+- **Hearing, listing, progression**: access rules that admit the bulk permission (a permission check). **Release restriction**: while the interim authorisation rule is in force, development test environments only (003).
 - **Consumer**: the bulk component of the hearing user interface; not specified here.
 
 ## Out of scope

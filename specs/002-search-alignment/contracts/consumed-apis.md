@@ -70,7 +70,7 @@ No placement is read (FR-005). No event is consumed.
 
 - Access: hearing's rule for this query admits listing officers, court clerks, legal advisers,
   judiciary, court associates, court administrators, operational delivery admin and system users. A
-  user holding only the bulk role needs that rule widened; until then the search answers 403.
+  user holding only the bulk permission needs that rule widened; until then the search answers 403.
 
 ## Changed handling of 001's reads
 

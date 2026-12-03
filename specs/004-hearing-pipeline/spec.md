@@ -183,7 +183,7 @@ An instance can stop at any moment, a call can hang, and hearing can be down for
 - **SC-005**: A 10-minute hearing outage fails no hearing and the batch resumes within 2 minutes of recovery; a 20-minute one makes each slot holder TECHNICAL between 15 and 17 minutes after its step started.
 - **SC-006**: For each result offered (WDN, NBWT, BWTD, BWTU, TEXT, ACNOTE), the share body matches the hearing user interface's golden file (delegated powers on) in every field but `shadowListed`, and the draft matches in every field the draft spike settles.
 - **SC-007**: With 005 and 006 in place, one batch of 100 is shared in under 5 minutes; three batches of 100 at different courts, started within a minute, each finish in under 10 minutes while clerks' single-case shares stay under 10 seconds.
-- **SC-008**: Under the permission rule, withdrawing the permission mid-batch leaves every hearing not yet past its re-check NOT_ELIGIBLE; a submitter holding only the bulk role has every command accepted.
+- **SC-008**: Under the permission rule, withdrawing the permission mid-batch leaves every hearing not yet past its re-check NOT_ELIGIBLE; a submitter holding only the bulk permission has every command accepted.
 - **SC-009**: With marker values planted in personal data, no log, metric, span or failure detail contains a marker, a user id or a body, and the row holds nothing of hearing's answers beyond FR-019 to FR-021.
 - **SC-010**: Every acceptance scenario and edge case of this feature passes as an automated test.
 - **SC-011**: Joint tests with 005 and 006 show an outcome recorded while a worker holds the row moves it on once, a late share success turns a TECHNICAL row SUCCESS and recomputes the roll-up, and a confirmation racing the expired-wait rule changes the row once.
@@ -194,7 +194,7 @@ An instance can stop at any moment, a call can hang, and hearing can be down for
 - `delegatedPowers` is stamped on every share line from the stored clerk profile; the draft carries no delegated-powers flag. A past hearing date (a next-day retry) is allowed; a future one never reaches the pipeline (submit refuses it for now); "today" and `sharedDate` use Europe/London.
 - Waits, timings, back-off and cap are starting values for performance testing. 408 and 429 on a command are uncertain, as any failure after writing began.
 - Defendants are taken in hearing's order, cases then defendants, each id once. Hearing's backend does not require attendance before a share; the order follows Manage Hearing.
-- Under the interim rule, withdrawn permission shows only as 401 or 403 from hearing; hearing's rules admit existing groups until they admit the bulk role.
+- Under the interim rule, withdrawn permission shows only as 401 or 403 from hearing; hearing's rules admit existing groups until they admit the bulk permission (a permission check).
 - An outcome that arrives before its command is recorded as sent is kept by 005 and applied once the row records it; with the command recorded before it is sent this is rare.
 - Until the leftover-draft rule is decided, the default applies: bulk's own leftover draft is recognised by the draft-ownership record (002 FR-015).
 
@@ -203,8 +203,8 @@ An instance can stop at any moment, a call can hang, and hearing can be down for
 - **003-batch-submit** (required): the handed-over batch and rows, the due time on the row, one live batch per hearing, and the authorisation rule FR-018a follows. **002-search-alignment**: the leftover-draft rule and draft-answer reading; its past-date search makes a next-day retry possible. Its ownership read needs this feature's migration applied.
 - **005-outcome-events** and **006-reconcile** (required before dispatch is switched on): the outcome source and outcomes recorded on the row; the expired-wait rule, settling, resuming, give-up and orphaned slots. **007-observability**: readiness, alerts and queue, slot and claim measurements.
 - **API contract**: `api-cp-crime-results-bulkresulting` 0.2.0, the single release for every slice; this feature adds nothing to it, and its failure codes reach `GET /batches/{bulkId}` as `failureCode`.
-- **Hearing (external)**: no new command; the six calls' rules must admit the bulk role. Go-live gates, each with an owner named in the plan: the validator's blocking switch confirmed per environment, with no blocking rule for bulk results; the write guard shown on the deployed transport.
-- **Usersgroups**: the submitter's permissions and the "Bulk resulting" role. **Downstream contexts**: their rules must admit the bulk role; go-live gate: the enforcement prosecutor's SPI-out and police email turned off, and a bulk share shown to send neither (007 SC-011).
+- **Hearing (external)**: no new command; the six calls' rules must admit the bulk permission (a permission check). Go-live gates, each with an owner named in the plan: the validator's blocking switch confirmed per environment, with no blocking rule for bulk results; the write guard shown on the deployed transport.
+- **Usersgroups**: the submitter's permissions (the "Bulk resulting for Enforcement" permission, on whatever role an administrator puts it). **Downstream contexts**: their rules must admit the bulk permission (a permission check); go-live gate: the enforcement prosecutor's SPI-out and police email turned off, and a bulk share shown to send neither (007 SC-011).
 - **Draft spike**: Manage Hearing and a bulk-written draft; the template-to-draft mapping; SC-006's golden files. **Constitution**: Principles IV and V as amended in 1.1.6 for paths with no inbound request.
 
 ## Out of scope

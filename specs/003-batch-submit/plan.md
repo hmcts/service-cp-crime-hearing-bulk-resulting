@@ -406,10 +406,10 @@ logged: the submitter's id, the clerk's name, a prompt value, a body, a defendan
   lands (above). `days` up to 90 and SC-001's 10 seconds are starting values. No business-rule
   validation of results.
 - The request carries no search filter; `filter` is left null.
-- A submitter holding only the bulk role gets 403 `DEPENDENCY_ACCESS_DENIED` until hearing's and
+- A submitter holding only the bulk permission gets 403 `DEPENDENCY_ACCESS_DENIED` until hearing's and
   listing's rules admit it; test users hold an existing resulting group. Listing's range search
   and hearing's reads and its draft save, attendance and share commands admit only existing
-  groups today; admitting the bulk role there, and giving it in usersgroups, is work for the
+  groups today; admitting the bulk permission there (a permission check), is work for the
   listing, hearing and usersgroups owners, raised with them under CRA-394. This service cannot
   grant it.
 - **Release restriction and rollout control.** A taken hearing stays PENDING until 004 is
@@ -417,7 +417,7 @@ logged: the submitter's id, the clerk's name, a prompt value, a body, a defendan
   development test environments is given "Bulk resulting for Enforcement" until User Story 7's
   rule is enabled there and every gate below has passed there; the interim rule, which admits the
   batch actions, is never deployed beyond the development test environments. Gates, each owned as
-  named: (1) a user holding only the bulk role, with one `CJSCPPUID`, completes every read and
+  named: (1) a user holding only the bulk permission, with one `CJSCPPUID`, completes every read and
   write the flow needs (this feature's reads and listing search; 004's draft save, attendance and
   share; 006's reads), checked by the release owner once the upstream rules are in; (2) 004's
   command dispatch gate, 005's durable subscription and listener, and 006's wait rules are active

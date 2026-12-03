@@ -192,7 +192,7 @@ Support can see from the batch store whether a batch completed, partly completed
 - **006-reconcile** (follows): the expired-wait rule, which calls for the one attendance repeat or makes the row UNCONFIRMED (FR-001, FR-002); settling parked rows, ALL_TARGETS_SHARED_PENDING only as SUCCESS or SHARED_ELSEWHERE (UNATTRIBUTED at a give-up) (FR-013, FR-019); the one resume (FR-016, FR-017), the give-up and its verification (FR-021a), and the joint interleaving tests. Until it lands, a hearing whose answer never comes stays in flight (004 FR-033).
 - **007-observability** (follows): subscriber lag, dead-lettered events, kept events in ERROR or waiting too long, foreign-event counts and the late-success event.
 - **API contract**: no endpoint or field added; builds against api 0.2.0, the one release for all slices. `failedToShare` and `inFlightCount` carry what 002 defines.
-- **Hearing (cross-team)**: the six public events with the correlation id carried over and the codes of FR-012; the access rule on the day's shared-results read must admit the bulk role or permission.
+- **Hearing (cross-team)**: the six public events with the correlation id carried over and the codes of FR-012; the access rule on the day's shared-results read must admit the bulk permission (a permission check) or permission.
 - **Platform**: the public event topic, the durable subscription and its redelivery and dead-letter settings in each environment.
 - **Constitution**: Principles IV and V as amended in 1.1.6 for paths with no inbound request; the Technology Stack gains the kept-event store and the subscription (PATCH) when this lands.
 

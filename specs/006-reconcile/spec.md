@@ -195,7 +195,7 @@ a worker or event that changes a row first.
 - Another sharer found after an unverified give-up leaves the row NOT_SHARED. A row parked ALL_TARGETS_SHARED_PENDING is one hearing said was shared on every offence, so its give-up ends SHARED_ELSEWHERE (UNATTRIBUTED), never NOT_SHARED (005 FR-015).
 - Reconcile's read settings (10 s timeout, 10 in flight, 10 checks per run) and the 24-hour verification period are starting proposals, confirmed by performance testing.
 - Reconcile's reads act as the stored submitter with no inbound request; this is the slice's reading of constitution Principles IV and V for background work.
-- Hearing's access rules for the two queries admit existing groups until they admit the bulk role.
+- Hearing's access rules for the two queries admit existing groups until they admit the bulk permission (a permission check).
 
 ## Dependencies and prerequisites
 

@@ -48,7 +48,7 @@ upstream work.
 | `listing` | `listing.range.search.hearings` | `GET /hearings/range-search` | 001, 003 | `search`, `submit` | shipped |
 | `hearing` | `hearing.get.hearings` | `GET /hearings?date&courtCentreId&roomId` | 001 | `search` | shipped |
 | `hearing` | `hearing.get.hearing` | `GET /hearings/{hearingId}` | 003, 004 | `submit`, `pipeline` | shipped |
-| `hearing` | `hearing.get-draft-result-v2` | `GET /hearings/{hearingId}/{hearingDay}/draft-result` | 002, 004, 006 | `search`, `pipeline`, `reconcile` | shipped for users in existing groups; depends on upstream for a bulk-only user: hearing's rules must admit the bulk role (a prerequisite of 002 and 004) |
+| `hearing` | `hearing.get-draft-result-v2` | `GET /hearings/{hearingId}/{hearingDay}/draft-result` | 002, 004, 006 | `search`, `pipeline`, `reconcile` | shipped for users in existing groups; depends on upstream for a bulk-only user: hearing's rules must admit the bulk permission (a permission check) (a prerequisite of 002 and 004) |
 | `hearing` | `hearing.get-share-result-v2` | `GET /hearings/{hearingId}/{hearingDay}/share-results` | 004, 005, 006 | `pipeline`, `events`, `reconcile` | as the draft read: depends on upstream for a bulk-only user |
 | `hearing` | `hearing.save-draft-result-v2` (command) | `POST /hearings/{hearingId}/{hearingDay}` | 004 | `pipeline` | as the draft read: depends on upstream for a bulk-only user |
 | `hearing` | `hearing.update-defendant-attendance-on-hearing-day` (command) | `POST /hearings` | 004 | `pipeline` | as the draft read: depends on upstream for a bulk-only user |
