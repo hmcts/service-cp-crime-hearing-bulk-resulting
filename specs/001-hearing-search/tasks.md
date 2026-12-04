@@ -4,7 +4,7 @@ All tasks up to T015 are complete on `001-hearing-search`; T016–T017 on `featu
 
 ## Phase 1: Setup
 - [x] T001 Scaffold from the crime Spring Boot template with the validator build layout and probation's workflows and tooling (on `main`)
-- [x] T002 Consume `api-cp-crime-results-bulkresulting` 0.1.0 through the `apiSpec` configuration
+- [x] T002 Consume `api-cp-crime-hearing-bulk-resulting` 0.1.0 through the `apiSpec` configuration
 
 ## Phase 2: Foundational
 - [x] T003 [P] `CpHttpClient`: GET JSON as the user, timeouts, retries, error kinds (`CpHttpClientTest`)

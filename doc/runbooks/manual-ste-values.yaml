@@ -21,7 +21,7 @@ gateway:
   host: "${INGRESS_HOST}"
 
 image:
-  repository: "${ACR_NAME}.azurecr.io/hmcts/service-cp-crime-results-bulkresulting-service"
+  repository: "${ACR_NAME}.azurecr.io/hmcts/service-cp-crime-hearing-bulk-resulting-service"
   tag: "${IMAGE_TAG}"
   pullPolicy: Always
 

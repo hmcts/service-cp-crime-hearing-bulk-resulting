@@ -1,6 +1,6 @@
 spring:
   application:
-    name: service-cp-crime-results-bulkresulting
+    name: service-cp-crime-hearing-bulk-resulting
   datasource:
     # Local development defaults matching the `postgres` service in docker-compose.yml. Deployed
     # environments override them (SPRING_DATASOURCE_URL, _USERNAME, _PASSWORD) from Key Vault
@@ -45,7 +45,7 @@ management:
         enabled: true
   metrics:
     tags:
-      service: service-cp-crime-results-bulkresulting
+      service: service-cp-crime-hearing-bulk-resulting
       cluster: ${CLUSTER_NAME:local}
       region: ${REGION:local}
   tracing:

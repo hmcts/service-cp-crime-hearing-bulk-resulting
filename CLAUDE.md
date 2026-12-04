@@ -1,4 +1,4 @@
-# service-cp-crime-results-bulkresulting
+# service-cp-crime-hearing-bulk-resulting
 
 Bulk resulting for enforcement. Lets a court user find the allocated magistrates' enforcement
 hearings (business types `ENF` / `ENF_AUTO`) at their court and, in later features, result a batch
@@ -58,10 +58,10 @@ constitution's Increments
 | Constitution | `.specify/memory/constitution.md` |
 | Feature 001 | `specs/001-hearing-search/` — spec, plan, data model, contracts, quickstart, tasks and checklist |
 | Features 002 to 007 | `specs/<NNN>-<slug>/` — spec, plan, data model, contracts and quickstart; tasks next, on each feature's own branch |
-| REST contract | `hmcts/api-cp-crime-results-bulkresulting` — the OpenAPI document and the generated Spring interfaces (`uk.gov.hmcts.cp.bulkresulting.openapi.api` / `.model`) |
+| REST contract | `hmcts/api-cp-crime-hearing-bulk-resulting` — the OpenAPI document and the generated Spring interfaces (`uk.gov.hmcts.cp.bulkresulting.openapi.api` / `.model`) |
 
 ## Contract Rule
-The REST contract is owned by `hmcts/api-cp-crime-results-bulkresulting`. This service consumes
+The REST contract is owned by `hmcts/api-cp-crime-hearing-bulk-resulting`. This service consumes
 the published artefact through the `apiSpec` Gradle configuration and **implements the generated
 interfaces**; it never hand-writes a controller signature or a model that the contract defines. A
 contract change is made in the api repo first, released, and then picked up here. Release builds

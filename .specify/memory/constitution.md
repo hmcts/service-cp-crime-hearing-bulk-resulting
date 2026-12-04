@@ -136,7 +136,7 @@ Follow-up TODOs:
     own system user, Principles V and X are amended before it is specified.
 -->
 
-# service-cp-crime-results-bulkresulting Constitution
+# service-cp-crime-hearing-bulk-resulting Constitution
 
 This service provides **bulk resulting for enforcement**. It lets a court user
 find the allocated magistrates' enforcement hearings (business types `ENF` and
@@ -161,7 +161,7 @@ is the Confluence page "Bulk resulting for enforcement: solution design"
 
 ### I. Contract First (NON-NEGOTIABLE)
 
-The REST contract is owned by `hmcts/api-cp-crime-results-bulkresulting`. Its
+The REST contract is owned by `hmcts/api-cp-crime-hearing-bulk-resulting`. Its
 OpenAPI document generates the Spring interfaces and models
 (`uk.gov.hmcts.cp.bulkresulting.openapi.api` / `.model`) that this service
 consumes through the `apiSpec` Gradle configuration.
@@ -415,7 +415,7 @@ its requirements are final would encode guesses that are costly to undo.
 - **Java**: 25. **Framework**: Spring Boot 4.1. **Build**: Gradle.
 - **Package**: `uk.gov.hmcts.cp.bulkresulting`. **Context path**:
   `/bulkresulting`. **Port**: 4550.
-- **Contract**: `hmcts/api-cp-crime-results-bulkresulting`, consumed via the
+- **Contract**: `hmcts/api-cp-crime-hearing-bulk-resulting`, consumed via the
   `apiSpec` Gradle configuration; draft api versions rejected on release.
 - **Persistence**: PostgreSQL with Flyway, forward-only and additive
   (Principle VIII). On `main`, V1: `bulk_resulting`, `bulk_resulting_hearing`,

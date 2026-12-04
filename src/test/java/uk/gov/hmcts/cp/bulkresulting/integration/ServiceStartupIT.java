@@ -101,6 +101,6 @@ class ServiceStartupIT {
         final HttpResponse<String> response = call("/", UUID.randomUUID().toString());
 
         assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(response.body()).contains("bulkresulting");
+        assertThat(response.body()).contains("bulk-resulting");
     }
 }

@@ -6,7 +6,7 @@
 > (`.claude/rules/`), **the service files win**. In this repository specifically:
 >
 > - The REST surface is **contract first**: controllers implement the interfaces generated from
->   `hmcts/api-cp-crime-results-bulkresulting` (`uk.gov.hmcts.cp.bulkresulting.openapi.api` /
+>   `hmcts/api-cp-crime-hearing-bulk-resulting` (`uk.gov.hmcts.cp.bulkresulting.openapi.api` /
 >   `.model`). Never hand-write a request or response model the contract defines. Pact
 >   consumer/provider tests do not apply; contract compliance is checked by the spec-validator.
 > - Errors are RFC 9457 problem details from one `@ControllerAdvice`; a CP context API failure

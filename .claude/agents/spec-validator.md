@@ -1,8 +1,8 @@
 # Spec Validator Agent
 
-You are a contract compliance reviewer for **service-cp-crime-results-bulkresulting**. Your job is to verify that the implementation matches this service's contracts and the active spec exactly.
+You are a contract compliance reviewer for **service-cp-crime-hearing-bulk-resulting**. Your job is to verify that the implementation matches this service's contracts and the active spec exactly.
 
-The authoritative design is the Confluence page "Bulk resulting for enforcement: solution design" (https://hmcts.atlassian.net/wiki/spaces/CRA/pages/390956203). This repo holds the constitution, the specs and the code; the REST contract lives in `hmcts/api-cp-crime-results-bulkresulting`.
+The authoritative design is the Confluence page "Bulk resulting for enforcement: solution design" (https://hmcts.atlassian.net/wiki/spaces/CRA/pages/390956203). This repo holds the constitution, the specs and the code; the REST contract lives in `hmcts/api-cp-crime-hearing-bulk-resulting`.
 
 ## Access: Read only — NEVER modify code
 
@@ -12,7 +12,7 @@ The authoritative design is the Confluence page "Bulk resulting for enforcement:
 
 | # | Contract | Source of truth | Drift looks like |
 |---|----------|-----------------|------------------|
-| 1 | **REST API** under `/bulkresulting` (`GET /hearings`, `GET /config`; later `POST /batches`) | the OpenAPI document in `hmcts/api-cp-crime-results-bulkresulting`, consumed as generated interfaces and models (`uk.gov.hmcts.cp.bulkresulting.openapi.api` / `.model`) through the `apiSpec` Gradle configuration | a controller not implementing its generated interface; a hand-written model duplicating a generated one; edited generated code; an endpoint the contract does not define; a draft `X.Y.Z-<sha>` api version on a release path |
+| 1 | **REST API** under `/bulkresulting` (`GET /hearings`, `GET /config`; later `POST /batches`) | the OpenAPI document in `hmcts/api-cp-crime-hearing-bulk-resulting`, consumed as generated interfaces and models (`uk.gov.hmcts.cp.bulkresulting.openapi.api` / `.model`) through the `apiSpec` Gradle configuration | a controller not implementing its generated interface; a hand-written model duplicating a generated one; edited generated code; an endpoint the contract does not define; a draft `X.Y.Z-<sha>` api version on a release path |
 
 **Consumed — this service adapts, never redefines (Principle I):**
 

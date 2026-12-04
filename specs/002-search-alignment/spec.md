@@ -162,7 +162,7 @@ The business-type filter accepts only the bulk business types in reference data 
 - **FR-021**: Rows MUST be grouped by consecutive courtroom, a new group starting where the labelled rows end; each group carries the courtroom's id, its name when known and the hearing date, and appears on every page it has rows on. The labelled part is the leading groups whose rows have `failedToShare` true; no field is added for it or for the headers.
 - **FR-022**: The search MUST NOT write to the batch store or the draft-ownership record.
 - **FR-023**: The batch store MUST hold the VALIDATION_FAILED hearing status and a draft-ownership record before this feature reads them. Both are created by 004's migration (V3); this feature adds no migration. The REFUSED batch status is added by 003.
-- **FR-024**: Requests, responses and problem details MUST follow `api-cp-crime-results-bulkresulting` 0.2.0.
+- **FR-024**: Requests, responses and problem details MUST follow `api-cp-crime-hearing-bulk-resulting` 0.2.0.
 
 ### Key Entities
 
@@ -201,7 +201,7 @@ The business-type filter accepts only the bulk business types in reference data 
 ## Dependencies and prerequisites
 
 - **Slices**: 001-hearing-search (on `main`). Statuses and the ownership record are written by 003 to 006; tests seed them. This feature adds no migration and depends on 004's V3 being applied, which creates the draft-ownership record and the VALIDATION_FAILED status. Its code can be built first: User Story 2 scenario 2 and the VALIDATION_FAILED part of User Story 3 scenario 3 are accepted once V3 is applied, and until then a draft always hides its hearing.
-- **Contract**: `api-cp-crime-results-bulkresulting` 0.2.0 released before this code, the consumer moving in step.
+- **Contract**: `api-cp-crime-hearing-bulk-resulting` 0.2.0 released before this code, the consumer moving in step.
 - **Before planning**: confirm in a test environment that listing and hearing return ended, unshared hearings for a past date.
 - **Deployment gates**, in each environment: reference data's bulk resulting flag and filter on rota business types before User Story 5's reference-data read is deployed there (without them every search and submit answers 502), and in a test environment before it is built; a user holding only the bulk permission shown to complete every search and submit read there before either is given to users beyond the development test environments (003); the bulk-only command and reconcile checks before command dispatch is switched on (004's release gate), PENDING rows waiting meanwhile.
 - **Hearing, listing, progression**: access rules that admit the bulk permission (a permission check). **Release restriction**: while the interim authorisation rule is in force, development test environments only (003).

@@ -8,6 +8,6 @@ class RootControllerTest {
 
     @Test
     void root_should_greet() {
-        assertThat(new RootController().getRoot().getBody()).contains("bulkresulting");
+        assertThat(new RootController().getRoot().getBody()).contains("bulk-resulting");
     }
 }

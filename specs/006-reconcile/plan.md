@@ -9,7 +9,7 @@ Adds the rule a pipeline poller applies when an event wait runs out (one attenda
 UNCONFIRMED), and a scheduled reconcile job that settles UNCONFIRMED hearings from hearing's own
 record, resumes a saved-but-unshared hearing once, gives up after the budget into NOT_SHARED
 ("Failed to share"), re-checks unverified give-ups, and frees orphaned in-flight slots. It adds no
-endpoint and no response field: it builds against `api-cp-crime-results-bulkresulting` **0.2.0**
+endpoint and no response field: it builds against `api-cp-crime-hearing-bulk-resulting` **0.2.0**
 (the version 002 introduces) and changes nothing in it.
 
 Depends on **002** (labels, leftover-draft recognition), **003** (batch, submitter, `hearing_date`,

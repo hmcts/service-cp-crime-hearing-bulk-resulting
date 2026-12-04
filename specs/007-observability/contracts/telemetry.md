@@ -193,7 +193,7 @@ A3 is unused here; it is kept for the deferred AEC slice.
 
 ## Telemetry agent (`lib/applicationinsights.json`)
 
-- Role name `service-cp-crime-results-bulkresulting`; connection string from the environment; custom
+- Role name `service-cp-crime-hearing-bulk-resulting`; connection string from the environment; custom
   dimension `deployment` from `DEPLOYMENT_NAME`.
 - Health sampling override matches `/bulkresulting/actuator/health` and its liveness and readiness paths.
 - Exception telemetry sampled at 0 % (`telemetryType: exception`), from spans and logs alike.

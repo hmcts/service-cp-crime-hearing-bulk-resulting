@@ -12,12 +12,12 @@ removed (`helm uninstall`) once the service is onboarded to Flux, so the two nev
 ## Prerequisites
 
 1. **An image in ACR.** CI publishes an image for every push to `main` (ADO pipeline 460 pushes it to
-   ACR as `hmcts/service-cp-crime-results-bulkresulting-service:<artefact version>_<YYYYMMDDHHMMSS>`).
+   ACR as `hmcts/service-cp-crime-hearing-bulk-resulting-service:<artefact version>_<YYYYMMDDHHMMSS>`).
    Find the tag to deploy from the live listing, never from notes:
 
    ```bash
    az acr repository show-tags -n "$ACR_NAME" \
-     --repository hmcts/service-cp-crime-results-bulkresulting-service --orderby time_desc --top 5 -o table
+     --repository hmcts/service-cp-crime-hearing-bulk-resulting-service --orderby time_desc --top 5 -o table
    ```
 
 2. **Key Vault objects.** Every object in `secretProvider` must exist in the stack's key vault, or

@@ -5,7 +5,7 @@
 ## Summary
 
 `GET /hearings` and `GET /config` on the new service, implementing the generated interfaces of
-`api-cp-crime-results-bulkresulting` 0.1.0. The search orchestrates five Common Platform reads as the
+`api-cp-crime-hearing-bulk-resulting` 0.1.0. The search orchestrates five Common Platform reads as the
 user and one read of its own batch store, and shapes a grouped, paged response.
 
 The contract has since replaced `startDate` / `endDate` with one required `hearingDate` and added

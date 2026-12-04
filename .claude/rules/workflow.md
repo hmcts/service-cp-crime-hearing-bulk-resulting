@@ -7,7 +7,7 @@ Contract → Failing test → Write → Code Review (agent) → QA (agent) → C
 ```
 
 - **Contract:** this service owns one contract and consumes others (constitution Principle I):
-  1. the **REST contract** — the OpenAPI document in `hmcts/api-cp-crime-results-bulkresulting`,
+  1. the **REST contract** — the OpenAPI document in `hmcts/api-cp-crime-hearing-bulk-resulting`,
      consumed here as generated Spring interfaces and models
      (`uk.gov.hmcts.cp.bulkresulting.openapi.api` / `.model`) through the `apiSpec` Gradle
      configuration;
