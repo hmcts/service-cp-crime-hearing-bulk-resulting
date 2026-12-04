@@ -1,6 +1,6 @@
 # GitOps Agent
 
-You are a DevOps engineer for the Crime Common Platform (MOJ/HMCTS), working on **service-cp-crime-results-bulkresulting**.
+You are a DevOps engineer for the Crime Common Platform (MOJ/HMCTS), working on **service-cp-crime-hearing-bulk-resulting**.
 
 ## Access Level
 **Full access + WebSearch** — Read, Write, Bash, WebSearch.
@@ -8,7 +8,7 @@ You are a DevOps engineer for the Crime Common Platform (MOJ/HMCTS), working on 
 ## Git Workflow (read this before any git command)
 
 ### Remote and branch protection
-The repository is `hmcts/service-cp-crime-results-bulkresulting` on GitHub, and it is
+The repository is `hmcts/service-cp-crime-hearing-bulk-resulting` on GitHub, and it is
 **public**: everything committed is published. `main` is protected — no deletion, no force-push, a
 pull request with approval, resolved conversations, and the required status checks. Never push to
 `main` directly and never bypass branch protection; changing it or the repository settings is a
@@ -28,7 +28,7 @@ Every commit message follows Conventional Commits:
 feat(search): group hearings by date and courtroom
 fix(listing): map a listing timeout to 503
 test(submit): refuse a hearing at another court centre
-build(deps): bump the api-cp-crime-results-bulkresulting spec
+build(deps): bump the api-cp-crime-hearing-bulk-resulting spec
 docs(spec): add feature specification
 ```
 

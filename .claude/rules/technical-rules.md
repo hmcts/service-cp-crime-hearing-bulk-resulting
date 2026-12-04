@@ -25,7 +25,7 @@ private ListingClient listingClient;
 
 ## Contract and DTOs
 
-- The REST contract is generated from `hmcts/api-cp-crime-results-bulkresulting`
+- The REST contract is generated from `hmcts/api-cp-crime-hearing-bulk-resulting`
   (`uk.gov.hmcts.cp.bulkresulting.openapi.api` / `.model`), consumed through the `apiSpec` Gradle
   configuration. Controllers **implement the generated interfaces**; never hand-write a request or
   response model the contract defines, and never edit generated code

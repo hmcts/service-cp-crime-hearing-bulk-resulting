@@ -10,6 +10,6 @@ public class RootController implements RootApi {
 
     @Override
     public ResponseEntity<String> getRoot() {
-        return ResponseEntity.ok("Welcome to service-cp-crime-results-bulkresulting");
+        return ResponseEntity.ok("Welcome to service-cp-crime-hearing-bulk-resulting");
     }
 }

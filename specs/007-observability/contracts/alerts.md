@@ -27,7 +27,7 @@ Testing).
 ## Deployment scoping
 
 A workspace may hold several deployments. `bulkTraces()` and `bulkMetrics()` keep only rows with
-`AppRoleName == "service-cp-crime-results-bulkresulting"` and `deployment` equal to the value the
+`AppRoleName == "service-cp-crime-hearing-bulk-resulting"` and `deployment` equal to the value the
 infrastructure code substitutes for the environment (a parameter of `names.kql`, never written in the
 repository). Missing-data handling is therefore per deployment: another deployment's samples cannot
 mask this one's absence or fire its rules.

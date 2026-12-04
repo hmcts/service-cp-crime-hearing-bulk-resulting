@@ -16,7 +16,7 @@ one port, the outcome source (005's event subscription today), and are recorded 
 step depends on how they arrive. Nothing is dispatched while the dispatch gate is shut, which is
 the default until 005's outcome source and 006's expired-wait beans are in place.
 
-Builds against `api-cp-crime-results-bulkresulting` **0.2.0** (adds nothing to it; failure codes
+Builds against `api-cp-crime-hearing-bulk-resulting` **0.2.0** (adds nothing to it; failure codes
 reach `GET /batches/{bulkId}` as `failureCode`). Depends on **003-batch-submit** (batches, rows,
 due time, V2). Migration: **V3**, the one owner of the draft-ownership record (`bulk_draft_owner`,
 no foreign key to the batch) and of the VALIDATION_FAILED row status: 003's V2 leaves them out,

@@ -2,7 +2,7 @@
 
 **Branch**: `002-search-alignment` | **Date**: 2026-12-03 | **Spec**: [spec.md](spec.md)
 
-**API contract**: `api-cp-crime-results-bulkresulting` **0.2.0** (one release for search, settings
+**API contract**: `api-cp-crime-hearing-bulk-resulting` **0.2.0** (one release for search, settings
 and batches; the service moves from 0.1.0 in this change, using a draft `0.2.0-<sha>` build until
 0.2.0 is released, which release builds reject).
 **Depends on**: 001-hearing-search (on `main`), and 004-hearing-pipeline's Flyway V3 being applied for

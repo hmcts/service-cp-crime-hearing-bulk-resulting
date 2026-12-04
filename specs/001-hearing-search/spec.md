@@ -72,7 +72,7 @@ and date picker follow the service.
 - **FR-007**: The service MUST hide hearings in flight, label failed attempts, and count the caller's in-flight hearings from the batch store.
 - **FR-008**: The service MUST read the account number (`prosecutionCase.relatedUrn`) from progression only for the cases on the page returned, with at most 10 calls in flight.
 - **FR-009**: Every Common Platform call MUST be made as the user (`CJSCPPUID` passed through, and `CPPCLIENTCORRELATIONID` when sent), with connect and read timeouts and bounded retries of reads.
-- **FR-010**: The response MUST follow the `api-cp-crime-results-bulkresulting` contract.
+- **FR-010**: The response MUST follow the `api-cp-crime-hearing-bulk-resulting` contract.
 - **FR-011**: Errors MUST be RFC 9457 problem details with a machine-readable `code`, and MUST NOT contain personal data.
 - **FR-012**: Logs MUST NOT contain defendant names, dates of birth, URNs or account numbers.
 

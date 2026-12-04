@@ -2,7 +2,7 @@
 
 **Branch**: `007-observability` | **Date**: 2026-12-03 | **Spec**: [spec.md](spec.md)
 
-**API contract**: `api-cp-crime-results-bulkresulting` **0.2.0** (draft, not yet released), unchanged
+**API contract**: `api-cp-crime-hearing-bulk-resulting` **0.2.0** (draft, not yet released), unchanged
 by this feature. The support view is its `GET /batches` and `GET /batches/{bulkId}`, built by 003.
 **Depends on**: Part A needs only `main` (001) and 002, except its last task, the CP call meters, which needs 004's `CallObserver` port. Part B needs 003 to 006 and its migration
 `V6__operational_telemetry.sql` (after 006's V5), so it lands after 006 (delivery order 003 → 004 → 005 → 006; this feature alongside or after).

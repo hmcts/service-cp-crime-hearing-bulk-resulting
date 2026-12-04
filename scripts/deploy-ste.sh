@@ -16,7 +16,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VALUES_TEMPLATE="$REPO_ROOT/doc/runbooks/manual-ste-values.yaml"
 RELEASE=bulkresulting-service
 CHART_VERSION="${CHART_VERSION:-1.2.24}"
-IMAGE_REPO_PATH=hmcts/service-cp-crime-results-bulkresulting-service
+IMAGE_REPO_PATH=hmcts/service-cp-crime-hearing-bulk-resulting-service
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 info() { echo "==> $*"; }

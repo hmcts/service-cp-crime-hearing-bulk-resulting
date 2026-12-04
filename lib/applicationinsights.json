@@ -1,7 +1,7 @@
 {
   "connectionString": "${APPLICATIONINSIGHTS_CONNECTION_STRING}",
   "role": {
-    "name": "service-cp-crime-results-bulkresulting"
+    "name": "service-cp-crime-hearing-bulk-resulting"
   },
   "sampling": {
     "overrides": [

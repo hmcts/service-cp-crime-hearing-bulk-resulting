@@ -1,7 +1,7 @@
 # Architecture & Domain Rules
 
 This service is a **contract-first REST application**. Its surface is the API defined in
-`hmcts/api-cp-crime-results-bulkresulting` (context path `/bulkresulting`) plus Spring Boot
+`hmcts/api-cp-crime-hearing-bulk-resulting` (context path `/bulkresulting`) plus Spring Boot
 Actuator. Feature 001-hearing-search provides `GET /hearings` and `GET /config`. The later
 features, each with its own spec, are listed in order in the constitution's Increments
 (`002-search-alignment` to `007-observability`); AEC next-hearing slot booking is deferred until

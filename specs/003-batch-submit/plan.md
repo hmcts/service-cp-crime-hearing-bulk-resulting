@@ -5,7 +5,7 @@
 ## Summary
 
 Adds `POST /batches`, `GET /batches/{bulkId}` and `GET /batches`, implementing the generated
-`BatchesApi` of `api-cp-crime-results-bulkresulting` **0.2.0** (the one release carrying the search,
+`BatchesApi` of `api-cp-crime-hearing-bulk-resulting` **0.2.0** (the one release carrying the search,
 config and batch endpoints; built against a draft `0.2.0-<sha>` until it is released, which a release
 build refuses). The submit checks the request, answers a replay, reads the submitter's profile, the
 court centre, every hearing, listing and the template's reference data as the submitter, takes the
@@ -428,7 +428,7 @@ logged: the submitter's id, the clerk's name, a prompt value, a body, a defendan
 
 ### Contract 0.2.0 points this plan relies on
 
-All are in the unreleased 0.2.0 of `api-cp-crime-results-bulkresulting`; the release is published
+All are in the unreleased 0.2.0 of `api-cp-crime-hearing-bulk-resulting`; the release is published
 before either this service or the hearing UI generates models from it.
 
 - `TemplateResultLine.autoPopulateBooleanResult` is an optional string (`format: uuid`). The

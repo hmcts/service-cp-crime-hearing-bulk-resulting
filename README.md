@@ -1,10 +1,10 @@
-# service-cp-crime-results-bulkresulting
+# service-cp-crime-hearing-bulk-resulting
 
 Bulk resulting for enforcement on the Crime Common Platform. The service lets a court user find the
 enforcement hearings at their court that can be resulted together, and (in later features) result
 them in one batch through the existing hearing commands, acting as that user.
 
-The REST contract lives in [api-cp-crime-results-bulkresulting](https://github.com/hmcts/api-cp-crime-results-bulkresulting).
+The REST contract lives in [api-cp-crime-hearing-bulk-resulting](https://github.com/hmcts/api-cp-crime-hearing-bulk-resulting).
 The service implements the interfaces generated from it (`uk.gov.hmcts.cp.bulkresulting.openapi.api`).
 
 ## Endpoints

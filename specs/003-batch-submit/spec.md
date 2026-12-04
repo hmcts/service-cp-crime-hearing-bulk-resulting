@@ -162,7 +162,7 @@ Once the "Bulk resulting for Enforcement" permission exists in usersgroups (CRA-
 - **FR-033**: Log lines MUST carry only identifiers and non-identifying facts, never defendant names, dates of birth, URNs or account numbers, the submitter's user id, the clerk's name, a prompt value or a body.
 - **FR-033a**: A `bulkId` equal to the submitter's user id or to a defendant id in the requested hearings MUST NOT be written to telemetry; such a batch gets a generated reference, from which neither can be recovered, used wherever its `bulkId` would be logged, here and by 004 to 007.
 - **FR-034**: The batch store MUST be able to record a batch as REFUSED, which V1's batch status check does not admit, while keeping every batch already stored. Schema changes MUST be additive and forward-only (Principle VIII), adding only what this feature writes; the plan chooses the migration.
-- **FR-035**: Requests, answers and problem details MUST follow `api-cp-crime-results-bulkresulting` 0.2.0.
+- **FR-035**: Requests, answers and problem details MUST follow `api-cp-crime-hearing-bulk-resulting` 0.2.0.
 
 **Enabling the permission rule (User Story 7)**
 - **FR-036**: Once the role and permission exist (CRA-394), the interim rule MUST be removed and the permission rule enabled for every action the service maps, in one rule change with no code gate; every endpoint MUST then give 403 to an identified caller without "Bulk resulting for Enforcement", with no call made by the endpoint and nothing stored, except that the two batch reads MUST also admit members of the existing usersgroups group "Second Line Support" (no new role, no court scope).
@@ -203,7 +203,7 @@ Once the "Bulk resulting for Enforcement" permission exists in usersgroups (CRA-
 ## Dependencies and prerequisites
 
 - **Slices**: 001 (on `main`); 002 before this (its reference-data list of bulk business types); 004 processes the PENDING rows and stops a batch with broken template links (004 FR-026a); 005 and 006 are not needed.
-- **REST contract**: `api-cp-crime-results-bulkresulting` 0.2.0, the single release defining search, config and batch endpoints, released before the code (Principle I).
+- **REST contract**: `api-cp-crime-hearing-bulk-resulting` 0.2.0, the single release defining search, config and batch endpoints, released before the code (Principle I).
 - **Release restriction and gates**: while the interim rule admits any identified caller, the service stays in the development test environments; it is promoted only after User Story 7. In each environment, search and submit are given to users only once a user holding only the bulk permission is shown to complete every search and submit read there; command dispatch is switched on only after 004's release gate (the bulk-only command and reconcile checks), and PENDING rows wait meanwhile.
 - **Hearing, listing, usersgroups**: hearing's single-hearing query and listing's range search, whose access rules must admit the bulk permission (a permission check); usersgroups' logged-in user details, and the "Bulk resulting for Enforcement" permission (on a role chosen by administrators; non-selectable recommended) before User Story 7.
 - **Reference data**: organisation unit by id; the bulk flag and filter on rota business types, live before deployment; result definitions by id and date; the notepad definition query; `BulkResulting` in each bulk result's group.
