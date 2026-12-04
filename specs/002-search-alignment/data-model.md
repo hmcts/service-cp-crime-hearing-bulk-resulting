@@ -100,5 +100,5 @@ added or replaced.
 | `HearingDraft` | one of: no draft; a draft with its version; a draft that is not bulk's (compressed form) |
 | `HiddenCounts` | hearings hidden as in flight, shared by bulk, or by a draft, each counted under the first reason that hides it; the carrier of these counts for 002's log line and for 007's summary line |
 | `BatchSnapshot` | from one snapshot: in-flight ids, shared-by-bulk ids, labelled ids, ownership versions by hearing, the caller's `inFlightCount` |
-| `HearingRow` | as in 001, with `failedToShare` and the courtroom name only when it is not blank |
+| `HearingRow` | as in 001, with `failedToShare`, the business type code (FR-009a) and the courtroom name only when it is not blank |
 | `SearchPage` | as in 001, page size fixed at 100, plus `HiddenCounts` (not part of the response) |

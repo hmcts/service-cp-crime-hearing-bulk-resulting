@@ -107,6 +107,10 @@ asked for the change; the other stories go ahead.]
   before the candidate cache is consulted. With none given, every type in the set is searched.
 - The candidate cache key becomes (user, filter without page, the set of types searched), so a type
   newly marked or unmarked applies to the next search after the set is read again (FR-009).
+- The types are searched in ascending code order and each candidate keeps the code of the type
+  whose listing answer returned it; the merge by hearing id keeps the first, so a hearing returned
+  under several types carries the lowest code. The row maps it to 0.2.0's required
+  `EligibleHearing.businessType` (FR-009a).
 
 **Dependency status mapping** (FR-001, FR-010, FR-017). The new reads use 001's `CpHttpClient`
 unchanged, and its mapping is the one tested: 401 or 403 → 403 `DEPENDENCY_ACCESS_DENIED`; a
@@ -350,7 +354,7 @@ them.
 | FR-013 | `LabelStatusesTest`: the five failure statuses label, SUCCESS, SHARED_ELSEWHERE and NOT_ELIGIBLE do not, NOT_TAKEN is ignored, SLOTS_UNAVAILABLE does not label | unit |
 | US3 1–6, SC-004 | `HearingRowOrderTest` (both parts' keys, organisation, missing names, blank courtroom name, same-named courtrooms, id order); `SearchResponseAssemblerTest` (new group where the labelled rows end; a courtroom in both parts); `SearchLabelIT` through `GET /hearings`: 150 eligible with 3 failed in different courtrooms → the 3 first by surname then courtroom groups; a courtroom with labelled and unlabelled rows in both parts and no mixed group; status table (V1 statuses); NOT_TAKEN-only later batch keeps the label; NOT_ELIGIBLE later batch removes it; older batch's row updated last does not decide; equal `created_at` → higher `bulk_id`; 120 labelled → page 1 = 100 labelled, page 2 = 20 then courtroom groups | unit, IT |
 | US4 1–3, FR-018 | `SearchLabelIT`: two users, rows in each in-flight status; the caller's `inFlightCount` summed across three of the caller's batches; after the batch, SUCCESS hidden while the hearing stub still reports the day unshared; SHARED_ELSEWHERE hidden likewise; a late SUCCESS on an older batch's row under a newer failed or NOT_TAKEN row → hidden; batch store and ownership table unchanged after searches | IT |
-| US5 1–4 | `ReferenceDataBulkBusinessTypesTest` (flag filter, unflagged answer → empty → 502, cache hold) — WireMock; `HearingSearchIT`: none → both merged once; `ENF` only; `REM` → 400 with no listing call; type newly marked or unmarked applies after the hold with candidates cached; reference data 401, 403, 408, 429, 500, 503, 504, connection reset, no bulk type → 403 / 503 / 502 per the mapping | WireMock, IT |
+| US5 1–5, FR-009a | `ReferenceDataBulkBusinessTypesTest` (flag filter, unflagged answer → empty → 502, cache hold) — WireMock; `HearingSearchIT`: none → both merged once, each row's `businessType` the type that returned it, a hearing in both → `ENF` (FR-009a); `ENF` only; `REM` → 400 with no listing call; type newly marked or unmarked applies after the hold with candidates cached; reference data 401, 403, 408, 429, 500, 503, 504, connection reset, no bulk type → 403 / 503 / 502 per the mapping | WireMock, IT |
 | US6 1–3 | `ConfigIT`: `{"maxBatchSize": n}` only, for two configured values; no `CJSCPPUID` → 401; a non-UUID `CJSCPPUID` → 200 | IT |
 | FR-011 | `ListingClientTest`: no `results`, non-integer `results`, empty body → 502; `pageCount` 2 below the cap → 422 — WireMock; `HearingSearchIT`: the same answers through `GET /hearings`, and a total at the cap for one type → 422 before any hearing call | WireMock, IT |
 

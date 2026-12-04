@@ -15,6 +15,7 @@ unchanged, and spec 001 stays as the record of what it specified.
 | Hearing date | Today to today + 28 days; a past date is refused | Today or any earlier date; a future date is refused |
 | `GET /config` | `maxBatchSize`, `searchWindowDays` | `maxBatchSize` only; no date setting |
 | Business type | Fixed `ENF` / `ENF_AUTO` | The bulk business types in reference data |
+| Hearing row | No business type | Each row carries the code of the bulk business type it was found under |
 | Drafts | Not read | A hearing with a draft bulk did not write is hidden from everyone |
 | In flight (hidden) | PENDING, IN_PROGRESS, UNCONFIRMED | Unchanged; hidden from every user |
 | "Failed to share" | Five failure statuses; NOT_TAKEN ignored | The contract's five: adds VALIDATION_FAILED, drops SLOTS_UNAVAILABLE; latest batch decides |
@@ -105,6 +106,7 @@ The business-type filter accepts only the bulk business types in reference data 
 2. **Given** a non-bulk code such as `REM`, **Then** 400 `BUSINESS_TYPE_NOT_ALLOWED` and listing is not called.
 3. **Given** reference data newly marks or unmarks a bulk type, **Then** within 5 minutes searches accept or refuse it, and include or leave it out when none is given, with no release.
 4. **Given** reference data gives no answer, **Then** 503; refuses the user, 403; an error or no bulk type, 502; listing is not called.
+5. **Given** a search with none, **Then** each row carries `ENF` or `ENF_AUTO`, the type whose listing answer returned it; **given** a hearing returned under both, **Then** it is listed once with `ENF`.
 
 ### User Story 6 - Settings the user interface follows (Priority: P2)
 
@@ -148,6 +150,7 @@ The business-type filter accepts only the bulk business types in reference data 
 - **FR-007**: The bulk business types MUST come from reference data, read as the user, counting only entries it marks as bulk resulting, and MUST be no more than 5 minutes old.
 - **FR-008**: With no `businessType` the search MUST cover every bulk business type; a given one MUST be a bulk business type or give 400 `BUSINESS_TYPE_NOT_ALLOWED`, and an empty one 400 `INVALID_FILTER`, on every request.
 - **FR-009**: Results for several business types MUST be merged, each hearing once, and a change to the bulk business types MUST apply to the next search after it is read, cached candidates notwithstanding.
+- **FR-009a**: Each hearing row MUST carry `businessType`, the code of the bulk business type whose listing answer returned the hearing; a hearing returned for more than one bulk business type MUST carry the first of those codes in ascending order.
 - **FR-010**: If reference data gives no answer the search MUST give 503 `DEPENDENCY_UNAVAILABLE`; if it refuses the user, 403 `DEPENDENCY_ACCESS_DENIED`; if it errors or lists no bulk business type, 502 `DEPENDENCY_FAILED`; listing MUST NOT be called.
 - **FR-011**: The search MUST give 422 `TOO_MANY_RESULTS` when listing's unpaged total for any business type reaches the configured listing cap, and 502 `DEPENDENCY_FAILED` when listing gives no total.
 - **FR-012**: A hearing in flight (PENDING, IN_PROGRESS or UNCONFIRMED) in any batch MUST be hidden from every user.
@@ -172,7 +175,7 @@ The business-type filter accepts only the bulk business types in reference data 
 - **Hearing draft**: hearing's draft result for a hearing and day; it exists when it has a version.
 - **Draft-ownership record**: the draft version bulk wrote for a hearing and date, and the batch; read here, written by 004 to 006.
 - **Batch hearing row**: a hearing's status in one batch. In flight: PENDING, IN_PROGRESS, UNCONFIRMED. Failed (labelled): DRAFT_IN_PROGRESS, CONFLICT, VALIDATION_FAILED, TECHNICAL, NOT_SHARED. Not labelled: SUCCESS, SHARED_ELSEWHERE, NOT_ELIGIBLE. Ignored for the label: NOT_TAKEN.
-- **Hearing row** and **group**: as in spec 001; a group is one courtroom's consecutive rows in the labelled part or the rest. Group headers are user interface wording built from the group's hearing date and courtroom name.
+- **Hearing row** and **group**: as in spec 001, and a hearing row also carries its business type code (FR-009a); a group is one courtroom's consecutive rows in the labelled part or the rest. Group headers are user interface wording built from the group's hearing date and courtroom name.
 
 ## Success Criteria *(mandatory)*
 
