@@ -84,6 +84,14 @@ class HearingDraftClientTest {
         }
 
         @Test
+        void draft_saved_with_no_day_and_read_for_the_searched_day_should_be_a_draft_with_its_version() {
+            // A legacy draft stored with no day matches every day; hearing answers it with a null day.
+            answer("{\"version\":4,\"hearingDay\":null,\"targets\":[],\"hearingId\":\"" + HEARING + "\"}");
+
+            assertThat(client.draft(HEARING, DAY, CALLER)).isEqualTo(new HearingDraft.Versioned(4));
+        }
+
+        @Test
         void draft_with_a_string_body_and_object_metadata_and_no_version_should_be_a_draft_that_is_not_bulks() {
             answer("{\"body\":\"H4sIAAAAAAAA\",\"__metadata__\":{\"compressed\":true}}");
 
