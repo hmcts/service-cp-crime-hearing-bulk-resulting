@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -49,8 +50,15 @@ public class BoundedParallel {
         for (int worker = 0; worker < workers; worker++) {
             futures[worker] = CompletableFuture.runAsync(run::work, executor);
         }
-        // Every worker catches its calls' failures, so this only waits for them all to stop.
-        CompletableFuture.allOf(futures).join();
+        // A worker records its calls' runtime failures; only an Error escapes one, and is rethrown as it was.
+        try {
+            CompletableFuture.allOf(futures).join();
+        } catch (final CompletionException stopped) {
+            if (stopped.getCause() instanceof Error error) {
+                throw error;
+            }
+            throw stopped;
+        }
         return run.results();
     }
 
@@ -71,16 +79,22 @@ public class BoundedParallel {
             this.failureByItem = new RuntimeException[items.size()];
         }
 
-        // A worker records a call's failure for its item and stops the run; it rethrows nothing.
+        // A worker records a call's runtime failure for its item and stops the run; an Error also
+        // stops the run, and escapes the worker.
         @SuppressWarnings("PMD.AvoidCatchingGenericException")
         private void work() {
             int index = next.getAndIncrement();
             while (index < items.size() && !failed.get()) {
+                boolean completed = false;
                 try {
                     resultByItem[index] = call.apply(items.get(index));
+                    completed = true;
                 } catch (final RuntimeException failure) {
                     failureByItem[index] = failure;
-                    failed.set(true);
+                } finally {
+                    if (!completed) {
+                        failed.set(true);
+                    }
                 }
                 index = next.getAndIncrement();
             }
