@@ -27,8 +27,10 @@ The service calls each Common Platform API **as the user** (`CJSCPPUID` passed t
 1. **reference data**: the court centre id and courtroom names for the OU code. The user's court placements are not checked (constitution Principle VI); usersgroups is read only by the authorisation filter, for permissions.
 2. **listing** range search, once per business type: the candidate hearing days. More than the configured maximum (4,000) is refused with 422. Multi-day hearings are dropped. Candidates are cached for 5 minutes per user and filter.
 3. **hearing** `get.hearings`, once per date and courtroom: hearings shared for the day, or with a court application, are dropped.
-4. **batch store** (Postgres): hearings in flight in a bulk batch are hidden; the "failed to share" flag comes from the latest bulk attempt.
-5. **progression**: the account number of each case on the page shown.
+4. **batch store** (Postgres), first read: hearings in flight in a bulk batch, and hearings bulk shared for the date, are hidden.
+5. **hearing** `get-draft-result-v2`, once per hearing left, at most 10 at once and never cached: a hearing with a draft is hidden from everyone (no draft is yet recognised as bulk's own). A failed read fails the search (403, 502 or 503).
+6. **batch store**, one read-only snapshot: decides what is hidden, the "failed to share" flag (from the latest bulk attempt) and the caller's in-flight count.
+7. **progression**: the account number of each case on the page shown.
 
 The hearing date is today or any earlier date (today in Europe/London); a future date is refused.
 

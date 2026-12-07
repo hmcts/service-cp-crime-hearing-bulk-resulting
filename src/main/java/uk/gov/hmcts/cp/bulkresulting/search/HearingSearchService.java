@@ -13,6 +13,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import uk.gov.hmcts.cp.bulkresulting.search.port.AccountNumbers;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BatchSnapshot;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BulkBusinessTypes;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
@@ -38,9 +39,14 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.ShareStates;
  *     per user, filter and the business types searched.</li>
  *     <li>Hearing's share state is read once per date and courtroom, fresh on every request.
  *     Hearings shared for the day, or with an application, are dropped.</li>
- *     <li>The batch store hides, in this order, hearings in flight in any batch and hearings bulk
- *     shared for the searched date, counting each under the first reason, and labels those whose
- *     latest bulk attempt did not share. The counts are logged and carried on the page.</li>
+ *     <li>A first read of the batch store finds the hearings in flight in any batch and those bulk
+ *     shared for the searched date; they stay hidden and their drafts are not read.</li>
+ *     <li>Hearing's draft is read for every hearing left, at most the parallelism at once, fresh on
+ *     every request and before ordering and paging; a failed read fails the search.</li>
+ *     <li>One snapshot of the batch store then decides the page: hearings in flight, shared by bulk,
+ *     or with a draft that is not bulk's own (a version bulk recorded) are hidden, each counted under
+ *     the first reason; the rest are labelled from their latest bulk attempt, and the caller's
+ *     in-flight count is taken from it. The counts are logged and carried on the page.</li>
  *     <li>Progression gives the account number of each case on the page shown.</li>
  * </ol>
  */
@@ -56,6 +62,7 @@ public class HearingSearchService {
     private final ShareStates hearings;
     private final AccountNumbers progression;
     private final BulkBusinessTypes businessTypes;
+    private final HearingDrafts drafts;
     private final BatchState batchState;
     private final BoundedParallel parallel;
     private final Cache<CandidateKey, List<CandidateHearing>> candidateCache;
@@ -81,6 +88,7 @@ public class HearingSearchService {
         this.hearings = clients.hearings();
         this.progression = clients.progression();
         this.businessTypes = clients.businessTypes();
+        this.drafts = clients.drafts();
         this.batchState = batchState;
         this.parallel = parallel;
         this.candidateCache = candidateCache;
@@ -153,17 +161,29 @@ public class HearingSearchService {
                 new CandidateKey(caller.userId(), filter.withoutPage(), types),
                 key -> loadCandidates(caller, filter, types));
         final List<CandidateHearing> unshared = applyShareState(caller, court, candidates);
+        // First read: only to skip the draft reads of hearings already hidden, which stay hidden.
         final Set<UUID> inFlight = batchState.inFlight(idsOf(unshared));
         final List<CandidateHearing> notInFlight = unshared.stream()
                 .filter(hearing -> !inFlight.contains(hearing.hearingId())).toList();
         final Set<UUID> sharedByBulk = batchState.sharedByBulk(idsOf(notInFlight), filter.hearingDate());
-        final List<CandidateHearing> listed = notInFlight.stream()
+        final List<CandidateHearing> left = notInFlight.stream()
                 .filter(hearing -> !sharedByBulk.contains(hearing.hearingId())).toList();
-        final HiddenCounts hidden = new HiddenCounts(unshared.size() - notInFlight.size(),
-                notInFlight.size() - listed.size(), 0);
+
+        // Fresh on every request and page, never cached; a failed read fails the search.
+        final List<HearingDraft> draftsLeft = parallel.map(left,
+                hearing -> drafts.draft(hearing.hearingId(), filter.hearingDate(), caller));
+        final BatchSnapshot snapshot = batchState.snapshot(idsOf(left), filter.hearingDate(), userId);
+        final Hiding hiding = new Hiding(unshared.size() - notInFlight.size(), notInFlight.size() - left.size());
+        final List<CandidateHearing> listed = new ArrayList<>(left.size());
+        for (int i = 0; i < left.size(); i++) {
+            if (hiding.keeps(left.get(i).hearingId(), draftsLeft.get(i), snapshot)) {
+                listed.add(left.get(i));
+            }
+        }
+        final HiddenCounts hidden = hiding.counts();
         LOGGER.info("Hidden: {} in flight, {} shared by bulk, {} with a draft", hidden.inFlight(),
                 hidden.sharedByBulk(), hidden.draft());
-        final Set<UUID> failed = batchState.failedToShare(idsOf(listed));
+        final Set<UUID> failed = snapshot.labelled();
 
         final List<HearingRow> rows = new ArrayList<>(listed.size());
         for (final CandidateHearing hearing : listed) {
@@ -176,7 +196,7 @@ public class HearingSearchService {
         final int from = (int) Math.min(rows.size(), (filter.page() - 1L) * PAGE_SIZE);
         final List<HearingRow> pageRows = rows.subList(from, Math.min(rows.size(), from + PAGE_SIZE));
         return new SearchPage(filter.page(), PAGE_SIZE, rows.size(), pageRows, accountNumbers(caller, pageRows),
-                batchState.inFlightCountFor(userId), hidden);
+                snapshot.inFlightCount(), hidden);
     }
 
     private static List<UUID> idsOf(final List<CandidateHearing> hearings) {
@@ -302,5 +322,51 @@ public class HearingSearchService {
     }
 
     private record RoomDay(LocalDate date, UUID courtRoomId) {
+    }
+
+    /**
+     * Decides, from the snapshot, whether each hearing left after the first read is listed, and counts
+     * each hidden hearing under the first reason that hides it: in flight, shared by bulk, then a
+     * draft that is not bulk's own.
+     */
+    private static final class Hiding {
+
+        private int inFlight;
+        private int sharedByBulk;
+        private int draft;
+
+        private Hiding(final int inFlight, final int sharedByBulk) {
+            this.inFlight = inFlight;
+            this.sharedByBulk = sharedByBulk;
+        }
+
+        private boolean keeps(final UUID hearingId, final HearingDraft hearingDraft, final BatchSnapshot snapshot) {
+            boolean kept = false;
+            if (snapshot.inFlight().contains(hearingId)) {
+                inFlight++;
+            } else if (snapshot.sharedByBulk().contains(hearingId)) {
+                sharedByBulk++;
+            } else if (isBulksOrNone(hearingId, hearingDraft, snapshot)) {
+                kept = true;
+            } else {
+                draft++;
+            }
+            return kept;
+        }
+
+        // Bulk's own draft is the one whose version bulk recorded for the hearing and date.
+        private static boolean isBulksOrNone(final UUID hearingId, final HearingDraft hearingDraft,
+                                             final BatchSnapshot snapshot) {
+            final Integer written = snapshot.versionsWritten().get(hearingId);
+            return switch (hearingDraft) {
+                case HearingDraft.None() -> true;
+                case HearingDraft.Versioned(int version) -> Integer.valueOf(version).equals(written);
+                case HearingDraft.NotBulks() -> false;
+            };
+        }
+
+        private HiddenCounts counts() {
+            return new HiddenCounts(inFlight, sharedByBulk, draft);
+        }
     }
 }

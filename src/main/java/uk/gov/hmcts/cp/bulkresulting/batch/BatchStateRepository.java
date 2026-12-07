@@ -3,9 +3,12 @@ package uk.gov.hmcts.cp.bulkresulting.batch;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BatchSnapshot;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
@@ -24,6 +27,10 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.BulkDraftVersions;
  *     {@link LabelStatuses#FAILED_TO_SHARE}. When a row was last updated does not count.</li>
  *     <li><b>In-flight count:</b> the caller's own in-flight hearings, for the banner.</li>
  * </ul>
+ *
+ * <p>The snapshot reads all of these, and bulk's own draft versions, in one read-only
+ * {@code REPEATABLE READ} transaction: no lock, no network call, and one view of what was committed,
+ * so a batch committed while it runs is in all of what it returns or in none of it.</p>
  */
 public class BatchStateRepository implements BatchState {
 
@@ -31,28 +38,46 @@ public class BatchStateRepository implements BatchState {
     private static final String HEARING_IDS = "hearingIds";
 
     private final JdbcClient jdbcClient;
-    private final TransactionTemplate transactions;
+    private final TransactionTemplate snapshotTransaction;
     private final BulkDraftVersions draftVersions;
 
     /**
      * Creates the repository.
      *
      * @param jdbcClient    the JDBC client
-     * @param transactions  the transactions the snapshot runs in
+     * @param transactions  the transactions the snapshot runs in; it runs read-only at
+     *                      {@code REPEATABLE READ} whatever the template's own settings
      * @param draftVersions bulk's own draft versions, read inside the snapshot
      */
     public BatchStateRepository(final JdbcClient jdbcClient, final TransactionTemplate transactions,
                                 final BulkDraftVersions draftVersions) {
         this.jdbcClient = jdbcClient;
-        this.transactions = transactions;
+        final TransactionTemplate snapshot = new TransactionTemplate(
+                Objects.requireNonNull(transactions.getTransactionManager(), "transactionManager"), transactions);
+        snapshot.setReadOnly(true);
+        snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        this.snapshotTransaction = snapshot;
         this.draftVersions = draftVersions;
     }
 
+    /**
+     * Reads the snapshot that decides the search.
+     *
+     * @param hearingIds  the hearings
+     * @param hearingDate the searched hearing date
+     * @param userId      the caller
+     * @return the snapshot
+     */
     @Override
     public BatchSnapshot snapshot(final Collection<UUID> hearingIds, final LocalDate hearingDate,
                                   final UUID userId) {
-        return new BatchSnapshot(inFlight(hearingIds), sharedByBulk(hearingIds, hearingDate),
-                failedToShare(hearingIds), java.util.Map.of(), inFlightCountFor(userId));
+        return Objects.requireNonNull(snapshotTransaction.execute(status -> {
+            final Set<UUID> inFlight = inFlight(hearingIds);
+            final Set<UUID> sharedByBulk = sharedByBulk(hearingIds, hearingDate);
+            final Set<UUID> labelled = failedToShare(hearingIds);
+            final Map<UUID, Integer> versions = draftVersions.versionsWritten(hearingIds, hearingDate);
+            return new BatchSnapshot(inFlight, sharedByBulk, labelled, versions, inFlightCountFor(userId));
+        }), "snapshot");
     }
 
     /**
@@ -110,8 +135,7 @@ public class BatchStateRepository implements BatchState {
      * @param hearingIds the hearings
      * @return those to label "Failed to share"
      */
-    @Override
-    public Set<UUID> failedToShare(final Collection<UUID> hearingIds) {
+    private Set<UUID> failedToShare(final Collection<UUID> hearingIds) {
         final Set<UUID> result = new HashSet<>();
         if (!hearingIds.isEmpty()) {
             result.addAll(jdbcClient.sql("""
@@ -139,8 +163,7 @@ public class BatchStateRepository implements BatchState {
      * @param userId the user's id
      * @return the count
      */
-    @Override
-    public int inFlightCountFor(final UUID userId) {
+    private int inFlightCountFor(final UUID userId) {
         return jdbcClient.sql("""
                         SELECT count(*) FROM bulk_resulting_hearing h
                         JOIN bulk_resulting b ON b.bulk_id = h.bulk_id

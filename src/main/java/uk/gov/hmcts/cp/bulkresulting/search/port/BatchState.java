@@ -5,7 +5,10 @@ import java.util.Collection;
 import java.util.Set;
 import java.util.UUID;
 
-/** The search's reads of the service's own batch store. */
+/**
+ * The search's reads of the service's own batch store: a first read of in flight and shared by bulk,
+ * only to skip draft reads for hearings already hidden, then one snapshot that decides the page.
+ */
 public interface BatchState {
 
     /**
@@ -25,22 +28,6 @@ public interface BatchState {
      * @return those shared by bulk
      */
     Set<UUID> sharedByBulk(Collection<UUID> hearingIds, LocalDate hearingDate);
-
-    /**
-     * Which of the hearings' latest bulk attempt did not share.
-     *
-     * @param hearingIds the hearings
-     * @return those to label as failed to share
-     */
-    Set<UUID> failedToShare(Collection<UUID> hearingIds);
-
-    /**
-     * How many hearings the user has in flight.
-     *
-     * @param userId the user's id
-     * @return the count
-     */
-    int inFlightCountFor(UUID userId);
 
     /**
      * Reads, in one snapshot, what decides the search: the hearings in flight, those bulk shared for
