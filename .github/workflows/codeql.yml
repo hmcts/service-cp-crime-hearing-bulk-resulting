@@ -1,6 +1,8 @@
 name: CodeQL
 
 on:
+  # The merge queue's candidate commit must report every required check, or the queue stalls.
+  merge_group:
   pull_request:
     branches:
       - master
@@ -88,6 +90,9 @@ jobs:
           path: build/resources/main/META-INF/sbom/application.cdx.json
 
   DAST:
+    # Not a required check; the PR run already scanned the change, so the merge queue does not wait
+    # for it.
+    if: github.event_name != 'merge_group'
     runs-on: ubuntu-latest
     # zaproxy/action-baseline files a GitHub issue with the scan result by default
     permissions:
