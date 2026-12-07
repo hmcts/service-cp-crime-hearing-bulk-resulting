@@ -35,7 +35,7 @@ existing hearing user interface; it consumes this service and is not specified h
 
 ## Programme
 Crime Common Platform (CPP) — Modern by Default (MbD)
-Organisation: HMCTS / Ministry of Justice — Team: results-validation-service-team (CODEOWNERS)
+Organisation: HMCTS / Ministry of Justice — Team: resulting-domain-team (CODEOWNERS)
 Jira: epic CHD-2035 / CRA-390; each feature's stories are named in its spec and in the
 constitution's Increments
 
