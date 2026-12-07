@@ -53,6 +53,10 @@ import uk.gov.moj.cpp.authz.http.config.HttpAuthzProperties;
  * <p>Both behaviours stay active when the authorisation filter is disabled
  * ({@code authz.http.enabled=false}); the excluded prefixes and the header name then take that
  * filter's defaults.</p>
+ *
+ * <p>A null or blank {@code authz.http.action-header} stops the application at start-up: the
+ * authorisation filter would then read no action header at all, so every request would be named
+ * {@code "<METHOD> <path>"} and refused.</p>
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
@@ -65,7 +69,6 @@ public class ActionHeaderFilter extends OncePerRequestFilter {
     /** The action for {@code GET /} (and HEAD). */
     public static final String ROOT = "bulkresulting.root";
 
-    private static final String DEFAULT_ACTION_HEADER = "CPP-ACTION";
     private static final String CONTENT_TYPE = "Content-Type";
     private static final String ACCEPT = "Accept";
     private static final Set<String> READ = Set.of("GET", "HEAD");
@@ -101,12 +104,17 @@ public class ActionHeaderFilter extends OncePerRequestFilter {
      * Takes the excluded path prefixes and the action header's name from the given properties.
      *
      * @param authzProperties the authorisation filter's properties
+     * @throws IllegalStateException when the action header's name is null or blank
      */
     public ActionHeaderFilter(final HttpAuthzProperties authzProperties) {
         super();
         this.excludePathPrefixes = List.copyOf(authzProperties.getExcludePathPrefixes());
         final String header = authzProperties.getActionHeader();
-        this.actionHeader = header == null || header.isBlank() ? DEFAULT_ACTION_HEADER : header;
+        if (header == null || header.isBlank()) {
+            throw new IllegalStateException("authz.http.action-header must name the action header (for example"
+                    + " CPP-ACTION); it is null or blank, so the authorisation filter would read no action");
+        }
+        this.actionHeader = header;
     }
 
     @Override

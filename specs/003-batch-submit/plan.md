@@ -340,15 +340,21 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
 
 - `ActionHeaderFilter` already maps by method and path, delivered ahead of this feature: its route
   list pairs methods with a whole-path pattern (GET (and HEAD) for a read), other methods on a
-  mapped path get no action and a caller's action header (`CPP-ACTION`) is removed, so the
-  authorisation filter names the request `"<METHOD> <path>"` and no rule admits it. This feature
-  adds only three routes: `POST /batches` → `bulkresulting.submit-batch`, GET (and HEAD) `/batches`
-  → `bulkresulting.list-batches`, and GET (and HEAD) `/batches/{any one segment}` (pattern
-  `/batches/[^/]+`) → `bulkresulting.get-batch`. Each mapping is pinned by a test.
+  mapped path get no action and a caller's action header is removed, so the authorisation filter
+  names the request `"<METHOD> <path>"` and no rule admits it. The header is the one the
+  authorisation filter reads, `authz.http.action-header` (`CPP-ACTION`); a null or blank value stops
+  the service at start-up. OPTIONS requests and paths under `authz.http.exclude-path-prefixes`
+  (`/actuator` and `/error` today) are passed through without an action and without the media-type
+  check. This feature adds only three routes: `POST /batches` → `bulkresulting.submit-batch`, GET
+  (and HEAD) `/batches` → `bulkresulting.list-batches`, and GET (and HEAD) `/batches/{any one
+  segment}` (pattern `/batches/[^/]+`) → `bulkresulting.get-batch`. Each mapping is pinned by a
+  test.
 - FR-031a is also delivered ahead of this feature: `ActionHeaderFilter` refuses an
   `application/vnd.` media type in `Content-Type` with 415 and in any `Accept` header with 406
-  before authorisation, as the shared filter ranks a vendor media type above `CPP-ACTION`. No change
-  here; the batch endpoints consume and produce plain JSON.
+  before authorisation, as the shared filter ranks a vendor media type above `CPP-ACTION`; these
+  answers carry no `code` (FR-032). The guard relies on running before the authorisation filter:
+  `authz.http.filter-order` must not be set at or below `HIGHEST_PRECEDENCE`. No change here; the
+  batch endpoints consume and produce plain JSON.
 - The interim rule admits the three new actions. The commented permission rule names all six
   actions; User Story 7 removes the interim rule and enables it in one rule change, with no code
   gate, after the permission's object and action strings are confirmed against usersgroups' data.

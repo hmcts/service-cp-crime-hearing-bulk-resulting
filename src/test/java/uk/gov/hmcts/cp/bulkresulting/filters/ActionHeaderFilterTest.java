@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.filters;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Collections;
@@ -9,6 +10,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -260,22 +262,21 @@ class ActionHeaderFilterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", " "})
-    void a_blank_action_header_setting_should_fall_back_to_cpp_action(final String header) throws Exception {
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "\t"})
+    void a_null_or_blank_action_header_setting_should_stop_start_up(final String header) {
         final HttpAuthzProperties properties = properties(List.of());
         properties.setActionHeader(header);
 
-        assertThat(pass(new ActionHeaderFilter(properties), request("GET", "/config")).getHeader(ACTION))
-                .isEqualTo(ActionHeaderFilter.GET_CONFIG);
+        assertThatThrownBy(() -> new ActionHeaderFilter(properties))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("authz.http.action-header");
     }
 
     @Test
-    void a_missing_action_header_setting_should_fall_back_to_cpp_action() throws Exception {
-        final HttpAuthzProperties properties = properties(List.of());
-        properties.setActionHeader(null);
-
-        assertThat(pass(new ActionHeaderFilter(properties), request("GET", "/config")).getHeader(ACTION))
-                .isEqualTo(ActionHeaderFilter.GET_CONFIG);
+    void the_default_properties_should_use_cpp_action() throws Exception {
+        assertThat(pass(new ActionHeaderFilter(new HttpAuthzProperties()), request("GET", "/config"))
+                .getHeader(ACTION)).isEqualTo(ActionHeaderFilter.GET_CONFIG);
     }
 
     @Test
