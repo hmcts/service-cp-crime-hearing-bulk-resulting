@@ -26,7 +26,9 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.ListingResult;
  * {@code hearingDayCount} set. All matches come back in one page ({@code useMaxPageSize=true}),
  * up to listing's configured maximum; {@code results} is the full count and is required, and
  * {@code pageCount}, when present, must be a whole number. An answer with no body, no whole-number
- * {@code results} or a {@code pageCount} that is not a whole number is a bad response (502).
+ * {@code results}, a {@code pageCount} that is not a whole number, or a negative count is a bad
+ * response (502). A bad body arrives on a 2xx answer whose exact code the HTTP client does not
+ * pass on, so such a failure is reported with status 200.
  */
 public class ListingClient implements CandidateSource {
 
@@ -78,17 +80,18 @@ public class ListingClient implements CandidateSource {
 
     private static ListingResult toResult(final JsonNode body) {
         final JsonNode results = body.get("results");
-        if (results == null || !results.isIntegralNumber() || !results.canConvertToLong()) {
-            throw badResponse("listing answered with no whole-number results total");
+        if (results == null || !results.isIntegralNumber() || !results.canConvertToLong()
+                || results.asLong() < 0) {
+            throw badResponse("listing answered with no whole-number results total of zero or more");
         }
         final JsonNode pageCount = body.get("pageCount");
         final Optional<Integer> pages;
         if (pageCount == null || pageCount.isNull()) {
             pages = Optional.empty();
-        } else if (pageCount.isIntegralNumber() && pageCount.canConvertToInt()) {
+        } else if (pageCount.isIntegralNumber() && pageCount.canConvertToInt() && pageCount.asInt() >= 0) {
             pages = Optional.of(pageCount.asInt());
         } else {
-            throw badResponse("listing answered with a page count that is not a whole number");
+            throw badResponse("listing answered with a page count that is not a whole number of zero or more");
         }
         final List<CandidateHearing> hearings = new ArrayList<>();
         int skipped = 0;
