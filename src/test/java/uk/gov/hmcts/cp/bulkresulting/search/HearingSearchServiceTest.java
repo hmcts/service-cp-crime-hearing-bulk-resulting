@@ -149,6 +149,42 @@ class HearingSearchServiceTest {
     }
 
     @Test
+    void search_with_no_eligible_hearing_should_return_no_pages_and_not_call_progression() {
+        courtAllowed();
+        when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(0, List.of()));
+
+        final SearchPage page = service.search(CALLER, filter(1));
+
+        assertThat(page.totalMatched()).isZero();
+        assertThat(page.totalPages()).isZero();
+        assertThat(page.pageSize()).isEqualTo(100);
+        assertThat(page.rows()).isEmpty();
+        verifyNoInteractions(progression);
+    }
+
+    @Test
+    void search_with_exactly_one_hundred_eligible_hearings_should_fill_one_page_and_leave_page_two_empty() {
+        courtAllowed();
+        final List<CandidateHearing> all = IntStream.range(0, 100)
+                .mapToObj(number -> candidate(String.format("Gus%03d", number), Optional.of(ROOM))).toList();
+        when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(all.size(), all));
+        final Map<UUID, HearingShareState> states = new HashMap<>();
+        all.forEach(hearing -> states.put(hearing.hearingId(), new HearingShareState(false, false)));
+        when(hearings.shareStates(DAY, COURT.courtCentreId(), ROOM, CALLER)).thenReturn(states);
+        when(progression.accountNumber(any(), any())).thenReturn(Optional.of("ACC"));
+
+        final SearchPage first = service.search(CALLER, filter(1));
+        final SearchPage second = service.search(CALLER, filter(2));
+
+        assertThat(first.totalMatched()).isEqualTo(100);
+        assertThat(first.totalPages()).isEqualTo(1);
+        assertThat(first.rows()).hasSize(100);
+        assertThat(second.totalMatched()).isEqualTo(100);
+        assertThat(second.totalPages()).isEqualTo(1);
+        assertThat(second.rows()).isEmpty();
+    }
+
+    @Test
     void search_on_another_hearing_date_should_not_be_served_from_the_candidate_cache() {
         courtAllowed();
         when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(0, List.of()));
