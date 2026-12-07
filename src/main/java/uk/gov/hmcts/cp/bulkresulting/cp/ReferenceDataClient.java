@@ -55,6 +55,8 @@ public class ReferenceDataClient implements Courts {
                 .flatMap(unit -> JsonFields.uuid(unit, "id").map(id -> new Court(id, ouCode, roomNames(unit))));
     }
 
+    // A blank or missing courtroom name is held as an empty one: the courtroom is at the court and
+    // has no name (Court.courtRoomName is then empty), so it sorts last and its group has no name.
     private static Map<UUID, String> roomNames(final JsonNode unit) {
         final Map<UUID, String> names = new LinkedHashMap<>();
         for (final JsonNode room : JsonFields.array(unit, "courtrooms")) {

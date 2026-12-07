@@ -9,7 +9,8 @@ import java.util.UUID;
  *
  * @param courtCentreId  the court centre id
  * @param ouCode         the OU code
- * @param courtRoomNames courtroom names by courtroom id
+ * @param courtRoomNames courtroom names by courtroom id; a courtroom with no name is held with a
+ *                       blank one, so it is still known to be at the court
  */
 public record Court(UUID courtCentreId, String ouCode, Map<UUID, String> courtRoomNames) {
 
@@ -28,10 +29,10 @@ public record Court(UUID courtCentreId, String ouCode, Map<UUID, String> courtRo
      * A courtroom's name.
      *
      * @param courtRoomId the courtroom id
-     * @return the name, if the courtroom is at this court
+     * @return the name, if the courtroom is at this court and has a name that is not blank
      */
     public Optional<String> courtRoomName(final UUID courtRoomId) {
-        return Optional.ofNullable(courtRoomNames.get(courtRoomId));
+        return Optional.ofNullable(courtRoomNames.get(courtRoomId)).filter(name -> !name.isBlank());
     }
 
     /**

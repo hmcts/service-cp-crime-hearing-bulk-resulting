@@ -134,25 +134,29 @@ class HearingSearchIT {
         assertThat(body.get("inFlightCount").asInt()).isEqualTo(1);
 
         final JsonNode groups = body.get("groups");
-        assertThat(groups).hasSize(2);
+        // The labelled hearing first in a group of its own, then each courtroom's rows by surname
+        // (the organisation name for an organisation).
+        assertThat(groups).hasSize(3);
         assertThat(groups.get(0).get("courtRoomName").asString()).isEqualTo("Courtroom 01");
-        assertThat(names(groups.get(0))).containsExactly("Bob Brown", "Dan Failed", "Zara Adams");
-        assertThat(groups.get(1).get("courtRoomName").asString()).isEqualTo("Courtroom 02");
-        assertThat(names(groups.get(1))).containsExactly("Carl Clark", "Acme Haulage Ltd (C)");
+        assertThat(names(groups.get(0))).containsExactly("Dan Failed");
+        assertThat(groups.get(0).get("hearings").get(0).get("failedToShare").asBoolean()).isTrue();
+        assertThat(groups.get(1).get("courtRoomName").asString()).isEqualTo("Courtroom 01");
+        assertThat(names(groups.get(1))).containsExactly("Zara Adams", "Bob Brown");
+        assertThat(groups.get(2).get("courtRoomName").asString()).isEqualTo("Courtroom 02");
+        assertThat(names(groups.get(2))).containsExactly("Acme Haulage Ltd (C)", "Carl Clark");
 
-        final JsonNode bob = groups.get(0).get("hearings").get(0);
+        final JsonNode bob = groups.get(1).get("hearings").get(1);
         assertThat(bob.get("hearingType").asString()).isEqualTo("Enforcement");
         assertThat(bob.get("urn").asString()).isEqualTo("URN000002");
         assertThat(bob.get("accountNumber").asString()).isEqualTo("ACC0000002");
         assertThat(bob.get("dateOfBirth").asString()).isEqualTo("1975-06-07");
         assertThat(bob.get("offenceTitles")).hasSize(2);
         assertThat(bob.get("failedToShare").asBoolean()).isFalse();
-        assertThat(groups.get(0).get("hearings").get(1).get("failedToShare").asBoolean()).isTrue();
 
-        final JsonNode zara = groups.get(0).get("hearings").get(2);
+        final JsonNode zara = groups.get(1).get("hearings").get(0);
         assertThat(zara.get("cases").get(0).get("defendants")).hasSize(2);
         assertThat(zara.get("accountNumber").asString()).isEqualTo("ACC0000001");
-        assertThat(groups.get(1).get("hearings").get(1).has("accountNumber")).isFalse();
+        assertThat(groups.get(2).get("hearings").get(0).has("accountNumber")).isFalse();
 
         WIREMOCK.verify(getRequestedFor(urlPathEqualTo(LISTING)).withHeader("CJSCPPUID", equalTo(USER))
                 .withQueryParam("businessType", equalTo("ENF"))
