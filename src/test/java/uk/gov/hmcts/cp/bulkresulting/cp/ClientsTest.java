@@ -9,6 +9,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import java.time.Duration;
@@ -19,9 +20,12 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import uk.gov.hmcts.cp.bulkresulting.search.CandidateHearing;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.HearingShareState;
 import uk.gov.hmcts.cp.bulkresulting.search.port.ListingQuery;
 import uk.gov.hmcts.cp.bulkresulting.search.port.ListingResult;
@@ -160,14 +164,59 @@ class ClientsTest {
     }
 
     @Test
-    void listing_without_results_should_count_the_hearings_and_an_empty_body_should_be_no_matches() {
-        wireMock.stubFor(get(urlPathMatching(".*/range-search")).willReturn(okJson("{\"hearings\":[]}")));
-        final ListingQuery query = new ListingQuery("B01AA00", LocalDate.of(2026, 12, 1),
-                Optional.of(UUID.randomUUID()), Optional.of("AM"), "ENF");
-
-        assertThat(new ListingClient(http).rangeSearch(query, CALLER).results()).isZero();
-
+    void listing_with_an_empty_body_should_fail_as_a_bad_response() {
         wireMock.stubFor(get(urlPathMatching(".*/range-search")).willReturn(aResponse().withStatus(200)));
-        assertThat(new ListingClient(http).rangeSearch(query, CALLER).hearings()).isEmpty();
+
+        assertListingBadResponse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "{\"hearings\":[]}",
+        "{\"results\":null,\"hearings\":[]}",
+        "{\"results\":\"7\",\"hearings\":[]}",
+        "{\"results\":7.5,\"hearings\":[]}",
+        "{\"results\":1,\"pageCount\":\"1\",\"hearings\":[]}",
+        "{\"results\":1,\"pageCount\":1.5,\"hearings\":[]}"
+    })
+    void listing_with_no_integer_total_or_a_non_integer_page_count_should_fail_as_a_bad_response(final String body) {
+        wireMock.stubFor(get(urlPathMatching(".*/range-search")).willReturn(okJson(body)));
+
+        assertListingBadResponse();
+    }
+
+    @Test
+    void listing_should_read_the_page_count_when_present() {
+        wireMock.stubFor(get(urlPathMatching(".*/range-search"))
+                .willReturn(okJson("{\"results\":3,\"pageCount\":2,\"hearings\":[]}")));
+
+        final ListingResult result = new ListingClient(http).rangeSearch(listingQuery(), CALLER);
+
+        assertThat(result.results()).isEqualTo(3);
+        assertThat(result.pageCount()).contains(2);
+    }
+
+    @Test
+    void listing_without_a_page_count_should_have_none() {
+        wireMock.stubFor(get(urlPathMatching(".*/range-search")).willReturn(okJson("{\"results\":0}")));
+
+        final ListingResult result = new ListingClient(http).rangeSearch(listingQuery(), CALLER);
+
+        assertThat(result.results()).isZero();
+        assertThat(result.pageCount()).isEmpty();
+        assertThat(result.hearings()).isEmpty();
+    }
+
+    private static ListingQuery listingQuery() {
+        return new ListingQuery("B01AA00", LocalDate.of(2026, 12, 1), Optional.of(UUID.randomUUID()),
+                Optional.of("AM"), "ENF");
+    }
+
+    private void assertListingBadResponse() {
+        assertThatThrownBy(() -> new ListingClient(http).rangeSearch(listingQuery(), CALLER))
+                .isInstanceOfSatisfying(CpDependencyException.class, failure -> {
+                    assertThat(failure.getKind()).isEqualTo(CpDependencyException.Kind.BAD_RESPONSE);
+                    assertThat(failure.getDependency()).isEqualTo("listing");
+                });
     }
 }

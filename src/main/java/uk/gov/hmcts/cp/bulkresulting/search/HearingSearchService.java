@@ -181,7 +181,8 @@ public class HearingSearchService {
         for (final String businessType : businessTypes) {
             final ListingResult result = listing.rangeSearch(new ListingQuery(filter.ouCode(), filter.hearingDate(),
                     filter.courtRoomId(), filter.session(), businessType), caller);
-            if (result.results() >= listingMaxResults) {
+            // A page count above 1 means listing's own page cap cut the list short.
+            if (result.results() >= listingMaxResults || result.pageCount().orElse(1) > 1) {
                 throw new TooManyResultsException("Too many hearings match. Narrow the search, for example "
                         + "by courtroom, session or business type");
             }

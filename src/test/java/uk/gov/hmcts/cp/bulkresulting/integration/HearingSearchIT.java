@@ -315,6 +315,46 @@ class HearingSearchIT {
     }
 
     @Test
+    void search_should_refuse_a_total_at_the_cap_for_one_business_type_before_any_hearing_call() throws Exception {
+        stubOtherCourt();
+        WIREMOCK.stubFor(get(urlPathEqualTo(LISTING)).withQueryParam("ouCode", equalTo(OTHER_COURT))
+                .withQueryParam("businessType", equalTo("ENF"))
+                .willReturn(okJson("{\"results\":0,\"pageCount\":1,\"hearings\":[]}")));
+        WIREMOCK.stubFor(get(urlPathEqualTo(LISTING)).withQueryParam("ouCode", equalTo(OTHER_COURT))
+                .withQueryParam("businessType", equalTo("ENF_AUTO"))
+                .willReturn(okJson("{\"results\":4000,\"pageCount\":1,\"hearings\":[]}")));
+
+        assertProblem(call("/hearings?ouCode=B01ZZ00&hearingDate=2026-12-01", USER), 422, "TOO_MANY_RESULTS");
+        WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/hearing-query-api/.*")));
+    }
+
+    @Test
+    void search_should_refuse_a_listing_answer_of_more_than_one_page_as_too_many_results() throws Exception {
+        stubOtherCourt();
+        WIREMOCK.stubFor(get(urlPathEqualTo(LISTING)).withQueryParam("ouCode", equalTo(OTHER_COURT))
+                .willReturn(okJson("{\"results\":10,\"pageCount\":2,\"hearings\":[]}")));
+
+        assertProblem(call("/hearings?ouCode=B01ZZ00&hearingDate=2026-12-01", USER), 422, "TOO_MANY_RESULTS");
+        WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/hearing-query-api/.*")));
+    }
+
+    @Test
+    void search_should_answer_502_when_listing_gives_no_usable_total() throws Exception {
+        stubOtherCourt();
+        for (final String body : List.of("", "{\"hearings\":[]}", "{\"results\":\"7\",\"hearings\":[]}",
+                "{\"results\":1,\"pageCount\":\"x\",\"hearings\":[]}")) {
+            WIREMOCK.stubFor(get(urlPathEqualTo(LISTING)).withQueryParam("ouCode", equalTo(OTHER_COURT))
+                    .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                            .withBody(body)));
+
+            final HttpResponse<String> response = call("/hearings?ouCode=B01ZZ00&hearingDate=2026-12-01", USER);
+
+            assertThat(response.statusCode()).as("listing body [%s]", body).isEqualTo(502);
+            assertProblem(response, 502, "DEPENDENCY_FAILED");
+        }
+    }
+
+    @Test
     void search_should_answer_503_when_listing_is_unavailable_and_502_when_it_fails() throws Exception {
         stubOtherCourt();
         WIREMOCK.stubFor(get(urlPathEqualTo(LISTING)).withQueryParam("ouCode", equalTo(OTHER_COURT))

@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -142,6 +143,24 @@ class HearingSearchServiceTest {
         service.search(CALLER, nextDay);
 
         verify(listing, times(2)).rangeSearch(any(), any());
+    }
+
+    @Test
+    void search_should_refuse_a_listing_answer_of_more_than_one_page_before_any_share_state_or_batch_read() {
+        courtAllowed();
+        when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(10, Optional.of(2),
+                List.of(candidate("Amy", Optional.of(ROOM)))));
+
+        assertThatThrownBy(() -> service.search(CALLER, filter(1))).isInstanceOf(TooManyResultsException.class);
+        verifyNoInteractions(hearings, batchState, progression);
+    }
+
+    @Test
+    void search_should_accept_a_listing_answer_of_one_page() {
+        courtAllowed();
+        when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(0, Optional.of(1), List.of()));
+
+        assertThat(service.search(CALLER, filter(1)).totalMatched()).isZero();
     }
 
     @Test

@@ -15,6 +15,7 @@ import uk.gov.hmcts.cp.bulkresulting.search.ListedDefendant;
 import uk.gov.hmcts.cp.bulkresulting.search.ListedOffence;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CandidateSource;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.ListingQuery;
 import uk.gov.hmcts.cp.bulkresulting.search.port.ListingResult;
 
@@ -23,7 +24,9 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.ListingResult;
  * hearings by OU code and business type. With a business type, listing answers from the court
  * scheduler: one entry per hearing day, its {@code hearingDays} cut to that day, with
  * {@code hearingDayCount} set. All matches come back in one page ({@code useMaxPageSize=true}),
- * up to listing's configured maximum; {@code results} is the full count.
+ * up to listing's configured maximum; {@code results} is the full count and is required, and
+ * {@code pageCount}, when present, must be a whole number. An answer with no body, no whole-number
+ * {@code results} or a {@code pageCount} that is not a whole number is a bad response (502).
  */
 public class ListingClient implements CandidateSource {
 
@@ -32,6 +35,7 @@ public class ListingClient implements CandidateSource {
     private static final Logger LOGGER = LoggerFactory.getLogger(ListingClient.class);
     private static final String PATH = "/listing-query-api/query/api/rest/listing/hearings/range-search";
     private static final String ACCEPT = "application/vnd.listing.search.hearings+json";
+    private static final int HTTP_OK = 200;
 
     private final CpHttpClient http;
 
@@ -65,10 +69,27 @@ public class ListingClient implements CandidateSource {
         params.put("useMaxPageSize", true);
         return http.getJson(DEPENDENCY, http.uri(PATH, params), ACCEPT, caller)
                 .map(ListingClient::toResult)
-                .orElseGet(() -> new ListingResult(0, List.of()));
+                .orElseThrow(() -> badResponse("listing answered with no body"));
+    }
+
+    private static CpDependencyException badResponse(final String message) {
+        return new CpDependencyException(DEPENDENCY, CpDependencyException.Kind.BAD_RESPONSE, HTTP_OK, message);
     }
 
     private static ListingResult toResult(final JsonNode body) {
+        final JsonNode results = body.get("results");
+        if (results == null || !results.isIntegralNumber() || !results.canConvertToLong()) {
+            throw badResponse("listing answered with no whole-number results total");
+        }
+        final JsonNode pageCount = body.get("pageCount");
+        final Optional<Integer> pages;
+        if (pageCount == null || pageCount.isNull()) {
+            pages = Optional.empty();
+        } else if (pageCount.isIntegralNumber() && pageCount.canConvertToInt()) {
+            pages = Optional.of(pageCount.asInt());
+        } else {
+            throw badResponse("listing answered with a page count that is not a whole number");
+        }
         final List<CandidateHearing> hearings = new ArrayList<>();
         int skipped = 0;
         for (final JsonNode hearing : JsonFields.array(body, "hearings")) {
@@ -82,9 +103,7 @@ public class ListingClient implements CandidateSource {
         if (skipped > 0) {
             LOGGER.warn("Skipped {} listing hearing(s) with no id or no hearing day", skipped);
         }
-        final JsonNode results = body.get("results");
-        final long count = results != null && results.isNumber() ? results.asLong() : hearings.size();
-        return new ListingResult(count, hearings);
+        return new ListingResult(results.asLong(), pages, hearings);
     }
 
     private static Optional<CandidateHearing> toCandidate(final JsonNode hearing) {
