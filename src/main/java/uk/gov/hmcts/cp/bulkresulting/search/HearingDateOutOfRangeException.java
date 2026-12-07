@@ -3,7 +3,7 @@ package uk.gov.hmcts.cp.bulkresulting.search;
 import java.io.Serial;
 
 /**
- * The hearing date is in the past or beyond the search window (400, HEARING_DATE_OUT_OF_RANGE). Its own
+ * The hearing date is after today (400, HEARING_DATE_OUT_OF_RANGE). Its own
  * handler wins over the {@link InvalidFilterException} handler because Spring picks the closest match by
  * exception depth.
  */

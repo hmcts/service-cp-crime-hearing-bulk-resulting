@@ -122,13 +122,12 @@ public class ServiceConfiguration {
     /**
      * The filter factory.
      *
-     * @param clock      the clock
-     * @param properties the settings
+     * @param clock the clock
      * @return the factory
      */
     @Bean
-    public SearchFilterFactory searchFilterFactory(final Clock clock, final BulkResultingProperties properties) {
-        return new SearchFilterFactory(clock, properties.search().searchWindowDays());
+    public SearchFilterFactory searchFilterFactory(final Clock clock) {
+        return new SearchFilterFactory(clock);
     }
 
     /**

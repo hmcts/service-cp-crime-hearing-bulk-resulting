@@ -93,13 +93,13 @@ class HearingSearchIT {
                 + "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions");
     }
 
-    /** Fixes today so the stubbed hearing day (1 December 2026) is inside the search window. */
+    /** Fixes today as 2 December 2026, so the stubbed hearing day (1 December 2026) is yesterday. */
     @TestConfiguration
     static class FixedClock {
         @Bean
         @Primary
         Clock fixedClock() {
-            return Clock.fixed(Instant.parse("2026-11-27T09:00:00Z"), ZoneId.of("Europe/London"));
+            return Clock.fixed(Instant.parse("2026-12-02T09:00:00Z"), ZoneId.of("Europe/London"));
         }
     }
 
@@ -195,19 +195,17 @@ class HearingSearchIT {
     }
 
     @Test
-    void search_should_refuse_a_hearing_date_outside_the_window_as_out_of_range() throws Exception {
-        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-11-26", USER), 400,
-                "HEARING_DATE_OUT_OF_RANGE");
-        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-26", USER), 400,
+    void search_should_refuse_a_future_hearing_date_as_out_of_range() throws Exception {
+        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-03", USER), 400,
                 "HEARING_DATE_OUT_OF_RANGE");
         WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(LISTING)));
     }
 
     @Test
-    void search_should_accept_the_last_day_of_the_window() throws Exception {
-        assertThat(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-25", USER).statusCode()).isEqualTo(200);
-        WIREMOCK.verify(getRequestedFor(urlPathEqualTo(LISTING)).withQueryParam("startDate", equalTo("2026-12-25"))
-                .withQueryParam("endDate", equalTo("2026-12-25")));
+    void search_should_accept_a_date_a_year_ago() throws Exception {
+        assertThat(call("/hearings?ouCode=B01AA00&hearingDate=2025-12-02", USER).statusCode()).isEqualTo(200);
+        WIREMOCK.verify(getRequestedFor(urlPathEqualTo(LISTING)).withQueryParam("startDate", equalTo("2025-12-02"))
+                .withQueryParam("endDate", equalTo("2025-12-02")));
     }
 
     @Test

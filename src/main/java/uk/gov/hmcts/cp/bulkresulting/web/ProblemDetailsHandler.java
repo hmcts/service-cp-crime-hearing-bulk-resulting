@@ -40,7 +40,7 @@ public class ProblemDetailsHandler {
     }
 
     /**
-     * A hearing date in the past or beyond the search window.
+     * A hearing date after today.
      *
      * @param exception the failure
      * @return 400

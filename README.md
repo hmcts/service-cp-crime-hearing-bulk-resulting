@@ -14,7 +14,7 @@ The context path is `/bulkresulting`. Through the gateway the UI calls `/api/bul
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/hearings` | Allocated magistrates' enforcement hearings (ENF, ENF_AUTO) at a court that are eligible for bulk resulting: grouped by hearing date and courtroom, 100 rows per page, with the caller's in-flight count and the "failed to share" flag |
-| GET | `/config` | `maxBatchSize` and `searchWindowDays` |
+| GET | `/config` | `maxBatchSize` |
 | GET | `/actuator/health` | Liveness and readiness (no user needed) |
 
 Every other call needs the `CJSCPPUID` header, which the gateway sets from the user's session; without
@@ -30,7 +30,7 @@ The service calls each Common Platform API **as the user** (`CJSCPPUID` passed t
 4. **batch store** (Postgres): hearings in flight in a bulk batch are hidden; the "failed to share" flag comes from the latest bulk attempt.
 5. **progression**: the account number of each case on the page shown.
 
-The date window is today to today plus 28 days; past dates cannot be searched.
+The hearing date is today or any earlier date (today in Europe/London); a future date is refused.
 
 ## Configuration
 
@@ -41,7 +41,6 @@ The date window is today to today plus 28 days; past dates cannot be searched.
 | `SERVER_PORT` | `4550` | HTTP port |
 | `SERVER_SERVLET_CONTEXT_PATH` | `/bulkresulting` | Context path |
 | `BULK_MAX_BATCH_SIZE` | `100` | Published by `GET /config` |
-| `BULK_SEARCH_WINDOW_DAYS` | `28` | Days after today a search may reach |
 | `BULK_LISTING_MAX_RESULTS` | `4000` | Listing result count that is refused as too broad |
 | `CP_CONNECT_TIMEOUT`, `CP_READ_TIMEOUT`, `CP_MAX_ATTEMPTS`, `CP_PARALLELISM` | `2s`, `30s`, `3`, `10` | Common Platform client settings |
 
@@ -64,7 +63,7 @@ With the compose stack up:
 
 ```bash
 curl -H 'CJSCPPUID: 77777777-7777-4777-8777-777777777777' \
-  'http://localhost:4550/bulkresulting/hearings?ouCode=B01AA00&hearingDate=<a date in the next 28 days>'
+  'http://localhost:4550/bulkresulting/hearings?ouCode=B01AA00&hearingDate=<today or an earlier date>'
 ```
 
 ## Deployment
