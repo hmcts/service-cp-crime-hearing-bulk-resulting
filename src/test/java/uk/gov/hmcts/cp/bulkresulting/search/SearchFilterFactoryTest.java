@@ -9,7 +9,6 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
 
 class SearchFilterFactoryTest {
 
@@ -24,7 +23,7 @@ class SearchFilterFactoryTest {
 
         assertThat(filter.ouCode()).isEqualTo("B01AA00");
         assertThat(filter.hearingDate()).isEqualTo(TODAY);
-        assertThat(filter.session()).isEqualTo(CourtSession.ANY);
+        assertThat(filter.session()).isEmpty();
         assertThat(filter.businessType()).isEmpty();
         assertThat(filter.courtRoomId()).isEmpty();
         assertThat(filter.page()).isEqualTo(1);
@@ -33,11 +32,12 @@ class SearchFilterFactoryTest {
     @Test
     void create_with_every_value_should_keep_them_and_drop_the_page_for_the_cache_key() {
         final UUID room = UUID.randomUUID();
-        final SearchFilter filter = factory.create("B01AA00", TODAY.plusDays(28), room, CourtSession.PM,
+        final SearchFilter filter = factory.create("B01AA00", TODAY.plusDays(28), room, "PM",
                 "ENF_AUTO", 3);
 
         assertThat(filter.courtRoomId()).contains(room);
-        assertThat(filter.businessType()).contains(BusinessType.ENF_AUTO);
+        assertThat(filter.session()).contains("PM");
+        assertThat(filter.businessType()).contains("ENF_AUTO");
         assertThat(filter.withoutPage().page()).isEqualTo(1);
         assertThat(filter.withoutPage().hearingDate()).isEqualTo(TODAY.plusDays(28));
     }

@@ -40,6 +40,11 @@ public class HearingsController implements HearingsApi {
                                                                 final Integer page) {
         final CallerContext caller = new CallerContext(CJSCPPUID, Optional.ofNullable(CPPCLIENTCORRELATIONID));
         return ResponseEntity.ok(SearchResponseAssembler.toResponse(searchService.search(caller,
-                filterFactory.create(ouCode, hearingDate, courtRoomId, session, businessType, page))));
+                filterFactory.create(ouCode, hearingDate, courtRoomId, sessionCode(session), businessType, page))));
+    }
+
+    // The generated session maps to its plain code at the boundary; ANY, like no session, means any.
+    private static String sessionCode(final CourtSession session) {
+        return session == null || session == CourtSession.ANY ? null : session.getValue();
     }
 }

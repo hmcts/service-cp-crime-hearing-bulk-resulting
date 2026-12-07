@@ -12,7 +12,6 @@ import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
 import uk.gov.hmcts.cp.bulkresulting.search.port.AccountNumbers;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
@@ -176,17 +175,14 @@ public class HearingSearchService {
     // One listing query per business type: at most two.
     @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
     private List<CandidateHearing> loadCandidates(final CallerContext caller, final SearchFilter filter) {
-        final List<BusinessType> businessTypes = filter.businessType()
+        final List<String> businessTypes = filter.businessType()
                 .map(List::of)
-                .orElse(List.of(BusinessType.ENF, BusinessType.ENF_AUTO));
-        final Optional<String> session = filter.session() == CourtSession.ANY
-                ? Optional.empty()
-                : Optional.of(filter.session().getValue());
+                .orElse(List.of(BusinessType.ENF.getValue(), BusinessType.ENF_AUTO.getValue()));
         final Map<UUID, CandidateHearing> unique = new LinkedHashMap<>();
         int multiDay = 0;
-        for (final BusinessType businessType : businessTypes) {
+        for (final String businessType : businessTypes) {
             final ListingResult result = listing.rangeSearch(new ListingQuery(filter.ouCode(), filter.hearingDate(),
-                    filter.courtRoomId(), session, businessType.getValue()), caller);
+                    filter.courtRoomId(), filter.session(), businessType), caller);
             if (result.results() >= listingMaxResults) {
                 throw new TooManyResultsException("Too many hearings match. Narrow the search, for example "
                         + "by courtroom, session or business type");

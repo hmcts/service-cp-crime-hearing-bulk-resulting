@@ -19,7 +19,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
 import uk.gov.hmcts.cp.bulkresulting.search.port.AccountNumbers;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
@@ -57,7 +56,7 @@ class HearingSearchServiceTest {
     }
 
     private static SearchFilter filter(final int page) {
-        return new SearchFilter("B01AA00", DAY, Optional.empty(), CourtSession.ANY, Optional.of(BusinessType.ENF),
+        return new SearchFilter("B01AA00", DAY, Optional.empty(), Optional.empty(), Optional.of("ENF"),
                 page);
     }
 
@@ -123,8 +122,8 @@ class HearingSearchServiceTest {
     void search_on_another_hearing_date_should_not_be_served_from_the_candidate_cache() {
         courtAllowed();
         when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(0, List.of()));
-        final SearchFilter nextDay = new SearchFilter("B01AA00", DAY.plusDays(1), Optional.empty(), CourtSession.ANY,
-                Optional.of(BusinessType.ENF), 1);
+        final SearchFilter nextDay = new SearchFilter("B01AA00", DAY.plusDays(1), Optional.empty(), Optional.empty(),
+                Optional.of("ENF"), 1);
 
         service.search(CALLER, filter(1));
         service.search(CALLER, nextDay);

@@ -5,7 +5,6 @@ import java.time.LocalDate;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
-import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
 
 /**
  * Builds a {@link SearchFilter} from the request and checks the hearing date against the window:
@@ -35,7 +34,7 @@ public class SearchFilterFactory {
      * @param ouCode       the court's OU code
      * @param hearingDate  the hearing date to search
      * @param courtRoomId  the courtroom, or null for all
-     * @param session      the session, or null for any
+     * @param session      the session code (AM, PM or AD), or null for any
      * @param businessType the business type code, or null for both
      * @param page         the page, or null for 1
      * @return the filter
@@ -43,7 +42,7 @@ public class SearchFilterFactory {
      * @throws InvalidFilterException          when a value is missing or invalid
      */
     public SearchFilter create(final String ouCode, final LocalDate hearingDate, final UUID courtRoomId,
-                               final CourtSession session, final String businessType, final Integer page) {
+                               final String session, final String businessType, final Integer page) {
         if (ouCode == null || ouCode.isBlank()) {
             throw new InvalidFilterException("ouCode is required");
         }
@@ -63,7 +62,8 @@ public class SearchFilterFactory {
             throw new InvalidFilterException("page must be 1 or more");
         }
         return new SearchFilter(ouCode.trim().toUpperCase(Locale.ROOT), hearingDate,
-                Optional.ofNullable(courtRoomId), session == null ? CourtSession.ANY : session,
-                Optional.ofNullable(businessType).map(BusinessType::fromValue), pageNumber);
+                Optional.ofNullable(courtRoomId), Optional.ofNullable(session),
+                Optional.ofNullable(businessType).map(BusinessType::fromValue).map(BusinessType::getValue),
+                pageNumber);
     }
 }
