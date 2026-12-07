@@ -17,6 +17,7 @@ public class Application {
      *
      * @param args startup arguments
      */
+
     public static void main(final String[] args) {
         SpringApplication.run(Application.class, args);
     }
