@@ -71,6 +71,12 @@ environment with a past-dated fixture before User Story 1 is tasked. Default: pa
 today. If they do not, User Story 1 is not tasked until the listing and hearing owners have been
 asked for the change; the other stories go ahead.]
 
+*Status (Phase 3):* not yet confirmed. User Story 1 (T007, T008, T010 to T015) was built on the
+default above, that past dates behave as today, by decision of the feature owner. T001 stays open
+and is a merge gate: the feature does not merge until T001's outcome is recorded here. The WireMock
+tests pin this service's behaviour only; they cannot show what listing and hearing return for a
+past date.
+
 **Settings** (FR-004, User Story 6). `ConfigController` implements 0.2.0's `ConfigApi` and returns
 `maxBatchSize` from `bulkresulting.search.max-batch-size` (003 enforces the same value).
 
