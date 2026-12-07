@@ -104,6 +104,41 @@ class HearingRowOrderTest {
 
             assertThat(sorted(noDefendant, noFirstName, named)).containsExactly(named, noFirstName, noDefendant);
         }
+
+        @Test
+        void sort_labelled_rows_with_an_organisation_and_a_last_name_should_sort_by_the_organisation_name() {
+            final HearingRow brown = person(ROOM_1, "Courtroom 01", "Amy", "Brown", true);
+            final HearingRow acmeZulu = row(UUID.randomUUID(), ROOM_1, "Courtroom 01", null, "Zulu", "Acme", true);
+
+            assertThat(sorted(brown, acmeZulu)).containsExactly(acmeZulu, brown);
+        }
+
+        @Test
+        void sort_labelled_rows_with_a_blank_organisation_name_should_sort_by_the_last_name() {
+            final HearingRow adams = person(ROOM_1, "Courtroom 01", "Amy", "Adams", true);
+            final HearingRow blankOrganisationBrown = row(UUID.randomUUID(), ROOM_1, "Courtroom 01", "Amy", "Brown",
+                    "  ", true);
+            final HearingRow carter = person(ROOM_1, "Courtroom 01", "Amy", "Carter", true);
+
+            assertThat(sorted(adams, blankOrganisationBrown, carter))
+                    .containsExactly(adams, blankOrganisationBrown, carter);
+        }
+
+        @Test
+        void sort_labelled_rows_with_a_blank_last_name_and_no_organisation_should_put_it_after_named_rows() {
+            final HearingRow blankSurname = person(ROOM_1, "Courtroom 01", "Amy", " ", true);
+            final HearingRow adams = person(ROOM_1, "Courtroom 01", "Amy", "Adams", true);
+
+            assertThat(sorted(blankSurname, adams)).containsExactly(adams, blankSurname);
+        }
+
+        @Test
+        void sort_labelled_rows_with_a_blank_first_name_should_put_it_after_a_present_one() {
+            final HearingRow blankFirstName = person(ROOM_1, "Courtroom 01", "  ", "Adams", true);
+            final HearingRow zed = person(ROOM_1, "Courtroom 01", "Zed", "Adams", true);
+
+            assertThat(sorted(blankFirstName, zed)).containsExactly(zed, blankFirstName);
+        }
     }
 
     @Nested
