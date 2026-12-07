@@ -177,7 +177,7 @@ function incomplete(work, opts) {
 const REVIEWERS = [
   {
     key: 'code-reviewer', agentFile: '.claude/agents/code-reviewer.md', verdicts: ['PASS', 'NEEDS CHANGES'], pass: 'PASS',
-    ask: 'Review the range for logic errors, null safety, ports-and-adapters violations, swallowed exceptions, CP dependency failures not mapped to 403/502/503 problem details as design_rules.md states, a missing CJSCPPUID pass-through or a system-user fallback, any check of the user's court placements (must not exist; court consistency at submit is 003's), secrets, PII in logs, System.out, and the repo rules.',
+    ask: 'Review the range for logic errors, null safety, ports-and-adapters violations, swallowed exceptions, CP dependency failures not mapped to 403/502/503 problem details as design_rules.md states, a missing CJSCPPUID pass-through or a system-user fallback, any check of the court placements of the user (must not exist; court consistency at submit belongs to 003), secrets, PII in logs, System.out, and the repo rules.',
   },
   {
     key: 'qa', agentFile: '.claude/agents/qa.md', verdicts: ['PASS', 'FAIL'], pass: 'PASS',
@@ -185,7 +185,7 @@ const REVIEWERS = [
   },
   {
     key: 'spec-validator', agentFile: '.claude/agents/spec-validator.md', verdicts: ['COMPLIANT', 'DRIFT DETECTED'], pass: 'COMPLIANT',
-    ask: 'Check the range against the OpenAPI contract in the api repo (generated interfaces implemented, never redefined), the consumed CP context APIs, the spec's acceptance scenarios and functional requirements, and the constitution as it stands in this tree.',
+    ask: 'Check the range against the OpenAPI contract in the api repo (generated interfaces implemented, never redefined), the consumed CP context APIs, the acceptance scenarios and functional requirements of the spec, and the constitution as it stands in this tree.',
   },
 ]
 if (Array.isArray(a.reviewers) && a.reviewers.length === 0) {
