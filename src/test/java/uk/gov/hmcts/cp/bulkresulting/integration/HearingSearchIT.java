@@ -298,6 +298,8 @@ class HearingSearchIT {
         assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-03&page=0", USER), 400, "INVALID_FILTER");
         assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=", USER), 400,
                 "INVALID_FILTER");
+        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-03&businessType=", USER), 400,
+                "INVALID_FILTER");
         WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
     }
 

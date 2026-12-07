@@ -86,6 +86,13 @@ class SearchFilterFactoryTest {
                     .isInstanceOf(InvalidFilterException.class)
                     .isNotInstanceOf(HearingDateOutOfRangeException.class);
         }
+
+        @Test
+        void create_with_an_empty_business_type_and_tomorrow_should_refuse_the_business_type_first() {
+            assertThatThrownBy(() -> factory.create("B01AA00", TODAY.plusDays(1), null, null, "", null))
+                    .isInstanceOf(InvalidFilterException.class)
+                    .isNotInstanceOf(HearingDateOutOfRangeException.class);
+        }
     }
 
     @Test
