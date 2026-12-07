@@ -13,6 +13,7 @@ import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import uk.gov.hmcts.cp.bulkresulting.batch.BatchStateRepository;
 import uk.gov.hmcts.cp.bulkresulting.cp.CpHttpClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.FixedBulkBusinessTypes;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingQueryClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ListingClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ProgressionClient;
@@ -23,6 +24,7 @@ import uk.gov.hmcts.cp.bulkresulting.search.HearingSearchService;
 import uk.gov.hmcts.cp.bulkresulting.search.SearchFilterFactory;
 import uk.gov.hmcts.cp.bulkresulting.search.port.AccountNumbers;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BulkBusinessTypes;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CandidateSource;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Courts;
@@ -139,6 +141,16 @@ public class ServiceConfiguration {
     }
 
     /**
+     * The bulk business types: fixed until reference data marks them.
+     *
+     * @return the fixed set behind the bulk business types port
+     */
+    @Bean
+    public BulkBusinessTypes bulkBusinessTypes() {
+        return new FixedBulkBusinessTypes();
+    }
+
+    /**
      * The filter factory.
      *
      * @param clock the clock
@@ -156,13 +168,16 @@ public class ServiceConfiguration {
      * @param candidateSource the candidate hearings
      * @param shareStates     the share state
      * @param accountNumbers  the account numbers
+     * @param businessTypes   the bulk business types
      * @return the reads, grouped
      */
     @Bean
     public HearingSearchService.Clients searchClients(final Courts courts, final CandidateSource candidateSource,
                                                       final ShareStates shareStates,
-                                                      final AccountNumbers accountNumbers) {
-        return new HearingSearchService.Clients(courts, candidateSource, shareStates, accountNumbers);
+                                                      final AccountNumbers accountNumbers,
+                                                      final BulkBusinessTypes businessTypes) {
+        return new HearingSearchService.Clients(courts, candidateSource, shareStates, accountNumbers,
+                businessTypes);
     }
 
     /**

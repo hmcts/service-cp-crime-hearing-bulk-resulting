@@ -14,6 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import uk.gov.hmcts.cp.bulkresulting.search.port.AccountNumbers;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BulkBusinessTypes;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CandidateSource;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
@@ -28,9 +29,12 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.ShareStates;
  * The hearing search (solution design §6), run as the calling user.
  *
  * <ol>
+ *     <li>The bulk business types are read; a business type asked for must be one of them. With
+ *     none asked for, every bulk business type is searched, in ascending code order.</li>
  *     <li>Listing's range search, once per business type, gives the candidates. A search that
  *     listing reports as too big is refused. Multi-day hearings are dropped and the rest
- *     de-duplicated. Candidates are cached per user and filter.</li>
+ *     de-duplicated, each keeping the first business type that returned it. Candidates are cached
+ *     per user, filter and the business types searched.</li>
  *     <li>Hearing's share state is read once per date and courtroom, fresh on every request.
  *     Hearings shared for the day, or with an application, are dropped.</li>
  *     <li>The batch store hides hearings in flight and labels those whose latest bulk attempt did
@@ -49,6 +53,7 @@ public class HearingSearchService {
     private final CandidateSource listing;
     private final ShareStates hearings;
     private final AccountNumbers progression;
+    private final BulkBusinessTypes businessTypes;
     private final BatchState batchState;
     private final BoundedParallel parallel;
     private final Cache<CandidateKey, List<CandidateHearing>> candidateCache;
@@ -73,6 +78,7 @@ public class HearingSearchService {
         this.listing = clients.listing();
         this.hearings = clients.hearings();
         this.progression = clients.progression();
+        this.businessTypes = clients.businessTypes();
         this.batchState = batchState;
         this.parallel = parallel;
         this.candidateCache = candidateCache;
@@ -87,9 +93,10 @@ public class HearingSearchService {
      * @param listing       the candidate hearings (listing)
      * @param hearings      the share state (hearing)
      * @param progression   the account numbers (progression)
+     * @param businessTypes the bulk business types
      */
     public record Clients(Courts referenceData, CandidateSource listing, ShareStates hearings,
-                          AccountNumbers progression) {
+                          AccountNumbers progression, BulkBusinessTypes businessTypes) {
     }
 
     /**
@@ -101,12 +108,25 @@ public class HearingSearchService {
     }
 
     /**
-     * The candidate cache key: the user and the filter without its page.
+     * The candidate cache key: the user, the filter without its page and the business types searched,
+     * so a change to the bulk business types applies to the next search.
      *
      * @param userId the user
      * @param filter the filter on page 1
+     * @param types  the business type codes searched, in ascending order
      */
-    public record CandidateKey(String userId, SearchFilter filter) {
+    public record CandidateKey(String userId, SearchFilter filter, List<String> types) {
+
+        /**
+         * Copies the types.
+         *
+         * @param userId the user
+         * @param filter the filter on page 1
+         * @param types  the business type codes searched
+         */
+        public CandidateKey {
+            types = List.copyOf(types);
+        }
     }
 
     /**
@@ -118,6 +138,7 @@ public class HearingSearchService {
      */
     public SearchPage search(final CallerContext caller, final SearchFilter filter) {
         final UUID userId = parseUserId(caller.userId());
+        final List<String> types = typesToSearch(caller, filter);
         final Court court = court(caller, filter.ouCode());
         filter.courtRoomId().ifPresent(roomId -> {
             if (!court.hasCourtRoom(roomId)) {
@@ -126,7 +147,8 @@ public class HearingSearchService {
         });
 
         final List<CandidateHearing> candidates = candidateCache.get(
-                new CandidateKey(caller.userId(), filter.withoutPage()), key -> loadCandidates(caller, filter));
+                new CandidateKey(caller.userId(), filter.withoutPage(), types),
+                key -> loadCandidates(caller, filter, types));
         final List<CandidateHearing> unshared = applyShareState(caller, court, candidates);
         final List<UUID> ids = unshared.stream().map(CandidateHearing::hearingId).toList();
         final Set<UUID> inFlight = batchState.inFlight(ids);
@@ -156,6 +178,19 @@ public class HearingSearchService {
         }
     }
 
+    // Read on every request, before the court and the candidate cache; a given code is compared exactly.
+    private List<String> typesToSearch(final CallerContext caller, final SearchFilter filter) {
+        final Set<String> bulkTypes = businessTypes.current(caller);
+        return filter.businessType()
+                .map(code -> {
+                    if (!bulkTypes.contains(code)) {
+                        throw new BusinessTypeNotAllowedException("businessType is not a bulk business type");
+                    }
+                    return List.of(code);
+                })
+                .orElseGet(() -> bulkTypes.stream().sorted().toList());
+    }
+
     private Court court(final CallerContext caller, final String ouCode) {
         final Court cached = courtCache.getIfPresent(ouCode);
         final Court court;
@@ -170,15 +205,13 @@ public class HearingSearchService {
         return court;
     }
 
-    // One listing query per business type: at most two.
+    // One listing query per bulk business type searched.
     @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
-    private List<CandidateHearing> loadCandidates(final CallerContext caller, final SearchFilter filter) {
-        final List<String> businessTypes = filter.businessType()
-                .map(List::of)
-                .orElse(List.of(BusinessType.ENF.getValue(), BusinessType.ENF_AUTO.getValue()));
+    private List<CandidateHearing> loadCandidates(final CallerContext caller, final SearchFilter filter,
+                                                  final List<String> types) {
         final Map<UUID, CandidateHearing> unique = new LinkedHashMap<>();
         int multiDay = 0;
-        for (final String businessType : businessTypes) {
+        for (final String businessType : types) {
             final ListingResult result = listing.rangeSearch(new ListingQuery(filter.ouCode(), filter.hearingDate(),
                     filter.courtRoomId(), filter.session(), businessType), caller);
             // A page count above 1 means listing's own page cap cut the list short.
@@ -190,7 +223,7 @@ public class HearingSearchService {
                 if (hearing.isMultiDay()) {
                     multiDay++;
                 } else {
-                    unique.putIfAbsent(hearing.hearingId(), hearing);
+                    unique.putIfAbsent(hearing.hearingId(), hearing.withBusinessType(businessType));
                 }
             }
         }

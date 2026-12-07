@@ -267,8 +267,6 @@ class HearingSearchIT {
     void search_should_refuse_a_missing_or_invalid_filter() throws Exception {
         assertProblem(call("/hearings?ouCode=B01AA00", USER), 400, "INVALID_FILTER");
         assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=not-a-date", USER), 400, "INVALID_FILTER");
-        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=APP", USER), 400,
-                "INVALID_FILTER");
         assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=", USER), 400,
                 "INVALID_FILTER");
         WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(LISTING)));
@@ -301,6 +299,36 @@ class HearingSearchIT {
         assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=", USER), 400,
                 "INVALID_FILTER");
         WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
+    }
+
+    @Test
+    void search_with_a_business_type_that_is_not_bulk_should_be_refused_before_listing() throws Exception {
+        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=REM", USER), 400,
+                "BUSINESS_TYPE_NOT_ALLOWED");
+        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=REM&courtRoomId="
+                + UUID.randomUUID(), USER), 400, "BUSINESS_TYPE_NOT_ALLOWED");
+        WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
+    }
+
+    @Test
+    void search_for_tomorrow_with_a_non_bulk_type_and_a_foreign_courtroom_should_refuse_the_date_first()
+            throws Exception {
+        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-03&businessType=REM&courtRoomId="
+                + UUID.randomUUID(), USER), 400, "HEARING_DATE_OUT_OF_RANGE");
+    }
+
+    @Test
+    void search_should_carry_the_business_type_on_every_row() throws Exception {
+        final JsonNode body = MAPPER.readTree(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01", USER).body());
+
+        final List<JsonNode> rows = body.get("groups").valueStream()
+                .flatMap(group -> group.get("hearings").valueStream()).toList();
+        assertThat(rows).isNotEmpty().allSatisfy(row -> assertThat(row.hasNonNull("businessType")).isTrue());
+        assertThat(rows).filteredOn(row -> hearing(10).toString().equals(row.get("hearingId").asString()))
+                .singleElement().satisfies(row -> assertThat(row.get("businessType").asString()).isEqualTo("ENF_AUTO"));
+        // Hearing 2 is returned under both types and carries the first in code order.
+        assertThat(rows).filteredOn(row -> hearing(2).toString().equals(row.get("hearingId").asString()))
+                .singleElement().satisfies(row -> assertThat(row.get("businessType").asString()).isEqualTo("ENF"));
     }
 
     @Test

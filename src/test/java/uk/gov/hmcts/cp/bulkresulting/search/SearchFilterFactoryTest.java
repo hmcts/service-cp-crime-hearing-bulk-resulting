@@ -121,7 +121,13 @@ class SearchFilterFactoryTest {
                 .isInstanceOf(InvalidFilterException.class);
         assertThatThrownBy(() -> factory.create("B01AA00", TODAY, null, null, null, 0))
                 .isInstanceOf(InvalidFilterException.class);
-        assertThatThrownBy(() -> factory.create("B01AA00", TODAY, null, null, "APP", null))
-                .isInstanceOf(InvalidFilterException.class);
+        assertThatThrownBy(() -> factory.create("B01AA00", TODAY, null, null, "", null))
+                .isInstanceOf(InvalidFilterException.class)
+                .isNotInstanceOf(BusinessTypeNotAllowedException.class);
+    }
+
+    @Test
+    void create_with_a_business_type_code_should_pass_it_on_for_the_search_to_check() {
+        assertThat(factory.create("B01AA00", TODAY, null, null, "REM", null).businessType()).contains("REM");
     }
 }

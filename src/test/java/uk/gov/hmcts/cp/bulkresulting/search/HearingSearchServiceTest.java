@@ -2,6 +2,7 @@ package uk.gov.hmcts.cp.bulkresulting.search;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -14,24 +15,32 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import uk.gov.hmcts.cp.bulkresulting.search.port.AccountNumbers;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BulkBusinessTypes;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CandidateSource;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Courts;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.HearingShareState;
+import uk.gov.hmcts.cp.bulkresulting.search.port.ListingQuery;
 import uk.gov.hmcts.cp.bulkresulting.search.port.ListingResult;
 import uk.gov.hmcts.cp.bulkresulting.search.port.ShareStates;
 
@@ -48,12 +57,19 @@ class HearingSearchServiceTest {
     private final ShareStates hearings = mock(ShareStates.class);
     private final AccountNumbers progression = mock(AccountNumbers.class);
     private final BatchState batchState = mock(BatchState.class);
+    private final BulkBusinessTypes businessTypes = mock(BulkBusinessTypes.class);
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     private final HearingSearchService service = new HearingSearchService(
-            new HearingSearchService.Clients(referenceData, listing, hearings, progression),
+            new HearingSearchService.Clients(referenceData, listing, hearings, progression, businessTypes),
             batchState, new BoundedParallel(executor, 2), Caffeine.newBuilder().build(), Caffeine.newBuilder().build(),
             new HearingSearchService.Limits(4000));
+
+    @BeforeEach
+    void bulkTypes() {
+        // Given out of order: the search covers them in ascending code order.
+        when(businessTypes.current(any())).thenReturn(new LinkedHashSet<>(List.of("ENF_AUTO", "ENF")));
+    }
 
     @AfterEach
     void close() {
@@ -161,6 +177,82 @@ class HearingSearchServiceTest {
         when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(0, Optional.of(1), List.of()));
 
         assertThat(service.search(CALLER, filter(1)).totalMatched()).isZero();
+    }
+
+    @Nested
+    @DisplayName("Bulk business types ENF and ENF_AUTO")
+    class BulkTypes {
+
+        private SearchFilter filter(final Optional<String> businessType) {
+            return new SearchFilter("B01AA00", DAY, Optional.empty(), Optional.empty(), businessType, 1);
+        }
+
+        private void eligible(final CandidateHearing... candidates) {
+            final HearingShareState unshared = new HearingShareState(false, false);
+            final Map<UUID, HearingShareState> states = new HashMap<>();
+            for (final CandidateHearing candidate : candidates) {
+                states.put(candidate.hearingId(), unshared);
+            }
+            when(hearings.shareStates(any(), any(), any(), any())).thenReturn(states);
+        }
+
+        @Test
+        void search_with_a_business_type_that_is_not_bulk_should_refuse_it_before_any_court_or_listing_call() {
+            assertThatThrownBy(() -> service.search(CALLER, filter(Optional.of("REM"))))
+                    .isInstanceOf(BusinessTypeNotAllowedException.class);
+            verifyNoInteractions(referenceData, listing);
+        }
+
+        @Test
+        void search_with_a_business_type_should_compare_it_exactly() {
+            assertThatThrownBy(() -> service.search(CALLER, filter(Optional.of("enf"))))
+                    .isInstanceOf(BusinessTypeNotAllowedException.class);
+        }
+
+        @Test
+        void search_with_no_business_type_should_search_every_bulk_type_in_code_order() {
+            courtAllowed();
+            when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(0, List.of()));
+
+            service.search(CALLER, filter(Optional.empty()));
+
+            final ArgumentCaptor<ListingQuery> queries = ArgumentCaptor.forClass(ListingQuery.class);
+            verify(listing, times(2)).rangeSearch(queries.capture(), any());
+            assertThat(queries.getAllValues()).extracting(ListingQuery::businessType)
+                    .containsExactly("ENF", "ENF_AUTO");
+        }
+
+        @Test
+        void search_should_carry_on_each_row_the_type_that_returned_it_and_enf_for_a_hearing_under_both() {
+            courtAllowed();
+            final CandidateHearing enfOnly = candidate("Amy", Optional.of(ROOM));
+            final CandidateHearing autoOnly = candidate("Ben", Optional.of(ROOM));
+            final CandidateHearing both = candidate("Cal", Optional.of(ROOM));
+            when(listing.rangeSearch(any(), any())).thenAnswer(invocation ->
+                    "ENF".equals(invocation.<ListingQuery>getArgument(0).businessType())
+                            ? new ListingResult(2, List.of(enfOnly, both))
+                            : new ListingResult(2, List.of(both, autoOnly)));
+            eligible(enfOnly, autoOnly, both);
+
+            final SearchPage page = service.search(CALLER, filter(Optional.empty()));
+
+            assertThat(page.rows()).extracting(row -> row.hearing().hearingId(), row -> row.hearing().businessType())
+                    .containsExactly(tuple(enfOnly.hearingId(), "ENF"), tuple(autoOnly.hearingId(), "ENF_AUTO"),
+                            tuple(both.hearingId(), "ENF"));
+        }
+
+        @Test
+        void search_should_key_the_candidate_cache_on_the_types_searched() {
+            courtAllowed();
+            when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(0, List.of()));
+            when(businessTypes.current(any())).thenReturn(Set.of("ENF", "ENF_AUTO")).thenReturn(Set.of("ENF"));
+
+            service.search(CALLER, filter(Optional.empty()));
+            service.search(CALLER, filter(Optional.empty()));
+
+            // Two listing calls for the first set, and one more once the set has changed.
+            verify(listing, times(3)).rangeSearch(any(), any());
+        }
     }
 
     @Test

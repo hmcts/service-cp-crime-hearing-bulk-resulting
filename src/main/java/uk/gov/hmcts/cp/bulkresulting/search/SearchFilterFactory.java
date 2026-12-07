@@ -33,7 +33,8 @@ public class SearchFilterFactory {
      * @param hearingDate  the hearing date to search
      * @param courtRoomId  the courtroom, or null for all
      * @param session      the session code (AM, PM or AD), or null for any
-     * @param businessType the business type code, or null for both
+     * @param businessType the business type code, or null for every bulk business type; the search
+     *                     checks that it is one
      * @param page         the page, or null for 1
      * @return the filter
      * @throws HearingDateOutOfRangeException when the hearing date is after today
@@ -47,6 +48,9 @@ public class SearchFilterFactory {
         if (hearingDate == null) {
             throw new InvalidFilterException("hearingDate is required");
         }
+        if (businessType != null && businessType.isBlank()) {
+            throw new InvalidFilterException("businessType must not be empty");
+        }
         final int pageNumber = page == null ? FIRST_PAGE : page;
         if (pageNumber < FIRST_PAGE) {
             throw new InvalidFilterException("page must be 1 or more");
@@ -57,7 +61,6 @@ public class SearchFilterFactory {
         }
         return new SearchFilter(ouCode.trim().toUpperCase(Locale.ROOT), hearingDate,
                 Optional.ofNullable(courtRoomId), Optional.ofNullable(session),
-                Optional.ofNullable(businessType).map(BusinessType::fromValue).map(BusinessType::getValue),
-                pageNumber);
+                Optional.ofNullable(businessType), pageNumber);
     }
 }

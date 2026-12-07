@@ -73,6 +73,7 @@ public final class SearchResponseAssembler {
         return EligibleHearing.builder()
                 .hearingId(row.hearing().hearingId())
                 .hearingType(row.hearing().hearingType())
+                .businessType(row.hearing().businessType())
                 .failedToShare(row.failedToShare())
                 .defendantName(displayed.flatMap(DisplayedDefendant::displayName).orElse(null))
                 .firstName(defendant.map(ListedDefendant::firstName).orElse(null))

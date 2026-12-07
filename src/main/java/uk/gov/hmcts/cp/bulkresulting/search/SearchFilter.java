@@ -11,7 +11,7 @@ import java.util.UUID;
  * @param hearingDate  the hearing date searched
  * @param courtRoomId  the courtroom, or empty for all
  * @param session      the session code, AM, PM or AD, or empty for any session
- * @param businessType the business type code, or empty for both ENF and ENF_AUTO
+ * @param businessType the business type code, or empty for every bulk business type
  * @param page         the page, from 1
  */
 public record SearchFilter(String ouCode, LocalDate hearingDate, Optional<UUID> courtRoomId,
