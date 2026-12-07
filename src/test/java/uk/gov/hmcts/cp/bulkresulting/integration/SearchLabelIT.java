@@ -53,7 +53,8 @@ import tools.jackson.databind.json.JsonMapper;
  * seeded in a real Postgres (V1's columns and statuses only) against the committed WireMock stubs,
  * whose hearing answer
  * reports every stubbed hearing day unshared unless the stub says otherwise. Eligible with no batch
- * rows: hearings 1, 2, 3, 8, 9 and 10; hearing 6 is shared and hearing 7 has an application.
+ * rows: hearings 1, 2, 3, 8, 9 and 10; hearing 6 is shared, hearing 7 has an application and
+ * hearing 11 has a draft.
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -63,7 +64,7 @@ class SearchLabelIT {
     private static final String USER_A = "77777777-7777-4777-8777-777777777777";
     private static final String USER_B = "88888888-8888-4888-8888-888888888888";
     private static final LocalDate DAY = LocalDate.of(2026, 12, 1);
-    private static final String SEARCH_PATH = "/hearings?ouCode=B01AA00&hearingDate=2026-12-01";
+    private static final String SEARCH_PATH = "/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01";
     private static final OffsetDateTime EARLIER = OffsetDateTime.of(2026, 12, 1, 9, 0, 0, 0, ZoneOffset.UTC);
     private static final OffsetDateTime LATER = EARLIER.plusHours(2);
     /*

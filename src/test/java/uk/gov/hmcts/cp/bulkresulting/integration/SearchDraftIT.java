@@ -50,8 +50,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * User Story 2 on {@code NoBulkDraftVersions} (FR-014 to FR-017): hearing's draft answer stubbed per
- * hearing over the committed stubs, where every other hearing answers no draft. Eligible with no
- * draft and no batch rows: hearings 1, 2, 3, 8, 9 and 10. The candidate cache keeps its configured
+ * hearing over the committed stubs, where hearing 11 answers a draft and every other hearing none.
+ * Eligible with no draft and no batch rows: hearings 1, 2, 3, 8, 9 and 10. The candidate cache keeps its configured
  * lifetime here, so a draft saved within it must still hide its hearing.
  */
 @Testcontainers
@@ -59,7 +59,7 @@ import tools.jackson.databind.json.JsonMapper;
         properties = "bulkresulting.cp.initial-backoff=1ms")
 class SearchDraftIT {
 
-    private static final String OU_CODE = "B01AA00";
+    private static final String OU_CODE = "B99ZZ99";
     private static final String USER_A = "77777777-7777-4777-8777-777777777777";
     private static final String USER_B = "88888888-8888-4888-8888-888888888888";
     private static final String SEARCH_PATH = "/hearings?ouCode=" + OU_CODE + "&hearingDate=2026-12-01";
@@ -130,7 +130,8 @@ class SearchDraftIT {
 
             for (final String user : List.of(USER_A, USER_B)) {
                 final JsonNode body = search(user, SEARCH_PATH);
-                assertThat(ids(body)).doesNotContain(hearing(1)).contains(hearing(2), hearing(3), hearing(9));
+                assertThat(ids(body)).doesNotContain(hearing(1), hearing(11))
+                        .contains(hearing(2), hearing(3), hearing(9));
                 assertThat(body.get("totalMatched").asInt()).isEqualTo(5);
             }
         }

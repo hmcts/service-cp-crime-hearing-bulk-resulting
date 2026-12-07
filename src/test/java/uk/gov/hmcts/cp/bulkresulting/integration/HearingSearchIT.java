@@ -60,7 +60,7 @@ import tools.jackson.databind.json.JsonMapper;
 class HearingSearchIT {
 
     private static final String USER = "77777777-7777-4777-8777-777777777777";
-    private static final String COURT = "B01AA00";
+    private static final String COURT = "B99ZZ99";
     private static final String OTHER_COURT = "B01ZZ00";
     private static final String R1 = "22222222-2222-4222-8222-000000000001";
     private static final String LISTING = "/listing-query-api/query/api/rest/listing/hearings/range-search";
@@ -128,7 +128,7 @@ class HearingSearchIT {
         insertHearing(batch, hearing(8), "IN_PROGRESS");
         insertHearing(batch, hearing(9), "TECHNICAL_FAILURE");
 
-        final HttpResponse<String> response = call("/hearings?ouCode=b01aa00&hearingDate=2026-12-01", USER);
+        final HttpResponse<String> response = call("/hearings?ouCode=b99zz99&hearingDate=2026-12-01", USER);
 
         assertThat(response.statusCode()).isEqualTo(200);
         final JsonNode body = MAPPER.readTree(response.body());
@@ -174,7 +174,8 @@ class HearingSearchIT {
     void search_should_log_one_line_of_hidden_counts_and_001s_buckets_with_counts_only() throws Exception {
         final UUID batch = insertBatch(USER);
         insertHearing(batch, hearing(8), "IN_PROGRESS");
-        // Hearing 8 is in flight and drafted: counted once, as in flight. Hearing 9 is drafted only.
+        // Hearing 8 is in flight and drafted: counted once, as in flight. Hearing 9 is drafted only, and
+        // the committed stub of hearing 11 answers a draft.
         stubDraft(hearing(8), "{\"version\":1,\"note\":\"DRAFT-CONTENT-MARKER\"}");
         stubDraft(hearing(9), "{\"version\":2,\"note\":\"DRAFT-CONTENT-MARKER\"}");
         final ListAppender<ILoggingEvent> logs = new ListAppender<>();
@@ -183,26 +184,26 @@ class HearingSearchIT {
         logger.addAppender(logs);
         final List<String> lines;
         try {
-            assertThat(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01", USER).statusCode()).isEqualTo(200);
+            assertThat(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", USER).statusCode()).isEqualTo(200);
             lines = logs.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
         } finally {
             logger.detachAppender(logs);
         }
 
         assertThat(lines).filteredOn(line -> line.startsWith("Hidden"))
-                .containsExactly("Hidden: 1 in flight, 0 shared by bulk, 1 with a draft");
+                .containsExactly("Hidden: 1 in flight, 0 shared by bulk, 2 with a draft");
         assertThat(lines).contains(
-                "Listing returned 9 single-day candidate hearing(s); dropped 1 multi-day hearing day(s)",
+                "Listing returned 10 single-day candidate hearing(s); dropped 1 multi-day hearing day(s)",
                 "Excluded 1 candidate hearing(s) with no courtroom: their share state cannot be read",
-                "Share state: 6 eligible, 2 shared or with an application, 0 not returned by hearing");
-        assertThat(lines).noneMatch(line -> Stream.of("2026-12-01", USER, "DRAFT-CONTENT-MARKER", "Zara", "Adams",
-                "Brown", "Acme", "Clark", "Failed", "Inflight", "URN0000", "ACC0000", "1980-02-03", "1975-06-07")
-                .anyMatch(line::contains));
+                "Share state: 7 eligible, 2 shared or with an application, 0 not returned by hearing");
+        assertThat(lines).noneMatch(line -> Stream.of("2026-12-01", USER, "DRAFT-CONTENT-MARKER", "synthetic draft",
+                "Zara", "Adams", "Brown", "Acme", "Clark", "Failed", "Inflight", "Drafted", "URN0000", "ACC0000",
+                "1980-02-03", "1975-06-07").anyMatch(line::contains));
     }
 
     @Test
     void search_should_page_rows_and_repeat_group_headers() throws Exception {
-        final HttpResponse<String> response = call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&page=2", USER);
+        final HttpResponse<String> response = call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&page=2", USER);
 
         assertThat(response.statusCode()).isEqualTo(200);
         final JsonNode body = MAPPER.readTree(response.body());
@@ -214,7 +215,7 @@ class HearingSearchIT {
     @Test
     void search_should_call_listing_once_for_one_business_type_and_pass_the_session() throws Exception {
         final HttpResponse<String> response =
-                call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=ENF_AUTO&session=AM&courtRoomId=" + R1,
+                call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=ENF_AUTO&session=AM&courtRoomId=" + R1,
                         USER);
 
         assertThat(response.statusCode()).isEqualTo(200);
@@ -225,9 +226,9 @@ class HearingSearchIT {
 
     @Test
     void search_should_send_listing_no_session_when_the_session_is_any_or_omitted() throws Exception {
-        assertThat(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=ENF&session=ANY", USER)
+        assertThat(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=ENF&session=ANY", USER)
                 .statusCode()).isEqualTo(200);
-        assertThat(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=ENF", USER).statusCode())
+        assertThat(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=ENF", USER).statusCode())
                 .isEqualTo(200);
 
         WIREMOCK.verify(2, getRequestedFor(urlPathEqualTo(LISTING)));
@@ -236,14 +237,14 @@ class HearingSearchIT {
 
     @Test
     void search_should_refuse_a_future_hearing_date_as_out_of_range() throws Exception {
-        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-03", USER), 400,
+        assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-03", USER), 400,
                 "HEARING_DATE_OUT_OF_RANGE");
         WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(LISTING)));
     }
 
     @Test
     void search_for_tomorrow_should_be_refused_before_any_common_platform_call() throws Exception {
-        final HttpResponse<String> response = call("/hearings?ouCode=B01AA00&hearingDate=2026-12-03", USER);
+        final HttpResponse<String> response = call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-03", USER);
 
         assertProblem(response, 400, "HEARING_DATE_OUT_OF_RANGE");
         assertThat(response.body()).doesNotContain("2026-12-03");
@@ -258,7 +259,7 @@ class HearingSearchIT {
         final UUID batch = insertBatch(USER);
         insertHearing(batch, hearing(9), "TECHNICAL_FAILURE");
 
-        final HttpResponse<String> response = call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01", USER);
+        final HttpResponse<String> response = call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", USER);
 
         assertThat(response.statusCode()).isEqualTo(200);
         final List<JsonNode> rows = MAPPER.readTree(response.body()).get("groups").valueStream()
@@ -269,11 +270,11 @@ class HearingSearchIT {
 
     @Test
     void search_for_a_page_past_the_end_should_be_empty_with_the_totals_of_page_one() throws Exception {
-        final JsonNode first = MAPPER.readTree(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01", USER).body());
+        final JsonNode first = MAPPER.readTree(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", USER).body());
 
         for (final String page : List.of("2", "2147483647")) {
             final HttpResponse<String> response =
-                    call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&page=" + page, USER);
+                    call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&page=" + page, USER);
 
             assertThat(response.statusCode()).as("page %s", page).isEqualTo(200);
             final JsonNode body = MAPPER.readTree(response.body());
@@ -297,25 +298,25 @@ class HearingSearchIT {
 
     @Test
     void search_should_accept_a_date_a_year_ago() throws Exception {
-        assertThat(call("/hearings?ouCode=B01AA00&hearingDate=2025-12-02", USER).statusCode()).isEqualTo(200);
+        assertThat(call("/hearings?ouCode=B99ZZ99&hearingDate=2025-12-02", USER).statusCode()).isEqualTo(200);
         WIREMOCK.verify(getRequestedFor(urlPathEqualTo(LISTING)).withQueryParam("startDate", equalTo("2025-12-02"))
                 .withQueryParam("endDate", equalTo("2025-12-02")));
     }
 
     @Test
     void search_should_refuse_a_missing_or_invalid_filter() throws Exception {
-        assertProblem(call("/hearings?ouCode=B01AA00", USER), 400, "INVALID_FILTER");
-        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=not-a-date", USER), 400, "INVALID_FILTER");
-        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=", USER), 400,
+        assertProblem(call("/hearings?ouCode=B99ZZ99", USER), 400, "INVALID_FILTER");
+        assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=not-a-date", USER), 400, "INVALID_FILTER");
+        assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=", USER), 400,
                 "INVALID_FILTER");
         WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(LISTING)));
-        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&courtRoomId="
+        assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&courtRoomId="
                 + UUID.randomUUID(), USER), 400, "INVALID_FILTER");
     }
 
     @Test
     void search_with_a_user_id_that_is_not_a_uuid_and_an_invalid_page_should_be_401() throws Exception {
-        final HttpResponse<String> response = call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&page=0",
+        final HttpResponse<String> response = call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&page=0",
                 "not-a-uuid");
 
         assertProblem(response, 401, "UNAUTHENTICATED");
@@ -325,7 +326,7 @@ class HearingSearchIT {
     @Test
     void search_without_a_user_and_with_a_malformed_date_should_be_401() throws Exception {
         final HttpResponse<String> response = http.send(HttpRequest.newBuilder(
-                URI.create(base() + "/hearings?ouCode=B01AA00&hearingDate=not-a-date")).GET().build(),
+                URI.create(base() + "/hearings?ouCode=B99ZZ99&hearingDate=not-a-date")).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
 
         assertThat(response.statusCode()).isEqualTo(401);
@@ -333,20 +334,20 @@ class HearingSearchIT {
 
     @Test
     void search_with_an_invalid_page_or_an_empty_business_type_should_be_an_invalid_filter() throws Exception {
-        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&page=0", USER), 400, "INVALID_FILTER");
-        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-03&page=0", USER), 400, "INVALID_FILTER");
-        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=", USER), 400,
+        assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&page=0", USER), 400, "INVALID_FILTER");
+        assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-03&page=0", USER), 400, "INVALID_FILTER");
+        assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=", USER), 400,
                 "INVALID_FILTER");
-        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-03&businessType=", USER), 400,
+        assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-03&businessType=", USER), 400,
                 "INVALID_FILTER");
         WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
     }
 
     @Test
     void search_with_a_business_type_that_is_not_bulk_should_be_refused_before_listing() throws Exception {
-        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=REM", USER), 400,
+        assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=REM", USER), 400,
                 "BUSINESS_TYPE_NOT_ALLOWED");
-        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=REM&courtRoomId="
+        assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=REM&courtRoomId="
                 + UUID.randomUUID(), USER), 400, "BUSINESS_TYPE_NOT_ALLOWED");
         WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
     }
@@ -354,13 +355,13 @@ class HearingSearchIT {
     @Test
     void search_for_tomorrow_with_a_non_bulk_type_and_a_foreign_courtroom_should_refuse_the_date_first()
             throws Exception {
-        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-03&businessType=REM&courtRoomId="
+        assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-03&businessType=REM&courtRoomId="
                 + UUID.randomUUID(), USER), 400, "HEARING_DATE_OUT_OF_RANGE");
     }
 
     @Test
     void search_should_carry_the_business_type_on_every_row() throws Exception {
-        final JsonNode body = MAPPER.readTree(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01", USER).body());
+        final JsonNode body = MAPPER.readTree(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", USER).body());
 
         final List<JsonNode> rows = body.get("groups").valueStream()
                 .flatMap(group -> group.get("hearings").valueStream()).toList();
@@ -375,7 +376,7 @@ class HearingSearchIT {
     @Test
     void search_should_refuse_a_request_without_a_user() throws Exception {
         final HttpResponse<String> response = http.send(HttpRequest.newBuilder(
-                URI.create(base() + "/hearings?ouCode=B01AA00&hearingDate=2026-12-01")).GET().build(),
+                URI.create(base() + "/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01")).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
 
         assertThat(response.statusCode()).isEqualTo(401);
@@ -387,7 +388,7 @@ class HearingSearchIT {
         final String stranger = UUID.randomUUID().toString();
 
         assertThat(call("/config", stranger).statusCode()).isEqualTo(200);
-        assertThat(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01", stranger).statusCode()).isEqualTo(200);
+        assertThat(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", stranger).statusCode()).isEqualTo(200);
         WIREMOCK.verify(getRequestedFor(urlPathEqualTo(
                 "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions"))
                 .withHeader("CJSCPPUID", equalTo(stranger)));
