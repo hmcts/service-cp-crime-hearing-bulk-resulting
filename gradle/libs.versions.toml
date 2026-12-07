@@ -1,5 +1,5 @@
 [versions]
-api-bulkresulting = "0.1.0"
+api-bulkresulting = "0.2.0"
 spring-boot = "4.1.2"
 spring-dependency-management = "1.1.7"
 ben-manes-versions = "0.67.0"
@@ -18,7 +18,7 @@ caffeine = "3.3.1"
 
 [libraries]
 # 0.1.0 is published under the repository's old name; from 0.2.0 the artifact id is api-cp-crime-hearing-bulk-resulting.
-api-bulkresulting = { module = "uk.gov.hmcts.cp:api-cp-crime-results-bulkresulting", version.ref = "api-bulkresulting" }
+api-bulkresulting = { module = "uk.gov.hmcts.cp:api-cp-crime-hearing-bulk-resulting", version.ref = "api-bulkresulting" }
 micrometer-registry-prometheus = { module = "io.micrometer:micrometer-registry-prometheus" }
 spring-boot-starter-actuator = { module = "org.springframework.boot:spring-boot-starter-actuator" }
 spring-boot-starter-cache = { module = "org.springframework.boot:spring-boot-starter-cache" }
