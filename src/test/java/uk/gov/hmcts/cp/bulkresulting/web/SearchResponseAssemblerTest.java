@@ -39,7 +39,7 @@ class SearchResponseAssemblerTest {
     }
 
     private static HearingRow row(final UUID roomId, final String roomName, final boolean failed) {
-        final CandidateHearing hearing = new CandidateHearing(UUID.randomUUID(), DAY, Optional.of(roomId),
+        final CandidateHearing hearing = new CandidateHearing(UUID.randomUUID(), DAY, Optional.ofNullable(roomId),
                 "Enforcement", Optional.of(1L), List.of(), "ENF");
         return new HearingRow(hearing, Optional.ofNullable(roomName), Optional.empty(), failed);
     }
@@ -130,6 +130,21 @@ class SearchResponseAssemblerTest {
                     .containsExactly(ROOM_1, ROOM_2, unnamed.hearing().courtRoomId().orElseThrow());
             assertThat(response.getGroups()).extracting(HearingGroup::getCourtRoomName)
                     .containsExactly("Courtroom 01", null, null);
+        }
+
+        @Test
+        void shaping_consecutive_rows_with_no_courtroom_id_should_put_them_in_one_group_with_no_courtroom() {
+            final HearingRow room1 = row(ROOM_1, "Courtroom 01", false);
+            final HearingRow noRoom = row(null, null, false);
+            final HearingRow alsoNoRoom = row(null, null, false);
+
+            final HearingSearchResponse response = SearchResponseAssembler.toResponse(pageOf(List.of(room1, noRoom,
+                    alsoNoRoom)));
+
+            assertThat(groupedIds(response))
+                    .containsExactly(List.of(id(room1)), List.of(id(noRoom), id(alsoNoRoom)));
+            assertThat(response.getGroups().get(1).getCourtRoomId()).isNull();
+            assertThat(response.getGroups().get(1).getCourtRoomName()).isNull();
         }
     }
 }
