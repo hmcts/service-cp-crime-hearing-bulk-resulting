@@ -20,6 +20,9 @@ import org.junit.jupiter.api.Test;
 class BoundedParallelTest {
 
     private static final Integer FAILING_ITEM = 2;
+    private static final Integer ITEM_ONE = 1;
+    private static final Integer ITEM_TWO = 2;
+    private static final Integer ITEM_THREE = 3;
 
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
@@ -72,7 +75,7 @@ class BoundedParallelTest {
 
             assertThatThrownBy(() -> parallel.map(List.of(1, 2, 3, 4), item -> {
                 called.add(item);
-                if (item == 1) {
+                if (ITEM_ONE.equals(item)) {
                     throw new InvalidFilterException("first");
                 }
                 return item;
@@ -87,7 +90,7 @@ class BoundedParallelTest {
             final BoundedParallel parallel = new BoundedParallel(executor, 2);
 
             assertThatThrownBy(() -> parallel.map(List.of(1, 2), item -> {
-                if (item == 2) {
+                if (ITEM_TWO.equals(item)) {
                     slowStarted.countDown();
                     pause(200);
                     slowFinished.set(true);
@@ -106,13 +109,13 @@ class BoundedParallelTest {
             final BoundedParallel parallel = new BoundedParallel(executor, 3);
 
             assertThatThrownBy(() -> parallel.map(List.of(1, 2, 3), item -> {
-                if (item == 1) {
+                if (ITEM_ONE.equals(item)) {
                     earlierStarted.countDown();
                     await(laterFailed);
                     pause(50);
                     throw new InvalidFilterException("item 1");
                 }
-                if (item == 3) {
+                if (ITEM_THREE.equals(item)) {
                     await(earlierStarted);
                     laterFailed.countDown();
                     throw new InvalidFilterException("item 3");
