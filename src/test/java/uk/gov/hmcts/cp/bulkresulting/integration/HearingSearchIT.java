@@ -7,6 +7,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -199,6 +200,60 @@ class HearingSearchIT {
         assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-03", USER), 400,
                 "HEARING_DATE_OUT_OF_RANGE");
         WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(LISTING)));
+    }
+
+    @Test
+    void search_for_tomorrow_should_be_refused_before_any_common_platform_call() throws Exception {
+        final HttpResponse<String> response = call("/hearings?ouCode=B01AA00&hearingDate=2026-12-03", USER);
+
+        assertProblem(response, 400, "HEARING_DATE_OUT_OF_RANGE");
+        assertThat(response.body()).doesNotContain("2026-12-03");
+        WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/referencedata-query-api/.*")));
+        WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
+        WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/hearing-query-api/.*")));
+        WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/progression-query-api/.*")));
+    }
+
+    @Test
+    void search_for_yesterday_should_list_a_hearing_that_failed_yesterday_labelled() throws Exception {
+        final UUID batch = insertBatch(USER);
+        insertHearing(batch, hearing(9), "TECHNICAL_FAILURE");
+
+        final HttpResponse<String> response = call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01", USER);
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        final List<JsonNode> rows = MAPPER.readTree(response.body()).get("groups").valueStream()
+                .flatMap(group -> group.get("hearings").valueStream()).toList();
+        assertThat(rows).filteredOn(row -> hearing(9).toString().equals(row.get("hearingId").asString()))
+                .singleElement().satisfies(row -> assertThat(row.get("failedToShare").asBoolean()).isTrue());
+    }
+
+    @Test
+    void search_for_a_page_past_the_end_should_be_empty_with_the_totals_of_page_one() throws Exception {
+        final JsonNode first = MAPPER.readTree(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01", USER).body());
+
+        for (final String page : List.of("2", "2147483647")) {
+            final HttpResponse<String> response =
+                    call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&page=" + page, USER);
+
+            assertThat(response.statusCode()).as("page %s", page).isEqualTo(200);
+            final JsonNode body = MAPPER.readTree(response.body());
+            assertThat(body.get("groups")).isEmpty();
+            assertThat(body.get("displayedCount").asInt()).isZero();
+            assertThat(body.get("totalMatched").asInt()).isEqualTo(first.get("totalMatched").asInt());
+            assertThat(body.get("totalPages").asInt()).isEqualTo(first.get("totalPages").asInt());
+        }
+    }
+
+    @Test
+    void search_for_an_ou_code_reference_data_does_not_know_should_be_502_with_no_placement_read() throws Exception {
+        WIREMOCK.stubFor(get(urlPathEqualTo(COURTROOMS)).withQueryParam("oucode", equalTo("B01YY00"))
+                .willReturn(okJson("{\"organisationunits\":[]}")));
+
+        assertProblem(call("/hearings?ouCode=B01YY00&hearingDate=2026-12-01", USER), 502, "DEPENDENCY_FAILED");
+        WIREMOCK.verify(0, getRequestedFor(urlPathMatching(
+                "/usersgroups-query-api/(?!query/api/rest/usersgroups/users/logged-in-user/permissions$).*")));
+        WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
     }
 
     @Test

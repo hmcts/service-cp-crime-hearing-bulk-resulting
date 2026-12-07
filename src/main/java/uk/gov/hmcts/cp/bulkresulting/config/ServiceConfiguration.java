@@ -171,6 +171,6 @@ public class ServiceConfiguration {
                 .build();
         return new HearingSearchService(clients, batchState,
                 new BoundedParallel(executor, properties.cp().parallelism()), candidates, courts,
-                new HearingSearchService.Limits(search.listingMaxResults(), search.pageSize()));
+                new HearingSearchService.Limits(search.listingMaxResults()));
     }
 }

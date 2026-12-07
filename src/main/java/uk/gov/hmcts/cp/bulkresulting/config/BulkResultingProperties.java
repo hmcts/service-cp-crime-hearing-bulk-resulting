@@ -43,7 +43,6 @@ public record BulkResultingProperties(@Valid @NotNull Cp cp, @Valid @NotNull Sea
      * Search settings.
      *
      * @param maxBatchSize             maximum hearings per submission, published by {@code GET /config}
-     * @param pageSize                 hearing rows per page
      * @param listingMaxResults        a range search reporting this many results or more is refused
      * @param candidateCacheTtl        how long listing candidates are cached per user and filter
      * @param candidateCacheMaxEntries the most cached candidate lists
@@ -51,7 +50,6 @@ public record BulkResultingProperties(@Valid @NotNull Cp cp, @Valid @NotNull Sea
      * @param timeZone                 the zone that decides what "today" is
      */
     public record Search(@Min(1) int maxBatchSize,
-                         @Min(1) int pageSize,
                          @Min(1) int listingMaxResults,
                          @NotNull Duration candidateCacheTtl,
                          @Min(1) long candidateCacheMaxEntries,

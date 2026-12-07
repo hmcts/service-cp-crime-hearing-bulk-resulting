@@ -40,6 +40,9 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.ShareStates;
  */
 public class HearingSearchService {
 
+    /** Hearing rows per page, fixed by the contract. */
+    public static final int PAGE_SIZE = 100;
+
     private static final Logger LOGGER = LoggerFactory.getLogger(HearingSearchService.class);
 
     private final Courts referenceData;
@@ -51,7 +54,6 @@ public class HearingSearchService {
     private final Cache<CandidateKey, List<CandidateHearing>> candidateCache;
     private final Cache<String, Court> courtCache;
     private final int listingMaxResults;
-    private final int pageSize;
 
     /**
      * Creates the service.
@@ -61,7 +63,7 @@ public class HearingSearchService {
      * @param parallel       bounded parallel calls
      * @param candidateCache listing candidates per user and filter
      * @param courtCache     reference data per OU code
-     * @param limits         the listing and paging limits
+     * @param limits         the listing limit
      */
     public HearingSearchService(final Clients clients, final BatchState batchState,
                                 final BoundedParallel parallel,
@@ -76,7 +78,6 @@ public class HearingSearchService {
         this.candidateCache = candidateCache;
         this.courtCache = courtCache;
         this.listingMaxResults = limits.listingMaxResults();
-        this.pageSize = limits.pageSize();
     }
 
     /**
@@ -92,12 +93,11 @@ public class HearingSearchService {
     }
 
     /**
-     * Listing and paging limits.
+     * The listing limit.
      *
      * @param listingMaxResults a range search reporting this many results or more is refused
-     * @param pageSize          hearing rows per page
      */
-    public record Limits(int listingMaxResults, int pageSize) {
+    public record Limits(int listingMaxResults) {
     }
 
     /**
@@ -141,9 +141,10 @@ public class HearingSearchService {
         }
         rows.sort(HearingRowOrder.DISPLAY_ORDER);
 
-        final int from = Math.min(rows.size(), (filter.page() - 1) * pageSize);
-        final List<HearingRow> pageRows = rows.subList(from, Math.min(rows.size(), from + pageSize));
-        return new SearchPage(filter.page(), pageSize, rows.size(), pageRows, accountNumbers(caller, pageRows),
+        // Computed as a long and clamped before narrowing, so any page the contract allows is safe.
+        final int from = (int) Math.min(rows.size(), (filter.page() - 1L) * PAGE_SIZE);
+        final List<HearingRow> pageRows = rows.subList(from, Math.min(rows.size(), from + PAGE_SIZE));
+        return new SearchPage(filter.page(), PAGE_SIZE, rows.size(), pageRows, accountNumbers(caller, pageRows),
                 batchState.inFlightCountFor(userId));
     }
 

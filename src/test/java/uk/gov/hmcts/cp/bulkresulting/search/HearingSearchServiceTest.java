@@ -11,12 +11,16 @@ import static org.mockito.Mockito.when;
 
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import uk.gov.hmcts.cp.bulkresulting.search.port.AccountNumbers;
@@ -48,7 +52,7 @@ class HearingSearchServiceTest {
     private final HearingSearchService service = new HearingSearchService(
             new HearingSearchService.Clients(referenceData, listing, hearings, progression),
             batchState, new BoundedParallel(executor, 2), Caffeine.newBuilder().build(), Caffeine.newBuilder().build(),
-            new HearingSearchService.Limits(4000, 2));
+            new HearingSearchService.Limits(4000));
 
     @AfterEach
     void close() {
@@ -98,24 +102,30 @@ class HearingSearchServiceTest {
         final CandidateHearing unreturned = candidate("Eve", Optional.of(ROOM));
         final CandidateHearing multiDay = new CandidateHearing(UUID.randomUUID(), DAY, Optional.of(ROOM), "E",
                 Optional.of(3L), List.of());
-        when(listing.rangeSearch(any(), any())).thenReturn(
-                new ListingResult(6, List.of(cal, amy, ben, unroomed, unreturned, multiDay)));
-        when(hearings.shareStates(DAY, COURT.courtCentreId(), ROOM, CALLER)).thenReturn(Map.of(
-                amy.hearingId(), new HearingShareState(false, false),
-                ben.hearingId(), new HearingShareState(false, false),
-                cal.hearingId(), new HearingShareState(false, false)));
+        // 98 more eligible hearings, so 101 in all: page 1 holds 100 and page 2 the last one.
+        final List<CandidateHearing> fillers = IntStream.range(0, 98)
+                .mapToObj(number -> candidate(String.format("Fay%03d", number), Optional.of(ROOM))).toList();
+        final List<CandidateHearing> all = new ArrayList<>(List.of(cal, amy, ben, unroomed, unreturned, multiDay));
+        all.addAll(fillers);
+        when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(all.size(), all));
+        final Map<UUID, HearingShareState> states = new HashMap<>();
+        Stream.concat(Stream.of(amy, ben, cal), fillers.stream())
+                .forEach(hearing -> states.put(hearing.hearingId(), new HearingShareState(false, false)));
+        when(hearings.shareStates(DAY, COURT.courtCentreId(), ROOM, CALLER)).thenReturn(states);
         when(progression.accountNumber(any(), any())).thenReturn(Optional.of("ACC"));
 
         final SearchPage first = service.search(CALLER, filter(1));
         final SearchPage second = service.search(CALLER, filter(2));
 
-        assertThat(first.totalMatched()).isEqualTo(3);
+        assertThat(first.totalMatched()).isEqualTo(101);
         assertThat(first.totalPages()).isEqualTo(2);
+        assertThat(first.pageSize()).isEqualTo(100);
+        assertThat(first.rows()).hasSize(100);
         assertThat(first.rows()).extracting(row -> row.displayed().orElseThrow().defendant().firstName())
-                .containsExactly("Amy", "Ben");
+                .startsWith("Amy", "Ben", "Cal");
         assertThat(second.rows()).extracting(row -> row.displayed().orElseThrow().defendant().firstName())
-                .containsExactly("Cal");
-        assertThat(second.accountNumber(cal.cases().get(0).caseId())).contains("ACC");
+                .containsExactly("Fay097");
+        assertThat(first.accountNumber(cal.cases().get(0).caseId())).contains("ACC");
         assertThat(second.accountNumber(UUID.randomUUID())).isEmpty();
         verify(listing, times(1)).rangeSearch(any(), any());
         verify(referenceData, times(1)).court(anyString(), any());
