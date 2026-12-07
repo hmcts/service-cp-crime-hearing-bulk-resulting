@@ -1,5 +1,6 @@
 package uk.gov.hmcts.cp.bulkresulting.batch;
 
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Set;
@@ -12,12 +13,19 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
  *
  * <ul>
  *     <li><b>In flight:</b> a hearing with a row in PENDING, IN_PROGRESS or UNCONFIRMED is hidden.</li>
- *     <li><b>Failed to share:</b> the label comes from the hearing's latest row that is not
- *     NOT_TAKEN, when that row is one of {@link LabelStatuses#FAILED_TO_SHARE}.</li>
+ *     <li><b>Shared by bulk:</b> a hearing with a SUCCESS or SHARED_ELSEWHERE row in any batch for
+ *     the searched hearing date is hidden, whatever newer rows say.</li>
+ *     <li><b>Failed to share:</b> the label comes from the hearing's latest attempt: its row, not
+ *     NOT_TAKEN, in the most recently created batch, then the higher {@code bulk_id} in
+ *     PostgreSQL's (unsigned) uuid order, when that row is one of
+ *     {@link LabelStatuses#FAILED_TO_SHARE}. When a row was last updated does not count.</li>
  *     <li><b>In-flight count:</b> the caller's own in-flight hearings, for the banner.</li>
  * </ul>
  */
 public class BatchStateRepository implements BatchState {
+
+    private static final String STATUSES = "statuses";
+    private static final String HEARING_IDS = "hearingIds";
 
     private final JdbcClient jdbcClient;
 
@@ -44,8 +52,35 @@ public class BatchStateRepository implements BatchState {
                             SELECT DISTINCT hearing_id FROM bulk_resulting_hearing
                             WHERE hearing_id IN (:hearingIds) AND status IN (:statuses)
                             """)
-                    .param("hearingIds", hearingIds)
-                    .param("statuses", LabelStatuses.IN_FLIGHT)
+                    .param(HEARING_IDS, hearingIds)
+                    .param(STATUSES, LabelStatuses.IN_FLIGHT)
+                    .query(UUID.class)
+                    .list());
+        }
+        return result;
+    }
+
+    /**
+     * Which of the hearings bulk shared for the hearing date.
+     *
+     * @param hearingIds  the hearings
+     * @param hearingDate the searched hearing date
+     * @return those shared by bulk
+     */
+    @Override
+    public Set<UUID> sharedByBulk(final Collection<UUID> hearingIds, final LocalDate hearingDate) {
+        final Set<UUID> result = new HashSet<>();
+        if (!hearingIds.isEmpty()) {
+            result.addAll(jdbcClient.sql("""
+                            SELECT DISTINCT h.hearing_id
+                            FROM bulk_resulting_hearing h
+                            JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
+                            WHERE h.hearing_id IN (:hearingIds) AND b.hearing_day = :hearingDate
+                              AND h.status IN (:statuses)
+                            """)
+                    .param(HEARING_IDS, hearingIds)
+                    .param("hearingDate", hearingDate)
+                    .param(STATUSES, LabelStatuses.SHARED_BY_BULK)
                     .query(UUID.class)
                     .list());
         }
@@ -64,15 +99,17 @@ public class BatchStateRepository implements BatchState {
         if (!hearingIds.isEmpty()) {
             result.addAll(jdbcClient.sql("""
                             SELECT latest.hearing_id FROM (
-                                SELECT DISTINCT ON (hearing_id) hearing_id, status
-                                FROM bulk_resulting_hearing
-                                WHERE hearing_id IN (:hearingIds) AND status <> 'NOT_TAKEN'
-                                ORDER BY hearing_id, updated_at DESC
+                                SELECT DISTINCT ON (h.hearing_id) h.hearing_id, h.status
+                                FROM bulk_resulting_hearing h
+                                JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
+                                WHERE h.hearing_id IN (:hearingIds) AND h.status <> :ignored
+                                ORDER BY h.hearing_id, b.created_at DESC, b.bulk_id DESC
                             ) latest
                             WHERE latest.status IN (:statuses)
                             """)
-                    .param("hearingIds", hearingIds)
-                    .param("statuses", LabelStatuses.FAILED_TO_SHARE)
+                    .param(HEARING_IDS, hearingIds)
+                    .param("ignored", LabelStatuses.IGNORED_FOR_LABEL)
+                    .param(STATUSES, LabelStatuses.FAILED_TO_SHARE)
                     .query(UUID.class)
                     .list());
         }
@@ -93,7 +130,7 @@ public class BatchStateRepository implements BatchState {
                         WHERE b.created_by = :userId AND h.status IN (:statuses)
                         """)
                 .param("userId", userId)
-                .param("statuses", LabelStatuses.IN_FLIGHT)
+                .param(STATUSES, LabelStatuses.IN_FLIGHT)
                 .query(Integer.class)
                 .single();
     }

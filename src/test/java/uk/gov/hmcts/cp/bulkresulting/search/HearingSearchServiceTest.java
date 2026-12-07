@@ -5,15 +5,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -31,6 +36,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import uk.gov.hmcts.cp.bulkresulting.search.port.AccountNumbers;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BulkBusinessTypes;
@@ -288,6 +294,86 @@ class HearingSearchServiceTest {
 
             // Two listing calls for the first set, and one more once the set has changed.
             verify(listing, times(3)).rangeSearch(any(), any());
+        }
+    }
+
+    @Nested
+    @DisplayName("Hiding by the batch store: in flight, then shared by bulk")
+    class BatchStoreHiding {
+
+        private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        private final Logger logger = (Logger) LoggerFactory.getLogger(HearingSearchService.class);
+
+        @BeforeEach
+        void captureLogs() {
+            logs.start();
+            logger.addAppender(logs);
+        }
+
+        @AfterEach
+        void releaseLogs() {
+            logger.detachAppender(logs);
+        }
+
+        @Test
+        void search_should_hide_in_flight_then_shared_by_bulk_hearings_counting_each_under_the_first_reason() {
+            courtAllowed();
+            final CandidateHearing inFlightAndShared = candidate("Amy", Optional.of(ROOM));
+            final CandidateHearing shared = candidate("Ben", Optional.of(ROOM));
+            final CandidateHearing failed = candidate("Cal", Optional.of(ROOM));
+            final CandidateHearing plain = candidate("Dee", Optional.of(ROOM));
+            final List<CandidateHearing> all = List.of(inFlightAndShared, shared, failed, plain);
+            when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(all.size(), all));
+            final Map<UUID, HearingShareState> states = new HashMap<>();
+            all.forEach(hearing -> states.put(hearing.hearingId(), new HearingShareState(false, false)));
+            when(hearings.shareStates(DAY, COURT.courtCentreId(), ROOM, CALLER)).thenReturn(states);
+            when(batchState.inFlight(any())).thenReturn(Set.of(inFlightAndShared.hearingId()));
+            when(batchState.sharedByBulk(any(), any()))
+                    .thenReturn(Set.of(inFlightAndShared.hearingId(), shared.hearingId()));
+            when(batchState.failedToShare(any())).thenReturn(Set.of(failed.hearingId()));
+            when(progression.accountNumber(any(), any())).thenReturn(Optional.empty());
+
+            final SearchPage page = service.search(CALLER, filter(1));
+
+            assertThat(page.rows()).extracting(row -> row.hearing().hearingId(), HearingRow::failedToShare)
+                    .containsExactly(tuple(failed.hearingId(), true), tuple(plain.hearingId(), false));
+            assertThat(page.totalMatched()).isEqualTo(2);
+            assertThat(page.hiddenCounts()).isEqualTo(new HiddenCounts(1, 1, 0));
+            final ArgumentCaptor<Collection<UUID>> asked = idsCaptor();
+            verify(batchState).sharedByBulk(asked.capture(), eq(DAY));
+            assertThat(asked.getValue()).containsExactlyInAnyOrder(shared.hearingId(), failed.hearingId(),
+                    plain.hearingId());
+            final ArgumentCaptor<Collection<UUID>> labelled = idsCaptor();
+            verify(batchState).failedToShare(labelled.capture());
+            assertThat(labelled.getValue()).containsExactlyInAnyOrder(failed.hearingId(), plain.hearingId());
+        }
+
+        @Test
+        void search_should_log_one_line_with_the_hidden_counts_and_nothing_else() {
+            courtAllowed();
+            final CandidateHearing inFlight = candidate("Amy", Optional.of(ROOM));
+            final CandidateHearing shared = candidate("Ben", Optional.of(ROOM));
+            final List<CandidateHearing> all = List.of(inFlight, shared);
+            when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(all.size(), all));
+            final Map<UUID, HearingShareState> states = new HashMap<>();
+            all.forEach(hearing -> states.put(hearing.hearingId(), new HearingShareState(false, false)));
+            when(hearings.shareStates(DAY, COURT.courtCentreId(), ROOM, CALLER)).thenReturn(states);
+            when(batchState.inFlight(any())).thenReturn(Set.of(inFlight.hearingId()));
+            when(batchState.sharedByBulk(any(), any())).thenReturn(Set.of(shared.hearingId()));
+
+            service.search(CALLER, filter(1));
+
+            final List<String> hidden = logs.list.stream().map(ILoggingEvent::getFormattedMessage)
+                    .filter(line -> line.startsWith("Hidden")).toList();
+            assertThat(hidden).containsExactly("Hidden: 1 in flight, 1 shared by bulk, 0 with a draft");
+            assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
+                    .noneMatch(line -> line.contains(DAY.toString()) || line.contains(USER)
+                            || line.contains("Amy") || line.contains("Ben") || line.contains("URN"));
+        }
+
+        @SuppressWarnings("unchecked")
+        private ArgumentCaptor<Collection<UUID>> idsCaptor() {
+            return ArgumentCaptor.forClass(Collection.class);
         }
     }
 

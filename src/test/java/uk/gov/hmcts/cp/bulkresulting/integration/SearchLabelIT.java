@@ -1,0 +1,361 @@
+package uk.gov.hmcts.cp.bulkresulting.integration;
+
+import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * User Story 4 and the label (FR-012, FR-013, FR-018, FR-022): batch rows seeded in a real Postgres
+ * (V1's columns and statuses only) against the committed WireMock stubs, whose hearing answer
+ * reports every stubbed hearing day unshared unless the stub says otherwise. Eligible with no batch
+ * rows: hearings 1, 2, 3, 8, 9 and 10; hearing 6 is shared and hearing 7 has an application.
+ */
+@Testcontainers
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {"bulkresulting.cp.initial-backoff=1ms", "bulkresulting.search.candidate-cache-ttl=0s"})
+class SearchLabelIT {
+
+    private static final String USER_A = "77777777-7777-4777-8777-777777777777";
+    private static final String USER_B = "88888888-8888-4888-8888-888888888888";
+    private static final LocalDate DAY = LocalDate.of(2026, 12, 1);
+    private static final String SEARCH_PATH = "/hearings?ouCode=B01AA00&hearingDate=2026-12-01";
+    private static final OffsetDateTime EARLIER = OffsetDateTime.of(2026, 12, 1, 9, 0, 0, 0, ZoneOffset.UTC);
+    private static final OffsetDateTime LATER = EARLIER.plusHours(2);
+    /*
+     * PostgreSQL orders uuid by unsigned bytes, so HIGH_ID is the higher id there; Java's signed
+     * UUID.compareTo puts it lower. Ordering done in Java would pick the other batch.
+     */
+    private static final UUID LOW_ID = UUID.fromString("7fffffff-ffff-4fff-bfff-ffffffffffff");
+    private static final UUID HIGH_ID = UUID.fromString("80000000-0000-4000-8000-000000000000");
+    private static final JsonMapper MAPPER = JsonMapper.builder().build();
+
+    @Container
+    @ServiceConnection
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
+
+    static final WireMockServer WIREMOCK = new WireMockServer(options().dynamicPort()
+            .usingFilesUnderDirectory("docker/wiremock"));
+
+    @LocalServerPort
+    private int port;
+
+    @Autowired
+    private JdbcClient jdbcClient;
+
+    private final HttpClient http = HttpClient.newHttpClient();
+
+    @BeforeAll
+    static void startWireMock() {
+        WIREMOCK.start();
+    }
+
+    @AfterAll
+    static void stopWireMock() {
+        WIREMOCK.stop();
+    }
+
+    @DynamicPropertySource
+    static void cpBaseUrl(final DynamicPropertyRegistry registry) {
+        registry.add("bulkresulting.cp.base-url", WIREMOCK::baseUrl);
+        registry.add("authz.http.identity-url-template", () -> WIREMOCK.baseUrl()
+                + "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions");
+    }
+
+    /** Fixes today as 2 December 2026, so the stubbed hearing day (1 December 2026) is yesterday. */
+    @TestConfiguration
+    static class FixedClock {
+        @Bean
+        @Primary
+        Clock fixedClock() {
+            return Clock.fixed(Instant.parse("2026-12-02T09:00:00Z"), ZoneId.of("Europe/London"));
+        }
+    }
+
+    @BeforeEach
+    void resetState() {
+        WIREMOCK.resetToDefaultMappings();
+        WIREMOCK.resetRequests();
+        jdbcClient.sql("DELETE FROM bulk_resulting_hearing").update();
+        jdbcClient.sql("DELETE FROM bulk_resulting").update();
+    }
+
+    @Nested
+    @DisplayName("In flight")
+    class InFlight {
+
+        @Test
+        void search_should_hide_a_users_in_flight_hearings_from_both_users_and_count_them_for_the_submitter_only()
+                throws Exception {
+            final UUID batch = batch(UUID.randomUUID(), USER_A, EARLIER, DAY);
+            row(batch, hearing(1), "PENDING");
+            row(batch, hearing(2), "IN_PROGRESS");
+            row(batch, hearing(3), "UNCONFIRMED");
+
+            final JsonNode asA = search(USER_A);
+            final JsonNode asB = search(USER_B);
+
+            for (final JsonNode body : List.of(asA, asB)) {
+                assertThat(ids(body)).doesNotContain(hearing(1), hearing(2), hearing(3))
+                        .contains(hearing(8), hearing(9), hearing(10));
+                assertThat(body.get("totalMatched").asInt()).isEqualTo(3);
+            }
+            assertThat(asA.get("inFlightCount").asInt()).isEqualTo(3);
+            assertThat(asB.get("inFlightCount").asInt()).isZero();
+        }
+
+        @Test
+        void search_should_count_the_callers_in_flight_hearings_across_all_their_batches() throws Exception {
+            row(batch(UUID.randomUUID(), USER_A, EARLIER, DAY), hearing(1), "PENDING");
+            row(batch(UUID.randomUUID(), USER_A, EARLIER.plusMinutes(1), DAY), hearing(2), "IN_PROGRESS");
+            row(batch(UUID.randomUUID(), USER_A, EARLIER.plusMinutes(2), DAY.minusDays(1)), hearing(3),
+                    "UNCONFIRMED");
+
+            assertThat(search(USER_A).get("inFlightCount").asInt()).isEqualTo(3);
+        }
+
+        @Test
+        void search_should_hide_a_hearing_not_taken_in_one_batch_while_in_flight_in_another() throws Exception {
+            row(batch(UUID.randomUUID(), USER_A, EARLIER, DAY), hearing(1), "PENDING");
+            row(batch(UUID.randomUUID(), USER_B, LATER, DAY), hearing(1), "NOT_TAKEN");
+
+            assertThat(ids(search(USER_B))).doesNotContain(hearing(1));
+        }
+    }
+
+    @Nested
+    @DisplayName("Shared by bulk")
+    class SharedByBulk {
+
+        @Test
+        void search_should_hide_hearings_bulk_shared_for_the_day_while_hearing_still_reports_them_unshared()
+                throws Exception {
+            final UUID batch = batch(UUID.randomUUID(), USER_A, EARLIER, DAY);
+            row(batch, hearing(1), "SUCCESS");
+            row(batch, hearing(2), "SHARED_ELSEWHERE");
+            row(batch, hearing(9), "TECHNICAL_FAILURE");
+
+            for (final String user : List.of(USER_A, USER_B)) {
+                final JsonNode body = search(user);
+                assertThat(ids(body)).doesNotContain(hearing(1), hearing(2));
+                assertThat(body.get("totalMatched").asInt()).isEqualTo(4);
+                assertThat(label(body, hearing(9))).contains(true);
+            }
+        }
+
+        @Test
+        void search_should_not_hide_a_hearing_shared_by_bulk_for_another_hearing_date() throws Exception {
+            row(batch(UUID.randomUUID(), USER_A, EARLIER, DAY.minusDays(7)), hearing(1), "SUCCESS");
+
+            assertThat(label(search(USER_A), hearing(1))).contains(false);
+        }
+
+        @Test
+        void search_should_hide_a_late_success_on_an_older_batch_under_a_newer_failed_or_not_taken_row()
+                throws Exception {
+            final UUID older = batch(UUID.randomUUID(), USER_A, EARLIER, DAY);
+            final UUID newer = batch(UUID.randomUUID(), USER_A, LATER, DAY);
+            row(older, hearing(1), "SUCCESS");
+            row(newer, hearing(1), "TECHNICAL_FAILURE");
+            row(older, hearing(2), "SHARED_ELSEWHERE");
+            row(newer, hearing(2), "NOT_TAKEN");
+
+            assertThat(ids(search(USER_A))).doesNotContain(hearing(1), hearing(2));
+        }
+    }
+
+    @Nested
+    @DisplayName("The label: the latest attempt by batch creation, then bulk id")
+    class Label {
+
+        @Test
+        void search_should_keep_the_label_when_a_later_batch_only_did_not_take_the_hearing() throws Exception {
+            row(batch(UUID.randomUUID(), USER_A, EARLIER, DAY), hearing(1), "TECHNICAL_FAILURE");
+            row(batch(UUID.randomUUID(), USER_B, LATER, DAY), hearing(1), "NOT_TAKEN");
+
+            assertThat(label(search(USER_B), hearing(1))).contains(true);
+        }
+
+        @Test
+        void search_should_drop_the_label_when_a_later_batch_found_the_hearing_not_eligible() throws Exception {
+            row(batch(UUID.randomUUID(), USER_A, EARLIER, DAY), hearing(1), "TECHNICAL_FAILURE");
+            row(batch(UUID.randomUUID(), USER_A, LATER, DAY), hearing(1), "NOT_ELIGIBLE");
+
+            assertThat(label(search(USER_A), hearing(1))).contains(false);
+        }
+
+        @Test
+        void search_should_not_let_an_older_batchs_row_updated_last_decide_the_label() throws Exception {
+            final UUID older = batch(UUID.randomUUID(), USER_A, EARLIER, DAY);
+            final UUID newer = batch(UUID.randomUUID(), USER_A, LATER, DAY);
+            row(older, hearing(1), "TECHNICAL_FAILURE", LATER.plusHours(1));
+            row(newer, hearing(1), "NOT_ELIGIBLE", LATER);
+            row(older, hearing(2), "NOT_ELIGIBLE", LATER.plusHours(1));
+            row(newer, hearing(2), "CONFLICT", LATER);
+
+            final JsonNode body = search(USER_A);
+
+            assertThat(label(body, hearing(1))).contains(false);
+            assertThat(label(body, hearing(2))).contains(true);
+        }
+
+        @Test
+        void search_should_let_the_higher_bulk_id_decide_between_batches_created_at_the_same_time()
+                throws Exception {
+            assertThat(LOW_ID.compareTo(HIGH_ID)).as("Java's signed order puts the higher id first").isPositive();
+            final UUID low = batch(LOW_ID, USER_A, EARLIER, DAY);
+            final UUID high = batch(HIGH_ID, USER_A, EARLIER, DAY);
+            // The row updated last is in the lower batch each time, so neither update order nor Java's
+            // order agrees with the answer.
+            row(high, hearing(1), "TECHNICAL_FAILURE", EARLIER);
+            row(low, hearing(1), "NOT_ELIGIBLE", LATER);
+            row(high, hearing(2), "NOT_ELIGIBLE", EARLIER);
+            row(low, hearing(2), "CONFLICT", LATER);
+
+            final JsonNode body = search(USER_A);
+
+            assertThat(label(body, hearing(1))).contains(true);
+            assertThat(label(body, hearing(2))).contains(false);
+        }
+
+        @Test
+        void search_should_drop_a_labelled_hearing_that_hearing_reports_shared_or_with_an_application()
+                throws Exception {
+            final UUID batch = batch(UUID.randomUUID(), USER_A, EARLIER, DAY);
+            row(batch, hearing(6), "TECHNICAL_FAILURE");
+            row(batch, hearing(7), "NOT_SHARED");
+
+            assertThat(ids(search(USER_A))).doesNotContain(hearing(6), hearing(7));
+        }
+    }
+
+    @Test
+    void search_should_leave_the_batch_store_unchanged() throws Exception {
+        final UUID older = batch(UUID.randomUUID(), USER_A, EARLIER, DAY);
+        final UUID newer = batch(UUID.randomUUID(), USER_B, LATER, DAY);
+        row(older, hearing(1), "PENDING");
+        row(older, hearing(2), "SUCCESS");
+        row(older, hearing(3), "TECHNICAL_FAILURE");
+        row(newer, hearing(3), "NOT_TAKEN");
+        row(newer, hearing(9), "NOT_ELIGIBLE");
+        final List<String> batchesBefore = batches();
+        final List<String> rowsBefore = rows();
+
+        search(USER_A);
+        search(USER_B);
+
+        assertThat(batches()).hasSize(2).isEqualTo(batchesBefore);
+        assertThat(rows()).hasSize(5).isEqualTo(rowsBefore);
+    }
+
+    /** Every column of every batch, as JSON text. */
+    private List<String> batches() {
+        return jdbcClient.sql("SELECT row_to_json(b)::text FROM bulk_resulting b ORDER BY b.bulk_id")
+                .query(String.class).list();
+    }
+
+    /** Every column of every batch hearing row, as JSON text. */
+    private List<String> rows() {
+        return jdbcClient.sql("""
+                        SELECT row_to_json(h)::text FROM bulk_resulting_hearing h ORDER BY h.bulk_id, h.hearing_id
+                        """)
+                .query(String.class).list();
+    }
+
+    private JsonNode search(final String user) throws IOException, InterruptedException {
+        final HttpResponse<String> response = http.send(HttpRequest.newBuilder(
+                        URI.create("http://localhost:" + port + "/bulkresulting" + SEARCH_PATH))
+                .header("CJSCPPUID", user).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        return MAPPER.readTree(response.body());
+    }
+
+    private static List<JsonNode> rowsOf(final JsonNode body) {
+        return body.get("groups").valueStream().flatMap(group -> group.get("hearings").valueStream()).toList();
+    }
+
+    private static List<UUID> ids(final JsonNode body) {
+        return rowsOf(body).stream().map(row -> UUID.fromString(row.get("hearingId").asString())).toList();
+    }
+
+    /** The hearing's label, empty when the hearing is not listed. */
+    private static Optional<Boolean> label(final JsonNode body, final UUID hearingId) {
+        return rowsOf(body).stream().filter(row -> hearingId.toString().equals(row.get("hearingId").asString()))
+                .findFirst().map(row -> row.get("failedToShare").asBoolean());
+    }
+
+    private static UUID hearing(final int number) {
+        return UUID.fromString(String.format("33333333-3333-4333-8333-%012d", number));
+    }
+
+    private UUID batch(final UUID bulkId, final String createdBy, final OffsetDateTime createdAt,
+                       final LocalDate hearingDay) {
+        jdbcClient.sql("""
+                        INSERT INTO bulk_resulting (bulk_id, created_by, created_at, request_hash, court_centre_id,
+                                                    hearing_day, template, status)
+                        VALUES (:bulkId, :createdBy, :createdAt, 'hash', '11111111-1111-4111-8111-111111111111',
+                                :hearingDay, '[]'::jsonb, 'IN_PROGRESS')
+                        """)
+                .param("bulkId", bulkId)
+                .param("createdBy", UUID.fromString(createdBy))
+                .param("createdAt", createdAt)
+                .param("hearingDay", hearingDay)
+                .update();
+        return bulkId;
+    }
+
+    private void row(final UUID bulkId, final UUID hearingId, final String status) {
+        jdbcClient.sql("INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status) VALUES (:b, :h, :s)")
+                .param("b", bulkId)
+                .param("h", hearingId)
+                .param("s", status)
+                .update();
+    }
+
+    private void row(final UUID bulkId, final UUID hearingId, final String status, final OffsetDateTime updatedAt) {
+        jdbcClient.sql("""
+                        INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, updated_at)
+                        VALUES (:b, :h, :s, :u)
+                        """)
+                .param("b", bulkId)
+                .param("h", hearingId)
+                .param("s", status)
+                .param("u", updatedAt)
+                .update();
+    }
+}

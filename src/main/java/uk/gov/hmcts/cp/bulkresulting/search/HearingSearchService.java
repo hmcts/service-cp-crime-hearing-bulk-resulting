@@ -37,8 +37,9 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.ShareStates;
  *     per user, filter and the business types searched.</li>
  *     <li>Hearing's share state is read once per date and courtroom, fresh on every request.
  *     Hearings shared for the day, or with an application, are dropped.</li>
- *     <li>The batch store hides hearings in flight and labels those whose latest bulk attempt did
- *     not share.</li>
+ *     <li>The batch store hides, in this order, hearings in flight in any batch and hearings bulk
+ *     shared for the searched date, counting each under the first reason, and labels those whose
+ *     latest bulk attempt did not share. The counts are logged and carried on the page.</li>
  *     <li>Progression gives the account number of each case on the page shown.</li>
  * </ol>
  */
@@ -150,16 +151,22 @@ public class HearingSearchService {
                 new CandidateKey(caller.userId(), filter.withoutPage(), types),
                 key -> loadCandidates(caller, filter, types));
         final List<CandidateHearing> unshared = applyShareState(caller, court, candidates);
-        final List<UUID> ids = unshared.stream().map(CandidateHearing::hearingId).toList();
-        final Set<UUID> inFlight = batchState.inFlight(ids);
-        final Set<UUID> failed = batchState.failedToShare(ids);
+        final Set<UUID> inFlight = batchState.inFlight(idsOf(unshared));
+        final List<CandidateHearing> notInFlight = unshared.stream()
+                .filter(hearing -> !inFlight.contains(hearing.hearingId())).toList();
+        final Set<UUID> sharedByBulk = batchState.sharedByBulk(idsOf(notInFlight), filter.hearingDate());
+        final List<CandidateHearing> listed = notInFlight.stream()
+                .filter(hearing -> !sharedByBulk.contains(hearing.hearingId())).toList();
+        final HiddenCounts hidden = new HiddenCounts(unshared.size() - notInFlight.size(),
+                notInFlight.size() - listed.size(), 0);
+        LOGGER.info("Hidden: {} in flight, {} shared by bulk, {} with a draft", hidden.inFlight(),
+                hidden.sharedByBulk(), hidden.draft());
+        final Set<UUID> failed = batchState.failedToShare(idsOf(listed));
 
-        final List<HearingRow> rows = new ArrayList<>();
-        for (final CandidateHearing hearing : unshared) {
-            if (!inFlight.contains(hearing.hearingId())) {
-                rows.add(new HearingRow(hearing, hearing.courtRoomId().flatMap(court::courtRoomName),
-                        DisplayedDefendant.from(hearing), failed.contains(hearing.hearingId())));
-            }
+        final List<HearingRow> rows = new ArrayList<>(listed.size());
+        for (final CandidateHearing hearing : listed) {
+            rows.add(new HearingRow(hearing, hearing.courtRoomId().flatMap(court::courtRoomName),
+                    DisplayedDefendant.from(hearing), failed.contains(hearing.hearingId())));
         }
         rows.sort(HearingRowOrder.DISPLAY_ORDER);
 
@@ -167,7 +174,11 @@ public class HearingSearchService {
         final int from = (int) Math.min(rows.size(), (filter.page() - 1L) * PAGE_SIZE);
         final List<HearingRow> pageRows = rows.subList(from, Math.min(rows.size(), from + PAGE_SIZE));
         return new SearchPage(filter.page(), PAGE_SIZE, rows.size(), pageRows, accountNumbers(caller, pageRows),
-                batchState.inFlightCountFor(userId));
+                batchState.inFlightCountFor(userId), hidden);
+    }
+
+    private static List<UUID> idsOf(final List<CandidateHearing> hearings) {
+        return hearings.stream().map(CandidateHearing::hearingId).toList();
     }
 
     private static UUID parseUserId(final String userId) {

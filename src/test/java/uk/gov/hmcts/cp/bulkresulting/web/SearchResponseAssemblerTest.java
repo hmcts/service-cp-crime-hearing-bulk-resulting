@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.HearingSearchResponse;
 import uk.gov.hmcts.cp.bulkresulting.search.CandidateHearing;
 import uk.gov.hmcts.cp.bulkresulting.search.HearingRow;
+import uk.gov.hmcts.cp.bulkresulting.search.HiddenCounts;
 import uk.gov.hmcts.cp.bulkresulting.search.SearchPage;
 
 class SearchResponseAssemblerTest {
@@ -20,7 +21,8 @@ class SearchResponseAssemblerTest {
 
     private static SearchPage pageOf(final CandidateHearing hearing) {
         return new SearchPage(1, 100, 1,
-                List.of(new HearingRow(hearing, Optional.empty(), Optional.empty(), false)), Map.of(), 0);
+                List.of(new HearingRow(hearing, Optional.empty(), Optional.empty(), false)), Map.of(), 0,
+                HiddenCounts.NONE);
     }
 
     private static CandidateHearing hearing() {

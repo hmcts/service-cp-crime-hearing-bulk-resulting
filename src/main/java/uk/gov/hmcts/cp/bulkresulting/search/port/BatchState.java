@@ -1,5 +1,6 @@
 package uk.gov.hmcts.cp.bulkresulting.search.port;
 
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.Set;
 import java.util.UUID;
@@ -14,6 +15,16 @@ public interface BatchState {
      * @return those in flight
      */
     Set<UUID> inFlight(Collection<UUID> hearingIds);
+
+    /**
+     * Which of the hearings bulk shared, or found shared elsewhere, in a batch for the hearing date,
+     * whatever newer rows say.
+     *
+     * @param hearingIds  the hearings
+     * @param hearingDate the searched hearing date
+     * @return those shared by bulk
+     */
+    Set<UUID> sharedByBulk(Collection<UUID> hearingIds, LocalDate hearingDate);
 
     /**
      * Which of the hearings' latest bulk attempt did not share.
