@@ -24,12 +24,11 @@ it the service answers 401. Errors are RFC 9457 problem details with a `code`.
 
 The service calls each Common Platform API **as the user** (`CJSCPPUID` passed through):
 
-1. **usersgroups**: the user's court centres (role placements). The court searched must be one of them (403 otherwise).
-2. **reference data**: the court centre id and courtroom names for the OU code.
-3. **listing** range search, once per business type: the candidate hearing days. More than the configured maximum (4,000) is refused with 422. Multi-day hearings are dropped. Candidates are cached for 5 minutes per user and filter.
-4. **hearing** `get.hearings`, once per date and courtroom: hearings shared for the day, or with a court application, are dropped.
-5. **batch store** (Postgres): hearings in flight in a bulk batch are hidden; the "failed to share" flag comes from the latest bulk attempt.
-6. **progression**: the account number of each case on the page shown.
+1. **reference data**: the court centre id and courtroom names for the OU code. The user's court placements are not checked (constitution Principle VI); usersgroups is read only by the authorisation filter, for permissions.
+2. **listing** range search, once per business type: the candidate hearing days. More than the configured maximum (4,000) is refused with 422. Multi-day hearings are dropped. Candidates are cached for 5 minutes per user and filter.
+3. **hearing** `get.hearings`, once per date and courtroom: hearings shared for the day, or with a court application, are dropped.
+4. **batch store** (Postgres): hearings in flight in a bulk batch are hidden; the "failed to share" flag comes from the latest bulk attempt.
+5. **progression**: the account number of each case on the page shown.
 
 The date window is today to today plus 28 days; past dates cannot be searched.
 

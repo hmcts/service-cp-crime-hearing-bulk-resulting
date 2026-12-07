@@ -27,8 +27,8 @@ the ownership-evidence decision · Phase 10 polish.
 **Purpose**: clear the gates and the stale documents the plan names before any code changes.
 
 - [ ] T001 Confirm in a test environment, with a past-dated synthetic fixture, that listing's range search and hearing's `get.hearings` (with `roomId`) return ended, unshared hearings for a past date as they do for today (plan.md, Hearing date NEEDS CLARIFICATION); record the outcome under that marker in `specs/002-search-alignment/plan.md`. **Gate**: if they do not, Phase 3's US1 tasks (T007, T008, T010–T015) wait for the listing and hearing owners; every other phase goes ahead
-- [ ] T002 [P] Rewrite "How the search works" in `README.md` so it no longer describes the usersgroups court-placement check (step 1 and its 403); the OU code is resolved through reference data only (constitution Principle VI)
-- [ ] T003 [P] In `.claude/workflows/phase-gate.js` (the code-reviewer prompt near line 180 and the Codex prompt near line 203) replace "court-boundary checks" with "a check of the user's court placements (must not exist; court consistency at submit is 003's)" and "not mapped to 502/503" with "not mapped to 403/502/503 as `design_rules.md` states"
+- [x] T002 [P] Rewrite "How the search works" in `README.md` so it no longer describes the usersgroups court-placement check (step 1 and its 403); the OU code is resolved through reference data only (constitution Principle VI)
+- [x] T003 [P] In `.claude/workflows/phase-gate.js` (the code-reviewer prompt near line 180 and the Codex prompt near line 203) replace "court-boundary checks" with "a check of the user's court placements (must not exist; court consistency at submit is 003's)" and "not mapped to 502/503" with "not mapped to 403/502/503 as `design_rules.md` states"
 - [x] T004 Build against the released contract `api-cp-crime-hearing-bulk-resulting` 0.2.0 with the service-owned `BusinessType` and `GET /config` returning `maxBatchSize` only (commit `d577579`; `./gradlew validateApiSpecVersions` passes)
 
 ## Phase 2: Foundational — ports and plain values (plan order-of-work step 1)
