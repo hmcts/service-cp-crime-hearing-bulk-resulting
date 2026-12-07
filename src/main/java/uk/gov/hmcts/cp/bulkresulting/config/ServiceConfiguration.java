@@ -9,6 +9,8 @@ import java.util.concurrent.Executors;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import uk.gov.hmcts.cp.bulkresulting.batch.BatchStateRepository;
 import uk.gov.hmcts.cp.bulkresulting.cp.CpHttpClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingQueryClient;
@@ -25,6 +27,7 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.CandidateSource;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Courts;
 import uk.gov.hmcts.cp.bulkresulting.search.port.ShareStates;
+import uk.gov.hmcts.cp.bulkresulting.web.CallerIdentityInterceptor;
 
 /** Wires the search from the bound {@code bulkresulting.*} settings. */
 @Configuration(proxyBeanMethods = false)
@@ -62,6 +65,22 @@ public class ServiceConfiguration {
     @Bean(destroyMethod = "close")
     public ExecutorService dependencyCallExecutor() {
         return Executors.newVirtualThreadPerTaskExecutor();
+    }
+
+    /**
+     * Registers the caller identity check, which runs before parameter binding and validation, for
+     * the endpoints that act as the user.
+     *
+     * @return the web configuration
+     */
+    @Bean
+    public WebMvcConfigurer callerIdentity() {
+        return new WebMvcConfigurer() {
+            @Override
+            public void addInterceptors(final InterceptorRegistry registry) {
+                registry.addInterceptor(new CallerIdentityInterceptor()).addPathPatterns("/hearings");
+            }
+        };
     }
 
     /**

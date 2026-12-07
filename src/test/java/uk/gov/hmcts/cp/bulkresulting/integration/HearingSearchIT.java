@@ -277,6 +277,33 @@ class HearingSearchIT {
     }
 
     @Test
+    void search_with_a_user_id_that_is_not_a_uuid_and_an_invalid_page_should_be_401() throws Exception {
+        final HttpResponse<String> response = call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&page=0",
+                "not-a-uuid");
+
+        assertProblem(response, 401, "UNAUTHENTICATED");
+        WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/referencedata-query-api/.*")));
+    }
+
+    @Test
+    void search_without_a_user_and_with_a_malformed_date_should_be_401() throws Exception {
+        final HttpResponse<String> response = http.send(HttpRequest.newBuilder(
+                URI.create(base() + "/hearings?ouCode=B01AA00&hearingDate=not-a-date")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+
+        assertThat(response.statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void search_with_an_invalid_page_or_an_empty_business_type_should_be_an_invalid_filter() throws Exception {
+        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&page=0", USER), 400, "INVALID_FILTER");
+        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-03&page=0", USER), 400, "INVALID_FILTER");
+        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=", USER), 400,
+                "INVALID_FILTER");
+        WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
+    }
+
+    @Test
     void search_should_refuse_a_request_without_a_user() throws Exception {
         final HttpResponse<String> response = http.send(HttpRequest.newBuilder(
                 URI.create(base() + "/hearings?ouCode=B01AA00&hearingDate=2026-12-01")).GET().build(),
