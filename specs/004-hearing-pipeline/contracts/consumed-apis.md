@@ -77,16 +77,16 @@ courtscheduler.
 
 | Result | Query | Command |
 |---|---|---|
-| 2xx | Use; unreadable or incomplete → TECHNICAL UNREADABLE_RESPONSE | Accepted |
+| 2xx | Use; unreadable or incomplete → TECHNICAL_FAILURE UNREADABLE_RESPONSE | Accepted |
 | 401, 403 | NOT_ELIGIBLE NOT_PERMITTED | NOT_ELIGIBLE NOT_PERMITTED |
 | 408, 429, 5xx, read or request timeout, reset, any failure not shown to be one of the next row's | Back off | Uncertain: not resent, wait |
 | Connection refused, connect timeout, the write guard's own exception (before any body byte) | Back off | Not sent: roll back, back off |
-| Other status (3xx, 400, 404, 409, 415, …) | TECHNICAL REQUEST_REJECTED | TECHNICAL REQUEST_REJECTED |
+| Other status (3xx, 400, 404, 409, 415, …) | TECHNICAL_FAILURE REQUEST_REJECTED | TECHNICAL_FAILURE REQUEST_REJECTED |
 
 This table is the pipeline's classification. `PipelineHttpClient` and `HearingReadClient` return a
 `CallResult` and classify nothing: each caller classifies it. 005's STATE "207" read follows its own
 data model; 006's reconcile reads, on their own client instance and timeouts (read 10 s), treat 400,
-404, 409 and 415 as a failed read that leaves the row, never TECHNICAL (006 plan, to confirm with
+404, 409 and 415 as a failed read that leaves the row, never TECHNICAL_FAILURE (006 plan, to confirm with
 the design owner).
 
 ## Events (matched by 005, listed for the seam)

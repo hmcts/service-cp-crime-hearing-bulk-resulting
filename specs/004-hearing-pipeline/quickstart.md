@@ -135,7 +135,7 @@ COMPLETED. No more than `BULK_INFLIGHT_MAX_HEARINGS` rows hold a slot at any tim
 
 Fault checks: stop the service after a row shows DRAFT_SENT and restart it: the save is not sent
 again (it is possibly sent and waits for its outcome). A mixed-result batch (one hearing SUCCESS,
-one TECHNICAL, one NOT_TAKEN) ends PARTIAL with 1 done, 1 failed and 1 not taken; that is shown
+one TECHNICAL_FAILURE, one NOT_TAKEN) ends PARTIAL with 1 done, 1 failed and 1 not taken; that is shown
 end to end by the joint `MixedOutcomeRestartIT` once 005 and 006 are built, not by this script. Stop WireMock (`docker compose stop wiremock`) while a row is due for a command: it backs off
 at 5, 10, 20, 40 s (`next_attempt_at`, `attempts`) and goes on once WireMock is started again.
 

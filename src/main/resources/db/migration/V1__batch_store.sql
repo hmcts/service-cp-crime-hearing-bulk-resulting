@@ -50,7 +50,7 @@ CREATE TABLE bulk_resulting_hearing (
     CONSTRAINT bulk_resulting_hearing_status_check
         CHECK (status IN ('PENDING', 'IN_PROGRESS', 'UNCONFIRMED', 'SUCCESS', 'SHARED_ELSEWHERE',
                           'NOT_ELIGIBLE', 'DRAFT_IN_PROGRESS', 'CONFLICT', 'SLOTS_UNAVAILABLE',
-                          'TECHNICAL', 'NOT_SHARED', 'NOT_TAKEN')),
+                          'TECHNICAL_FAILURE', 'NOT_SHARED', 'NOT_TAKEN')),
     CONSTRAINT bulk_resulting_hearing_step_check
         CHECK (step IS NULL OR step IN ('READ', 'DRAFT_SENT', 'DRAFT_SAVED', 'ATTENDANCE_SENT',
                                         'SHARE_SENT')),
