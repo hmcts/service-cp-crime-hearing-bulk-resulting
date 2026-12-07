@@ -46,6 +46,8 @@ public final class SearchResponseAssembler {
                 current = HearingGroup.builder()
                         .hearingDate(row.hearing().hearingDate())
                         .courtRoomId(row.hearing().courtRoomId().orElse(null))
+                        // Court.courtRoomName already drops a blank name; kept here on purpose
+                        // so a blank name never reaches the response whatever built the row.
                         .courtRoomName(row.courtRoomName().filter(name -> !name.isBlank()).orElse(null))
                         .hearings(new ArrayList<>())
                         .build();
