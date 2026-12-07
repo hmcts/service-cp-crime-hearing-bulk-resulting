@@ -479,6 +479,37 @@ class HearingSearchServiceTest {
         }
 
         @Test
+        void search_with_the_version_bulk_recorded_and_no_label_should_list_the_hearing_with_no_label() {
+            final CandidateHearing bulks = candidate("Amy", Optional.of(ROOM));
+            listed(bulks);
+            draft(bulks, new HearingDraft.Versioned(5));
+            // Bulk's own draft whose latest attempt did not fail, or whose batch rows are gone.
+            when(batchState.snapshot(any(), any(), any())).thenReturn(snapshot(Set.of(), Set.of(),
+                    Set.of(), Map.of(bulks.hearingId(), 5), 0));
+
+            final SearchPage page = service.search(CALLER, filter(1));
+
+            assertThat(page.rows()).extracting(row -> row.hearing().hearingId(), HearingRow::failedToShare)
+                    .containsExactly(tuple(bulks.hearingId(), false));
+            assertThat(page.hiddenCounts()).isEqualTo(new HiddenCounts(0, 0, 0));
+        }
+
+        @Test
+        void search_with_a_draft_that_is_not_bulks_should_hide_the_hearing_even_with_a_version_bulk_recorded() {
+            final CandidateHearing compressed = candidate("Amy", Optional.of(ROOM));
+            listed(compressed);
+            draft(compressed, new HearingDraft.NotBulks());
+            when(batchState.snapshot(any(), any(), any())).thenReturn(snapshot(Set.of(), Set.of(),
+                    Set.of(compressed.hearingId()), Map.of(compressed.hearingId(), 5), 0));
+
+            final SearchPage page = service.search(CALLER, filter(1));
+
+            assertThat(page.rows()).isEmpty();
+            assertThat(page.totalMatched()).isZero();
+            assertThat(page.hiddenCounts()).isEqualTo(new HiddenCounts(0, 0, 1));
+        }
+
+        @Test
         void search_with_a_batch_made_in_flight_between_the_first_read_and_the_snapshot_should_hide_and_count_it() {
             final CandidateHearing taken = candidate("Amy", Optional.of(ROOM));
             final CandidateHearing sharedSince = candidate("Ben", Optional.of(ROOM));
