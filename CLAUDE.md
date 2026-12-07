@@ -6,16 +6,16 @@ of them in one action. Every call it makes to the Common Platform (CP) context A
 the user**: the `CJSCPPUID` header set by the IDAM gateway is passed through unchanged.
 
 Feature 001-hearing-search is built and on `main`. `GET /hearings` takes a court's OU code and one
-hearing date, from today to today plus `searchWindowDays` (28) inclusive (a past date is refused),
-with an optional courtroom, session and business type. It does not check the user's court
+hearing date: since `002-search-alignment` Phase 3, today or any earlier date, Europe/London (a
+future date is refused with 400 `HEARING_DATE_OUT_OF_RANGE`), with an optional courtroom, session and business type. It does not check the user's court
 placements. It resolves the OU code to the court centre id and courtroom names through reference
 data, searches listing's range search for allocated `ENF` / `ENF_AUTO` hearings with that date as
 both `startDate` and `endDate` (once per business type), drops multi-day hearings, checks each
 hearing's share state through hearing `get.hearings` once per courtroom, hides hearings in flight
 in a bulk batch and flags "failed to share" from the service's own batch tables (`bulk_resulting`,
 `bulk_resulting_hearing`, `bulk_inflight`), adds the account number from progression for the page
-shown, and returns rows grouped by hearing date and courtroom, 100 per page. `GET /config` returns
-`maxBatchSize` (100) and `searchWindowDays` (28).
+shown, and returns rows grouped by hearing date and courtroom, 100 per page (a fixed size, no
+setting). `GET /config` returns `maxBatchSize` (100) only.
 
 Not built yet, each a separate feature specified and planned before any of its code lands, in
 order: `002-search-alignment` (today or any earlier hearing date, a future date refused while the

@@ -147,7 +147,7 @@ in every environment this service is deployed to).
 
 ## Phase 10: Polish and cross-cutting
 
-- [ ] T039 [P] Update on landing: `CLAUDE.md` (002 built; the search's date rule, bulk types, drafts, order), `README.md` (date window, business types, settings), `.claude/rules/design_rules.md` "Hearing Search Rules", and the quick-reference lines in `.claude/agents/{code-reviewer,qa,software-engineer,spec-validator}.md` that still state `main`'s date window, fixed business types or `search-window-days`
+- [ ] T039 [P] Update on landing (Phase 3 done: the date rule, `GET /config` returning `maxBatchSize` only and the fixed page size in `CLAUDE.md`, `.claude/rules/design_rules.md`, `.claude/context/azure-sdk-guide.md` and the four agent files; the rest waits for its phase): `CLAUDE.md` (002 built; the search's date rule, bulk types, drafts, order), `README.md` (date window, business types, settings), `.claude/rules/design_rules.md` "Hearing Search Rules", and the quick-reference lines in `.claude/agents/{code-reviewer,qa,software-engineer,spec-validator}.md` that still state `main`'s date window, fixed business types or `search-window-days`
 - [ ] T040 [P] Run `specs/002-search-alignment/quickstart.md` end to end against `docker compose up -d`, including the refusals and the label seeding; fix the quickstart where it differs
 - [ ] T041 Run `./gradlew jacocoTestReport check` and `./gradlew validateApiSpecVersions`; coverage at or above 0.88 line / 0.85 branch
 - [ ] T042 Non-functional run of SC-003 outside the build (plan.md, Test approach): three users at once, 300 candidates across 10 courtrooms, draft read p50 100 ms / p95 400 ms, 10 in flight per search; 95% within 15 s; record the result in the PR
