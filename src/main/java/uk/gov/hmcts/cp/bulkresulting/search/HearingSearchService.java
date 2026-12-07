@@ -42,8 +42,6 @@ public class HearingSearchService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(HearingSearchService.class);
 
-    /** Short name of reference data, the dependency behind {@link Courts}, used in errors. */
-
     private final Courts referenceData;
     private final CandidateSource listing;
     private final ShareStates hearings;
