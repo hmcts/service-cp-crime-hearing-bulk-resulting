@@ -65,8 +65,11 @@ With the compose stack up:
 
 ```bash
 curl -H 'CJSCPPUID: 77777777-7777-4777-8777-777777777777' \
-  'http://localhost:4550/bulkresulting/hearings?ouCode=B99ZZ99&hearingDate=<today or an earlier date>'
+  'http://localhost:4550/bulkresulting/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01'
 ```
+
+The stubbed draft that hides hearing 11 answers for 2026-12-01 only; on another date hearing 11 has
+no draft and is listed.
 
 ## Deployment
 
