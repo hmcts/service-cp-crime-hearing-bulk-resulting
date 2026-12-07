@@ -29,7 +29,6 @@ import uk.gov.hmcts.cp.bulkresulting.cp.ListingClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ListingResult;
 import uk.gov.hmcts.cp.bulkresulting.cp.ProgressionClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataClient;
-import uk.gov.hmcts.cp.bulkresulting.openapi.model.BusinessType;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
 
 class HearingSearchServiceTest {

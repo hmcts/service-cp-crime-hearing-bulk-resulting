@@ -7,7 +7,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 import uk.gov.hmcts.cp.bulkresulting.cp.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.openapi.api.HearingsApi;
-import uk.gov.hmcts.cp.bulkresulting.openapi.model.BusinessType;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.HearingSearchResponse;
 import uk.gov.hmcts.cp.bulkresulting.search.HearingSearchService;
@@ -37,7 +36,7 @@ public class HearingsController implements HearingsApi {
                                                                 final LocalDate hearingDate,
                                                                 final String CPPCLIENTCORRELATIONID,
                                                                 final UUID courtRoomId, final CourtSession session,
-                                                                final BusinessType businessType,
+                                                                final String businessType,
                                                                 final Integer page) {
         final CallerContext caller = new CallerContext(CJSCPPUID, Optional.ofNullable(CPPCLIENTCORRELATIONID));
         return ResponseEntity.ok(SearchResponseAssembler.toResponse(searchService.search(caller,

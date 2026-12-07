@@ -202,6 +202,10 @@ class HearingSearchIT {
     void search_should_refuse_a_missing_or_invalid_filter() throws Exception {
         assertProblem(call("/hearings?ouCode=B01AA00", USER), 400, "INVALID_FILTER");
         assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=not-a-date", USER), 400, "INVALID_FILTER");
+        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=APP", USER), 400,
+                "INVALID_FILTER");
+        assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=", USER), 400,
+                "INVALID_FILTER");
         WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(LISTING)));
         assertProblem(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&courtRoomId="
                 + UUID.randomUUID(), USER), 400, "INVALID_FILTER");
@@ -265,7 +269,7 @@ class HearingSearchIT {
         assertThat(response.statusCode()).isEqualTo(200);
         final JsonNode body = MAPPER.readTree(response.body());
         assertThat(body.get("maxBatchSize").asInt()).isEqualTo(100);
-        assertThat(body.get("searchWindowDays").asInt()).isEqualTo(28);
+        assertThat(body.has("searchWindowDays")).isFalse();
     }
 
     @Test

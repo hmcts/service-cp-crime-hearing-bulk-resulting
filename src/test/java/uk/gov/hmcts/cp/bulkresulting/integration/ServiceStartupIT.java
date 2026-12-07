@@ -87,7 +87,7 @@ class ServiceStartupIT {
         final HttpResponse<String> response = call("/config", user);
 
         assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(response.body()).contains("\"maxBatchSize\":100").contains("\"searchWindowDays\":28");
+        assertThat(response.body()).contains("\"maxBatchSize\":100").doesNotContain("searchWindowDays");
         WIREMOCK.verify(getRequestedFor(urlPathEqualTo(PERMISSIONS)).withHeader("CJSCPPUID", equalTo(user)));
     }
 

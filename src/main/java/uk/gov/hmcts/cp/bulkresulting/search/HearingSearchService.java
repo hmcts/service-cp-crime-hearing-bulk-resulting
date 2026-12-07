@@ -23,7 +23,6 @@ import uk.gov.hmcts.cp.bulkresulting.cp.ListingQuery;
 import uk.gov.hmcts.cp.bulkresulting.cp.ListingResult;
 import uk.gov.hmcts.cp.bulkresulting.cp.ProgressionClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataClient;
-import uk.gov.hmcts.cp.bulkresulting.openapi.model.BusinessType;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
 
 /**

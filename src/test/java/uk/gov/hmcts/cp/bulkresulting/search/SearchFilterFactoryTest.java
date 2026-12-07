@@ -9,7 +9,6 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import uk.gov.hmcts.cp.bulkresulting.openapi.model.BusinessType;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
 
 class SearchFilterFactoryTest {
@@ -35,10 +34,10 @@ class SearchFilterFactoryTest {
     void create_with_every_value_should_keep_them_and_drop_the_page_for_the_cache_key() {
         final UUID room = UUID.randomUUID();
         final SearchFilter filter = factory.create("B01AA00", TODAY.plusDays(28), room, CourtSession.PM,
-                BusinessType.ENF, 3);
+                "ENF_AUTO", 3);
 
         assertThat(filter.courtRoomId()).contains(room);
-        assertThat(filter.businessType()).contains(BusinessType.ENF);
+        assertThat(filter.businessType()).contains(BusinessType.ENF_AUTO);
         assertThat(filter.withoutPage().page()).isEqualTo(1);
         assertThat(filter.withoutPage().hearingDate()).isEqualTo(TODAY.plusDays(28));
     }
@@ -61,6 +60,8 @@ class SearchFilterFactoryTest {
                 .isInstanceOf(InvalidFilterException.class)
                 .isNotInstanceOf(HearingDateOutOfRangeException.class);
         assertThatThrownBy(() -> factory.create("B01AA00", TODAY, null, null, null, 0))
+                .isInstanceOf(InvalidFilterException.class);
+        assertThatThrownBy(() -> factory.create("B01AA00", TODAY, null, null, "APP", null))
                 .isInstanceOf(InvalidFilterException.class);
     }
 }

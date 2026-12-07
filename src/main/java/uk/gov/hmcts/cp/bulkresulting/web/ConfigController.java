@@ -26,7 +26,6 @@ public class ConfigController implements ConfigApi {
     public ResponseEntity<BulkResultingConfig> getConfig(final String CJSCPPUID, final String CPPCLIENTCORRELATIONID) {
         return ResponseEntity.ok(BulkResultingConfig.builder()
                 .maxBatchSize(properties.search().maxBatchSize())
-                .searchWindowDays(properties.search().searchWindowDays())
                 .build());
     }
 }
