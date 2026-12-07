@@ -1,5 +1,6 @@
 package uk.gov.hmcts.cp.bulkresulting.web;
 
+import jakarta.validation.ConstraintViolationException;
 import java.net.URI;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,7 +57,7 @@ public class ProblemDetailsHandler {
      * @return 400
      */
     @ExceptionHandler({MissingServletRequestParameterException.class, MethodArgumentTypeMismatchException.class,
-        HandlerMethodValidationException.class})
+        HandlerMethodValidationException.class, ConstraintViolationException.class})
     public ProblemDetail badParameter(final Exception exception) {
         return problem(HttpStatus.BAD_REQUEST, "INVALID_FILTER", "A query parameter is missing or invalid");
     }

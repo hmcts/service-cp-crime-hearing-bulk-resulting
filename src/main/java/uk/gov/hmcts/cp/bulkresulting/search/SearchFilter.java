@@ -3,7 +3,6 @@ package uk.gov.hmcts.cp.bulkresulting.search;
 import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
-import uk.gov.hmcts.cp.bulkresulting.openapi.model.BusinessType;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
 
 /**
