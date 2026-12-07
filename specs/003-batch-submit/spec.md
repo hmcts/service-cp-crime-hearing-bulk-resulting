@@ -109,6 +109,7 @@ Once the "Bulk resulting for Enforcement" permission exists in usersgroups (CRA-
 - The mode changes between submit and processing: the batch keeps its submit-time mode; an unknown mode stops start-up.
 - A broken template link accepted in `log-only` or `off` never reaches hearing: 004 stops such a batch (004 FR-026a).
 - usersgroups unreachable: under the interim rule authorisation passes and the profile read answers 503; under the permission rule the authorisation filter answers 403 first (FR-037).
+- A submit or batch read sent with an `application/vnd.` media type, or another method on a batch path (for example `DELETE /batches`): 415 or 406 before authorisation, or the authorisation filter's 403 (FR-031, FR-031a).
 
 ## Requirements *(mandatory)*
 
@@ -157,7 +158,8 @@ Once the "Bulk resulting for Enforcement" permission exists in usersgroups (CRA-
 **Across the feature**
 - **FR-029**: Every Common Platform call MUST be made as the submitter (`CJSCPPUID` unchanged, `CPPCLIENTCORRELATIONID` when sent), with timeouts; all are reads and may be retried within the search's bounds.
 - **FR-030**: Other than the not-found and empty answers named above, a Common Platform API that gives no answer MUST give 503 `DEPENDENCY_UNAVAILABLE`; one that refuses the submitter, on any read but the profile read of FR-006, 403 `DEPENDENCY_ACCESS_DENIED`; any other failure 502 `DEPENDENCY_FAILED`; never 500 and never a pass (Principle IV).
-- **FR-031**: Authorisation actions MUST come from method and path: `bulkresulting.submit-batch`, `bulkresulting.get-batch`, `bulkresulting.list-batches`, each pinned by a test. The interim rule admits them as it admits search, under the release restriction (Dependencies).
+- **FR-031**: Authorisation actions MUST come from method and path: `bulkresulting.submit-batch`, `bulkresulting.get-batch`, `bulkresulting.list-batches`, each pinned by a test. The interim rule admits them as it admits search, under the release restriction (Dependencies). The method-and-path mechanism (other methods on a mapped path get no action, and a caller's `CPP-ACTION` is never kept) is delivered ahead of this feature, with the guard of FR-031a; this feature adds only the three batch mappings.
+- **FR-031a**: A request whose `Content-Type` carries an `application/vnd.` media type MUST be refused with 415, and one with such a media type in any part of any `Accept` header with 406, before authorisation runs, because the shared authorisation filter ranks a vendor media type above `CPP-ACTION` and would otherwise let the caller choose the action. Like the authorisation filter's 401 and 403, these answers may carry no `code` (FR-032). Delivered ahead of this feature; it applies to the batch endpoints unchanged.
 - **FR-032**: Every refusal the service answers MUST be an RFC 9457 problem detail with a `code` (the authorisation filter's own 401 and 403 may carry none); hearing refusals and `NO_HEARINGS_TAKEN` carry the hearing ids, template refusals the problems; none carries defendant data, exception text or a downstream body.
 - **FR-033**: Log lines MUST carry only identifiers and non-identifying facts, never defendant names, dates of birth, URNs or account numbers, the submitter's user id, the clerk's name, a prompt value or a body.
 - **FR-033a**: A `bulkId` equal to the submitter's user id or to a defendant id in the requested hearings MUST NOT be written to telemetry; such a batch gets a generated reference, from which neither can be recovered, used wherever its `bulkId` would be logged, here and by 004 to 007.
