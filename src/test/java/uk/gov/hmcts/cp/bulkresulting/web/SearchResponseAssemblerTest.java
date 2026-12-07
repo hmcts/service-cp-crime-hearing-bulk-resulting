@@ -29,7 +29,7 @@ class SearchResponseAssemblerTest {
     }
 
     @Test
-    void to_response_with_a_business_type_should_carry_it_on_the_row() {
+    void shaping_a_row_with_a_business_type_should_carry_it_on_the_row() {
         final HearingSearchResponse response =
                 SearchResponseAssembler.toResponse(pageOf(hearing().withBusinessType("ENF")));
 
@@ -37,7 +37,7 @@ class SearchResponseAssemblerTest {
     }
 
     @Test
-    void to_response_with_a_row_without_a_business_type_should_refuse_it_as_the_contract_requires_one() {
+    void shaping_a_row_without_a_business_type_should_refuse_it_as_the_contract_requires_one() {
         assertThatThrownBy(() -> SearchResponseAssembler.toResponse(pageOf(hearing())))
                 .isInstanceOf(NullPointerException.class);
     }
