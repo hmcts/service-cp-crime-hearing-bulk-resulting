@@ -1,5 +1,9 @@
 package uk.gov.hmcts.cp.bulkresulting.integration;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -15,9 +19,13 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,8 +49,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * User Story 4 and the label (FR-012, FR-013, FR-018, FR-022): batch rows seeded in a real Postgres
- * (V1's columns and statuses only) against the committed WireMock stubs, whose hearing answer
+ * User Story 4, the label and User Story 3's order (FR-012, FR-013, FR-018 to FR-022): batch rows
+ * seeded in a real Postgres (V1's columns and statuses only) against the committed WireMock stubs,
+ * whose hearing answer
  * reports every stubbed hearing day unshared unless the stub says otherwise. Eligible with no batch
  * rows: hearings 1, 2, 3, 8, 9 and 10; hearing 6 is shared and hearing 7 has an application.
  */
@@ -64,6 +73,9 @@ class SearchLabelIT {
     private static final UUID LOW_ID = UUID.fromString("7fffffff-ffff-4fff-bfff-ffffffffffff");
     private static final UUID HIGH_ID = UUID.fromString("80000000-0000-4000-8000-000000000000");
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
+    private static final String COURTROOMS = "/referencedata-query-api/query/api/rest/referencedata/courtrooms";
+    private static final String LISTING = "/listing-query-api/query/api/rest/listing/hearings/range-search";
+    private static final String HEARINGS = "/hearing-query-api/query/api/rest/hearing/hearings";
 
     @Container
     @ServiceConnection
@@ -264,6 +276,193 @@ class SearchLabelIT {
         }
     }
 
+    /**
+     * User Story 3 (FR-019 to FR-021) against generated stubs for a second synthetic court: hearing
+     * n is in courtroom ((n - 1) mod 5) + 1, named "Courtroom 0r", and its displayed defendant's
+     * surname is "Name" and (n of hearings + 1 - n) in three digits, so the surname order runs
+     * opposite to n.
+     */
+    @Nested
+    @DisplayName("Order and groups: failed hearings first")
+    class OrderAndGroups {
+
+        private static final String OU_CODE = "B01XX00";
+        private static final UUID COURT = UUID.fromString("11111111-1111-4111-8111-000000000099");
+        private static final int ROOMS = 5;
+
+        @Test
+        void search_with_three_failed_in_different_courtrooms_should_list_them_first_by_surname_then_courtroom_groups()
+                throws Exception {
+            final int count = 150;
+            stubCourt(count);
+            final UUID batch = batch(UUID.randomUUID(), USER_A, EARLIER, DAY);
+            for (final int n : List.of(10, 21, 32)) {
+                row(batch, generated(n), "TECHNICAL_FAILURE");
+            }
+
+            final JsonNode page1 = generatedSearch(1);
+            final JsonNode page2 = generatedSearch(2);
+
+            final List<UUID> expected = expectedOrder(count, Set.of(10, 21, 32));
+            assertThat(expected.subList(0, 3)).containsExactly(generated(32), generated(21), generated(10));
+            assertThat(page1.get("totalMatched").asInt()).isEqualTo(count);
+            assertThat(page1.get("totalPages").asInt()).isEqualTo(2);
+            assertThat(ids(page1)).isEqualTo(expected.subList(0, 100));
+            assertThat(ids(page2)).isEqualTo(expected.subList(100, count));
+            assertThat(labels(page1).subList(0, 3)).containsOnly(true);
+            assertThat(labels(page1).subList(3, 100)).containsOnly(false);
+            assertThat(groupRooms(page1)).containsExactly(room(2), room(1), room(5), room(1), room(2), room(3),
+                    room(4));
+            assertThat(groupSizes(page1)).containsExactly(1, 1, 1, 29, 29, 30, 9);
+            assertThat(groupRooms(page2)).containsExactly(room(4), room(5));
+            assertThat(groupSizes(page2)).containsExactly(21, 29);
+            assertGroupsUnmixedAndNamed(page1);
+            assertGroupsUnmixedAndNamed(page2);
+        }
+
+        @Test
+        void search_with_a_courtroom_holding_labelled_and_unlabelled_rows_should_show_it_in_both_parts_unmixed()
+                throws Exception {
+            final int count = 15;
+            stubCourt(count);
+            final UUID batch = batch(UUID.randomUUID(), USER_A, EARLIER, DAY);
+            row(batch, generated(1), "CONFLICT");
+            row(batch, generated(6), "NOT_SHARED");
+
+            final JsonNode body = generatedSearch(1);
+
+            assertThat(ids(body)).isEqualTo(expectedOrder(count, Set.of(1, 6)));
+            assertThat(groupRooms(body)).containsExactly(room(1), room(1), room(2), room(3), room(4), room(5));
+            assertThat(groupSizes(body)).containsExactly(2, 1, 3, 3, 3, 3);
+            assertThat(body.get("groups").get(0).get("hearings").valueStream()
+                    .map(row -> UUID.fromString(row.get("hearingId").asString())).toList())
+                    .containsExactly(generated(6), generated(1));
+            assertGroupsUnmixedAndNamed(body);
+        }
+
+        @Test
+        void search_with_120_labelled_should_fill_page_one_with_them_and_carry_20_to_page_two_before_the_groups()
+                throws Exception {
+            final int count = 150;
+            stubCourt(count);
+            final UUID batch = batch(UUID.randomUUID(), USER_A, EARLIER, DAY);
+            final Set<Integer> failed = Set.copyOf(IntStream.rangeClosed(1, 120).boxed().toList());
+            for (final int n : failed) {
+                row(batch, generated(n), "TECHNICAL_FAILURE");
+            }
+
+            final JsonNode page1 = generatedSearch(1);
+            final JsonNode page2 = generatedSearch(2);
+
+            final List<UUID> expected = expectedOrder(count, failed);
+            assertThat(ids(page1)).isEqualTo(expected.subList(0, 100));
+            assertThat(labels(page1)).hasSize(100).containsOnly(true);
+            assertThat(ids(page2)).isEqualTo(expected.subList(100, count));
+            assertThat(labels(page2).subList(0, 20)).containsOnly(true);
+            assertThat(labels(page2).subList(20, 50)).containsOnly(false);
+            assertThat(groupRooms(page2).subList(groupRooms(page2).size() - ROOMS, groupRooms(page2).size()))
+                    .containsExactly(room(1), room(2), room(3), room(4), room(5));
+            assertThat(groupSizes(page2).subList(groupSizes(page2).size() - ROOMS, groupSizes(page2).size()))
+                    .containsExactly(6, 6, 6, 6, 6);
+            assertGroupsUnmixedAndNamed(page1);
+            assertGroupsUnmixedAndNamed(page2);
+        }
+
+        private JsonNode generatedSearch(final int page) throws IOException, InterruptedException {
+            return search(USER_A, "/hearings?ouCode=" + OU_CODE + "&hearingDate=2026-12-01&page=" + page);
+        }
+
+        /** The expected order: labelled by surname (n descending), then by courtroom and surname. */
+        private static List<UUID> expectedOrder(final int count, final Set<Integer> failed) {
+            final List<Integer> labelled = new ArrayList<>(failed);
+            labelled.sort(Comparator.reverseOrder());
+            final List<Integer> rest = new ArrayList<>(IntStream.rangeClosed(1, count)
+                    .filter(n -> !failed.contains(n)).boxed().toList());
+            rest.sort(Comparator.comparing(OrderAndGroups::roomNumber)
+                    .thenComparing(Comparator.<Integer>reverseOrder()));
+            final List<UUID> ids = new ArrayList<>();
+            labelled.forEach(n -> ids.add(generated(n)));
+            rest.forEach(n -> ids.add(generated(n)));
+            return ids;
+        }
+
+        private static int roomNumber(final int n) {
+            return (n - 1) % ROOMS + 1;
+        }
+
+        private static UUID room(final int number) {
+            return UUID.fromString(String.format("22222222-2222-4222-8222-0000000099%02d", number));
+        }
+
+        private static void assertGroupsUnmixedAndNamed(final JsonNode body) {
+            body.get("groups").valueStream().forEach(group -> {
+                assertThat(group.get("hearingDate").asString()).isEqualTo("2026-12-01");
+                final UUID roomId = UUID.fromString(group.get("courtRoomId").asString());
+                assertThat(group.get("courtRoomName").asString())
+                        .isEqualTo(String.format("Courtroom %02d", IntStream.rangeClosed(1, ROOMS)
+                                .filter(r -> room(r).equals(roomId)).findFirst().orElseThrow()));
+                assertThat(group.get("hearings").valueStream().map(row -> row.get("failedToShare").asBoolean())
+                        .distinct().toList()).hasSize(1);
+            });
+        }
+
+        private void stubCourt(final int count) {
+            final StringBuilder rooms = new StringBuilder();
+            for (int r = 1; r <= ROOMS; r++) {
+                rooms.append(r > 1 ? "," : "").append(String.format(
+                        "{\"id\":\"%s\",\"courtroomName\":\"Courtroom %02d\"}", room(r), r));
+            }
+            WIREMOCK.stubFor(get(urlPathEqualTo(COURTROOMS)).withQueryParam("oucode", equalTo(OU_CODE))
+                    .atPriority(1)
+                    .willReturn(okJson(String.format("{\"organisationunits\":[{\"id\":\"%s\",\"oucode\":\"%s\","
+                            + "\"courtrooms\":[%s]}]}", COURT, OU_CODE, rooms))));
+
+            final StringBuilder hearings = new StringBuilder();
+            for (int n = 1; n <= count; n++) {
+                hearings.append(n > 1 ? "," : "").append(listedHearing(n, count));
+            }
+            WIREMOCK.stubFor(get(urlPathEqualTo(LISTING)).withQueryParam("ouCode", equalTo(OU_CODE))
+                    .withQueryParam("businessType", equalTo("ENF")).atPriority(1)
+                    .willReturn(okJson(String.format("{\"results\":%d,\"pageCount\":1,\"hearings\":[%s]}", count,
+                            hearings))));
+            WIREMOCK.stubFor(get(urlPathEqualTo(LISTING)).withQueryParam("ouCode", equalTo(OU_CODE))
+                    .withQueryParam("businessType", equalTo("ENF_AUTO")).atPriority(1)
+                    .willReturn(okJson("{\"results\":0,\"pageCount\":1,\"hearings\":[]}")));
+
+            for (int r = 1; r <= ROOMS; r++) {
+                final int roomNumber = r;
+                final String summaries = String.join(",", IntStream.rangeClosed(1, count)
+                        .filter(n -> roomNumber(n) == roomNumber)
+                        .mapToObj(n -> String.format("{\"id\":\"%s\",\"hasSharedResults\":false,"
+                                + "\"hearingDays\":[{\"sittingDay\":\"2026-12-01T10:00:00.000Z\","
+                                + "\"courtCentreId\":\"%s\",\"hasSharedResults\":false}],"
+                                + "\"courtApplicationSummaries\":[]}", generated(n), COURT))
+                        .toList());
+                WIREMOCK.stubFor(get(urlPathEqualTo(HEARINGS)).withQueryParam("courtCentreId",
+                                equalTo(COURT.toString()))
+                        .withQueryParam("roomId", equalTo(room(r).toString())).atPriority(1)
+                        .willReturn(okJson("{\"hearingSummaries\":[" + summaries + "]}")));
+            }
+        }
+
+        private static String listedHearing(final int n, final int count) {
+            return String.format("{\"id\":\"%s\",\"allocated\":true,\"type\":{\"description\":\"Enforcement\"},"
+                            + "\"jurisdictionType\":\"MAGISTRATES\",\"courtCentreId\":\"%s\","
+                            + "\"hearingDays\":[{\"hearingDate\":\"2026-12-01\",\"courtCentreId\":\"%s\","
+                            + "\"courtRoomId\":\"%s\"}],\"hearingDayCount\":1,"
+                            + "\"listedCases\":[{\"id\":\"%s\",\"caseIdentifier\":{\"caseReference\":\"SYN%06d\"},"
+                            + "\"defendants\":[{\"id\":\"%s\",\"firstName\":\"Alex\",\"lastName\":\"Name%03d\","
+                            + "\"offences\":[]}]}]}",
+                    generated(n), COURT, COURT, room(roomNumber(n)),
+                    UUID.fromString(String.format("44444444-4444-4444-8444-1%011d", n)), n,
+                    UUID.fromString(String.format("55555555-5555-4555-8555-1%011d", n)), count + 1 - n);
+        }
+
+        private static UUID generated(final int number) {
+            return UUID.fromString(String.format("33333333-3333-4333-8333-1%011d", number));
+        }
+    }
+
     @Test
     void search_should_leave_the_batch_store_unchanged() throws Exception {
         final UUID older = batch(UUID.randomUUID(), USER_A, EARLIER, DAY);
@@ -298,8 +497,12 @@ class SearchLabelIT {
     }
 
     private JsonNode search(final String user) throws IOException, InterruptedException {
+        return search(user, SEARCH_PATH);
+    }
+
+    private JsonNode search(final String user, final String path) throws IOException, InterruptedException {
         final HttpResponse<String> response = http.send(HttpRequest.newBuilder(
-                        URI.create("http://localhost:" + port + "/bulkresulting" + SEARCH_PATH))
+                        URI.create("http://localhost:" + port + "/bulkresulting" + path))
                 .header("CJSCPPUID", user).GET().build(), HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
         return MAPPER.readTree(response.body());
@@ -311,6 +514,19 @@ class SearchLabelIT {
 
     private static List<UUID> ids(final JsonNode body) {
         return rowsOf(body).stream().map(row -> UUID.fromString(row.get("hearingId").asString())).toList();
+    }
+
+    private static List<Boolean> labels(final JsonNode body) {
+        return rowsOf(body).stream().map(row -> row.get("failedToShare").asBoolean()).toList();
+    }
+
+    private static List<UUID> groupRooms(final JsonNode body) {
+        return body.get("groups").valueStream().map(group -> UUID.fromString(group.get("courtRoomId").asString()))
+                .toList();
+    }
+
+    private static List<Integer> groupSizes(final JsonNode body) {
+        return body.get("groups").valueStream().map(group -> group.get("hearings").size()).toList();
     }
 
     /** The hearing's label, empty when the hearing is not listed. */
