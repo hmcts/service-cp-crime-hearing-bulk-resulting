@@ -177,9 +177,13 @@ class ClientsTest {
         "{\"results\":\"7\",\"hearings\":[]}",
         "{\"results\":7.5,\"hearings\":[]}",
         "{\"results\":1,\"pageCount\":\"1\",\"hearings\":[]}",
-        "{\"results\":1,\"pageCount\":1.5,\"hearings\":[]}"
+        "{\"results\":1,\"pageCount\":1.5,\"hearings\":[]}",
+        "{\"results\":99999999999999999999,\"hearings\":[]}",
+        "{\"results\":1,\"pageCount\":3000000000,\"hearings\":[]}",
+        "{\"results\":-1,\"hearings\":[]}",
+        "{\"results\":1,\"pageCount\":-1,\"hearings\":[]}"
     })
-    void listing_with_no_integer_total_or_a_non_integer_page_count_should_fail_as_a_bad_response(final String body) {
+    void listing_with_no_usable_total_or_page_count_should_fail_as_a_bad_response(final String body) {
         wireMock.stubFor(get(urlPathMatching(".*/range-search")).willReturn(okJson(body)));
 
         assertListingBadResponse();
@@ -205,6 +209,17 @@ class ClientsTest {
         assertThat(result.results()).isZero();
         assertThat(result.pageCount()).isEmpty();
         assertThat(result.hearings()).isEmpty();
+    }
+
+    @Test
+    void listing_with_a_null_page_count_should_have_none() {
+        wireMock.stubFor(get(urlPathMatching(".*/range-search"))
+                .willReturn(okJson("{\"results\":1,\"pageCount\":null,\"hearings\":[]}")));
+
+        final ListingResult result = new ListingClient(http).rangeSearch(listingQuery(), CALLER);
+
+        assertThat(result.results()).isEqualTo(1);
+        assertThat(result.pageCount()).isEmpty();
     }
 
     private static ListingQuery listingQuery() {
