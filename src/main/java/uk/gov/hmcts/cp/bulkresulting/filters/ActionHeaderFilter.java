@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,22 +21,23 @@ import org.springframework.web.util.UrlPathHelper;
 import uk.gov.moj.cpp.authz.http.config.HttpAuthzProperties;
 
 /**
- * Sets the CPP-ACTION header from the request method and path, and refuses vendor media types,
- * for the Drools authorisation filter of {@code cp-auth-rules-filter}.
+ * Sets the action header (CPP-ACTION, or whatever {@code authz.http.action-header} names) from the
+ * request method and path, and refuses vendor media types, for the Drools authorisation filter of
+ * {@code cp-auth-rules-filter}.
  *
  * <p>That filter's {@code RequestActionResolver} names the action from, in order: (1) an
  * {@code application/vnd.*} token in Content-Type, (2) the first such token in Accept, (3) the
- * CPP-ACTION header, (4) {@code "<METHOD> <path>"}. This filter makes sure only (3) or (4) can
- * apply, and that (3) is always the service's own choice:</p>
+ * action header, (4) {@code "<METHOD> <path>"}. This filter makes sure only (3) or (4) can apply,
+ * and that (3) is always the service's own choice:</p>
  * <ul>
  *   <li><b>Method-aware actions.</b> The action comes from the method and the path within the
- *   application together ({@code GET /hearings}, {@code GET /config}, {@code GET /}), never from
- *   the caller: a CPP-ACTION header the caller sent is replaced, or removed when the method and
- *   path have no action. A request with no action (for example {@code POST /hearings}) is then
+ *   application together ({@code GET /hearings}, {@code GET /config}, {@code GET /}, each also for
+ *   HEAD, which Spring serves as GET), never from the caller: an action header the caller sent is
+ *   replaced, or removed when the method and path have no action. A request with no action (for example {@code POST /hearings}) is then
  *   named {@code "<METHOD> <path>"} by the authorisation filter, which no rule admits, so it is
  *   refused with 403.</li>
  *   <li><b>No vendor media types.</b> Because the resolver ranks a vendor media type above
- *   CPP-ACTION, a caller could otherwise choose the action (for example by sending
+ *   the action header, a caller could otherwise choose the action (for example by sending
  *   {@code Content-Type: application/vnd.bulkresulting.get-config+json}). The service consumes and
  *   produces only plain JSON, so a request with {@code application/vnd.} (any case) in its
  *   Content-Type is refused with 415, and one with it in any part of any Accept header with 406,
@@ -45,23 +47,28 @@ import uk.gov.moj.cpp.authz.http.config.HttpAuthzProperties;
  * <p>OPTIONS requests and paths under the authorisation filter's
  * {@code authz.http.exclude-path-prefixes} are passed through unchanged, as that filter does not
  * authorise them. Paths are read as that filter reads them
- * ({@link UrlPathHelper#getPathWithinApplication}, without the context path).</p>
+ * ({@link UrlPathHelper#getPathWithinApplication}, without the context path, path parameters
+ * removed and percent-encoding decoded).</p>
+ *
+ * <p>Both behaviours stay active when the authorisation filter is disabled
+ * ({@code authz.http.enabled=false}); the excluded prefixes and the header name then take that
+ * filter's defaults.</p>
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class ActionHeaderFilter extends OncePerRequestFilter {
 
-    /** The action for {@code GET /hearings}. */
+    /** The action for {@code GET /hearings} (and HEAD). */
     public static final String SEARCH_HEARINGS = "bulkresulting.search-hearings";
-    /** The action for {@code GET /config}. */
+    /** The action for {@code GET /config} (and HEAD). */
     public static final String GET_CONFIG = "bulkresulting.get-config";
-    /** The action for {@code GET /}. */
+    /** The action for {@code GET /} (and HEAD). */
     public static final String ROOT = "bulkresulting.root";
 
-    private static final String ACTION_HEADER = "CPP-ACTION";
+    private static final String DEFAULT_ACTION_HEADER = "CPP-ACTION";
     private static final String CONTENT_TYPE = "Content-Type";
     private static final String ACCEPT = "Accept";
-    private static final String GET = "GET";
+    private static final Set<String> READ = Set.of("GET", "HEAD");
     private static final String OPTIONS = "OPTIONS";
 
     /**
@@ -72,32 +79,34 @@ public class ActionHeaderFilter extends OncePerRequestFilter {
 
     /** Each action with the method and the whole path within the application it is given for. */
     private static final List<Route> ROUTES = List.of(
-            new Route(GET, Pattern.compile("/hearings"), SEARCH_HEARINGS),
-            new Route(GET, Pattern.compile("/config"), GET_CONFIG),
-            new Route(GET, Pattern.compile("/"), ROOT));
+            new Route(READ, Pattern.compile("/hearings"), SEARCH_HEARINGS),
+            new Route(READ, Pattern.compile("/config"), GET_CONFIG),
+            new Route(READ, Pattern.compile("/"), ROOT));
 
     private final UrlPathHelper urlPathHelper = new UrlPathHelper();
     private final List<String> excludePathPrefixes;
+    private final String actionHeader;
 
     /**
-     * Reads the excluded path prefixes from the authorisation filter's properties, or from their
-     * defaults when that filter is disabled.
+     * Uses the authorisation filter's properties, or their defaults when that filter is disabled.
      *
      * @param authzProperties the authorisation filter's properties
      */
     @Autowired
     public ActionHeaderFilter(final ObjectProvider<HttpAuthzProperties> authzProperties) {
-        this(authzProperties.getIfAvailable(HttpAuthzProperties::new).getExcludePathPrefixes());
+        this(authzProperties.getIfAvailable(HttpAuthzProperties::new));
     }
 
     /**
-     * Uses the given excluded path prefixes.
+     * Takes the excluded path prefixes and the action header's name from the given properties.
      *
-     * @param excludePathPrefixes the paths, within the application, the authorisation filter skips
+     * @param authzProperties the authorisation filter's properties
      */
-    public ActionHeaderFilter(final List<String> excludePathPrefixes) {
+    public ActionHeaderFilter(final HttpAuthzProperties authzProperties) {
         super();
-        this.excludePathPrefixes = List.copyOf(excludePathPrefixes);
+        this.excludePathPrefixes = List.copyOf(authzProperties.getExcludePathPrefixes());
+        final String header = authzProperties.getActionHeader();
+        this.actionHeader = header == null || header.isBlank() ? DEFAULT_ACTION_HEADER : header;
     }
 
     @Override
@@ -111,7 +120,8 @@ public class ActionHeaderFilter extends OncePerRequestFilter {
         } else if (hasVendorMediaType(request, ACCEPT)) {
             response.sendError(HttpServletResponse.SC_NOT_ACCEPTABLE);
         } else {
-            filterChain.doFilter(new ActionHeaderRequestWrapper(request, actionFor(request.getMethod(), path)),
+            filterChain.doFilter(
+                    new ActionHeaderRequestWrapper(request, actionHeader, actionFor(request.getMethod(), path)),
                     response);
         }
     }
@@ -137,33 +147,36 @@ public class ActionHeaderFilter extends OncePerRequestFilter {
                 .orElse(null);
     }
 
-    /** An action for one method and the paths its pattern matches whole. */
-    private record Route(String method, Pattern path, String action) {
+    /** An action for the given methods and the paths its pattern matches whole. */
+    private record Route(Set<String> methods, Pattern path, String action) {
 
         /* default */ boolean matches(final String requestMethod, final String requestPath) {
-            return method.equals(requestMethod) && path.matcher(requestPath).matches();
+            return methods.contains(requestMethod) && path.matcher(requestPath).matches();
         }
     }
 
-    /** Presents the service's action, or no action at all, as the CPP-ACTION header. */
+    /** Presents the service's action, or no action at all, as the action header. */
     private static final class ActionHeaderRequestWrapper extends HttpServletRequestWrapper {
 
+        private final String header;
         private final String action;
 
-        /* default */ ActionHeaderRequestWrapper(final HttpServletRequest request, final String action) {
+        /* default */ ActionHeaderRequestWrapper(final HttpServletRequest request, final String header,
+                                                 final String action) {
             super(request);
+            this.header = header;
             this.action = action;
         }
 
         @Override
         public String getHeader(final String name) {
-            return ACTION_HEADER.equalsIgnoreCase(name) ? action : super.getHeader(name);
+            return header.equalsIgnoreCase(name) ? action : super.getHeader(name);
         }
 
         @Override
         public Enumeration<String> getHeaders(final String name) {
             final Enumeration<String> values;
-            if (ACTION_HEADER.equalsIgnoreCase(name)) {
+            if (header.equalsIgnoreCase(name)) {
                 values = action == null ? Collections.emptyEnumeration() : Collections.enumeration(List.of(action));
             } else {
                 values = super.getHeaders(name);
@@ -174,9 +187,9 @@ public class ActionHeaderFilter extends OncePerRequestFilter {
         @Override
         public Enumeration<String> getHeaderNames() {
             final List<String> names = Collections.list(super.getHeaderNames());
-            names.removeIf(ACTION_HEADER::equalsIgnoreCase);
+            names.removeIf(header::equalsIgnoreCase);
             if (action != null) {
-                names.add(ACTION_HEADER);
+                names.add(header);
             }
             return Collections.enumeration(names);
         }

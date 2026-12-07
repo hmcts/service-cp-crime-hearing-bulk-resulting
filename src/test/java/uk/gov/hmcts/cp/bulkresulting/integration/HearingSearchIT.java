@@ -246,6 +246,26 @@ class HearingSearchIT {
     }
 
     @Test
+    void a_callers_action_on_another_unmapped_request_should_be_refused_by_authorisation() throws Exception {
+        final HttpResponse<String> response = http.send(HttpRequest.newBuilder(URI.create(base() + "/config"))
+                .header("CJSCPPUID", USER)
+                .header("CPP-ACTION", "bulkresulting.get-config")
+                .PUT(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString());
+
+        assertThat(response.statusCode()).isEqualTo(403);
+    }
+
+    @Test
+    void head_on_the_search_should_be_admitted_as_the_search() throws Exception {
+        final HttpResponse<String> response = http.send(HttpRequest.newBuilder(
+                URI.create(base() + "/hearings?ouCode=B01AA00&hearingDate=2026-12-01"))
+                .header("CJSCPPUID", USER)
+                .HEAD().build(), HttpResponse.BodyHandlers.ofString());
+
+        assertThat(response.statusCode()).isEqualTo(200);
+    }
+
+    @Test
     void a_vendor_media_type_should_be_refused_before_authorisation() throws Exception {
         final HttpResponse<String> contentType = http.send(HttpRequest.newBuilder(
                 URI.create(base() + "/hearings?ouCode=B01AA00&hearingDate=2026-12-01"))

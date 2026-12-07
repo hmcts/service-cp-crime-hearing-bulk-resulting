@@ -338,17 +338,17 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
 
 ### Authorisation (FR-031, FR-031a, FR-036, FR-037)
 
-- `ActionHeaderFilter` already maps by method and path, delivered ahead of this feature: its route list
-  pairs a method with a whole-path pattern, other methods on a mapped path get no action and a
-  caller's `CPP-ACTION` is removed, so the authorisation filter names the request
-  `"<METHOD> <path>"` and no rule admits it. This feature adds only three routes: `POST /batches`
-  → `bulkresulting.submit-batch`, `GET /batches` → `bulkresulting.list-batches`, and
-  `GET /batches/{any one segment}` (pattern `/batches/[^/]+`) → `bulkresulting.get-batch`. Each
-  mapping is pinned by a test.
-- FR-031a is also delivered ahead of this feature: `ActionHeaderFilter` refuses an `application/vnd.` media
-  type in `Content-Type` with 415 and in any `Accept` header with 406 before authorisation, as the
-  shared filter ranks a vendor media type above `CPP-ACTION`. No change here; the batch endpoints
-  consume and produce plain JSON.
+- `ActionHeaderFilter` already maps by method and path, delivered ahead of this feature: its route
+  list pairs methods with a whole-path pattern (GET (and HEAD) for a read), other methods on a
+  mapped path get no action and a caller's action header (`CPP-ACTION`) is removed, so the
+  authorisation filter names the request `"<METHOD> <path>"` and no rule admits it. This feature
+  adds only three routes: `POST /batches` → `bulkresulting.submit-batch`, GET (and HEAD) `/batches`
+  → `bulkresulting.list-batches`, and GET (and HEAD) `/batches/{any one segment}` (pattern
+  `/batches/[^/]+`) → `bulkresulting.get-batch`. Each mapping is pinned by a test.
+- FR-031a is also delivered ahead of this feature: `ActionHeaderFilter` refuses an
+  `application/vnd.` media type in `Content-Type` with 415 and in any `Accept` header with 406
+  before authorisation, as the shared filter ranks a vendor media type above `CPP-ACTION`. No change
+  here; the batch endpoints consume and produce plain JSON.
 - The interim rule admits the three new actions. The commented permission rule names all six
   actions; User Story 7 removes the interim rule and enables it in one rule change, with no code
   gate, after the permission's object and action strings are confirmed against usersgroups' data.

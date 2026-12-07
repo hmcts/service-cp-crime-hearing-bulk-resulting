@@ -20,9 +20,15 @@ class ActionHeaderFilterTest {
     private static final String CONTEXT_PATH = "/bulkresulting";
     private static final String ACTION = "CPP-ACTION";
 
-    private final ActionHeaderFilter filter = new ActionHeaderFilter(List.of("/actuator", "/error"));
+    private final ActionHeaderFilter filter = new ActionHeaderFilter(properties(List.of("/actuator", "/error")));
 
     private final MockHttpServletResponse response = new MockHttpServletResponse();
+
+    private static HttpAuthzProperties properties(final List<String> excludePathPrefixes) {
+        final HttpAuthzProperties properties = new HttpAuthzProperties();
+        properties.setExcludePathPrefixes(excludePathPrefixes);
+        return properties;
+    }
 
     private static MockHttpServletRequest request(final String method, final String path) {
         final MockHttpServletRequest request = new MockHttpServletRequest(method, CONTEXT_PATH + path);
@@ -44,11 +50,18 @@ class ActionHeaderFilterTest {
 
     @ParameterizedTest
     @CsvSource({
-        "/hearings, bulkresulting.search-hearings",
-        "/config,   bulkresulting.get-config",
-        "/,         bulkresulting.root"})
-    void each_get_mapping_should_get_its_action(final String path, final String action) throws Exception {
-        final HttpServletRequest seen = pass(request("GET", path));
+        "GET,  /hearings,      bulkresulting.search-hearings",
+        "GET,  /config,        bulkresulting.get-config",
+        "GET,  /,              bulkresulting.root",
+        "HEAD, /hearings,      bulkresulting.search-hearings",
+        "HEAD, /config,        bulkresulting.get-config",
+        "HEAD, /,              bulkresulting.root",
+        "GET,  /hearings;x=y,  bulkresulting.search-hearings",
+        "GET,  /%68earings,    bulkresulting.search-hearings",
+        "GET,  /config;jsessionid=1, bulkresulting.get-config"})
+    void each_get_and_head_mapping_should_get_its_action(final String method, final String path,
+                                                         final String action) throws Exception {
+        final HttpServletRequest seen = pass(request(method, path));
 
         assertThat(seen.getHeader(ACTION)).isEqualTo(action);
         assertThat(Collections.list(seen.getHeaders("cpp-action"))).containsExactly(action);
@@ -88,7 +101,8 @@ class ActionHeaderFilterTest {
         "PUT,    /hearings",
         "DELETE, /hearings",
         "PATCH,  /hearings",
-        "HEAD,   /hearings",
+        "POST,   /hearings;x=y",
+        "POST,   /%68earings",
         "POST,   /config",
         "PUT,    /config",
         "DELETE, /config",
@@ -125,6 +139,16 @@ class ActionHeaderFilterTest {
             throws Exception {
         final MockHttpServletRequest request = request("GET", "/hearings");
         request.addHeader("Content-Type", contentType);
+
+        assertThat(pass(request)).isNull();
+        assertThat(response.getStatus()).isEqualTo(415);
+    }
+
+    @Test
+    void a_vendor_media_type_in_a_second_content_type_header_should_be_refused_with_415() throws Exception {
+        final MockHttpServletRequest request = request("GET", "/hearings");
+        request.addHeader("Content-Type", "application/json");
+        request.addHeader("Content-Type", "application/vnd.bulkresulting.get-config+json");
 
         assertThat(pass(request)).isNull();
         assertThat(response.getStatus()).isEqualTo(415);
@@ -215,9 +239,48 @@ class ActionHeaderFilterTest {
     }
 
     @Test
+    void the_action_header_should_be_the_one_the_authorisation_filter_reads() throws Exception {
+        final HttpAuthzProperties properties = properties(List.of("/actuator", "/error"));
+        properties.setActionHeader("X-Action");
+        final ActionHeaderFilter configured = new ActionHeaderFilter(properties);
+        final MockHttpServletRequest known = request("GET", "/hearings");
+        known.addHeader("x-action", "something.else");
+        final MockHttpServletRequest unknown = request("POST", "/hearings");
+        unknown.addHeader("X-Action", ActionHeaderFilter.SEARCH_HEARINGS);
+
+        final HttpServletRequest seenKnown = pass(configured, known);
+        final HttpServletRequest seenUnknown = pass(configured, unknown);
+
+        assertThat(seenKnown.getHeader("X-Action")).isEqualTo(ActionHeaderFilter.SEARCH_HEARINGS);
+        assertThat(Collections.list(seenKnown.getHeaders("x-action"))).containsExactly(ActionHeaderFilter.SEARCH_HEARINGS);
+        assertThat(Collections.list(seenKnown.getHeaderNames())).containsOnlyOnce("X-Action");
+        assertThat(seenKnown.getHeader(ACTION)).isNull();
+        assertThat(seenUnknown.getHeader("X-Action")).isNull();
+        assertThat(Collections.list(seenUnknown.getHeaderNames())).doesNotContain("X-Action");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " "})
+    void a_blank_action_header_setting_should_fall_back_to_cpp_action(final String header) throws Exception {
+        final HttpAuthzProperties properties = properties(List.of());
+        properties.setActionHeader(header);
+
+        assertThat(pass(new ActionHeaderFilter(properties), request("GET", "/config")).getHeader(ACTION))
+                .isEqualTo(ActionHeaderFilter.GET_CONFIG);
+    }
+
+    @Test
+    void a_missing_action_header_setting_should_fall_back_to_cpp_action() throws Exception {
+        final HttpAuthzProperties properties = properties(List.of());
+        properties.setActionHeader(null);
+
+        assertThat(pass(new ActionHeaderFilter(properties), request("GET", "/config")).getHeader(ACTION))
+                .isEqualTo(ActionHeaderFilter.GET_CONFIG);
+    }
+
+    @Test
     void excluded_paths_should_come_from_the_authorisation_properties() throws Exception {
-        final HttpAuthzProperties properties = new HttpAuthzProperties();
-        properties.setExcludePathPrefixes(List.of("/hearings"));
+        final HttpAuthzProperties properties = properties(List.of("/hearings"));
         final StaticListableBeanFactory beans = new StaticListableBeanFactory();
         beans.addBean("authz", properties);
         final ActionHeaderFilter configured = new ActionHeaderFilter(beans.getBeanProvider(HttpAuthzProperties.class));
