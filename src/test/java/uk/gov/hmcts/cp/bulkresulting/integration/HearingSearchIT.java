@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.absent;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
@@ -180,6 +181,17 @@ class HearingSearchIT {
         WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(LISTING)));
         WIREMOCK.verify(getRequestedFor(urlPathEqualTo(LISTING)).withQueryParam("courtSession", equalTo("AM"))
                 .withQueryParam("courtRoomId", equalTo(R1)));
+    }
+
+    @Test
+    void search_should_send_listing_no_session_when_the_session_is_any_or_omitted() throws Exception {
+        assertThat(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=ENF&session=ANY", USER)
+                .statusCode()).isEqualTo(200);
+        assertThat(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=ENF", USER).statusCode())
+                .isEqualTo(200);
+
+        WIREMOCK.verify(2, getRequestedFor(urlPathEqualTo(LISTING)));
+        WIREMOCK.verify(2, getRequestedFor(urlPathEqualTo(LISTING)).withQueryParam("courtSession", absent()));
     }
 
     @Test
