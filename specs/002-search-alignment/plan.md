@@ -202,7 +202,7 @@ the reader keeps only versions recorded on the accepted evidence. Until 7b, `NoB
 stays bound in every environment, so every draft hides its hearing.
 
 **Label** (FR-013). `failedToShare` is true when the latest attempt is DRAFT_IN_PROGRESS, CONFLICT,
-VALIDATION_FAILED, TECHNICAL or NOT_SHARED. The latest attempt is the hearing's row, NOT_TAKEN rows
+VALIDATION_FAILED, TECHNICAL_FAILURE or NOT_SHARED. The latest attempt is the hearing's row, NOT_TAKEN rows
 ignored, in the batch with the latest `created_at`, then the higher `bulk_id`; ordering is done in
 SQL only. A later update to an older batch's row cannot change it. SLOTS_UNAVAILABLE is no longer a
 label (V1's check still admits it; no slice writes it).

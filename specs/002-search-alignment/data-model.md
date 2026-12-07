@@ -27,7 +27,7 @@ migration): V1's status check refuses a VALIDATION_FAILED row, and V1 has no own
 |---|---|---|
 | In flight | PENDING, IN_PROGRESS, UNCONFIRMED | Hidden from everyone; counted in the submitter's `inFlightCount` |
 | Shared by bulk | SUCCESS, SHARED_ELSEWHERE (whatever reason 006 records, `UNATTRIBUTED` included) | Hidden for the batch's hearing date, whichever batch holds the row; never labelled |
-| Failed (labelled) | DRAFT_IN_PROGRESS, CONFLICT, VALIDATION_FAILED, TECHNICAL, NOT_SHARED | `failedToShare` when it is the latest attempt |
+| Failed (labelled) | DRAFT_IN_PROGRESS, CONFLICT, VALIDATION_FAILED, TECHNICAL_FAILURE, NOT_SHARED | `failedToShare` when it is the latest attempt |
 | Not labelled | NOT_ELIGIBLE, and SUCCESS or SHARED_ELSEWHERE as latest | No label |
 | Ignored for the label | NOT_TAKEN | Never the latest attempt |
 | Not written | SLOTS_UNAVAILABLE | Still admitted by V1's check; not a label; no slice from 002 to 007 writes it |
@@ -43,7 +43,7 @@ SELECT latest.hearing_id
           JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
          WHERE h.hearing_id IN (:hearingIds) AND h.status <> 'NOT_TAKEN'
          ORDER BY h.hearing_id, b.created_at DESC, b.bulk_id DESC) latest
- WHERE latest.status IN ('DRAFT_IN_PROGRESS', 'CONFLICT', 'VALIDATION_FAILED', 'TECHNICAL',
+ WHERE latest.status IN ('DRAFT_IN_PROGRESS', 'CONFLICT', 'VALIDATION_FAILED', 'TECHNICAL_FAILURE',
                          'NOT_SHARED');
 ```
 

@@ -69,8 +69,8 @@ stored state and no log line at INFO or above.
 | STATE | "201" | SAVE_RESULTS_NOT_PERMITTED | NOT_ELIGIBLE |
 | STATE | "202" | SHARE_NOT_PERMITTED | NOT_ELIGIBLE |
 | STATE | "206" | HEARING_LOCKED | NOT_ELIGIBLE |
-| STATE | "207" | SHARE_NOT_PERMITTED_ALL_TARGETS_SHARED | share: read the shared results ([consumed-apis.md](consumed-apis.md)); save: TECHNICAL |
-| any other non-empty string | any other non-empty string | (203, 204, 205 exist for other commands) | TECHNICAL, UNRECOGNISED_HEARING_ERROR; type and code stored only when they match `^[A-Za-z0-9_-]{1,32}$` |
+| STATE | "207" | SHARE_NOT_PERMITTED_ALL_TARGETS_SHARED | share: read the shared results ([consumed-apis.md](consumed-apis.md)); save: TECHNICAL_FAILURE |
+| any other non-empty string | any other non-empty string | (203, 204, 205 exist for other commands) | TECHNICAL_FAILURE, UNRECOGNISED_HEARING_ERROR; type and code stored only when they match `^[A-Za-z0-9_-]{1,32}$` |
 | missing, empty or not a string | missing, empty or not a string | | kept event ERROR, MALFORMED_PAYLOAD; row unchanged |
 
 Attendance has no failure event: a refused or lost attendance shows only as a missing confirmation

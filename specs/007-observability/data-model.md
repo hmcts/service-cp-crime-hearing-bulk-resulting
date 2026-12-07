@@ -23,7 +23,7 @@ CREATE TABLE bulk_operational_event (
     written_count SMALLINT    NOT NULL DEFAULT 0,
     next_write_at TIMESTAMPTZ          DEFAULT now() + INTERVAL '1 minute',
     CONSTRAINT bulk_operational_event_name_check CHECK (event_name IN (
-        'hearing_technical', 'hearing_not_shared', 'template_check_failed',
+        'hearing_technical_failure', 'hearing_not_shared', 'template_check_failed',
         'give_up_unverified_expired', 'late_success', 'batch_rolled_up')),
     CONSTRAINT bulk_operational_event_written_check CHECK (written_count IN (0, 1, 2)),
     CONSTRAINT bulk_operational_event_due_check CHECK ((written_count = 2) = (next_write_at IS NULL))
@@ -41,7 +41,7 @@ CREATE TABLE bulk_job_status (
 ALTER TABLE bulk_resulting ADD COLUMN first_started_at TIMESTAMPTZ;
 
 CREATE INDEX bulk_resulting_hearing_failed_idx ON bulk_resulting_hearing (updated_at)
-    WHERE status IN ('TECHNICAL', 'NOT_SHARED');
+    WHERE status IN ('TECHNICAL_FAILURE', 'NOT_SHARED');
 ```
 
 Additive only: two new tables, one nullable column with no default (no table rewrite), two indexes;
@@ -62,7 +62,7 @@ id or a body.
 
 | Column | Type | Notes |
 |---|---|---|
-| `occurrence_id` | UUID PK | The same on every write of the event. Derived for `hearing_technical` and `hearing_not_shared`: a name-based UUID of the event name, the telemetry reference (`bulkId`, or `batchRef` when withheld) and the hearing id, since each happens at most once per hearing row; random for the others |
+| `occurrence_id` | UUID PK | The same on every write of the event. Derived for `hearing_technical_failure` and `hearing_not_shared`: a name-based UUID of the event name, the telemetry reference (`bulkId`, or `batchRef` when withheld) and the hearing id, since each happens at most once per hearing row; random for the others |
 | `event_name` | VARCHAR(40) | One of the six names in the check (five events and `batch_rolled_up`) |
 | `fields` | JSONB | The event's fields, already checked: `bulkId` or `batchRef`, `hearingId`, `step`, `attempt`, `commandRef`, statuses, failure code, cause |
 | `recorded_at` | TIMESTAMPTZ | Database clock; written on every line as `recordedAt` |
@@ -93,7 +93,7 @@ instance drains several thousand rows a pass, so a burst of 300 events with one 
 written within 2 minutes. The check is widened, never narrowed, when the AEC slice adds its event.
 
 **Recovery of the two PAGE events** (when the savepoint insert failed). The hearing row shows the
-occurrence (status TECHNICAL or NOT_SHARED) until a later change replaces it, and only a late success
+occurrence (status TECHNICAL_FAILURE or NOT_SHARED) until a later change replaces it, and only a late success
 replaces either. So recovery has two parts, and neither depends on the row's current status, the
 batch's age or how long every instance was stopped:
 
@@ -105,7 +105,7 @@ batch's age or how long every instance was stopped:
          h.updated_at
   FROM bulk_resulting_hearing h
   JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
-  WHERE h.status IN ('TECHNICAL', 'NOT_SHARED')
+  WHERE h.status IN ('TECHNICAL_FAILURE', 'NOT_SHARED')
     AND h.updated_at > :checkedUpTo - INTERVAL '110 seconds'
   ORDER BY h.updated_at LIMIT 1000;
   ```
@@ -120,7 +120,7 @@ batch's age or how long every instance was stopped:
   final-move transactions are short (no CP call inside; 004's bounded at 96 s), so the 110 s overlap
   sees every change that committed after the previous check began. After an outage of every
   instance, the first ready instance's check covers the whole gap.
-- **Late success.** A late success can replace TECHNICAL or NOT_SHARED before any check sees it. Its
+- **Late success.** A late success can replace TECHNICAL_FAILURE or NOT_SHARED before any check sees it. Its
   call (005's `lateSuccess`, 006's `giveUpCorrected`) carries the previous status, so the bean
   inserts, in the same savepoint as the `late_success` row, the derived failure event with
   `ON CONFLICT (occurrence_id) DO NOTHING`, marked `recovered`.
@@ -297,11 +297,11 @@ own plan.
 | PENDING → IN_PROGRESS, first claim with a slot | 004 | `claimed` (every claim) | `bulk.claims{kind=first}`; first start (set once, in the claim transaction) | none | 004 |
 | claim of a row that already holds a slot (resume) | 004 | `claimed` | `bulk.claims{kind=resume}` | none | 004 |
 | expired claim taken again (slot holder or not) | 004 | `claimed` | `bulk.claims{kind=expired_retaken}`; first start only if still unset | none | 004 |
-| IN_PROGRESS → final (SUCCESS, SHARED_ELSEWHERE, NOT_ELIGIBLE, DRAFT_IN_PROGRESS, TECHNICAL); PENDING/IN_PROGRESS → NOT_ELIGIBLE (sweep) | 004 | `finalMove` | `bulk.hearings.finished{status, failure_code, step}`, `bulk.hearing.duration`; `bulk.give.ups{kind=retry_budget}` for DEPENDENCY_UNAVAILABLE | `hearing_technical` for TECHNICAL | 004 |
+| IN_PROGRESS → final (SUCCESS, SHARED_ELSEWHERE, NOT_ELIGIBLE, DRAFT_IN_PROGRESS, TECHNICAL_FAILURE); PENDING/IN_PROGRESS → NOT_ELIGIBLE (sweep) | 004 | `finalMove` | `bulk.hearings.finished{status, failure_code, step}`, `bulk.hearing.duration`; `bulk.give.ups{kind=retry_budget}` for DEPENDENCY_UNAVAILABLE | `hearing_technical_failure` for TECHNICAL_FAILURE | 004 |
 | IN_PROGRESS → UNCONFIRMED (wait expired) | 004 through 006's `UnconfirmedMove` | `movedToUnconfirmed`, by 004 after the move has returned `true` (committed); 006 makes no call | `bulk.hearings.unconfirmed{writer=worker}`; not finished | none | 004 |
-| IN_PROGRESS → final, or → UNCONFIRMED (park), by an event | 005 | `finalChange`; `parked` | final: as 004's row; park: `bulk.hearings.unconfirmed{writer=event}` | `hearing_technical` for TECHNICAL | 005 |
+| IN_PROGRESS → final, or → UNCONFIRMED (park), by an event | 005 | `finalChange`; `parked` | final: as 004's row; park: `bulk.hearings.unconfirmed{writer=event}` | `hearing_technical_failure` for TECHNICAL_FAILURE | 005 |
 | UNCONFIRMED → IN_PROGRESS (late confirmation) | 005 | `confirmationApplied` | `bulk.step.event.wait{outcome=event}` | none | 005 |
-| any → SUCCESS by a late share | 005 | `lateSuccess` | `bulk.late.successes{from_status}`; `bulk.hearings.finished` only when the row was not final | `late_success`; the earlier `hearing_technical` or `hearing_not_shared` if not recorded | 005 |
+| any → SUCCESS by a late share | 005 | `lateSuccess` | `bulk.late.successes{from_status}`; `bulk.hearings.finished` only when the row was not final | `late_success`; the earlier `hearing_technical_failure` or `hearing_not_shared` if not recorded | 005 |
 | UNCONFIRMED → SUCCESS, SHARED_ELSEWHERE, CONFLICT, NOT_ELIGIBLE (settled) | 006 | `runFinished`, its settled-by-status counts | `bulk.hearings.finished{failure_code=none, step=none}` per count, and `bulk.reconcile.actions` | none | none per hearing; 006's `job run finished` |
 | UNCONFIRMED → SHARED_ELSEWHERE, reason UNATTRIBUTED (give-up finding every target shared, lines not attributable) | 006 | `hearingGivenUp`, with the resulting status and reason | `bulk.hearings.finished{status=SHARED_ELSEWHERE, failure_code=UNATTRIBUTED}`, `bulk.give.ups{kind=unattributed}`; dashboard only | none (no alert) | 006 |
 | UNCONFIRMED → IN_PROGRESS (resume) | 006 | `runFinished`, its `resumed` count | not finished; `bulk.reconcile.actions{action=resumed}` | none | none per hearing; 006's `job run finished` |

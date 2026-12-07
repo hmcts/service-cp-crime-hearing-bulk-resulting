@@ -44,11 +44,11 @@ A court user sees only "Failed to share"; support finds the attempts and the cau
 
 **Why this priority**: Without a trace support cannot tell an outage from a business rejection. Hearings are resulted without it, so P2.
 
-**Independent Test**: With stubbed dependencies, run a batch with three injected failures (TECHNICAL, NOT_SHARED, DRAFT_IN_PROGRESS) and walk from each available starting point to the cause.
+**Independent Test**: With stubbed dependencies, run a batch with three injected failures (TECHNICAL_FAILURE, NOT_SHARED, DRAFT_IN_PROGRESS) and walk from each available starting point to the cause.
 
 **Acceptance Scenarios**:
 
-1. **Given** a hearing that became TECHNICAL, **When** support reads its operational event, **Then** it names the batch, hearing, step, failure code and the dependency with its status or failure kind.
+1. **Given** a hearing that became TECHNICAL_FAILURE, **When** support reads its operational event, **Then** it names the batch, hearing, step, failure code and the dependency with its status or failure kind.
 2. **Given** failures reported at a court on a hearing date, **When** support lists that court's batches and opens one (003's batch reads), **Then** each hearing's status, step, failure code where recorded and last change are shown.
 3. **Given** a hearing id, **When** support queries the logs by it, **Then** every bulk attempt on it, from every batch and instance, is returned in time order, each command or event line with its step and command reference, which leads into hearing's own records.
 4. **Given** one hearing the service could not reach and another whose share hearing rejected, **Then** logs and measurements tell them apart, though the user sees one label.
@@ -64,11 +64,11 @@ An engineer is paged at once, out of hours included, for every technical failure
 
 **Acceptance Scenarios**:
 
-1. **Given** a hearing reaches TECHNICAL, or reconcile gives up 100 hearings of one batch, **Then** one event is written per hearing, each naming its batch.
+1. **Given** a hearing reaches TECHNICAL_FAILURE, or reconcile gives up 100 hearings of one batch, **Then** one event is written per hearing, each naming its batch.
 2. **Given** log-only mode and a template differing in three places, **Then** three `template_check_failed` events are written, also when a bulk guard refuses the submit, with no batch data stored and the refusal unchanged.
 3. **Given** the event subscriber stopped or over 5 minutes behind, reconcile without a successful run for 15 minutes, due work or kept events waiting past their thresholds, **Then** the corresponding measurement shows it, even with no batch running.
-4. **Given** a hearing alerted as TECHNICAL or NOT_SHARED later turns out shared (005, or a give-up corrected under 006), **Then** a `late_success` event names it with its previous status, and the earlier failure stays counted.
-5. **Given** an instance stops after a failure commits and before its event is written, **Then** another instance writes it within 2 minutes, or the first instance to become ready does; two writes of one occurrence carry the same occurrence id. **Given** recording a TECHNICAL or NOT_SHARED event fails and the instance stops, **Then** the event is still written, also when a late success has since changed the hearing, every instance was stopped for a while, or the batch is old.
+4. **Given** a hearing alerted as TECHNICAL_FAILURE or NOT_SHARED later turns out shared (005, or a give-up corrected under 006), **Then** a `late_success` event names it with its previous status, and the earlier failure stays counted.
+5. **Given** an instance stops after a failure commits and before its event is written, **Then** another instance writes it within 2 minutes, or the first instance to become ready does; two writes of one occurrence carry the same occurrence id. **Given** recording a TECHNICAL_FAILURE or NOT_SHARED event fails and the instance stops, **Then** the event is still written, also when a late success has since changed the hearing, every instance was stopped for a while, or the batch is old.
 6. **Given** recording a measurement, record or value fails, **Then** the request, step or job run's outcome is unchanged and the failure is counted.
 
 ### User Story 5 - Operations and performance testing see how batches and the queue perform (Priority: P3)
@@ -88,7 +88,7 @@ Batch and step timings, slot and queue use, and reconcile activity are readable 
 
 ### Edge Cases
 
-- One outage makes many hearings TECHNICAL at once, across several instances: one event per hearing, one notification per batch.
+- One outage makes many hearings TECHNICAL_FAILURE at once, across several instances: one event per hearing, one notification per batch.
 - No instance running, or overnight scale-down: missing data fires A5, A7 and A8 outside declared scale-down windows.
 - Database or broker unavailable after start-up: readiness unchanged; deployment-wide values report no value, never zero; A5 fires for the broker.
 - Reconcile dies mid-run: its last success is not updated, so A7 fires; a run cut off with work carried forward counts as running.
@@ -139,7 +139,7 @@ Batch and step timings, slot and queue use, and reconcile activity are readable 
 **Alerts, dashboard and runbook**
 
 - **FR-024**: Each alertable occurrence and each late success MUST be written as one operational event with a stable name, an occurrence id and its fields; where 003 to 006 already require a record of the occurrence, that record is this event.
-- **FR-025**: An operational event MUST NOT be lost once its occurrence commits: it is written at least once, within 2 minutes of the commit or of the first instance becoming ready, every write carrying the same occurrence id. A `hearing_technical` or `hearing_not_shared` event MUST be recoverable from durable state whatever happens to the hearing afterwards (a late success included), however old its batch and however long every instance was stopped. A log-only template difference on a submit a bulk guard refuses MUST still be recorded, without storing any batch data or changing the refusal. One double fault is accepted: if recording a `template_check_failed`, `late_success` or `give_up_unverified_expired` event fails and the instance then stops before writing it, that occurrence may be lost and the recording failure is counted; none of the three pages anyone.
+- **FR-025**: An operational event MUST NOT be lost once its occurrence commits: it is written at least once, within 2 minutes of the commit or of the first instance becoming ready, every write carrying the same occurrence id. A `hearing_technical_failure` or `hearing_not_shared` event MUST be recoverable from durable state whatever happens to the hearing afterwards (a late success included), however old its batch and however long every instance was stopped. A log-only template difference on a submit a bulk guard refuses MUST still be recorded, without storing any batch data or changing the refusal. One double fault is accepted: if recording a `template_check_failed`, `late_success` or `give_up_unverified_expired` event fails and the instance then stops before writing it, that occurrence may be lost and the recording failure is counted; none of the three pages anyone.
 - **FR-026**: The alert rules below MUST be defined in code over the service's telemetry, each with signal, condition, threshold, routing class and runbook entry, and the service MUST emit every signal except the messaging platform's. Routing has two classes only: PAGE is an alert, which notifies for a condition that needs an engineer to act immediately; DASHBOARD is not an alert: the condition shows on the service's dashboard, also defined in code, and notifies nobody in any environment, with no ticket. Every other signal of FR-018 is DASHBOARD.
 - **FR-027**: Rules MUST be evaluated at least every 5 minutes and a PAGE alert MUST notify within 15 minutes of its condition first holding; each occurrence id counts once; hearing alerts group into one notification per batch; missing data for A5, A7 and A8 counts as firing outside scale-down windows. The 15 minutes MUST be shown in each environment before go-live by injecting each PAGE condition and timing its notification end to end through the deployed route. Before production every PAGE alert notifies the team's Teams channel and nobody is paged. In production, PAGE alerts go to the application support incident process (Second Line Support) with escalation to the delivery team, and the infrastructure-type alerts (A5, A6, A7) also reach the platform's on-call. Recipients are deployment configuration, not code. A6 and A5's oldest-waiting-message part depend on signals the messaging platform supplies; both MUST be in force before production go-live, each shown by a drill (an event dead-lettered; delivery stalled while a consumer stays connected) that notifies within 15 minutes.
 - **FR-027a**: Measurements MUST reach the platform's monitoring store alongside the automatically collected telemetry, with the same names whichever route they take; the export route MUST be a deployment setting, not code.
@@ -147,7 +147,7 @@ Batch and step timings, slot and queue use, and reconcile activity are readable 
 
 | # | Alert | Fires when | Threshold | Routing |
 |---|---|---|---|---|
-| A1 | Hearing failed for a technical reason | a hearing becomes TECHNICAL | any | PAGE |
+| A1 | Hearing failed for a technical reason | a hearing becomes TECHNICAL_FAILURE | any | PAGE |
 | A2 | Hearing not shared (given up) | a hearing is given up as NOT_SHARED | any | PAGE |
 | A4 | Template differs from reference data | a difference in log-only mode | any | DASHBOARD |
 | A5 | Event subscriber behind or not listening | lag (95th percentile) over the threshold, no consumer in every one of the last 5 minutes, or oldest waiting message at the threshold | 5 minutes | PAGE |
@@ -176,7 +176,7 @@ Batch and step timings, slot and queue use, and reconcile activity are readable 
 
 - **SC-001**: Over at least 20 starts (fresh, rolling deploy, scale-up from zero), no request is refused because of start-up, and the first search after ready is answered within 15 seconds.
 - **SC-002**: Each alert condition injected against stubs emits its signal once per occurrence with its fields; in each environment before go-live each PAGE alert, A5's stalled-delivery part and A6 included, notifies through the deployed route within 15 minutes of its condition, each DASHBOARD condition shows on the dashboard without notifying anyone, and none fires in fault-free performance runs.
-- **SC-003**: Support identifies the batch, status, step and failure code of a TECHNICAL, a NOT_SHARED and a DRAFT_IN_PROGRESS hearing within 5 minutes from each available starting point, without the database or defendant data.
+- **SC-003**: Support identifies the batch, status, step and failure code of a TECHNICAL_FAILURE, a NOT_SHARED and a DRAFT_IN_PROGRESS hearing within 5 minutes from each available starting point, without the database or defendant data.
 - **SC-004**: The canary run finds zero markers, defendant ids and user ids in logs, measurements, traces and operational events; every batch with a withheld bulkId is found by its `batchRef`.
 - **SC-005**: 100% of lines about a hearing carry its batch and hearing ids, and 100% of command or event lines carry step, attempt and command reference.
 - **SC-006**: For performance scenarios 1, 2 and 6, batch, step, queue and search timings are read without the database, and current statuses equal the batch store at the end of the run.

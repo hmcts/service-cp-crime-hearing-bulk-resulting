@@ -33,7 +33,7 @@ both from `DEPLOYMENT_NAME`), which alert rules filter on.
 | `eventName`, `eventId` | kept-event lines | one of the six names; the CP event id |
 | `job`, `runId`, `runResult` | scheduled job lines | `reconcile`; a UUID per run; `completed`, `cut_off`, `failed` |
 | `slot` | in-flight slot lines | the slot number |
-| `operationalEvent`, `occurrenceId`, `recordedAt`, `recovered` | operational events | a name below; the occurrence id (derived for `hearing_technical` and `hearing_not_shared`, random otherwise; the same on every write); the database time the occurrence was recorded, ISO form, the same on every write; `true` only on an event the store check or a late-success call recovered |
+| `operationalEvent`, `occurrenceId`, `recordedAt`, `recovered` | operational events | a name below; the occurrence id (derived for `hearing_technical_failure` and `hearing_not_shared`, random otherwise; the same on every write); the database time the occurrence was recorded, ISO form, the same on every write; `true` only on an event the store check or a late-success call recovered |
 | `templateLineIndex`, `check`, `field` | `template_check_failed` | zero-based index; 003's check; a line field name, or a reference-data prompt or definition id, else `unknown` |
 | `courtCentreId`, `ouCode`, `hearingDate`, `hearingDateRelative`, `page`, `outcome`, counts | search and submit summary lines | court only once resolved by reference data (search) or shown by hearing (submit); `hearingDate`, ISO form, on the submit line only, once hearing has shown the batch's hearings on that date; the search line never carries the date searched (a user may type a date of birth, and an age in days would give it back from the timestamp), only `hearingDateRelative`: `today`, `past` or `future` against the Europe/London date, absent when the date is missing or malformed; `page` only on a successful search and within its pages |
 | `rollup`, `durationMs`, `firstStartWaitMs`, counts by final status | batch summary lines | |
@@ -175,7 +175,7 @@ occurrence is written twice: once after commit (or by the sweep within 2 minutes
 stopped) and again about 3 minutes later by any live instance, which then marks the record done; it
 is kept as the occurrence's durable record (data-model.md). Delivery is two local writes, not confirmed ingestion: the service has no ingestion
 acknowledgement, and data-model.md states the residual loss and why it is accepted. If the record's
-insert failed, the event is written directly after commit; for `hearing_technical` and
+insert failed, the event is written directly after commit; for `hearing_technical_failure` and
 `hearing_not_shared` the store check also recovers it from the hearing row within one sweep pass
 (from a stored watermark, whatever the batch's age), and a late success that replaces the status
 first recovers it itself, each with the same derived `occurrenceId`, `recovered=true` and the fields
@@ -183,7 +183,7 @@ the row or the call holds (no call or rejection fields). Alert rules count disti
 
 | `operationalEvent` | One per | Fields |
 |---|---|---|
-| `hearing_technical` (A1) | change of a hearing to TECHNICAL | `bulkId`/`batchRef`, `hearingId`, `step`, `attempt`, `fromStatus`, `toStatus`, `failureCode`; `dependency`, `cpOperation`, `httpStatus` or `failureKind` where a call caused it; `commandRef`; `hearingErrorType`, `hearingErrorCode` where hearing rejected the step |
+| `hearing_technical_failure` (A1) | change of a hearing to TECHNICAL_FAILURE | `bulkId`/`batchRef`, `hearingId`, `step`, `attempt`, `fromStatus`, `toStatus`, `failureCode`; `dependency`, `cpOperation`, `httpStatus` or `failureKind` where a call caused it; `commandRef`; `hearingErrorType`, `hearingErrorCode` where hearing rejected the step |
 | `hearing_not_shared` (A2) | hearing given up as NOT_SHARED (a give-up ending SHARED_ELSEWHERE with reason UNATTRIBUTED writes none) | `bulkId`/`batchRef`, `hearingId`, last `step`, `attempt`, last `commandRef`, `fromStatus`, `toStatus`, `failureCode`, `giveUpVerified`, `draftRead`, `parkingReason` |
 | `template_check_failed` (A4) | one difference (line, check, field) of one submit | `bulkId`/`batchRef` (absent on a submit refused before the bulkId decision), `requestId`, `hearingDate` when shown by hearing, `templateLineIndex`, `check`, `field` |
 | `give_up_unverified_expired` (A10) | give-up whose verification period ends unverified | `bulkId`/`batchRef`, `hearingId`, last `step`, `attempt`, last `commandRef`, `failureCode`, `parkingReason` |

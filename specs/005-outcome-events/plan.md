@@ -190,13 +190,13 @@ taken:
   the defendant id appears only in `correlation_id`, `defendant_id` and `payload_defendant_id`, and
   in no failure detail or log line. The spec's SC-007 now says this.
 - **A STATE "207" answering a save.** Hearing raises 207 only for a share; on a save it is an
-  unrecognised pair: TECHNICAL, UNRECOGNISED_HEARING_ERROR.
+  unrecognised pair: TECHNICAL_FAILURE, UNRECOGNISED_HEARING_ERROR.
 - **"Shared at" for SHARED_ELSEWHERE.** Hearing's shared-results answer gives a shared date, not a
   time: `shared_at` is the start of that day, Europe/London.
 - **An answer whose command 004 rolled back as not sent.** APPLIED with no change
   (`COMMAND_NOT_SENT`); the re-sent command draws its own answer.
 - **An unrecognised rejection with an unusual type or code.** Any type and code that are non-empty
-  strings and not a mapped pair make the row TECHNICAL, UNRECOGNISED_HEARING_ERROR (FR-012); they
+  strings and not a mapped pair make the row TECHNICAL_FAILURE, UNRECOGNISED_HEARING_ERROR (FR-012); they
   are stored and put in the detail only when they fit the storable token pattern, otherwise the
   outcome is the same with the value left out. A type or code that is missing, empty or not a
   string is MALFORMED_PAYLOAD.
@@ -331,7 +331,7 @@ seeded by writing the hearing row as 004 (and, where named, 006) writes it, per 
 | FR-012 table, every row (SC-001): status, failure code, slot freed, ownership record; correlation id on all six events | `RejectionMappingTest`, `OutcomeRulesTest`; `OutcomeEventsIT` | U, B |
 | US1 sc 1: share success with an empty payload; SUCCESS, slot freed, in-flight count down | `OutcomeEventsIT` | B |
 | US1 sc 1 and 4: after SUCCESS, and after SHARED_ELSEWHERE, 002's search does not list the hearing while the hearing stub still reports the day unshared (stale read model) | `OutcomeEventsIT` | B, J (002's search, after 002's rule, Open points) |
-| US1 sc 2 and 4: hearing stub reports the day unshared; an older batch's row ends SUCCESS (late success) or SHARED_ELSEWHERE while a newer batch's row for the same hearing and day is a terminal failure (TECHNICAL, VALIDATION_FAILED) or NOT_TAKEN: 002's search does not list the hearing | `OutcomeEventsIT` | B, J (002's search, after 002's rule, Open points) |
+| US1 sc 2 and 4: hearing stub reports the day unshared; an older batch's row ends SUCCESS (late success) or SHARED_ELSEWHERE while a newer batch's row for the same hearing and day is a terminal failure (TECHNICAL_FAILURE, VALIDATION_FAILED) or NOT_TAKEN: 002's search does not list the hearing | `OutcomeEventsIT` | B, J (002's search, after 002's rule, Open points) |
 | US1 sc 2: late success on UNCONFIRMED, parked, NOT_SHARED and each failure status, from an earlier attempt's kept share id; batch recomputed (COMPLETED, PARTIAL, FAILED) | `OutcomeRulesTest`; `OutcomeEventsIT` | U, B |
 | US1 sc 3: batch 1's late success after batch 2 took the hearing and reused the same slot number; batch 2's row, slot and count untouched | `OutcomeConcurrencyIT` | B |
 | US1 sc 4 and 5: 207 read, this batch's lines only; this batch's mixed with another batch's (SUCCESS); another batch's or a clerk's only (SHARED_ELSEWHERE, sharer and date); 401, 403; 400, 404, 409, 415; timeout, reset, 408, 429, 5xx, unreadable 2xx; no shared line (lagging read): park; every `read_targets` offence but one shared, with this batch's lines (partly shared): park, never SUCCESS | `SharedReadIT` | W |
@@ -340,11 +340,11 @@ seeded by writing the hearing row as 004 (and, where named, 006) writes it, per 
 | US1 sc 6: 207 on a resumed row and on a CONFLICT_PENDING park; 207 and VERSION "102" for one share in both orders; 207 on a final row: no read (WireMock journal empty) | `OutcomeRulesTest`; `SharedReadIT` | U, W |
 | US1 sc 7, US3 sc 6: early event waits `AWAITING_COMMAND`, uncounted, then applies when the row records the command; APPLIED with no change when the row goes final first | `OutcomeEventsIT` | B |
 | US2 sc 1: VALIDATION_FAILED, draft untouched (no hearing command in the WireMock journal) | `OutcomeEventsIT` | B |
-| US2 sc 2 to 4: STATE "201", "202", "206", share-results-failed; VERSION "101", "102" park; unrecognised pair TECHNICAL with type and code; unstorable type or code TECHNICAL without them; non-string code MALFORMED_PAYLOAD | `RejectionMappingTest`; `OutcomeEventsIT` | U, B |
+| US2 sc 2 to 4: STATE "201", "202", "206", share-results-failed; VERSION "101", "102" park; unrecognised pair TECHNICAL_FAILURE with type and code; unstorable type or code TECHNICAL_FAILURE without them; non-string code MALFORMED_PAYLOAD | `RejectionMappingTest`; `OutcomeEventsIT` | U, B |
 | US2 sc 5 and 6: the label as two users see it through 002's search after the outcome, then after a clerk's newer draft (draft read stubbed) | `OutcomeEventsIT` | B, J (002's search) |
 | US3 sc 1 and 2: save confirmed, ownership record written; two defendants confirmed in turn, the second's attendance next | `OutcomeEventsIT` | B |
 | US3 sc 3: late answer on an expired-wait UNCONFIRMED row with no slot: IN_PROGRESS, due, no slot, first UNCONFIRMED time kept | `OutcomeRulesTest`; `OutcomeEventsIT` | U, B |
-| Confirmation of a save sent after one not-sent rollback (`attempts` 1), applied 20 minutes after (b) while UNCONFIRMED and before the give-up: `attempts` 0 and `step_started_at` NULL, and the next claim sends the first attendance (not TECHNICAL) | `OutcomeRulesTest`; `OutcomeConcurrencyIT` | U, J (004's worker) |
+| Confirmation of a save sent after one not-sent rollback (`attempts` 1), applied 20 minutes after (b) while UNCONFIRMED and before the give-up: `attempts` 0 and `step_started_at` NULL, and the next claim sends the first attendance (not TECHNICAL_FAILURE) | `OutcomeRulesTest`; `OutcomeConcurrencyIT` | U, J (004's worker) |
 | US3 sc 4, SC-008: worker paused after its pre-send check, answer applied, worker resumed (the repeat goes out once, its call result loses); worker paused before the check (nothing sent) | `OutcomeConcurrencyIT` | J (004's worker, WireMock journal) |
 | US1 sc 6, SC-008: a resumed attempt's worker paused after its pre-send check (attendance, then share); the earlier attempt's share success applied, and in a second run its STATE "207" parking the row; worker released inside the send window: exactly that one request in the WireMock journal, no further command, the worker's write loses, the row changes once, and the answer the request draws (stubbed 207 or attendance-updated) changes nothing | `OutcomeConcurrencyIT` | J (004's worker, 006's resume as written per the row contract, WireMock journal) |
 | US3 sc 5: save answered draft-saved and VERSION "101" in both orders; NOT_SHARED plus late draft-saved writes the ownership record and leaves the row | `OutcomeRulesTest`; `OutcomeEventsIT` | U, B |

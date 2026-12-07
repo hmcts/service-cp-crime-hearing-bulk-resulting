@@ -13,7 +13,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * <ul>
  *     <li><b>In flight:</b> a hearing with a row in PENDING, IN_PROGRESS or UNCONFIRMED is hidden.</li>
  *     <li><b>Failed to share:</b> the label comes from the hearing's latest row that is not
- *     NOT_TAKEN, when that row is DRAFT_IN_PROGRESS, CONFLICT, SLOTS_UNAVAILABLE, TECHNICAL or
+ *     NOT_TAKEN, when that row is DRAFT_IN_PROGRESS, CONFLICT, SLOTS_UNAVAILABLE, TECHNICAL_FAILURE or
  *     NOT_SHARED.</li>
  *     <li><b>In-flight count:</b> the caller's own in-flight hearings, for the banner.</li>
  * </ul>
@@ -25,7 +25,7 @@ public class BatchStateRepository {
 
     /** Statuses of a bulk attempt that did not share. */
     public static final List<String> FAILED_TO_SHARE =
-            List.of("DRAFT_IN_PROGRESS", "CONFLICT", "SLOTS_UNAVAILABLE", "TECHNICAL", "NOT_SHARED");
+            List.of("DRAFT_IN_PROGRESS", "CONFLICT", "SLOTS_UNAVAILABLE", "TECHNICAL_FAILURE", "NOT_SHARED");
 
     private final JdbcClient jdbcClient;
 

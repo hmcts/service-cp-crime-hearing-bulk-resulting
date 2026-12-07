@@ -18,7 +18,7 @@ ALTER TABLE bulk_resulting_hearing DROP CONSTRAINT bulk_resulting_hearing_status
 ALTER TABLE bulk_resulting_hearing ADD CONSTRAINT bulk_resulting_hearing_status_check
     CHECK (status IN ('PENDING', 'IN_PROGRESS', 'UNCONFIRMED', 'SUCCESS', 'SHARED_ELSEWHERE',
                       'NOT_ELIGIBLE', 'DRAFT_IN_PROGRESS', 'CONFLICT', 'SLOTS_UNAVAILABLE',
-                      'TECHNICAL', 'NOT_SHARED', 'NOT_TAKEN', 'VALIDATION_FAILED'));
+                      'TECHNICAL_FAILURE', 'NOT_SHARED', 'NOT_TAKEN', 'VALIDATION_FAILED'));
 
 CREATE TABLE bulk_draft_owner (
     hearing_id       UUID    NOT NULL,
@@ -105,11 +105,11 @@ pass frees a slot no live row records.
 |---|---|---|---|
 | PENDING | IN_PROGRESS | First claim with a slot | none |
 | PENDING / IN_PROGRESS | NOT_ELIGIBLE | Re-check refused (batch sweep) | PERMISSION_WITHDRAWN |
-| PENDING (unclaimed, no slot) | TECHNICAL | Template pass: the batch's template links are broken | TEMPLATE_LINK |
+| PENDING (unclaimed, no slot) | TECHNICAL_FAILURE | Template pass: the batch's template links are broken | TEMPLATE_LINK |
 | IN_PROGRESS | SUCCESS / SHARED_ELSEWHERE | Read finds the day shared | none |
 | IN_PROGRESS | NOT_ELIGIBLE | Read checks; partly shared day; 401/403 | MULTI_DAY, WRONG_DATE, WRONG_COURT, HAS_APPLICATION, NO_OFFENCES, PARTLY_SHARED, NOT_PERMITTED |
 | IN_PROGRESS | DRAFT_IN_PROGRESS | Someone else's draft (compressed form included); a resumed attempt's claim finding no ownership record for this batch at L + 1 (default of plan.md's FR-028 point) | none |
-| IN_PROGRESS | TECHNICAL | Rejected, unreadable, budget spent | REQUEST_REJECTED, UNREADABLE_RESPONSE, DEPENDENCY_UNAVAILABLE |
+| IN_PROGRESS | TECHNICAL_FAILURE | Rejected, unreadable, budget spent | REQUEST_REJECTED, UNREADABLE_RESPONSE, DEPENDENCY_UNAVAILABLE |
 
 UNCONFIRMED is written only through 006's `UnconfirmedMove` bean (row-contract.md), never by 004's
 own code.

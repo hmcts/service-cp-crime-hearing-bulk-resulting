@@ -63,7 +63,7 @@ one count, as any in-process count is lost when its instance stops; the deployme
 
 | Call | When | Records |
 |---|---|---|
-| `finalMove(StatusChange)` | in the final-move transaction, the permission sweep's included | `bulk.hearings.finished`, `bulk.hearing.duration`, `bulk.give.ups{kind=retry_budget}`; for TECHNICAL a `hearing_technical` row |
+| `finalMove(StatusChange)` | in the final-move transaction, the permission sweep's included | `bulk.hearings.finished`, `bulk.hearing.duration`, `bulk.give.ups{kind=retry_budget}`; for TECHNICAL_FAILURE a `hearing_technical_failure` row |
 | `movedToUnconfirmed(StatusChange)` | by 004 after 006's `UnconfirmedMove` has returned `true` (committed); no buffering needed | `bulk.hearings.unconfirmed{writer=worker}`; never counted as finished |
 | `claimed(bulkRef, hearingId, kind, slotHeld, claimedAt)`; `kind` is `first`, `resume` or `expired_retaken` | in every claim transaction | `bulk.claims{kind}` after commit; for `first` and `expired_retaken`, at the call, the batch's set-once `first_started_at` (data-model.md) |
 | `batchRolledUp(bulkRef, previousRollup, newRollup, countsByFinalStatus, createdAt)` | in `JdbcBatchRollup`, when a recompute changes the roll-up; 005 and 006 roll up through it too | after commit: `bulk.batches.finished` (first final roll-up only), `bulk.batch.duration`; at the call: a `batch_rolled_up` row, from which the sweep's next pass writes the `batch rolled up` line and `bulk.batch.first.start.wait` |
@@ -95,8 +95,8 @@ change's transaction.
 |---|---|---|
 | `messageReceived(eventName, kept, lag)` | per message | `bulk.events.received`, `bulk.event.lag`, `bulk.event.lag.exceeded` |
 | `writeLost()` | per lost write | `bulk.stale.writes{writer=event}` |
-| `finalChange(StatusChange)`, with hearing's mapped error type and code | in the transaction | `bulk.hearings.finished`; for TECHNICAL a `hearing_technical` row |
-| `lateSuccess(StatusChange)` | in the transaction | `bulk.late.successes{from_status}`, a `late_success` row and, by `ON CONFLICT DO NOTHING`, the earlier `hearing_technical` or `hearing_not_shared` row if it was never recorded (plan.md, Decision 10) |
+| `finalChange(StatusChange)`, with hearing's mapped error type and code | in the transaction | `bulk.hearings.finished`; for TECHNICAL_FAILURE a `hearing_technical_failure` row |
+| `lateSuccess(StatusChange)` | in the transaction | `bulk.late.successes{from_status}`, a `late_success` row and, by `ON CONFLICT DO NOTHING`, the earlier `hearing_technical_failure` or `hearing_not_shared` row if it was never recorded (plan.md, Decision 10) |
 | `parked(StatusChange)` | in the transaction of a move to UNCONFIRMED | `bulk.hearings.unconfirmed{writer=event}` |
 | `confirmationApplied(step, sinceSent)` | in the transaction | `bulk.step.event.wait{outcome=event}` |
 
