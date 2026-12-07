@@ -46,7 +46,8 @@ public class BatchStateRepository implements BatchState {
      *
      * @param jdbcClient    the JDBC client
      * @param transactions  the transactions the snapshot runs in; it runs read-only at
-     *                      {@code REPEATABLE READ} whatever the template's own settings
+     *                      {@code REPEATABLE READ}, in a new transaction, whatever the template's
+     *                      own settings
      * @param draftVersions bulk's own draft versions, read inside the snapshot
      */
     public BatchStateRepository(final JdbcClient jdbcClient, final TransactionTemplate transactions,
@@ -54,6 +55,8 @@ public class BatchStateRepository implements BatchState {
         this.jdbcClient = jdbcClient;
         final TransactionTemplate snapshot = new TransactionTemplate(
                 Objects.requireNonNull(transactions.getTransactionManager(), "transactionManager"), transactions);
+        // Its own transaction, so a caller's transaction never strips the read-only REPEATABLE READ settings.
+        snapshot.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         snapshot.setReadOnly(true);
         snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
         this.snapshotTransaction = snapshot;
