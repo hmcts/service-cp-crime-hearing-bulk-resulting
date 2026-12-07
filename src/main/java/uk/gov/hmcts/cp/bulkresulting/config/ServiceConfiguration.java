@@ -9,11 +9,15 @@ import java.util.concurrent.Executors;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import uk.gov.hmcts.cp.bulkresulting.batch.BatchStateRepository;
+import uk.gov.hmcts.cp.bulkresulting.batch.NoBulkDraftVersions;
 import uk.gov.hmcts.cp.bulkresulting.cp.CpHttpClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.FixedBulkBusinessTypes;
+import uk.gov.hmcts.cp.bulkresulting.cp.HearingDraftClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingQueryClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ListingClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ProgressionClient;
@@ -28,6 +32,7 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.BulkBusinessTypes;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CandidateSource;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Courts;
+import uk.gov.hmcts.cp.bulkresulting.search.port.HearingDrafts;
 import uk.gov.hmcts.cp.bulkresulting.search.port.ShareStates;
 import uk.gov.hmcts.cp.bulkresulting.web.CallerIdentityInterceptor;
 
@@ -88,12 +93,14 @@ public class ServiceConfiguration {
     /**
      * The batch store reads.
      *
-     * @param jdbcClient the JDBC client
+     * @param jdbcClient         the JDBC client
+     * @param transactionManager the transaction manager the snapshot runs under
      * @return the repository behind the batch state port
      */
     @Bean
-    public BatchState batchState(final JdbcClient jdbcClient) {
-        return new BatchStateRepository(jdbcClient);
+    public BatchState batchState(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager) {
+        return new BatchStateRepository(jdbcClient, new TransactionTemplate(transactionManager),
+                new NoBulkDraftVersions());
     }
 
     /**
@@ -141,6 +148,17 @@ public class ServiceConfiguration {
     }
 
     /**
+     * The draft results, from hearing, read fresh on every search.
+     *
+     * @param http the Common Platform HTTP client
+     * @return the hearing draft client behind the hearing drafts port
+     */
+    @Bean
+    public HearingDrafts hearingDrafts(final CpHttpClient http) {
+        return new HearingDraftClient(http);
+    }
+
+    /**
      * The bulk business types: fixed until reference data marks them.
      *
      * @return the fixed set behind the bulk business types port
@@ -169,15 +187,17 @@ public class ServiceConfiguration {
      * @param shareStates     the share state
      * @param accountNumbers  the account numbers
      * @param businessTypes   the bulk business types
+     * @param drafts          the draft results
      * @return the reads, grouped
      */
     @Bean
     public HearingSearchService.Clients searchClients(final Courts courts, final CandidateSource candidateSource,
                                                       final ShareStates shareStates,
                                                       final AccountNumbers accountNumbers,
-                                                      final BulkBusinessTypes businessTypes) {
+                                                      final BulkBusinessTypes businessTypes,
+                                                      final HearingDrafts drafts) {
         return new HearingSearchService.Clients(courts, candidateSource, shareStates, accountNumbers,
-                businessTypes);
+                businessTypes, drafts);
     }
 
     /**

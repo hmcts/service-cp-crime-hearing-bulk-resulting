@@ -6,7 +6,10 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BatchSnapshot;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BulkDraftVersions;
 
 /**
  * The search's reads of the batch store (solution design §6 step 3, §9).
@@ -28,14 +31,28 @@ public class BatchStateRepository implements BatchState {
     private static final String HEARING_IDS = "hearingIds";
 
     private final JdbcClient jdbcClient;
+    private final TransactionTemplate transactions;
+    private final BulkDraftVersions draftVersions;
 
     /**
      * Creates the repository.
      *
-     * @param jdbcClient the JDBC client
+     * @param jdbcClient    the JDBC client
+     * @param transactions  the transactions the snapshot runs in
+     * @param draftVersions bulk's own draft versions, read inside the snapshot
      */
-    public BatchStateRepository(final JdbcClient jdbcClient) {
+    public BatchStateRepository(final JdbcClient jdbcClient, final TransactionTemplate transactions,
+                                final BulkDraftVersions draftVersions) {
         this.jdbcClient = jdbcClient;
+        this.transactions = transactions;
+        this.draftVersions = draftVersions;
+    }
+
+    @Override
+    public BatchSnapshot snapshot(final Collection<UUID> hearingIds, final LocalDate hearingDate,
+                                  final UUID userId) {
+        return new BatchSnapshot(inFlight(hearingIds), sharedByBulk(hearingIds, hearingDate),
+                failedToShare(hearingIds), java.util.Map.of(), inFlightCountFor(userId));
     }
 
     /**

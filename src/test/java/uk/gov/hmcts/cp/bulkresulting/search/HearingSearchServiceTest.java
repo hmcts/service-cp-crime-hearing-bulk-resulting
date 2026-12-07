@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -38,6 +39,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.slf4j.LoggerFactory;
 import uk.gov.hmcts.cp.bulkresulting.search.port.AccountNumbers;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BatchSnapshot;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BulkBusinessTypes;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
@@ -45,6 +47,7 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.CandidateSource;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Courts;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
+import uk.gov.hmcts.cp.bulkresulting.search.port.HearingDrafts;
 import uk.gov.hmcts.cp.bulkresulting.search.port.HearingShareState;
 import uk.gov.hmcts.cp.bulkresulting.search.port.ListingQuery;
 import uk.gov.hmcts.cp.bulkresulting.search.port.ListingResult;
@@ -64,10 +67,11 @@ class HearingSearchServiceTest {
     private final AccountNumbers progression = mock(AccountNumbers.class);
     private final BatchState batchState = mock(BatchState.class);
     private final BulkBusinessTypes businessTypes = mock(BulkBusinessTypes.class);
+    private final HearingDrafts drafts = mock(HearingDrafts.class);
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     private final HearingSearchService service = new HearingSearchService(
-            new HearingSearchService.Clients(referenceData, listing, hearings, progression, businessTypes),
+            new HearingSearchService.Clients(referenceData, listing, hearings, progression, businessTypes, drafts),
             batchState, new BoundedParallel(executor, 2), Caffeine.newBuilder().build(), Caffeine.newBuilder().build(),
             new HearingSearchService.Limits(4000));
 
@@ -75,6 +79,14 @@ class HearingSearchServiceTest {
     void bulkTypes() {
         // Given out of order: the search covers them in ascending code order.
         when(businessTypes.current(any())).thenReturn(new LinkedHashSet<>(List.of("ENF_AUTO", "ENF")));
+        when(drafts.draft(any(), any(), any())).thenReturn(new HearingDraft.None());
+        when(batchState.snapshot(any(), any(), any())).thenReturn(snapshot(Set.of(), Set.of(), Set.of(), Map.of(), 0));
+    }
+
+    private static BatchSnapshot snapshot(final Set<UUID> inFlight, final Set<UUID> sharedByBulk,
+                                          final Set<UUID> labelled, final Map<UUID, Integer> versions,
+                                          final int inFlightCount) {
+        return new BatchSnapshot(inFlight, sharedByBulk, labelled, versions, inFlightCount);
     }
 
     @AfterEach
@@ -330,7 +342,8 @@ class HearingSearchServiceTest {
             when(batchState.inFlight(any())).thenReturn(Set.of(inFlightAndShared.hearingId()));
             when(batchState.sharedByBulk(any(), any()))
                     .thenReturn(Set.of(inFlightAndShared.hearingId(), shared.hearingId()));
-            when(batchState.failedToShare(any())).thenReturn(Set.of(failed.hearingId()));
+            when(batchState.snapshot(any(), any(), any()))
+                    .thenReturn(snapshot(Set.of(), Set.of(), Set.of(failed.hearingId()), Map.of(), 0));
             when(progression.accountNumber(any(), any())).thenReturn(Optional.empty());
 
             final SearchPage page = service.search(CALLER, filter(1));
@@ -343,9 +356,9 @@ class HearingSearchServiceTest {
             verify(batchState).sharedByBulk(asked.capture(), eq(DAY));
             assertThat(asked.getValue()).containsExactlyInAnyOrder(shared.hearingId(), failed.hearingId(),
                     plain.hearingId());
-            final ArgumentCaptor<Collection<UUID>> labelled = idsCaptor();
-            verify(batchState).failedToShare(labelled.capture());
-            assertThat(labelled.getValue()).containsExactlyInAnyOrder(failed.hearingId(), plain.hearingId());
+            final ArgumentCaptor<Collection<UUID>> snapshotted = idsCaptor();
+            verify(batchState).snapshot(snapshotted.capture(), eq(DAY), eq(UUID.fromString(USER)));
+            assertThat(snapshotted.getValue()).containsExactlyInAnyOrder(failed.hearingId(), plain.hearingId());
         }
 
         @Test
@@ -371,9 +384,150 @@ class HearingSearchServiceTest {
                             || line.contains("Amy") || line.contains("Ben") || line.contains("URN"));
         }
 
-        @SuppressWarnings("unchecked")
-        private ArgumentCaptor<Collection<UUID>> idsCaptor() {
-            return ArgumentCaptor.forClass(Collection.class);
+    }
+
+    @Nested
+    @DisplayName("Drafts, then one batch snapshot")
+    class DraftsAndSnapshot {
+
+        private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        private final Logger logger = (Logger) LoggerFactory.getLogger(HearingSearchService.class);
+
+        @BeforeEach
+        void captureLogs() {
+            logs.start();
+            logger.addAppender(logs);
+        }
+
+        @AfterEach
+        void releaseLogs() {
+            logger.detachAppender(logs);
+        }
+
+        private List<CandidateHearing> listed(final CandidateHearing... candidates) {
+            courtAllowed();
+            final List<CandidateHearing> all = List.of(candidates);
+            when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(all.size(), all));
+            final Map<UUID, HearingShareState> states = new HashMap<>();
+            all.forEach(hearing -> states.put(hearing.hearingId(), new HearingShareState(false, false)));
+            when(hearings.shareStates(DAY, COURT.courtCentreId(), ROOM, CALLER)).thenReturn(states);
+            when(progression.accountNumber(any(), any())).thenReturn(Optional.empty());
+            return all;
+        }
+
+        private void draft(final CandidateHearing hearing, final HearingDraft draft) {
+            when(drafts.draft(hearing.hearingId(), DAY, CALLER)).thenReturn(draft);
+        }
+
+        private List<UUID> ids(final SearchPage page) {
+            return page.rows().stream().map(row -> row.hearing().hearingId()).toList();
+        }
+
+        @Test
+        void search_should_read_one_draft_per_hearing_left_after_in_flight_and_shared_by_bulk() {
+            final CandidateHearing inFlight = candidate("Amy", Optional.of(ROOM));
+            final CandidateHearing shared = candidate("Ben", Optional.of(ROOM));
+            final CandidateHearing left = candidate("Cal", Optional.of(ROOM));
+            listed(inFlight, shared, left);
+            when(batchState.inFlight(any())).thenReturn(Set.of(inFlight.hearingId()));
+            when(batchState.sharedByBulk(any(), any())).thenReturn(Set.of(shared.hearingId()));
+
+            final SearchPage page = service.search(CALLER, filter(1));
+
+            verify(drafts).draft(left.hearingId(), DAY, CALLER);
+            verify(drafts, never()).draft(eq(inFlight.hearingId()), any(), any());
+            verify(drafts, never()).draft(eq(shared.hearingId()), any(), any());
+            // Hidden by the first read, so hidden in this search whatever the snapshot says.
+            assertThat(ids(page)).containsExactly(left.hearingId());
+            assertThat(page.hiddenCounts()).isEqualTo(new HiddenCounts(1, 1, 0));
+        }
+
+        @Test
+        void search_with_any_draft_should_hide_the_hearing_and_count_it_as_drafted() {
+            final CandidateHearing versioned = candidate("Amy", Optional.of(ROOM));
+            final CandidateHearing compressed = candidate("Ben", Optional.of(ROOM));
+            final CandidateHearing none = candidate("Cal", Optional.of(ROOM));
+            listed(versioned, compressed, none);
+            draft(versioned, new HearingDraft.Versioned(2));
+            draft(compressed, new HearingDraft.NotBulks());
+
+            final SearchPage page = service.search(CALLER, filter(1));
+
+            assertThat(ids(page)).containsExactly(none.hearingId());
+            assertThat(page.totalMatched()).isEqualTo(1);
+            assertThat(page.hiddenCounts()).isEqualTo(new HiddenCounts(0, 0, 2));
+            assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
+                    .filteredOn(line -> line.startsWith("Hidden"))
+                    .containsExactly("Hidden: 0 in flight, 0 shared by bulk, 2 with a draft");
+        }
+
+        @Test
+        void search_with_the_version_bulk_recorded_should_list_the_hearing_with_its_label_and_hide_any_other() {
+            final CandidateHearing bulks = candidate("Amy", Optional.of(ROOM));
+            final CandidateHearing movedOn = candidate("Ben", Optional.of(ROOM));
+            listed(bulks, movedOn);
+            draft(bulks, new HearingDraft.Versioned(2));
+            draft(movedOn, new HearingDraft.Versioned(3));
+            when(batchState.snapshot(any(), any(), any())).thenReturn(snapshot(Set.of(), Set.of(),
+                    Set.of(bulks.hearingId()), Map.of(bulks.hearingId(), 2, movedOn.hearingId(), 2), 0));
+
+            final SearchPage page = service.search(CALLER, filter(1));
+
+            assertThat(page.rows()).extracting(row -> row.hearing().hearingId(), HearingRow::failedToShare)
+                    .containsExactly(tuple(bulks.hearingId(), true));
+            assertThat(page.hiddenCounts()).isEqualTo(new HiddenCounts(0, 0, 1));
+        }
+
+        @Test
+        void search_with_a_batch_made_in_flight_between_the_first_read_and_the_snapshot_should_hide_and_count_it() {
+            final CandidateHearing taken = candidate("Amy", Optional.of(ROOM));
+            final CandidateHearing sharedSince = candidate("Ben", Optional.of(ROOM));
+            final CandidateHearing plain = candidate("Cal", Optional.of(ROOM));
+            listed(taken, sharedSince, plain);
+            draft(taken, new HearingDraft.Versioned(4));
+            when(batchState.snapshot(any(), any(), any())).thenReturn(snapshot(Set.of(taken.hearingId()),
+                    Set.of(sharedSince.hearingId()), Set.of(), Map.of(), 1));
+
+            final SearchPage page = service.search(CALLER, filter(1));
+
+            assertThat(ids(page)).containsExactly(plain.hearingId());
+            assertThat(page.inFlightCount()).isEqualTo(1);
+            // Counted under the first reason: in flight before the draft.
+            assertThat(page.hiddenCounts()).isEqualTo(new HiddenCounts(1, 1, 0));
+            final ArgumentCaptor<Collection<UUID>> snapshotted = idsCaptor();
+            verify(batchState).snapshot(snapshotted.capture(), eq(DAY), eq(UUID.fromString(USER)));
+            assertThat(snapshotted.getValue()).containsExactlyInAnyOrder(taken.hearingId(), sharedSince.hearingId(),
+                    plain.hearingId());
+        }
+
+        @Test
+        void search_with_a_failed_draft_read_should_fail_with_no_page_and_no_snapshot() {
+            final CandidateHearing first = candidate("Amy", Optional.of(ROOM));
+            final CandidateHearing failing = candidate("Ben", Optional.of(ROOM));
+            listed(first, failing);
+            final CpDependencyException refused = new CpDependencyException("hearing",
+                    CpDependencyException.Kind.ACCESS_DENIED, 403, "hearing refused the user (status 403)");
+            when(drafts.draft(failing.hearingId(), DAY, CALLER)).thenThrow(refused);
+
+            assertThatThrownBy(() -> service.search(CALLER, filter(1))).isSameAs(refused);
+            verify(batchState, never()).snapshot(any(), any(), any());
+            verifyNoInteractions(progression);
+        }
+
+        @Test
+        void search_should_read_every_hearings_draft_before_paging_and_fresh_on_every_search() {
+            final List<CandidateHearing> all = IntStream.range(0, 101)
+                    .mapToObj(number -> candidate(String.format("Hal%03d", number), Optional.of(ROOM))).toList();
+            listed(all.toArray(CandidateHearing[]::new));
+            draft(all.get(0), new HearingDraft.Versioned(1));
+
+            final SearchPage second = service.search(CALLER, filter(2));
+            service.search(CALLER, filter(1));
+
+            assertThat(second.totalMatched()).isEqualTo(100);
+            assertThat(second.rows()).isEmpty();
+            verify(listing, times(1)).rangeSearch(any(), any());
+            verify(drafts, times(202)).draft(any(), eq(DAY), eq(CALLER));
         }
     }
 
@@ -383,5 +537,10 @@ class HearingSearchServiceTest {
         when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(4000, List.of()));
 
         assertThatThrownBy(() -> service.search(CALLER, filter(1))).isInstanceOf(TooManyResultsException.class);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ArgumentCaptor<Collection<UUID>> idsCaptor() {
+        return ArgumentCaptor.forClass(Collection.class);
     }
 }

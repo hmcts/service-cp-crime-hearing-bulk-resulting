@@ -1,0 +1,24 @@
+{
+  "priority": 9,
+  "request": {
+    "method": "GET",
+    "urlPathPattern": "/hearing-query-api/query/api/rest/hearing/hearings/[0-9a-f-]+/[0-9]{4}-[0-9]{2}-[0-9]{2}/draft-result",
+    "headers": {
+      "Accept": {
+        "equalTo": "application/vnd.hearing.get-draft-result-v2+json"
+      },
+      "CJSCPPUID": {
+        "matches": ".+"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "jsonBody": {
+      "targets": []
+    },
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  }
+}

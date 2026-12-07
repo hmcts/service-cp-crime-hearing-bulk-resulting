@@ -41,4 +41,15 @@ public interface BatchState {
      * @return the count
      */
     int inFlightCountFor(UUID userId);
+
+    /**
+     * Reads, in one snapshot, what decides the search: the hearings in flight, those bulk shared for
+     * the hearing date, those to label, bulk's own draft versions, and the caller's in-flight count.
+     *
+     * @param hearingIds  the hearings
+     * @param hearingDate the searched hearing date
+     * @param userId      the caller
+     * @return the snapshot
+     */
+    BatchSnapshot snapshot(Collection<UUID> hearingIds, LocalDate hearingDate, UUID userId);
 }

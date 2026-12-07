@@ -11,6 +11,9 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import java.io.IOException;
 import java.net.URI;
@@ -22,11 +25,13 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -163,6 +168,36 @@ class HearingSearchIT {
                 .withQueryParam("startDate", equalTo("2026-12-01"))
                 .withQueryParam("endDate", equalTo("2026-12-01")));
         WIREMOCK.verify(getRequestedFor(urlPathEqualTo(LISTING)).withQueryParam("businessType", equalTo("ENF_AUTO")));
+    }
+
+    @Test
+    void search_should_log_one_line_of_hidden_counts_and_001s_buckets_with_counts_only() throws Exception {
+        final UUID batch = insertBatch(USER);
+        insertHearing(batch, hearing(8), "IN_PROGRESS");
+        // Hearing 8 is in flight and drafted: counted once, as in flight. Hearing 9 is drafted only.
+        stubDraft(hearing(8), "{\"version\":1,\"note\":\"DRAFT-CONTENT-MARKER\"}");
+        stubDraft(hearing(9), "{\"version\":2,\"note\":\"DRAFT-CONTENT-MARKER\"}");
+        final ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        final Logger logger = (Logger) LoggerFactory.getLogger("uk.gov.hmcts.cp.bulkresulting");
+        logs.start();
+        logger.addAppender(logs);
+        final List<String> lines;
+        try {
+            assertThat(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01", USER).statusCode()).isEqualTo(200);
+            lines = logs.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+        } finally {
+            logger.detachAppender(logs);
+        }
+
+        assertThat(lines).filteredOn(line -> line.startsWith("Hidden"))
+                .containsExactly("Hidden: 1 in flight, 0 shared by bulk, 1 with a draft");
+        assertThat(lines).contains(
+                "Listing returned 9 single-day candidate hearing(s); dropped 1 multi-day hearing day(s)",
+                "Excluded 1 candidate hearing(s) with no courtroom: their share state cannot be read",
+                "Share state: 6 eligible, 2 shared or with an application, 0 not returned by hearing");
+        assertThat(lines).noneMatch(line -> Stream.of("2026-12-01", USER, "DRAFT-CONTENT-MARKER", "Zara", "Adams",
+                "Brown", "Acme", "Clark", "Failed", "Inflight", "URN0000", "ACC0000", "1980-02-03", "1975-06-07")
+                .anyMatch(line::contains));
     }
 
     @Test
@@ -445,6 +480,12 @@ class HearingSearchIT {
 
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.body()).contains("UP");
+    }
+
+    private static void stubDraft(final UUID hearingId, final String body) {
+        WIREMOCK.stubFor(get(urlPathEqualTo("/hearing-query-api/query/api/rest/hearing/hearings/" + hearingId
+                + "/2026-12-01/draft-result")).atPriority(1).willReturn(aResponse().withStatus(200)
+                .withHeader("Content-Type", "application/json").withBody(body)));
     }
 
     private void stubOtherCourt() {

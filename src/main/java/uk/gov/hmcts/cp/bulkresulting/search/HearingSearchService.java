@@ -20,6 +20,7 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.CandidateSource;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Courts;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
+import uk.gov.hmcts.cp.bulkresulting.search.port.HearingDrafts;
 import uk.gov.hmcts.cp.bulkresulting.search.port.HearingShareState;
 import uk.gov.hmcts.cp.bulkresulting.search.port.ListingQuery;
 import uk.gov.hmcts.cp.bulkresulting.search.port.ListingResult;
@@ -95,9 +96,10 @@ public class HearingSearchService {
      * @param hearings      the share state (hearing)
      * @param progression   the account numbers (progression)
      * @param businessTypes the bulk business types
+     * @param drafts        the draft results (hearing)
      */
     public record Clients(Courts referenceData, CandidateSource listing, ShareStates hearings,
-                          AccountNumbers progression, BulkBusinessTypes businessTypes) {
+                          AccountNumbers progression, BulkBusinessTypes businessTypes, HearingDrafts drafts) {
     }
 
     /**
