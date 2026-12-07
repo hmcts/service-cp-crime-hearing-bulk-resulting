@@ -1,4 +1,4 @@
-package uk.gov.hmcts.cp.bulkresulting.cp;
+package uk.gov.hmcts.cp.bulkresulting.search.port;
 
 /**
  * What hearing says about a hearing on one day.

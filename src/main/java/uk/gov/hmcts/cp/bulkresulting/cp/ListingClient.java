@@ -13,6 +13,10 @@ import uk.gov.hmcts.cp.bulkresulting.search.CandidateHearing;
 import uk.gov.hmcts.cp.bulkresulting.search.ListedCase;
 import uk.gov.hmcts.cp.bulkresulting.search.ListedDefendant;
 import uk.gov.hmcts.cp.bulkresulting.search.ListedOffence;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CandidateSource;
+import uk.gov.hmcts.cp.bulkresulting.search.port.ListingQuery;
+import uk.gov.hmcts.cp.bulkresulting.search.port.ListingResult;
 
 /**
  * Listing's range search ({@code listing.range.search.hearings}) for allocated magistrates'
@@ -21,7 +25,7 @@ import uk.gov.hmcts.cp.bulkresulting.search.ListedOffence;
  * {@code hearingDayCount} set. All matches come back in one page ({@code useMaxPageSize=true}),
  * up to listing's configured maximum; {@code results} is the full count.
  */
-public class ListingClient {
+public class ListingClient implements CandidateSource {
 
     /** Short name used in logs and errors. */
     public static final String DEPENDENCY = "listing";
@@ -47,6 +51,7 @@ public class ListingClient {
      * @param caller the calling user
      * @return the matches
      */
+    @Override
     public ListingResult rangeSearch(final ListingQuery query, final CallerContext caller) {
         final Map<String, Object> params = new LinkedHashMap<>();
         params.put("allocated", true);

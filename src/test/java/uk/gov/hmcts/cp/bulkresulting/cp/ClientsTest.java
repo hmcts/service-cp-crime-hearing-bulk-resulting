@@ -20,6 +20,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import uk.gov.hmcts.cp.bulkresulting.search.CandidateHearing;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
+import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
+import uk.gov.hmcts.cp.bulkresulting.search.port.HearingShareState;
+import uk.gov.hmcts.cp.bulkresulting.search.port.ListingQuery;
+import uk.gov.hmcts.cp.bulkresulting.search.port.ListingResult;
 
 class ClientsTest {
 

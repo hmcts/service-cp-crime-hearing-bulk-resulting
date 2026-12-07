@@ -12,11 +12,11 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
-import uk.gov.hmcts.cp.bulkresulting.cp.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.search.HearingDateOutOfRangeException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidCallerException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidFilterException;
 import uk.gov.hmcts.cp.bulkresulting.search.TooManyResultsException;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 
 /**
  * Maps failures to RFC 9457 problem details. Each carries a machine-readable {@code code}.

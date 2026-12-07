@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
 
 /**
  * The search's reads of the batch store (solution design §6 step 3, §9).
@@ -18,7 +19,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  *     <li><b>In-flight count:</b> the caller's own in-flight hearings, for the banner.</li>
  * </ul>
  */
-public class BatchStateRepository {
+public class BatchStateRepository implements BatchState {
 
     /** Statuses of a hearing still being worked on by a batch. */
     public static final List<String> IN_FLIGHT = List.of("PENDING", "IN_PROGRESS", "UNCONFIRMED");
@@ -44,6 +45,7 @@ public class BatchStateRepository {
      * @param hearingIds the hearings
      * @return those in flight
      */
+    @Override
     public Set<UUID> inFlight(final Collection<UUID> hearingIds) {
         final Set<UUID> result = new HashSet<>();
         if (!hearingIds.isEmpty()) {
@@ -65,6 +67,7 @@ public class BatchStateRepository {
      * @param hearingIds the hearings
      * @return those to label "Failed to share"
      */
+    @Override
     public Set<UUID> failedToShare(final Collection<UUID> hearingIds) {
         final Set<UUID> result = new HashSet<>();
         if (!hearingIds.isEmpty()) {
@@ -91,6 +94,7 @@ public class BatchStateRepository {
      * @param userId the user's id
      * @return the count
      */
+    @Override
     public int inFlightCountFor(final UUID userId) {
         return jdbcClient.sql("""
                         SELECT count(*) FROM bulk_resulting_hearing h

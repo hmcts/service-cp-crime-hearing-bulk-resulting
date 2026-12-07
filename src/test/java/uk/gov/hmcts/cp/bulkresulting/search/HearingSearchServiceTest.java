@@ -19,17 +19,17 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import uk.gov.hmcts.cp.bulkresulting.batch.BatchStateRepository;
-import uk.gov.hmcts.cp.bulkresulting.cp.CallerContext;
-import uk.gov.hmcts.cp.bulkresulting.cp.Court;
-import uk.gov.hmcts.cp.bulkresulting.cp.CpDependencyException;
-import uk.gov.hmcts.cp.bulkresulting.cp.HearingQueryClient;
-import uk.gov.hmcts.cp.bulkresulting.cp.HearingShareState;
-import uk.gov.hmcts.cp.bulkresulting.cp.ListingClient;
-import uk.gov.hmcts.cp.bulkresulting.cp.ListingResult;
-import uk.gov.hmcts.cp.bulkresulting.cp.ProgressionClient;
-import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataClient;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
+import uk.gov.hmcts.cp.bulkresulting.search.port.AccountNumbers;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CandidateSource;
+import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
+import uk.gov.hmcts.cp.bulkresulting.search.port.Courts;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
+import uk.gov.hmcts.cp.bulkresulting.search.port.HearingShareState;
+import uk.gov.hmcts.cp.bulkresulting.search.port.ListingResult;
+import uk.gov.hmcts.cp.bulkresulting.search.port.ShareStates;
 
 class HearingSearchServiceTest {
 
@@ -39,11 +39,11 @@ class HearingSearchServiceTest {
     private static final UUID ROOM = UUID.randomUUID();
     private static final Court COURT = new Court(UUID.randomUUID(), "B01AA00", Map.of(ROOM, "Courtroom 01"));
 
-    private final ReferenceDataClient referenceData = mock(ReferenceDataClient.class);
-    private final ListingClient listing = mock(ListingClient.class);
-    private final HearingQueryClient hearings = mock(HearingQueryClient.class);
-    private final ProgressionClient progression = mock(ProgressionClient.class);
-    private final BatchStateRepository batchState = mock(BatchStateRepository.class);
+    private final Courts referenceData = mock(Courts.class);
+    private final CandidateSource listing = mock(CandidateSource.class);
+    private final ShareStates hearings = mock(ShareStates.class);
+    private final AccountNumbers progression = mock(AccountNumbers.class);
+    private final BatchState batchState = mock(BatchState.class);
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     private final HearingSearchService service = new HearingSearchService(

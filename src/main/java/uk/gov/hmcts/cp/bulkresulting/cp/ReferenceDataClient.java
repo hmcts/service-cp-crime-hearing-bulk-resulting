@@ -7,12 +7,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import tools.jackson.databind.JsonNode;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
+import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
+import uk.gov.hmcts.cp.bulkresulting.search.port.Courts;
 
 /**
  * Maps an OU code to its court centre id and courtroom names, from reference data's
  * {@code GET /courtrooms?oucode=}.
  */
-public class ReferenceDataClient {
+public class ReferenceDataClient implements Courts {
 
     /** Short name used in logs and errors. */
     public static final String DEPENDENCY = "referencedata";
@@ -37,6 +40,7 @@ public class ReferenceDataClient {
      * @param caller the calling user
      * @return the court, or empty when reference data has no such organisation unit
      */
+    @Override
     public Optional<Court> court(final String ouCode, final CallerContext caller) {
         final Map<String, Object> query = new HashMap<>();
         query.put("oucode", ouCode);

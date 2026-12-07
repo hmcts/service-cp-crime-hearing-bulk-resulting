@@ -6,6 +6,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import tools.jackson.databind.JsonNode;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
+import uk.gov.hmcts.cp.bulkresulting.search.port.HearingShareState;
+import uk.gov.hmcts.cp.bulkresulting.search.port.ShareStates;
 
 /**
  * Reads the share state of the hearings in one courtroom on one day from hearing's
@@ -13,7 +16,7 @@ import tools.jackson.databind.JsonNode;
  * returns hearings that have ended, which are the ones bulk resulting is for. When nothing
  * matches, hearing returns no {@code hearingSummaries} at all.
  */
-public class HearingQueryClient {
+public class HearingQueryClient implements ShareStates {
 
     /** Short name used in logs and errors. */
     public static final String DEPENDENCY = "hearing";
@@ -41,6 +44,7 @@ public class HearingQueryClient {
      * @param caller        the calling user
      * @return the state by hearing id; hearings hearing did not return are absent
      */
+    @Override
     public Map<UUID, HearingShareState> shareStates(final LocalDate date, final UUID courtCentreId,
                                                     final UUID roomId, final CallerContext caller) {
         final Map<String, Object> query = new LinkedHashMap<>();

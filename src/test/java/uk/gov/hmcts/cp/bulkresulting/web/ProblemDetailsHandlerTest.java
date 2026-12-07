@@ -7,9 +7,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.MissingRequestHeaderException;
-import uk.gov.hmcts.cp.bulkresulting.cp.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.search.HearingDateOutOfRangeException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidCallerException;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 
 class ProblemDetailsHandlerTest {
 

@@ -5,12 +5,12 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
-import uk.gov.hmcts.cp.bulkresulting.cp.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.openapi.api.HearingsApi;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.HearingSearchResponse;
 import uk.gov.hmcts.cp.bulkresulting.search.HearingSearchService;
 import uk.gov.hmcts.cp.bulkresulting.search.SearchFilterFactory;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 
 /** {@code GET /hearings}. */
 @RestController

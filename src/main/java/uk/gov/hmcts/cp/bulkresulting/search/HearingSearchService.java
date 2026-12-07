@@ -12,18 +12,18 @@ import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import uk.gov.hmcts.cp.bulkresulting.batch.BatchStateRepository;
-import uk.gov.hmcts.cp.bulkresulting.cp.CallerContext;
-import uk.gov.hmcts.cp.bulkresulting.cp.Court;
-import uk.gov.hmcts.cp.bulkresulting.cp.CpDependencyException;
-import uk.gov.hmcts.cp.bulkresulting.cp.HearingQueryClient;
-import uk.gov.hmcts.cp.bulkresulting.cp.HearingShareState;
-import uk.gov.hmcts.cp.bulkresulting.cp.ListingClient;
-import uk.gov.hmcts.cp.bulkresulting.cp.ListingQuery;
-import uk.gov.hmcts.cp.bulkresulting.cp.ListingResult;
-import uk.gov.hmcts.cp.bulkresulting.cp.ProgressionClient;
-import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataClient;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
+import uk.gov.hmcts.cp.bulkresulting.search.port.AccountNumbers;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CandidateSource;
+import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
+import uk.gov.hmcts.cp.bulkresulting.search.port.Courts;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
+import uk.gov.hmcts.cp.bulkresulting.search.port.HearingShareState;
+import uk.gov.hmcts.cp.bulkresulting.search.port.ListingQuery;
+import uk.gov.hmcts.cp.bulkresulting.search.port.ListingResult;
+import uk.gov.hmcts.cp.bulkresulting.search.port.ShareStates;
 
 /**
  * The hearing search (solution design §6), run as the calling user.
@@ -43,11 +43,14 @@ public class HearingSearchService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(HearingSearchService.class);
 
-    private final ReferenceDataClient referenceData;
-    private final ListingClient listing;
-    private final HearingQueryClient hearings;
-    private final ProgressionClient progression;
-    private final BatchStateRepository batchState;
+    /** Short name of reference data, the dependency behind {@link Courts}, used in errors. */
+    private static final String REFERENCE_DATA = "referencedata";
+
+    private final Courts referenceData;
+    private final CandidateSource listing;
+    private final ShareStates hearings;
+    private final AccountNumbers progression;
+    private final BatchState batchState;
     private final BoundedParallel parallel;
     private final Cache<CandidateKey, List<CandidateHearing>> candidateCache;
     private final Cache<String, Court> courtCache;
@@ -57,14 +60,14 @@ public class HearingSearchService {
     /**
      * Creates the service.
      *
-     * @param clients        the Common Platform clients
-     * @param batchState     the batch store
+     * @param clients        the Common Platform reads
+     * @param batchState     the batch store reads
      * @param parallel       bounded parallel calls
      * @param candidateCache listing candidates per user and filter
      * @param courtCache     reference data per OU code
      * @param limits         the listing and paging limits
      */
-    public HearingSearchService(final Clients clients, final BatchStateRepository batchState,
+    public HearingSearchService(final Clients clients, final BatchState batchState,
                                 final BoundedParallel parallel,
                                 final Cache<CandidateKey, List<CandidateHearing>> candidateCache,
                                 final Cache<String, Court> courtCache, final Limits limits) {
@@ -81,15 +84,15 @@ public class HearingSearchService {
     }
 
     /**
-     * The Common Platform clients the search uses.
+     * The Common Platform reads the search uses, each behind a port.
      *
-     * @param referenceData reference data
-     * @param listing       listing
-     * @param hearings      hearing
-     * @param progression   progression
+     * @param referenceData the court centre for an OU code (reference data)
+     * @param listing       the candidate hearings (listing)
+     * @param hearings      the share state (hearing)
+     * @param progression   the account numbers (progression)
      */
-    public record Clients(ReferenceDataClient referenceData, ListingClient listing, HearingQueryClient hearings,
-                          ProgressionClient progression) {
+    public record Clients(Courts referenceData, CandidateSource listing, ShareStates hearings,
+                          AccountNumbers progression) {
     }
 
     /**
@@ -161,7 +164,7 @@ public class HearingSearchService {
         final Court court;
         if (cached == null) {
             court = referenceData.court(ouCode, caller).orElseThrow(() -> new CpDependencyException(
-                    ReferenceDataClient.DEPENDENCY, CpDependencyException.Kind.BAD_RESPONSE, 200,
+                    REFERENCE_DATA, CpDependencyException.Kind.BAD_RESPONSE, 200,
                     "reference data has no court centre for the OU code"));
             courtCache.put(ouCode, court);
         } else {

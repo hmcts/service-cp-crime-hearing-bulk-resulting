@@ -1,0 +1,33 @@
+package uk.gov.hmcts.cp.bulkresulting.search.port;
+
+import java.util.Collection;
+import java.util.Set;
+import java.util.UUID;
+
+/** The search's reads of the service's own batch store. */
+public interface BatchState {
+
+    /**
+     * Which of the hearings are in flight in any batch.
+     *
+     * @param hearingIds the hearings
+     * @return those in flight
+     */
+    Set<UUID> inFlight(Collection<UUID> hearingIds);
+
+    /**
+     * Which of the hearings' latest bulk attempt did not share.
+     *
+     * @param hearingIds the hearings
+     * @return those to label as failed to share
+     */
+    Set<UUID> failedToShare(Collection<UUID> hearingIds);
+
+    /**
+     * How many hearings the user has in flight.
+     *
+     * @param userId the user's id
+     * @return the count
+     */
+    int inFlightCountFor(UUID userId);
+}
