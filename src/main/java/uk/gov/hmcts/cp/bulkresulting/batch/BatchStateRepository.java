@@ -2,7 +2,6 @@ package uk.gov.hmcts.cp.bulkresulting.batch;
 
 import java.util.Collection;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -14,19 +13,11 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
  * <ul>
  *     <li><b>In flight:</b> a hearing with a row in PENDING, IN_PROGRESS or UNCONFIRMED is hidden.</li>
  *     <li><b>Failed to share:</b> the label comes from the hearing's latest row that is not
- *     NOT_TAKEN, when that row is DRAFT_IN_PROGRESS, CONFLICT, SLOTS_UNAVAILABLE, TECHNICAL_FAILURE or
- *     NOT_SHARED.</li>
+ *     NOT_TAKEN, when that row is one of {@link LabelStatuses#FAILED_TO_SHARE}.</li>
  *     <li><b>In-flight count:</b> the caller's own in-flight hearings, for the banner.</li>
  * </ul>
  */
 public class BatchStateRepository implements BatchState {
-
-    /** Statuses of a hearing still being worked on by a batch. */
-    public static final List<String> IN_FLIGHT = List.of("PENDING", "IN_PROGRESS", "UNCONFIRMED");
-
-    /** Statuses of a bulk attempt that did not share. */
-    public static final List<String> FAILED_TO_SHARE =
-            List.of("DRAFT_IN_PROGRESS", "CONFLICT", "SLOTS_UNAVAILABLE", "TECHNICAL_FAILURE", "NOT_SHARED");
 
     private final JdbcClient jdbcClient;
 
@@ -54,7 +45,7 @@ public class BatchStateRepository implements BatchState {
                             WHERE hearing_id IN (:hearingIds) AND status IN (:statuses)
                             """)
                     .param("hearingIds", hearingIds)
-                    .param("statuses", IN_FLIGHT)
+                    .param("statuses", LabelStatuses.IN_FLIGHT)
                     .query(UUID.class)
                     .list());
         }
@@ -81,7 +72,7 @@ public class BatchStateRepository implements BatchState {
                             WHERE latest.status IN (:statuses)
                             """)
                     .param("hearingIds", hearingIds)
-                    .param("statuses", FAILED_TO_SHARE)
+                    .param("statuses", LabelStatuses.FAILED_TO_SHARE)
                     .query(UUID.class)
                     .list());
         }
@@ -102,7 +93,7 @@ public class BatchStateRepository implements BatchState {
                         WHERE b.created_by = :userId AND h.status IN (:statuses)
                         """)
                 .param("userId", userId)
-                .param("statuses", IN_FLIGHT)
+                .param("statuses", LabelStatuses.IN_FLIGHT)
                 .query(Integer.class)
                 .single();
     }
