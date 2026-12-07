@@ -136,6 +136,25 @@ class BoundedParallelTest {
             assertThat(calls).hasValue(1);
         }
 
+        @Test
+        void map_after_an_error_should_skip_the_calls_not_yet_started_and_rethrow_the_error_unwrapped() {
+            final Set<Integer> called = ConcurrentHashMap.newKeySet();
+            final LinkageError fatal = new LinkageError("fatal");
+            // One thread runs the two workers one after the other, so the second starts after the error.
+            try (ExecutorService oneThread = Executors.newSingleThreadExecutor()) {
+                final BoundedParallel parallel = new BoundedParallel(oneThread, 2);
+
+                assertThatThrownBy(() -> parallel.map(List.of(1, 2, 3, 4), item -> {
+                    called.add(item);
+                    if (ITEM_ONE.equals(item)) {
+                        throw fatal;
+                    }
+                    return item;
+                })).isSameAs(fatal);
+            }
+            assertThat(called).containsExactly(ITEM_ONE);
+        }
+
         private static void await(final CountDownLatch latch) {
             try {
                 assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
