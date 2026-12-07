@@ -69,6 +69,24 @@ class ClientsTest {
     }
 
     @Test
+    void referencedata_with_a_blank_or_missing_courtroom_name_should_know_the_room_without_a_name() {
+        final UUID blank = UUID.randomUUID();
+        final UUID missing = UUID.randomUUID();
+        wireMock.stubFor(get(urlPathMatching(".*/courtrooms")).willReturn(okJson("{\"organisationunits\":["
+                + "{\"id\":\"" + UUID.randomUUID() + "\",\"oucode\":\"B01AA00\",\"courtrooms\":["
+                + "{\"id\":\"" + blank + "\",\"courtroomName\":\"   \"},{\"id\":\"" + missing + "\"}]}]}")));
+
+        final Optional<Court> result = new ReferenceDataClient(http).court("B01AA00", CALLER);
+
+        assertThat(result).hasValueSatisfying(found -> {
+            assertThat(found.hasCourtRoom(blank)).isTrue();
+            assertThat(found.hasCourtRoom(missing)).isTrue();
+            assertThat(found.courtRoomName(blank)).isEmpty();
+            assertThat(found.courtRoomName(missing)).isEmpty();
+        });
+    }
+
+    @Test
     void referencedata_with_no_matching_unit_should_be_empty() {
         wireMock.stubFor(get(urlPathMatching(".*/courtrooms")).willReturn(okJson("{\"organisationunits\":[]}")));
 
