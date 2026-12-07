@@ -82,7 +82,7 @@ One row per kept event. Never deleted by this feature.
 | `correlation_id` | text | receipt | `_metadata.correlation.client` as received, in the bulk format. Used for matching only; never logged |
 | `bulk_id`, `hearing_id`, `hearing_day`, `attempt`, `step`, `defendant_id` | | receipt | The parts of the correlation id. `defendant_id` only for `att` |
 | `payload_hearing_id`, `payload_defendant_id`, `payload_hearing_day` | | receipt | Read from the payload where the event carries them, to check the payload agrees with the correlation id |
-| `error_type`, `error_code` | text | receipt | `manage-results-failed` only: `error.type` (`STATE` or `VERSION`) and `error.code` (a string such as `"101"`). Missing, empty or not a JSON string: the event is ERROR (`MALFORMED_PAYLOAD`). Any non-empty string is accepted and judged (a pair not mapped is TECHNICAL, FR-012); it is stored only when it matches `^[A-Za-z0-9_-]{1,32}$`, otherwise it is judged the same and left null, so free text never reaches the store or the detail |
+| `error_type`, `error_code` | text | receipt | `manage-results-failed` only: `error.type` (`STATE` or `VERSION`) and `error.code` (a string such as `"101"`). Missing, empty or not a JSON string: the event is ERROR (`MALFORMED_PAYLOAD`). Any non-empty string is accepted and judged (a pair not mapped is TECHNICAL_FAILURE, FR-012); it is stored only when it matches `^[A-Za-z0-9_-]{1,32}$`, otherwise it is judged the same and left null, so free text never reaches the store or the detail |
 | `last_updated_version` | integer | receipt | `manage-results-failed` only, when present. Support information; not used to decide |
 | `rules_evaluated` | text[] | receipt | `results-validation-failed` only: the rule ids evaluated, when present. Support information: stored only when it is an array of at most 50 strings each matching `^[A-Za-z0-9_.-]{1,64}$`; otherwise null (never ERROR) |
 | `state` | text | receipt, application | RECEIVED, APPLIED or ERROR (below) |
@@ -132,7 +132,7 @@ payload that differs from the correlation id's makes it ERROR `PAYLOAD_MISMATCH`
 
 | Column | Origin | Read | Written here |
 |---|---|---|---|
-| `status` | V1; VALIDATION_FAILED admitted by V3 (004) | yes | SUCCESS, SHARED_ELSEWHERE, NOT_ELIGIBLE, TECHNICAL, VALIDATION_FAILED, UNCONFIRMED; IN_PROGRESS on a late confirmation (FR-017) |
+| `status` | V1; VALIDATION_FAILED admitted by V3 (004) | yes | SUCCESS, SHARED_ELSEWHERE, NOT_ELIGIBLE, TECHNICAL_FAILURE, VALIDATION_FAILED, UNCONFIRMED; IN_PROGRESS on a late confirmation (FR-017) |
 | `step`, `pending_defendant_id`, `version_read`, `attempt` | V1 | yes | `step` = DRAFT_SAVED on a confirmed save; `pending_defendant_id` cleared on a confirmed attendance. `attempt` never |
 | `command_correlation_id`, `share_correlation_ids` (the shares that may have been sent), `read_targets` (defendant ids in order; offence ids for the 207 read), `confirmed_defendant_ids` | V3 | yes | the confirmed defendant is appended to `confirmed_defendant_ids`; nothing else. `share_correlation_ids` and `command_correlation_id` are never erased (FR-021). V1's `current_correlation_id` is unused |
 | `row_version` | V1 | yes | + 1 on every change (compare-and-set) |
@@ -152,7 +152,7 @@ written here are the "Save confirmed", "Attendance confirmed" and "Final or UNCO
 
 **Failure codes written here**: CONFLICT_PENDING, ALL_TARGETS_SHARED_PENDING (UNCONFIRMED parks);
 SAVE_RESULTS_NOT_PERMITTED, SHARE_NOT_PERMITTED, HEARING_LOCKED, SHARE_RESULTS_FAILED, NOT_PERMITTED
-(NOT_ELIGIBLE); UNRECOGNISED_HEARING_ERROR, REQUEST_REJECTED (TECHNICAL); RESULTS_VALIDATION_FAILED
+(NOT_ELIGIBLE); UNRECOGNISED_HEARING_ERROR, REQUEST_REJECTED (TECHNICAL_FAILURE); RESULTS_VALIDATION_FAILED
 (VALIDATION_FAILED). None for SUCCESS and SHARED_ELSEWHERE. An UNCONFIRMED row with a null
 `failure_code` is an expired wait (006), not a park. A row parked ALL_TARGETS_SHARED_PENDING ends
 SUCCESS or SHARED_ELSEWHERE: 006's give-up of one whose lines it cannot attribute writes
@@ -203,8 +203,8 @@ share-results-failed, results-validation-failed.
 | att | defendant-attendance-updated | | defendant added to the confirmed set; no defendant awaited; IN_PROGRESS; due now |
 | save, share | manage-results-failed | VERSION "101", "102" | UNCONFIRMED, CONFLICT_PENDING (park) |
 | save, share | manage-results-failed | STATE "201" / "202" / "206" | NOT_ELIGIBLE, SAVE_RESULTS_NOT_PERMITTED / SHARE_NOT_PERMITTED / HEARING_LOCKED |
-| save | manage-results-failed | STATE "207" | TECHNICAL, UNRECOGNISED_HEARING_ERROR (a 207 answers only a share) |
-| save, share | manage-results-failed | any other pair of non-empty strings | TECHNICAL, UNRECOGNISED_HEARING_ERROR, detail keeps type and code when stored |
+| save | manage-results-failed | STATE "207" | TECHNICAL_FAILURE, UNRECOGNISED_HEARING_ERROR (a 207 answers only a share) |
+| save, share | manage-results-failed | any other pair of non-empty strings | TECHNICAL_FAILURE, UNRECOGNISED_HEARING_ERROR, detail keeps type and code when stored |
 | share | share-results-failed | | NOT_ELIGIBLE, SHARE_RESULTS_FAILED |
 | share | results-validation-failed | | VALIDATION_FAILED, RESULTS_VALIDATION_FAILED (draft left in place) |
 
@@ -223,7 +223,7 @@ runs the row. First-UNCONFIRMED time is kept.
 | — shared on every offence in `read_targets`, none of the lines this batch's | SHARED_ELSEWHERE, `shared_by` and `shared_at` where hearing gives them |
 | — shared on only some offences in `read_targets` (partly shared) | UNCONFIRMED, ALL_TARGETS_SHARED_PENDING (as a lagging read) |
 | — 401 or 403 | NOT_ELIGIBLE, NOT_PERMITTED |
-| — 400, 404, 409, 415 or another 4xx | TECHNICAL, REQUEST_REJECTED |
+| — 400, 404, 409, 415 or another 4xx | TECHNICAL_FAILURE, REQUEST_REJECTED |
 | — timeout, refused or reset connection, 408, 429, 5xx, unreadable 2xx, or no line shown shared | UNCONFIRMED, ALL_TARGETS_SHARED_PENDING (replacing CONFLICT_PENDING; a resumed attempt stops here) |
 
 "Shared", "partly shared" and "this batch's lines" are 004's shared-day rule (row contract) and

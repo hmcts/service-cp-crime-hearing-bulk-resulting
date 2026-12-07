@@ -76,7 +76,7 @@ to low hundreds; one job, two hearing queries, one migration
 | A give-up on a partly shared day (this plan) | NOT_SHARED, `give_up_check` UNVERIFIED, so later checks can still correct it | this plan; to confirm with the design owner |
 | A refused read on an ALL_TARGETS_SHARED_PENDING row (this plan, spec FR-012) | A failed read, so the park ends SUCCESS or SHARED_ELSEWHERE as 005 FR-015 requires | this plan |
 | Hearing's access rules for the two queries | Hearing authorises each query independently by the submitter's groups; neither is guaranteed by bulk's own submit rule (see consumed-apis.md) | the release gate (004's Dependencies), which includes both reconcile reads by a bulk-only submitter with the same `CJSCPPUID` |
-| A non-2xx read other than 401 or 403 (400, 404, 409 …) | A failed read: row unchanged, or an unverified give-up at the deadline; never TECHNICAL (004 and 005 make the same answers TECHNICAL REQUEST_REJECTED; each caller classifies the shared client's `CallResult`, 004's consumed-apis.md) | this plan; to confirm with the design owner |
+| A non-2xx read other than 401 or 403 (400, 404, 409 …) | A failed read: row unchanged, or an unverified give-up at the deadline; never TECHNICAL_FAILURE (004 and 005 make the same answers TECHNICAL_FAILURE REQUEST_REJECTED; each caller classifies the shared client's `CallResult`, 004's consumed-apis.md) | this plan; to confirm with the design owner |
 | A refused read (401/403) on a CONFLICT_PENDING row | NOT_ELIGIBLE (NOT_PERMITTED), as on any UNCONFIRMED row not parked ALL_TARGETS_SHARED_PENDING | this plan, from FR-012 |
 
 Decided and applied (no longer open): a give-up of a row parked ALL_TARGETS_SHARED_PENDING ends

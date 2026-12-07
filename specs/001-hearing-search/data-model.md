@@ -13,7 +13,7 @@ The batch store is created by `V1__batch_store.sql`. This feature only reads it.
 | Group | Statuses | Effect on the search |
 |---|---|---|
 | In flight | PENDING, IN_PROGRESS, UNCONFIRMED | Hidden; counted in the submitter's `inFlightCount` |
-| Did not share | DRAFT_IN_PROGRESS, CONFLICT, SLOTS_UNAVAILABLE, TECHNICAL, NOT_SHARED | Listed with `failedToShare` when it is the latest row that is not NOT_TAKEN |
+| Did not share | DRAFT_IN_PROGRESS, CONFLICT, SLOTS_UNAVAILABLE, TECHNICAL_FAILURE, NOT_SHARED | Listed with `failedToShare` when it is the latest row that is not NOT_TAKEN |
 | Other | SUCCESS, SHARED_ELSEWHERE, NOT_ELIGIBLE, NOT_TAKEN | No effect (shared hearings are already dropped by hearing's share state) |
 
 **Indexes** used: the partial unique index on `hearing_id` for in-flight statuses, and

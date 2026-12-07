@@ -9,7 +9,7 @@ by any writer, frees the slot (`bulk_id`, `hearing_id`, `taken_at` NULL, matched
 
 | Transition | Writer | Status | Step / attendance fields | Attempt, correlation id | `next_attempt_at` | Claim | Slot |
 |---|---|---|---|---|---|---|---|
-| Template pass | 004, on an unclaimed PENDING row | TECHNICAL (TEMPLATE_LINK) | unchanged | unchanged | NULL | none | none held |
+| Template pass | 004, on an unclaimed PENDING row | TECHNICAL_FAILURE (TEMPLATE_LINK) | unchanged | unchanged | NULL | none | none held |
 | Read recorded | 004 | IN_PROGRESS | READ; `version_read`, `read_targets`, `recheck_passed_at` | unchanged | now | released | kept |
 | Command sent (b) | 004 | unchanged | DRAFT_SENT; ATTENDANCE_SENT + `pending_defendant_id`; SHARE_SENT | id set; share id appended to `share_correlation_ids` if absent; `attempts` 0, `step_started_at` now when the id is new | now + event wait | kept | kept |
 | Repeat sent (b) | 004 on 006's REPEAT | unchanged | unchanged; `repeat_used_correlation_id` = current id | unchanged | now + event wait | kept | kept |
@@ -96,9 +96,9 @@ the hearing team.
 ## First action of a run (FR-038)
 
 1. Batch template links broken: never reached by a claim; the template pass (plan.md) has moved
-   the row to TECHNICAL (TEMPLATE_LINK) without a slot.
+   the row to TECHNICAL_FAILURE (TEMPLATE_LINK) without a slot.
 2. No slot → take one in the claim, or stay due.
-3. `attempts` > 0 and the budget spent → TECHNICAL (DEPENDENCY_UNAVAILABLE), no call. The
+3. `attempts` > 0 and the budget spent → TECHNICAL_FAILURE (DEPENDENCY_UNAVAILABLE), no call. The
    pre-send check repeats this test immediately before a retry is sent (plan.md), so a budget that
    ends between the claim and the call stops the send. The attendance repeat counts as a retry
    whatever its `attempts` (often 0): see step 7. A confirmation (005) or a resume (006) sets
@@ -112,7 +112,7 @@ the hearing team.
    `bulk_draft_owner` first (default: it must name this batch at L + 1, else DRAFT_IN_PROGRESS and
    nothing sent; the alternative writes it; plan.md, FR-028).
 7. DRAFT_SENT, ATTENDANCE_SENT with a defendant, SHARE_SENT → deadline passed: `ExpiredWaitRule`
-   (REPEAT → budget spent: TECHNICAL (DEPENDENCY_UNAVAILABLE), no (b); otherwise repeat (b), and the
+   (REPEAT → budget spent: TECHNICAL_FAILURE (DEPENDENCY_UNAVAILABLE), no (b); otherwise repeat (b), and the
    pre-send check tests the budget again, `attempts` = 0 included; UNCONFIRM → `UnconfirmedMove`;
    WAIT → due one event wait later).
 

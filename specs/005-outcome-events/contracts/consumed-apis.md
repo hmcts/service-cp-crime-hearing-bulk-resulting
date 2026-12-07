@@ -48,7 +48,7 @@ called unchanged; the call itself goes through 004's `HearingQueries` port and i
 | 200, every `read_targets` offence shared, none of this batch's | SHARED_ELSEWHERE |
 | 200, nothing shared, or only some `read_targets` offences shared | UNCONFIRMED, ALL_TARGETS_SHARED_PENDING |
 | 401, 403 | NOT_ELIGIBLE, NOT_PERMITTED |
-| 400, 404, 409, 415, any other 4xx | TECHNICAL, REQUEST_REJECTED |
+| 400, 404, 409, 415, any other 4xx | TECHNICAL_FAILURE, REQUEST_REJECTED |
 | 408, 429, 5xx, connect or read timeout, refused or reset connection, unreadable 2xx body | UNCONFIRMED, ALL_TARGETS_SHARED_PENDING |
 
 A failed or refused call is logged once: dependency `hearing`, operation, HTTP status or failure

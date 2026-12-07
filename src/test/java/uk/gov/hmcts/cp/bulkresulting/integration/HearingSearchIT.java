@@ -119,7 +119,7 @@ class HearingSearchIT {
     void search_should_return_eligible_hearings_grouped_sorted_and_labelled() throws Exception {
         final UUID batch = insertBatch(USER);
         insertHearing(batch, hearing(8), "IN_PROGRESS");
-        insertHearing(batch, hearing(9), "TECHNICAL");
+        insertHearing(batch, hearing(9), "TECHNICAL_FAILURE");
 
         final HttpResponse<String> response = call("/hearings?ouCode=b01aa00&hearingDate=2026-12-01", USER);
 

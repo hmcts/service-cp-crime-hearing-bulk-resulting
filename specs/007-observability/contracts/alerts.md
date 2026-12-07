@@ -53,7 +53,7 @@ Thresholds are starting values, tuned in performance testing with the waits they
 
 | # | Signal | Condition | Threshold | Missing data | Alert identity (one notification per) | Routing |
 |---|---|---|---|---|---|---|
-| A1 | `AppTraces`, `operationalEvent = hearing_technical` | a batch's first new `occurrenceId` in 24 h | any | not applicable | batch (`bulkId`, else `batchRef`), listing its hearings | PAGE |
+| A1 | `AppTraces`, `operationalEvent = hearing_technical_failure` | a batch's first new `occurrenceId` in 24 h | any | not applicable | batch (`bulkId`, else `batchRef`), listing its hearings | PAGE |
 | A2 | `AppTraces`, `operationalEvent = hearing_not_shared` | as A1 | any | not applicable | batch, as A1 | PAGE |
 | A4 | `AppTraces`, `operationalEvent = template_check_failed` | any new `occurrenceId` | any | not applicable | submit (batch, else `requestId`) | DASHBOARD |
 | A5 | `bulk.event.lag.exceeded` over the lag timer's count, summed over instances; `bulk.event.consumers` summed over instances per minute; oldest waiting message age (platform) | the 95th percentile of lag over the threshold in the last 5 minutes at any volume (more than `n − ceil(0.95 n)` of `n` events over it; one event when `n` < 20); or no consumer in every one of the last 5 complete minutes (a minute with no sample counting as none); or oldest message at the threshold | 5 minutes | firing, outside scale-down windows | deployment | PAGE, infrastructure |
@@ -76,7 +76,7 @@ by a drill in the environment, its notification timed through the deployed route
 an event dead-lettered on the subscription (A6), and delivery stalled while a consumer stays
 connected, with a test event published (A5's oldest-message part).
 
-The dashboard also shows every `hearing_technical` and `hearing_not_shared` occurrence by batch
+The dashboard also shows every `hearing_technical_failure` and `hearing_not_shared` occurrence by batch
 (including those after a batch's notification), `late_success` events (support closes an A1 or A2 on
 one), give-ups that ended SHARED_ELSEWHERE with reason UNATTRIBUTED (`bulk.give.ups{kind=unattributed}`,
 no alert), every deployment gauge, CP call latency by dependency, operation and step, step run time, event
@@ -133,7 +133,7 @@ Names and functions come from `names.kql`; `window` is the rule's evaluation per
 ```kusto
 // A1 (A2 the same with its event name; A4 and A10 without the batch filter)
 let window = 5m;
-let event = "hearing_technical";
+let event = "hearing_technical_failure";
 let raised = bulkTraces()
     | where ingested() > ago(window)
     | where tostring(Properties.operationalEvent) == event

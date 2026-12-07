@@ -57,7 +57,7 @@ Between search and a hearing's turn, a clerk may have shared it or started a dra
 4. **Given** the permission rule is enabled and the submitter has lost the permission, **When** a hearing reaches its re-check, **Then** it and every hearing of the batch not yet past its re-check become NOT_ELIGIBLE (PERMISSION_WITHDRAWN) together and free their slots; hearings already past it carry on.
 5. **Given** the interim authorisation rule, **Then** the re-check makes no call and passes; **given** the permission rule and usersgroups unavailable, **Then** the row backs off, neither refused nor passed.
 6. **Given** hearing answers 401 or 403 for a hearing, **Then** that hearing becomes NOT_ELIGIBLE (NOT_PERMITTED) and no other hearing is changed by it.
-7. **Given** a stored template with broken links accepted under template check mode `log-only` or `off`, **Then** each hearing becomes TECHNICAL (TEMPLATE_LINK) before any call, without a slot, even while every slot is held.
+7. **Given** a stored template with broken links accepted under template check mode `log-only` or `off`, **Then** each hearing becomes TECHNICAL_FAILURE (TEMPLATE_LINK) before any call, without a slot, even while every slot is held.
 8. **Given** a batch of three, one NOT_TAKEN, **When** one is found SHARED_ELSEWHERE and the other NOT_ELIGIBLE, **Then** the batch becomes PARTIAL (3 hearings, 1 done, 1 not done, 1 not taken); **given** every taken hearing NOT_ELIGIBLE, **Then** FAILED.
 
 ### User Story 4 - Hearing and its clerks are protected by a cap on hearings in flight (Priority: P1)
@@ -85,9 +85,9 @@ An instance can stop at any moment, a call can hang, and hearing can be down for
 **Acceptance Scenarios**:
 1. **Given** an instance stops after recording a command as sent, whether or not it sent it, **Then** no instance sends it again; the row waits for its deadline and is then handled by FR-033.
 2. **Given** a worker stalled until another instance has taken its row, or 005 records a confirmation while a worker holds the row, **When** the worker resumes, **Then** it sends nothing it had not begun to send and its writes change nothing; a confirmed row's next step is sent by any instance.
-3. **Given** hearing refuses connections for 10 minutes, **Then** hearings holding slots retry at 5, 10, 20 and 40 seconds and then every 2 minutes, none fails, and the batch carries on when hearing returns; **given** 20 minutes, **Then** each becomes TECHNICAL (DEPENDENCY_UNAVAILABLE) 15 minutes after its step started and the rest of the batch continues.
+3. **Given** hearing refuses connections for 10 minutes, **Then** hearings holding slots retry at 5, 10, 20 and 40 seconds and then every 2 minutes, none fails, and the batch carries on when hearing returns; **given** 20 minutes, **Then** each becomes TECHNICAL_FAILURE (DEPENDENCY_UNAVAILABLE) 15 minutes after its step started and the rest of the batch continues.
 4. **Given** a command answered with a 5xx, a read timeout or a reset after the request was written, **Then** it is neither retried nor backed off: the row waits for its outcome as if accepted, a save or share is never sent again in the attempt, and an attendance only as its one repeat.
-5. **Given** a command (an attendance repeat included) refused before any byte was written, **Then** it is sent again after the back-off with the same correlation id, unless an outcome has been recorded first; **given** 400, 404, 409 or 415, **Then** the row is TECHNICAL (REQUEST_REJECTED) at once.
+5. **Given** a command (an attendance repeat included) refused before any byte was written, **Then** it is sent again after the back-off with the same correlation id, unless an outcome has been recorded first; **given** 400, 404, 409 or 415, **Then** the row is TECHNICAL_FAILURE (REQUEST_REJECTED) at once.
 6. **Given** a rolling deploy mid-batch, **Then** no hearing is lost, none is left claimed and none is shared twice; **given** an UNCONFIRMED or final row, **Then** it is never claimed.
 7. **Given** 006 is not yet built and a deadline passes with no outcome, **Then** nothing is sent and the row is due again one event wait later, still IN_PROGRESS with its slot; once 006 is deployed, its next claim hands it to 006's rule.
 8. **Given** a request held up in an instance that froze while sending it, **When** it reaches hearing late, **Then** it is the request recorded as sent, unchanged; a late save or share is refused by hearing if anyone saved or shared since, and otherwise its outcome settles the row as 005 records it.
@@ -99,7 +99,7 @@ An instance can stop at any moment, a call can hang, and hearing can be down for
 - A clerk shares between bulk's save and share: settled as SUCCESS or SHARED_ELSEWHERE by the shared-day rule (FR-020), via 005 or 006.
 - A clerk changes attendance after bulk's attendance and before its share: shared with the clerk's entry, no extra check; the attendance repeat or a resumed attempt overwriting a clerk's change made in between is accepted.
 - The day shared on every offence with some of this batch's lines and others (a clerk finished bulk's draft): SUCCESS; shared only by an earlier bulk batch's late command: SHARED_ELSEWHERE.
-- A 2xx answer that cannot be read or lacks what the step needs: TECHNICAL (UNREADABLE_RESPONSE), no retry.
+- A 2xx answer that cannot be read or lacks what the step needs: TECHNICAL_FAILURE (UNREADABLE_RESPONSE), no retry.
 
 ## Requirements *(mandatory)*
 
@@ -136,7 +136,7 @@ An instance can stop at any moment, a call can hang, and hearing can be down for
 - **FR-023**: For every offence of every defendant of every case read, the pipeline MUST add one copy of each template line, in order, keeping its result fields and prompts and adding the ids of that offence, `orderedDate` (the batch's hearing date), `sharedDate` (FR-031), `delegatedPowers` (the clerk profile) and child links within that offence.
 - **FR-024**: Result line ids MUST be the same on every replay and let this batch's lines be recognised on a hearing.
 - **FR-025**: The save MUST carry the lines in the hearing user interface's draft form, so Manage Hearing can load, finish or discard the draft. [NEEDS CLARIFICATION: whether Manage Hearing loads such a draft, and how its prompt fields derive from the template; a spike with the hearing user interface team settles the form. Default: the save is built only once the spike has reported and golden fixtures from the hearing user interface's own draft builder exist; the share does not depend on the spike.]
-- **FR-026a**: A row of a batch whose template's own links are broken (003 FR-015's TEMPLATE_LINK) MUST become TECHNICAL (TEMPLATE_LINK) before any call and without taking a slot, even while every slot is held; no link is guessed.
+- **FR-026a**: A row of a batch whose template's own links are broken (003 FR-015's TEMPLATE_LINK) MUST become TECHNICAL_FAILURE (TEMPLATE_LINK) before any call and without taking a slot, even while every slot is held; no link is guessed.
 - **FR-027**: The save MUST be sent at version L + 1, every save and share MUST carry a version, and a save hearing rejected MUST never be sent again.
 - **FR-028**: For an attempt 006 resumed, the draft-ownership record MUST name this batch and the saved version before that attempt's first command is recorded as sent; otherwise nothing is sent and the row is DRAFT_IN_PROGRESS. [NEEDS CLARIFICATION: what evidence must a resumed attempt's ownership write (here) and 006's give-up writes hold, shared with 002 and 006. Default: only hearing's correlated draft-saved for bulk's save (005 FR-014); this feature then writes no record and only checks it.]
 - **FR-029**: Once the save is confirmed, the pipeline MUST send the batch's attendance for the hearing date for every distinct defendant, whatever is recorded, one at a time in the order read, the next once the previous is confirmed; a resumed attempt starts from the first defendant.
@@ -148,20 +148,20 @@ An instance can stop at any moment, a call can hang, and hearing can be down for
 
   | Result | Query | Command |
   |---|---|---|
-  | 2xx | Use it; unreadable or incomplete gives TECHNICAL (UNREADABLE_RESPONSE) | Accepted: wait for the outcome |
+  | 2xx | Use it; unreadable or incomplete gives TECHNICAL_FAILURE (UNREADABLE_RESPONSE) | Accepted: wait for the outcome |
   | 401 or 403 | NOT_ELIGIBLE (NOT_PERMITTED) | NOT_ELIGIBLE (NOT_PERMITTED) |
   | 408, 429, 5xx, read timeout, reset, or any failure after a byte was written | Back off (FR-035) | Uncertain: not resent; wait as if accepted |
   | Connection refused, connect timeout, or failure before any byte was written | Back off | Not sent (FR-034a), then back off |
-  | Any other status (3xx, 400, 404, 409, 415 …) | TECHNICAL (REQUEST_REJECTED) | TECHNICAL (REQUEST_REJECTED) |
+  | Any other status (3xx, 400, 404, 409, 415 …) | TECHNICAL_FAILURE (REQUEST_REJECTED) | TECHNICAL_FAILURE (REQUEST_REJECTED) |
 - **FR-034a**: A command not sent MUST be retried after the back-off with the same correlation id, keeping its slot; an outcome recorded first stands.
-- **FR-035**: Retries MUST back off at 5, 10, 20 and 40 s, then every 2 minutes, for up to 15 minutes from the start of the step, after which the row becomes TECHNICAL (DEPENDENCY_UNAVAILABLE).
+- **FR-035**: Retries MUST back off at 5, 10, 20 and 40 s, then every 2 minutes, for up to 15 minutes from the start of the step, after which the row becomes TECHNICAL_FAILURE (DEPENDENCY_UNAVAILABLE).
 - **FR-036**: A command that may have reached hearing MUST NOT be sent again in the same attempt, apart from the one attendance repeat; a 401 or 403 on one row MUST NOT change others.
 - **FR-037**: A command that may have reached hearing MUST never be sent again blind: a save or share goes out again only in a new attempt 006 starts after reading what hearing holds. A late request is left to hearing's own checks: a save is refused once the day's version has moved on; a share once all its offences are shared or the version has moved on, and otherwise it takes effect with bulk's lines (005's late success); a late attendance repeats bulk's value and may replace a clerk's later entry. Hearing does not deduplicate requests; closing this further needs a change in hearing.
 - **FR-038**: The pipeline MUST move a row past a sent step only when its outcome is recorded on the row (005 FR-012, or a resume by 006 FR-017), never on a 2xx, a read or elapsed time; on each run it takes the next action the row's recorded state calls for.
 - **FR-039**: An outcome recorded by 005 while a worker holds the row MUST take effect, and the worker's later write MUST change nothing in the batch store; when 005 and 006 race, the first change wins and the other is judged again. This guarantee is about the batch store only: a command the worker sent just before the outcome was recorded still reaches hearing, with the effect FR-037 states.
 - **FR-040**: This feature MUST NOT map hearing's events to outcomes, settle, resume or give up a row, or send for a row in a final status or UNCONFIRMED.
-- **FR-041**: The pipeline MUST make only these status changes: PENDING to IN_PROGRESS; PENDING or IN_PROGRESS to NOT_ELIGIBLE or TECHNICAL; IN_PROGRESS to SUCCESS, SHARED_ELSEWHERE or DRAFT_IN_PROGRESS.
-- **FR-042**: Each NOT_ELIGIBLE or TECHNICAL outcome MUST record one code (PERMISSION_WITHDRAWN, NOT_PERMITTED, MULTI_DAY, WRONG_DATE, WRONG_COURT, HAS_APPLICATION, NO_OFFENCES, PARTLY_SHARED, REQUEST_REJECTED, UNREADABLE_RESPONSE, DEPENDENCY_UNAVAILABLE, TEMPLATE_LINK) and a detail of step, dependency and status or failure kind only.
+- **FR-041**: The pipeline MUST make only these status changes: PENDING to IN_PROGRESS; PENDING or IN_PROGRESS to NOT_ELIGIBLE or TECHNICAL_FAILURE; IN_PROGRESS to SUCCESS, SHARED_ELSEWHERE or DRAFT_IN_PROGRESS.
+- **FR-042**: Each NOT_ELIGIBLE or TECHNICAL_FAILURE outcome MUST record one code (PERMISSION_WITHDRAWN, NOT_PERMITTED, MULTI_DAY, WRONG_DATE, WRONG_COURT, HAS_APPLICATION, NO_OFFENCES, PARTLY_SHARED, REQUEST_REJECTED, UNREADABLE_RESPONSE, DEPENDENCY_UNAVAILABLE, TEMPLATE_LINK) and a detail of step, dependency and status or failure kind only.
 - **FR-043**: Logs, metric labels, span attributes and failure details MUST carry only the bulkId (or `batchRef` where 003 FR-033a withholds it), hearing id, step, attempt, status, code and a command reference (the correlation id with an attendance's defendant id replaced by its position); never personal data, a user id, a body or the correlation id as sent.
 - **FR-044**: The cap and the pipeline's timings and limits MUST be settings with the defaults above, checked at start-up; the service MUST refuse to start, naming the setting, when one is invalid or inconsistent. None is returned by `GET /config`.
 - **FR-045**: Schema changes MUST be additive and forward-only, and the previous release MUST keep working while old and new instances run together.
@@ -180,13 +180,13 @@ An instance can stop at any moment, a call can hang, and hearing can be down for
 - **SC-001**: End to end on 100 hearings, every hearing gets, in order, one save, one attendance per defendant and one share, each carrying the submitter's id and its own correlation id; no other user id is ever sent. **SC-002**: A hearing with no failures costs exactly those commands and at most three reads.
 - **SC-003**: With three instances, 100 due hearings and a cap of 10, no more than 10 hold a slot at any sampled moment, every hearing runs, none is run by two instances at once; caps 15, 5 and mixed 10/5 behave as User Story 4 states.
 - **SC-004**: In fault tests (kills, stalled workers, a rolling restart), no row is lost or left claimed, no stalled worker starts a send after its send window, every row held by a stopped instance runs again within FR-003's bound, and a request that reaches hearing after its row was settled changes nothing in the batch store; in hearing, a second share of a day already shared on every offence is refused and a late attendance may replace a clerk's later entry (FR-037), as the hearing stubs record.
-- **SC-005**: A 10-minute hearing outage fails no hearing and the batch resumes within 2 minutes of recovery; a 20-minute one makes each slot holder TECHNICAL between 15 and 17 minutes after its step started.
+- **SC-005**: A 10-minute hearing outage fails no hearing and the batch resumes within 2 minutes of recovery; a 20-minute one makes each slot holder TECHNICAL_FAILURE between 15 and 17 minutes after its step started.
 - **SC-006**: For each result offered (WDN, NBWT, BWTD, BWTU, TEXT, ACNOTE), the share body matches the hearing user interface's golden file (delegated powers on) in every field but `shadowListed`, and the draft matches in every field the draft spike settles.
 - **SC-007**: With 005 and 006 in place, one batch of 100 is shared in under 5 minutes; three batches of 100 at different courts, started within a minute, each finish in under 10 minutes while clerks' single-case shares stay under 10 seconds.
 - **SC-008**: Under the permission rule, withdrawing the permission mid-batch leaves every hearing not yet past its re-check NOT_ELIGIBLE; a submitter holding only the bulk permission has every command accepted.
 - **SC-009**: With marker values planted in personal data, no log, metric, span or failure detail contains a marker, a user id or a body, and the row holds nothing of hearing's answers beyond FR-019 to FR-021.
 - **SC-010**: Every acceptance scenario and edge case of this feature passes as an automated test.
-- **SC-011**: Joint tests with 005 and 006 show an outcome recorded while a worker holds the row moves it on once, a late share success turns a TECHNICAL row SUCCESS and recomputes the roll-up, and a confirmation racing the expired-wait rule changes the row once.
+- **SC-011**: Joint tests with 005 and 006 show an outcome recorded while a worker holds the row moves it on once, a late share success turns a TECHNICAL_FAILURE row SUCCESS and recomputes the roll-up, and a confirmation racing the expired-wait rule changes the row once.
 
 ## Assumptions
 
