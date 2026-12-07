@@ -46,8 +46,9 @@ check the rows, their grouping and order.
 
 ### User Story 4 - Settings the UI follows (Priority: P2)
 
-`GET /config` returns `maxBatchSize` (100) and `searchWindowDays` (28), so the UI's selection cap
-and date picker follow the service.
+`GET /config` returns `maxBatchSize` (100), so the UI's selection cap follows the service. The search
+window (28 days) is a server-side setting and is not published: contract 0.2.0 dropped
+`searchWindowDays` from `GET /config`.
 
 ### Edge Cases
 
@@ -64,7 +65,7 @@ and date picker follow the service.
 
 - **FR-001**: The service MUST check the court against the user's court centres (usersgroups `logged-in-user/roles`, `allRoles[].userPlacements[].placementId`) before any other call.
 - **FR-002**: The service MUST call listing's range search with `allocated=true`, `jurisdictionType=MAGISTRATES`, the OU code, the hearing date as both `startDate` and `endDate`, the optional courtroom and session, the business type and `useMaxPageSize=true`, once per business type (ENF and ENF_AUTO when none is given).
-- **FR-002a**: The service MUST refuse a hearing date in the past or later than today plus `searchWindowDays` (28), inclusive, with today taken in Europe/London, with 400 `HEARING_DATE_OUT_OF_RANGE` before any listing call; a missing or malformed hearing date is 400 `INVALID_FILTER`.
+- **FR-002a**: The service MUST refuse a hearing date in the past or later than today plus the configured search window (`bulkresulting.search.search-window-days`, 28), inclusive, with today taken in Europe/London, with 400 `HEARING_DATE_OUT_OF_RANGE` before any listing call; a missing or malformed hearing date is 400 `INVALID_FILTER`.
 - **FR-003**: The service MUST refuse a search for which listing reports `results` at or above the configured maximum (4,000).
 - **FR-004**: The service MUST drop hearings with `hearingDayCount > 1` and de-duplicate by hearing id.
 - **FR-005**: The service MUST cache listing candidates for 5 minutes per user and filter (page excluded), and MUST read the share state and the batch store fresh on every request.

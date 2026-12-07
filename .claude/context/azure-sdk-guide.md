@@ -13,7 +13,7 @@
 >   hearing, progression) at `CP_BASE_URL`, through Spring `RestClient` and as the user
 >   (`CJSCPPUID` passed through), not through an Azure SDK client.
 > - This service reads **no Azure App Configuration**: its tunables (`maxBatchSize`,
->   `searchWindowDays`) are static Spring configuration, so the "Dynamic configuration / feature
+>   `search-window-days`) are static Spring configuration, so the "Dynamic configuration / feature
 >   flags" section below does not apply until a spec says otherwise.
 > - Defendant names, dates of birth, case URNs and account numbers are never logged.
 

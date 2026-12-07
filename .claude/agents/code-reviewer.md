@@ -39,7 +39,7 @@ You are a senior Java / Spring Boot code reviewer for the Crime Common Platform 
 - A Caffeine cache without a bounded size and expiry, or one that hides a dependency failure
 - Share state fetched per hearing instead of once per (hearing date, courtroom); account numbers fetched for rows not on the page returned
 - Liquibase changelog added instead of a Flyway `db/migration/V*__*.sql`; an edit to an applied migration
-- Hardcoded base URL, port or limit instead of typed `@ConfigurationProperties` (`CP_BASE_URL`, `maxBatchSize`, `searchWindowDays`)
+- Hardcoded base URL, port or limit instead of typed `@ConfigurationProperties` (`CP_BASE_URL`, `max-batch-size`, `search-window-days`)
 - Auth rule changes in `acl/*.drl` or `ActionHeaderFilter` without a test proving the `CPP-ACTION` mapping
 
 ### Code Quality (MEDIUM)

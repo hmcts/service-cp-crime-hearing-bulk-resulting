@@ -14,7 +14,7 @@ The context path is `/bulkresulting`. Through the gateway the UI calls `/api/bul
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/hearings` | Allocated magistrates' enforcement hearings (ENF, ENF_AUTO) at a court that are eligible for bulk resulting: grouped by hearing date and courtroom, 100 rows per page, with the caller's in-flight count and the "failed to share" flag |
-| GET | `/config` | `maxBatchSize` and `searchWindowDays` |
+| GET | `/config` | `maxBatchSize` |
 | GET | `/actuator/health` | Liveness and readiness (no user needed) |
 
 Every other call needs the `CJSCPPUID` header, which the gateway sets from the user's session; without

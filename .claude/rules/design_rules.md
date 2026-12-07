@@ -75,7 +75,8 @@ responsibility and what it may depend on; keep them true as code lands.
   the user.
 - **What is searched.** Allocated magistrates' enforcement hearings — business types `ENF` and
   `ENF_AUTO` — at the requested court on the requested hearing date, which must be from today to
-  today plus `searchWindowDays` (28) inclusive, Europe/London (otherwise 400
+  today plus the search window (`bulkresulting.search.search-window-days`, 28) inclusive,
+  Europe/London (otherwise 400
   `HEARING_DATE_OUT_OF_RANGE`). Listing's range search is called with that date as both
   `startDate` and `endDate`.
 - **Share state.** Checked through hearing `get.hearings` once per (hearing date, courtroom), not
@@ -87,8 +88,9 @@ responsibility and what it may depend on; keep them true as code lands.
 - **Shape.** Rows grouped by hearing date and courtroom, 100 per page. The defendant shown on a row
   is the **displayed defendant**: the first defendant of the first case, in the order listing
   returns them.
-- **Config.** `GET /config` returns `maxBatchSize` (100) and `searchWindowDays` (28) from static
-  configuration.
+- **Config.** `GET /config` returns `maxBatchSize` (100) only, from static configuration. Contract
+  0.2.0 dropped `searchWindowDays` from it; the search window is a server-side setting and is not
+  published.
 
 ## Court Consistency at Submit (constitution Principle VI; from 003-batch-submit)
 
