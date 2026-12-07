@@ -18,7 +18,7 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.Courts;
 public class ReferenceDataClient implements Courts {
 
     /** Short name used in logs and errors. */
-    public static final String DEPENDENCY = "referencedata";
+    public static final String DEPENDENCY = Courts.DEPENDENCY;
     private static final String PATH = "/referencedata-query-api/query/api/rest/referencedata/courtrooms";
     private static final String ACCEPT = "application/vnd.referencedata.ou-courtrooms+json";
 

@@ -5,6 +5,9 @@ import java.util.Optional;
 /** The court centre and its courtrooms for an OU code, read as the calling user. */
 public interface Courts {
 
+    /** The dependency's short name, used in errors and logs whichever adapter reads it. */
+    String DEPENDENCY = "referencedata";
+
     /**
      * The court centre with an OU code.
      *

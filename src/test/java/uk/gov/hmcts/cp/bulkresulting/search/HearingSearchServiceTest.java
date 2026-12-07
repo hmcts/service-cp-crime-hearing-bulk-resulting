@@ -82,7 +82,10 @@ class HearingSearchServiceTest {
 
         assertThatThrownBy(() -> service.search(CALLER, filter(1)))
                 .isInstanceOfSatisfying(CpDependencyException.class,
-                        failure -> assertThat(failure.getKind()).isEqualTo(CpDependencyException.Kind.BAD_RESPONSE));
+                        failure -> {
+                            assertThat(failure.getKind()).isEqualTo(CpDependencyException.Kind.BAD_RESPONSE);
+                            assertThat(failure.getDependency()).isEqualTo("referencedata");
+                        });
     }
 
     @Test

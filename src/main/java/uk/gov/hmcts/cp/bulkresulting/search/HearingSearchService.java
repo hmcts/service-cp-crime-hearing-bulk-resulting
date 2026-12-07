@@ -43,7 +43,6 @@ public class HearingSearchService {
     private static final Logger LOGGER = LoggerFactory.getLogger(HearingSearchService.class);
 
     /** Short name of reference data, the dependency behind {@link Courts}, used in errors. */
-    private static final String REFERENCE_DATA = "referencedata";
 
     private final Courts referenceData;
     private final CandidateSource listing;
@@ -163,7 +162,7 @@ public class HearingSearchService {
         final Court court;
         if (cached == null) {
             court = referenceData.court(ouCode, caller).orElseThrow(() -> new CpDependencyException(
-                    REFERENCE_DATA, CpDependencyException.Kind.BAD_RESPONSE, 200,
+                    Courts.DEPENDENCY, CpDependencyException.Kind.BAD_RESPONSE, 200,
                     "reference data has no court centre for the OU code"));
             courtCache.put(ouCode, court);
         } else {
