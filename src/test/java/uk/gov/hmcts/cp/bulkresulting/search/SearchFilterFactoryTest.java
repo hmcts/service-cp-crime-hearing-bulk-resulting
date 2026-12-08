@@ -21,77 +21,75 @@ class SearchFilterFactoryTest {
     private final SearchFilterFactory factory = new SearchFilterFactory(SUMMER_CLOCK);
 
     @Nested
-    @DisplayName("Hearing date: today or any earlier date")
+    @DisplayName("Hearing date: any date, past or future")
     class HearingDate {
 
         @Test
         void create_with_today_should_accept_it() {
-            assertThat(factory.create("B01AA00", TODAY, null, null, null, null).hearingDate()).isEqualTo(TODAY);
+            assertAccepted(factory, TODAY);
         }
 
         @Test
         void create_with_yesterday_should_accept_it() {
-            assertThat(factory.create("B01AA00", TODAY.minusDays(1), null, null, null, null).hearingDate())
-                    .isEqualTo(TODAY.minusDays(1));
+            assertAccepted(factory, TODAY.minusDays(1));
         }
 
         @Test
         void create_with_a_date_a_year_ago_should_accept_it_as_there_is_no_look_back_limit() {
-            assertThat(factory.create("B01AA00", TODAY.minusDays(365), null, null, null, null).hearingDate())
-                    .isEqualTo(TODAY.minusDays(365));
+            assertAccepted(factory, TODAY.minusDays(365));
         }
 
         @Test
-        void create_with_tomorrow_should_refuse_it_without_echoing_the_date() {
-            final LocalDate tomorrow = TODAY.plusDays(1);
-
-            assertThatThrownBy(() -> factory.create("B01AA00", tomorrow, null, null, null, null))
-                    .isInstanceOf(HearingDateOutOfRangeException.class)
-                    .hasMessageNotContaining(tomorrow.toString())
-                    .hasMessageNotContaining("2026");
+        void create_with_tomorrow_should_accept_it_as_there_is_no_date_restriction() {
+            assertAccepted(factory, TODAY.plusDays(1));
         }
 
         @Test
-        void create_just_after_midnight_in_summer_time_should_take_today_as_the_london_date() {
-            assertThat(factory.create("B01AA00", LocalDate.of(2026, 7, 1), null, null, null, null).hearingDate())
-                    .isEqualTo(LocalDate.of(2026, 7, 1));
-            assertThatThrownBy(() -> factory.create("B01AA00", LocalDate.of(2026, 7, 2), null, null, null, null))
-                    .isInstanceOf(HearingDateOutOfRangeException.class);
+        void create_with_a_date_a_year_ahead_should_accept_it_as_there_is_no_look_ahead_limit() {
+            assertAccepted(factory, TODAY.plusDays(365));
         }
 
         @Test
-        void create_just_after_midnight_in_winter_time_should_take_today_as_the_london_date() {
-            // 00:30 GMT on 1 January: London and UTC agree, and today is 1 January.
+        void create_just_after_midnight_in_summer_time_should_accept_the_days_either_side() {
+            assertAccepted(factory, LocalDate.of(2026, 6, 30));
+            assertAccepted(factory, LocalDate.of(2026, 7, 1));
+            assertAccepted(factory, LocalDate.of(2026, 7, 2));
+        }
+
+        @Test
+        void create_just_after_midnight_in_winter_time_should_accept_the_days_either_side() {
+            // 00:30 GMT on 1 January: London and UTC agree.
             final SearchFilterFactory winter =
                     new SearchFilterFactory(Clock.fixed(Instant.parse("2027-01-01T00:30:00Z"), LONDON));
 
-            assertThat(winter.create("B01AA00", LocalDate.of(2027, 1, 1), null, null, null, null).hearingDate())
-                    .isEqualTo(LocalDate.of(2027, 1, 1));
-            assertThat(winter.create("B01AA00", LocalDate.of(2026, 12, 31), null, null, null, null).hearingDate())
-                    .isEqualTo(LocalDate.of(2026, 12, 31));
-            assertThatThrownBy(() -> winter.create("B01AA00", LocalDate.of(2027, 1, 2), null, null, null, null))
-                    .isInstanceOf(HearingDateOutOfRangeException.class);
+            assertAccepted(winter, LocalDate.of(2026, 12, 31));
+            assertAccepted(winter, LocalDate.of(2027, 1, 1));
+            assertAccepted(winter, LocalDate.of(2027, 1, 2));
         }
 
         @Test
         void create_with_no_hearing_date_should_refuse_it_as_an_invalid_filter() {
             assertThatThrownBy(() -> factory.create("B01AA00", null, null, null, null, null))
-                    .isInstanceOf(InvalidFilterException.class)
-                    .isNotInstanceOf(HearingDateOutOfRangeException.class);
+                    .isExactlyInstanceOf(InvalidFilterException.class);
         }
 
         @Test
-        void create_with_an_invalid_page_and_tomorrow_should_refuse_the_page_first() {
+        void create_with_an_invalid_page_and_tomorrow_should_refuse_the_page() {
             assertThatThrownBy(() -> factory.create("B01AA00", TODAY.plusDays(1), null, null, null, 0))
-                    .isInstanceOf(InvalidFilterException.class)
-                    .isNotInstanceOf(HearingDateOutOfRangeException.class);
+                    .isExactlyInstanceOf(InvalidFilterException.class)
+                    .hasMessageContaining("page");
         }
 
         @Test
-        void create_with_an_empty_business_type_and_tomorrow_should_refuse_the_business_type_first() {
+        void create_with_an_empty_business_type_and_tomorrow_should_refuse_the_business_type() {
             assertThatThrownBy(() -> factory.create("B01AA00", TODAY.plusDays(1), null, null, "", null))
-                    .isInstanceOf(InvalidFilterException.class)
-                    .isNotInstanceOf(HearingDateOutOfRangeException.class);
+                    .isExactlyInstanceOf(InvalidFilterException.class)
+                    .hasMessageContaining("businessType");
+        }
+
+        private void assertAccepted(final SearchFilterFactory filterFactory, final LocalDate date) {
+            assertThat(filterFactory.create("B01AA00", date, null, null, null, null).hearingDate())
+                    .isEqualTo(date);
         }
     }
 

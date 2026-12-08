@@ -30,6 +30,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -235,23 +237,43 @@ class HearingSearchIT {
         WIREMOCK.verify(2, getRequestedFor(urlPathEqualTo(LISTING)).withQueryParam("courtSession", absent()));
     }
 
-    @Test
-    void search_should_refuse_a_future_hearing_date_as_out_of_range() throws Exception {
-        assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-03", USER), 400,
-                "HEARING_DATE_OUT_OF_RANGE");
-        WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(LISTING)));
-    }
+    @Nested
+    @DisplayName("Hearing date: any date, past or future, with no range check")
+    class AnyHearingDate {
 
-    @Test
-    void search_for_tomorrow_should_be_refused_before_any_common_platform_call() throws Exception {
-        final HttpResponse<String> response = call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-03", USER);
+        @Test
+        void search_for_tomorrow_should_be_searched_with_the_date_as_both_ends_of_the_range() throws Exception {
+            assertSearched("2026-12-03");
+        }
 
-        assertProblem(response, 400, "HEARING_DATE_OUT_OF_RANGE");
-        assertThat(response.body()).doesNotContain("2026-12-03");
-        WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/referencedata-query-api/.*")));
-        WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
-        WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/hearing-query-api/.*")));
-        WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/progression-query-api/.*")));
+        @Test
+        void search_for_a_date_a_year_ahead_should_be_searched_with_the_date_as_both_ends_of_the_range()
+                throws Exception {
+            assertSearched("2027-12-02");
+        }
+
+        @Test
+        void search_for_a_date_a_year_ago_should_be_searched_with_the_date_as_both_ends_of_the_range()
+                throws Exception {
+            assertSearched("2025-12-02");
+        }
+
+        @Test
+        void search_for_tomorrow_with_a_non_bulk_type_and_a_foreign_courtroom_should_refuse_the_business_type()
+                throws Exception {
+            assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-03&businessType=REM&courtRoomId="
+                    + UUID.randomUUID(), USER), 400, "BUSINESS_TYPE_NOT_ALLOWED");
+            WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
+        }
+
+        private void assertSearched(final String date) throws Exception {
+            final HttpResponse<String> response = call("/hearings?ouCode=B99ZZ99&hearingDate=" + date, USER);
+
+            assertThat(response.statusCode()).as("hearingDate %s", date).isEqualTo(200);
+            assertThat(response.body()).doesNotContain("HEARING_DATE_OUT_OF_RANGE");
+            WIREMOCK.verify(getRequestedFor(urlPathEqualTo(LISTING)).withQueryParam("startDate", equalTo(date))
+                    .withQueryParam("endDate", equalTo(date)));
+        }
     }
 
     @Test
@@ -294,13 +316,6 @@ class HearingSearchIT {
         WIREMOCK.verify(0, getRequestedFor(urlPathMatching(
                 "/usersgroups-query-api/(?!query/api/rest/usersgroups/users/logged-in-user/permissions$).*")));
         WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
-    }
-
-    @Test
-    void search_should_accept_a_date_a_year_ago() throws Exception {
-        assertThat(call("/hearings?ouCode=B99ZZ99&hearingDate=2025-12-02", USER).statusCode()).isEqualTo(200);
-        WIREMOCK.verify(getRequestedFor(urlPathEqualTo(LISTING)).withQueryParam("startDate", equalTo("2025-12-02"))
-                .withQueryParam("endDate", equalTo("2025-12-02")));
     }
 
     @Test
@@ -350,13 +365,6 @@ class HearingSearchIT {
         assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=REM&courtRoomId="
                 + UUID.randomUUID(), USER), 400, "BUSINESS_TYPE_NOT_ALLOWED");
         WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
-    }
-
-    @Test
-    void search_for_tomorrow_with_a_non_bulk_type_and_a_foreign_courtroom_should_refuse_the_date_first()
-            throws Exception {
-        assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-03&businessType=REM&courtRoomId="
-                + UUID.randomUUID(), USER), 400, "HEARING_DATE_OUT_OF_RANGE");
     }
 
     @Test
