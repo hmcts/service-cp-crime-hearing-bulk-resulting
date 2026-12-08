@@ -20,6 +20,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -225,39 +227,55 @@ class HearingSearchIT {
     @DisplayName("Hearing date: any date, past or future, with no range check")
     class AnyHearingDate {
 
+        private final LocalDate today = LocalDate.now(ZoneId.of("Europe/London"));
+
+        @Test
+        void search_for_today_should_be_searched_with_the_date_as_both_ends_of_the_range() throws Exception {
+            assertSearched(today.toString());
+        }
+
         @Test
         void search_for_tomorrow_should_be_searched_with_the_date_as_both_ends_of_the_range() throws Exception {
-            assertSearched("2026-12-03");
+            assertSearched(today.plusDays(1).toString());
         }
 
         @Test
         void search_for_a_date_a_year_ahead_should_be_searched_with_the_date_as_both_ends_of_the_range()
                 throws Exception {
-            assertSearched("2027-12-02");
+            assertSearched(today.plusDays(365).toString());
         }
 
         @Test
         void search_for_a_date_a_year_ago_should_be_searched_with_the_date_as_both_ends_of_the_range()
                 throws Exception {
-            assertSearched("2025-12-02");
+            assertSearched(today.minusDays(365).toString());
         }
 
         @Test
         void search_for_tomorrow_with_a_non_bulk_type_and_a_foreign_courtroom_should_refuse_the_business_type()
                 throws Exception {
-            assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-03&businessType=REM&courtRoomId="
-                    + UUID.randomUUID(), USER), 400, "BUSINESS_TYPE_NOT_ALLOWED");
+            assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=" + today.plusDays(1)
+                    + "&businessType=REM&courtRoomId=" + UUID.randomUUID(), USER), 400, "BUSINESS_TYPE_NOT_ALLOWED");
             WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
         }
 
         @Test
         void search_for_any_hearing_date_should_never_answer_hearing_date_out_of_range() throws Exception {
-            for (final String date : List.of("0001-01-01", "2025-12-02", "2026-12-01", "2026-12-02", "2026-12-03",
-                    "2026-12-30", "2026-12-31", "2027-12-02", "9999-12-31")) {
+            for (final String date : List.of("0001-01-01", today.minusDays(365).toString(),
+                    today.minusDays(1).toString(), today.toString(), today.plusDays(1).toString(),
+                    today.plusDays(28).toString(), today.plusDays(29).toString(), today.plusDays(365).toString(),
+                    "9999-12-31")) {
                 assertSearched(date);
             }
-            // A combined fault with a malformed date answers the parameters, never the retired code.
+        }
+
+        @Test
+        void search_for_a_malformed_date_should_be_an_invalid_filter_before_any_cp_context_call() throws Exception {
+            // A malformed date answers the parameters, never the retired code, and no CP context API is called.
             assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-13-01", USER), 400, "INVALID_FILTER");
+            for (final String api : List.of("referencedata", "listing", "hearing", "progression")) {
+                WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/" + api + "-query-api/.*")));
+            }
         }
 
         private void assertSearched(final String date) throws Exception {
