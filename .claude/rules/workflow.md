@@ -64,10 +64,11 @@ A change ships only when all applicable gates are green:
 4. **Explicit-failure gate.** A CP dependency failure becomes a 403 (the API refused the user),
    502 or 503 problem detail, never a 500, an empty result or a partial page presented as success. No empty catch, no
    catch-and-continue, no success returned from a catch block. Reviewers reject on sight.
-5. **Search-correctness gate.** Only `ENF` / `ENF_AUTO` allocated hearings at the requested court
-   on the requested hearing date are returned; in-flight hearings are hidden; failed shares are
-   flagged; rows are grouped by hearing date and courtroom, at most 100 per page; the account
-   number is added for the page shown only. Each rule is pinned by a test.
+5. **Search-correctness gate.** Only allocated hearings of the bulk business types at the
+   requested court on the requested hearing date (today or earlier) are returned; in-flight
+   hearings, hearings shared by bulk and hearings with a draft that is not bulk's own are hidden;
+   failed shares are labelled from the latest batch; labelled rows come first, then courtroom
+   groups, at most 100 rows per page; the account number is added for the page shown only. Each rule is pinned by a test.
 6. **No-PII gate.** No defendant names, dates of birth, case URNs or account numbers in logs,
    metrics or traces at any level; no request or response body logged; no production data
    committed to this public repository.

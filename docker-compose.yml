@@ -7,8 +7,8 @@
 #   docker compose up -d postgres wiremock    # dependencies, for ./gradlew bootRun
 #   docker compose up -d                      # the service in its container as well
 #
-# `wiremock` stands in for every Common Platform API the service calls: usersgroups (the caller's
-# court centres and the permissions lookup made by the authorisation filter), reference data,
+# `wiremock` stands in for every Common Platform API the service calls: usersgroups (the permissions
+# lookup made by the authorisation filter; court placements are not read), reference data,
 # listing, hearing and progression. Its stubs in docker/wiremock/ are the ones the integration
 # test uses, so a local run answers exactly as the tests expect. Try:
 #

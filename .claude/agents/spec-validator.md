@@ -19,7 +19,7 @@ The authoritative design is the Confluence page "Bulk resulting for enforcement:
 | # | Contract | Used for | Drift looks like |
 |---|----------|----------|------------------|
 | 2 | reference data | the court centre id and courtroom names for an OU code | the court centre or courtroom names taken from the request; a lookup of the user's court placements (retired, constitution Principle VI) |
-| 3 | listing | the hearing range search | business types other than `ENF` / `ENF_AUTO`; unallocated hearings returned; a hearing date after today accepted, or listing not given it as both `startDate` and `endDate` |
+| 3 | listing | the hearing range search | business types outside the bulk business types (`ENF` / `ENF_AUTO`, fixed until 002's User Story 5); unallocated hearings returned; a hearing date after today accepted, or listing not given it as both `startDate` and `endDate` |
 | 4 | hearing `get.hearings` | share state per (hearing date, courtroom) | one call per hearing; share state ignored |
 | 5 | progression | the account number | fetched for rows not on the page returned |
 
@@ -56,9 +56,9 @@ On every consumed call: the inbound `CJSCPPUID` passed through unchanged, exact 
 
 ### 2. Hearing search behaviour (feature 001)
 - Every functional requirement and acceptance scenario in `specs/001-hearing-search/spec.md` has code and a test.
-- No check of the user's court placements; `ENF` / `ENF_AUTO` only; `hearingDate` today or any earlier date, no look-back limit (a future date is 400 `HEARING_DATE_OUT_OF_RANGE`).
-- Share state once per (hearing date, courtroom); in-flight hearings hidden; failed shares flagged.
-- Account number for the page returned only; rows grouped by hearing date and courtroom; 100 per page.
+- No check of the user's court placements; bulk business types only (400 `BUSINESS_TYPE_NOT_ALLOWED` otherwise); `hearingDate` today or any earlier date, no look-back limit (a future date is 400 `HEARING_DATE_OUT_OF_RANGE`).
+- Share state once per (hearing date, courtroom); in-flight, shared-by-bulk and drafted hearings hidden; failed shares labelled from the latest batch.
+- Account number for the page returned only; labelled rows first, then courtroom groups; 100 per page.
 - The displayed defendant is the first defendant of the first case, in listing's order.
 - `GET /config` returns `maxBatchSize` 100 only.
 
