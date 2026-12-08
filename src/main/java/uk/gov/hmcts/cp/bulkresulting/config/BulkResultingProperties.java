@@ -5,7 +5,6 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
-import java.time.ZoneId;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
@@ -47,13 +46,11 @@ public record BulkResultingProperties(@Valid @NotNull Cp cp, @Valid @NotNull Sea
      * @param candidateCacheTtl        how long listing candidates are cached per user and filter
      * @param candidateCacheMaxEntries the most cached candidate lists
      * @param courtCacheTtl            how long a court's reference data is cached
-     * @param timeZone                 the zone that decides what "today" is
      */
     public record Search(@Min(1) int maxBatchSize,
                          @Min(1) int listingMaxResults,
                          @NotNull Duration candidateCacheTtl,
                          @Min(1) long candidateCacheMaxEntries,
-                         @NotNull Duration courtCacheTtl,
-                         @NotNull ZoneId timeZone) {
+                         @NotNull Duration courtCacheTtl) {
     }
 }

@@ -97,7 +97,6 @@ bulkresulting:
     candidate-cache-ttl: ${BULK_CANDIDATE_CACHE_TTL:5m}
     candidate-cache-max-entries: ${BULK_CANDIDATE_CACHE_MAX_ENTRIES:1000}
     court-cache-ttl: ${BULK_COURT_CACHE_TTL:60m}
-    time-zone: Europe/London
 
 logging:
   level:
