@@ -233,6 +233,58 @@ class HearingSearchIT {
     }
 
     @Test
+    void another_method_on_the_search_path_should_be_refused_by_authorisation_even_with_the_search_action()
+            throws Exception {
+        final HttpResponse<String> response = http.send(HttpRequest.newBuilder(
+                URI.create(base() + "/hearings?ouCode=B01AA00&hearingDate=2026-12-01"))
+                .header("CJSCPPUID", USER)
+                .header("CPP-ACTION", "bulkresulting.search-hearings")
+                .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+
+        assertThat(response.statusCode()).isEqualTo(403);
+        WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(LISTING)));
+    }
+
+    @Test
+    void a_callers_action_on_another_unmapped_request_should_be_refused_by_authorisation() throws Exception {
+        final HttpResponse<String> response = http.send(HttpRequest.newBuilder(URI.create(base() + "/config"))
+                .header("CJSCPPUID", USER)
+                .header("CPP-ACTION", "bulkresulting.get-config")
+                .PUT(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString());
+
+        assertThat(response.statusCode()).isEqualTo(403);
+    }
+
+    @Test
+    void head_on_the_search_should_be_admitted_as_the_search() throws Exception {
+        final HttpResponse<String> response = http.send(HttpRequest.newBuilder(
+                URI.create(base() + "/hearings?ouCode=B01AA00&hearingDate=2026-12-01"))
+                .header("CJSCPPUID", USER)
+                .HEAD().build(), HttpResponse.BodyHandlers.ofString());
+
+        assertThat(response.statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void a_vendor_media_type_should_be_refused_before_authorisation() throws Exception {
+        final HttpResponse<String> contentType = http.send(HttpRequest.newBuilder(
+                URI.create(base() + "/hearings?ouCode=B01AA00&hearingDate=2026-12-01"))
+                .header("CJSCPPUID", USER)
+                .header("Content-Type", "application/vnd.bulkresulting.search-hearings+json")
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        final HttpResponse<String> accept = http.send(HttpRequest.newBuilder(URI.create(base() + "/config"))
+                .header("CJSCPPUID", USER)
+                .header("Accept", "application/json, application/vnd.bulkresulting.get-config+json")
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+
+        assertThat(contentType.statusCode()).isEqualTo(415);
+        assertThat(accept.statusCode()).isEqualTo(406);
+        WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(
+                "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions")));
+        WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(LISTING)));
+    }
+
+    @Test
     void config_should_refuse_a_request_without_a_user() throws Exception {
         final HttpResponse<String> response = http.send(HttpRequest.newBuilder(URI.create(base() + "/config"))
                 .GET().build(), HttpResponse.BodyHandlers.ofString());

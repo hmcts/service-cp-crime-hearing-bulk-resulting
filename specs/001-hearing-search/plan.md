@@ -37,7 +37,7 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 ├── batch/      BatchStateRepository (in flight, failed to share, in-flight count)
 ├── config/     BulkResultingProperties, ServiceConfiguration
 ├── cp/         CpHttpClient and the usersgroups, reference data, listing, hearing and progression clients
-├── filters/    ActionHeaderFilter (CPP-ACTION from the path)
+├── filters/    ActionHeaderFilter (CPP-ACTION from method and path; vnd media types refused)
 ├── search/     HearingSearchService, SearchFilterFactory, DisplayedDefendant, HearingRowOrder, records
 └── web/        HearingsController, ConfigController, RootController, SearchResponseAssembler, ProblemDetailsHandler
 src/main/resources/

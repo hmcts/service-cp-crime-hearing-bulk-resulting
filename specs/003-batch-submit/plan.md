@@ -336,12 +336,25 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
 - The problem handler tells a path variable (`INVALID_REQUEST`) from a query parameter
   (`INVALID_FILTER`). No CP call; no defendant data, clerk name or prompt value.
 
-### Authorisation (FR-031, FR-036, FR-037)
+### Authorisation (FR-031, FR-031a, FR-036, FR-037)
 
-- `ActionHeaderFilter` maps by method and path: `POST /batches` → `bulkresulting.submit-batch`,
-  `GET /batches` → `bulkresulting.list-batches`, `GET /batches/{any one segment}` →
-  `bulkresulting.get-batch`; other methods on those paths get no action. Each mapping is pinned by a
+- `ActionHeaderFilter` already maps by method and path, delivered ahead of this feature: its route
+  list pairs methods with a whole-path pattern (GET (and HEAD) for a read), other methods on a
+  mapped path get no action and a caller's action header is removed, so the authorisation filter
+  names the request `"<METHOD> <path>"` and no rule admits it. The header is the one the
+  authorisation filter reads, `authz.http.action-header` (`CPP-ACTION`); a null or blank value stops
+  the service at start-up. OPTIONS requests and paths under `authz.http.exclude-path-prefixes`
+  (`/actuator` and `/error` today) are passed through without an action and without the media-type
+  check. This feature adds only three routes: `POST /batches` → `bulkresulting.submit-batch`, GET
+  (and HEAD) `/batches` → `bulkresulting.list-batches`, and GET (and HEAD) `/batches/{any one
+  segment}` (pattern `/batches/[^/]+`) → `bulkresulting.get-batch`. Each mapping is pinned by a
   test.
+- FR-031a is also delivered ahead of this feature: `ActionHeaderFilter` refuses an
+  `application/vnd.` media type in `Content-Type` with 415 and in any `Accept` header with 406
+  before authorisation, as the shared filter ranks a vendor media type above `CPP-ACTION`; these
+  answers carry no `code` (FR-032). The guard relies on running before the authorisation filter:
+  `authz.http.filter-order` must not be set at or below `HIGHEST_PRECEDENCE`. No change here; the
+  batch endpoints consume and produce plain JSON.
 - The interim rule admits the three new actions. The commented permission rule names all six
   actions; User Story 7 removes the interim rule and enables it in one rule change, with no code
   gate, after the permission's object and action strings are confirmed against usersgroups' data.
@@ -541,7 +554,7 @@ variant and, for each refusal, that no batch, row or template was stored.
 | US5 3 | `BatchSubmitIT`: other user, and same user with a hearing removed → 409 `BULK_ID_REUSED`, nothing changed | IT |
 | US5 4–5, FR-006, FR-030 | `UsersGroupsProfileClientTest`, `OrganisationUnitClientTest`, `HearingClientTest`, `ResultDefinitionClientTest`, `NotepadClientTest`: 401, 403, 404, 408, 429, 500, 503, 504, connection reset, and each malformed body of the response checks → the mapped code; `NotepadClientTest` also reads a CP-shaped answer whose `promptChoices` entries carry no `ruleType` (as reference data sends them) and whose duration `children` carry string `minValue`/`maxValue` → accepted, while a `childResultDefinitions` entry without a valid `ruleType` → 502; `BatchSubmitIT`: one row per dependency through the submit | WireMock, IT |
 | US6 1–2, FR-026–FR-028 | `BatchReadsIT`: detail of a mixed and a wholly refused batch (common row fields on both variants), order, 404, malformed `bulkId` → `INVALID_REQUEST`; list over 40 days with `days` 7, default 30, 0 and 91 and a bad `court` → `INVALID_FILTER`; no CP stub called; a stored status outside the enum → 503 | IT |
-| US7 1–3, SC-008, FR-031, FR-036, FR-037 | `ActionHeaderFilterTest` (each method and path, other methods unmapped); `AuthorisationIT`: interim rule admits; with the permission rule, a caller without the permission → 403 from every endpoint (the two reads included) with no stub called and nothing stored; a "Second Line Support" member without the permission → 200 from both reads, 403 from the submit, search and config; usersgroups permissions read failing → the filter's 403 from every endpoint, nothing called or stored | unit, IT |
+| US7 1–3, SC-008, FR-031, FR-031a, FR-036, FR-037 | `ActionHeaderFilterTest` (the three new mappings, other methods on the batch paths unmapped, `/batches/{id}/more` unmapped; the vendor media type guard is pinned by the tests delivered with it); `AuthorisationIT`: interim rule admits; with the permission rule, a caller without the permission → 403 from every endpoint (the two reads included) with no stub called and nothing stored; a "Second Line Support" member without the permission → 200 from both reads, 403 from the submit, search and config; usersgroups permissions read failing → the filter's 403 from every endpoint, nothing called or stored | unit, IT |
 | FR-016 start-up | `TemplateValidationModeBindingTest`: `Enforce`, `log_only` and an empty value stop the context; `modeInForce` called once | unit |
 | FR-033, FR-033a, SC-007 | `TelemetryReferenceTest` (withheld for submitter id, defendant id, master defendant id; `batch_ref` random); `TemplateCheckMetricsTest` and `LoggingSubmitObserverTest` (the fields written, no expected or sent value); `SubmitLogPrivacyIT`: log capture over the suites with marker values in every personal data field listed in the spec and in prompt values, none found; a withheld `bulkId` never logged, and no line carries the `bulkId` before the decision | unit, IT |
 | FR-034 | `MigrationV2IT`: V1 rows in each status kept, `hearing_date` filled and equal to `hearing_day` (a write that makes them differ refused), REFUSED admitted, no other check widened | Testcontainers |
@@ -598,7 +611,7 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 │                  OrganisationUnitClient, HearingClient (get.hearing), ResultDefinitionClient,
 │                  NotepadClient; ListingClient (+ listed hearing ids, pageCount); each with its
 │                  response checks
-├── filters/       ActionHeaderFilter (method-aware; three new actions)
+├── filters/       ActionHeaderFilter (three new routes; already method-aware)
 ├── config/        BulkResultingProperties (+ templateValidation.mode, submit.take timeouts),
 │                  ServiceConfiguration (@ConditionalOnMissingBean wiring of the two defaults only)
 └── web/           BatchesController, BatchModelMapper, CallerIdentityInterceptor (+ /batches),
