@@ -64,6 +64,15 @@ entirely (the `Clock` dependency may still be needed elsewhere; confirm before r
 `page-size` are removed from `BulkResultingProperties`, `application.yaml` and the deployment
 values; the page size becomes the constant 100 the contract fixes.
 
+*Contract follow-up (#19):* the released contract 0.2.0 still describes `GET /hearings` as refusing
+a `hearingDate` after today with 400 `HEARING_DATE_OUT_OF_RANGE` (the `hearingDate` parameter and
+the 400 description). The contract is changed in `hmcts/api-cp-crime-hearing-bulk-resulting` first:
+the `hearingDate` parameter becomes "any date, past or future", and `HEARING_DATE_OUT_OF_RANGE`
+leaves the `GET /hearings` 400 description (`POST /batches` is unchanged; 003's submit date check is
+a separate decision). That change is released (for example 0.2.1) and `api-bulkresulting` is bumped
+here. This is a merge gate, like T001: the feature does not merge to `main` until the bump has
+landed. No code change waits on it, since the generated interfaces do not change.
+
 [NEEDS CLARIFICATION: do listing's range search and hearing's `get.hearings` (with `roomId`) return
 ended, unshared hearings for a past date as they do for today? To be confirmed in a test
 environment with a past-dated fixture before User Story 1 is tasked. Default: past dates behave as
