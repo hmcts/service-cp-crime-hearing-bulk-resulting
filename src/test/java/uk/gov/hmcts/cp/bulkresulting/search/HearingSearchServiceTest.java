@@ -2,8 +2,10 @@ package uk.gov.hmcts.cp.bulkresulting.search;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.groups.Tuple.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -117,6 +119,36 @@ class HearingSearchServiceTest {
         assertThat(second.accountNumber(UUID.randomUUID())).isEmpty();
         verify(listing, times(1)).rangeSearch(any(), any());
         verify(referenceData, times(1)).court(anyString(), any());
+    }
+
+    @Test
+    void search_with_no_business_type_should_carry_on_each_row_the_type_that_returned_it() {
+        courtAllowed();
+        final CandidateHearing amy = candidate("Amy", Optional.of(ROOM));
+        final CandidateHearing ben = candidate("Ben", Optional.of(ROOM));
+        final CandidateHearing cal = candidate("Cal", Optional.of(ROOM));
+        when(listing.rangeSearch(argThat(query -> query != null && "ENF".equals(query.businessType())), any()))
+                .thenReturn(new ListingResult(2, List.of(amy, ben)));
+        when(listing.rangeSearch(argThat(query -> query != null && "ENF_AUTO".equals(query.businessType())), any()))
+                .thenReturn(new ListingResult(2, List.of(ben, cal)));
+        when(hearings.shareStates(DAY, COURT.courtCentreId(), ROOM, CALLER)).thenReturn(Map.of(
+                amy.hearingId(), new HearingShareState(false, false),
+                ben.hearingId(), new HearingShareState(false, false),
+                cal.hearingId(), new HearingShareState(false, false)));
+        final SearchFilter both = new SearchFilter("B01AA00", DAY, Optional.empty(), CourtSession.ANY,
+                Optional.empty(), 1);
+        final SearchFilter bothPageTwo = new SearchFilter("B01AA00", DAY, Optional.empty(), CourtSession.ANY,
+                Optional.empty(), 2);
+
+        final SearchPage first = service.search(CALLER, both);
+        final SearchPage second = service.search(CALLER, bothPageTwo);
+
+        assertThat(first.rows()).extracting(row -> row.displayed().orElseThrow().defendant().firstName(),
+                row -> row.hearing().businessType())
+                .containsExactly(tuple("Amy", "ENF"), tuple("Ben", "ENF"));
+        assertThat(second.rows()).extracting(row -> row.displayed().orElseThrow().defendant().firstName(),
+                row -> row.hearing().businessType())
+                .containsExactly(tuple("Cal", "ENF_AUTO"));
     }
 
     @Test

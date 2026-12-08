@@ -160,6 +160,20 @@ class HearingSearchIT {
     }
 
     @Test
+    void search_should_carry_on_each_row_the_business_type_that_returned_it() throws Exception {
+        final JsonNode both = MAPPER.readTree(call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01", USER).body());
+        final JsonNode autoOnly = MAPPER.readTree(
+                call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&businessType=ENF_AUTO", USER).body());
+
+        assertThat(rows(both)).isNotEmpty().allSatisfy(row -> assertThat(businessType(row))
+                .isIn("ENF", "ENF_AUTO"));
+        assertThat(rows(both)).filteredOn(row -> row.get("hearingId").asString().equals(hearing(2).toString()))
+                .singleElement().satisfies(row -> assertThat(businessType(row)).isEqualTo("ENF"));
+        assertThat(rows(autoOnly)).isNotEmpty().allSatisfy(row -> assertThat(businessType(row))
+                .isEqualTo("ENF_AUTO"));
+    }
+
+    @Test
     void search_should_page_rows_and_repeat_group_headers() throws Exception {
         final HttpResponse<String> response = call("/hearings?ouCode=B01AA00&hearingDate=2026-12-01&page=2", USER);
 
@@ -337,6 +351,14 @@ class HearingSearchIT {
         WIREMOCK.stubFor(get(urlPathEqualTo(COURTROOMS)).withQueryParam("oucode", equalTo(OTHER_COURT))
                 .willReturn(okJson("{\"organisationunits\":[{\"id\":\"" + UUID.randomUUID()
                         + "\",\"oucode\":\"B01ZZ00\",\"courtrooms\":[]}]}")));
+    }
+
+    private static String businessType(final JsonNode row) {
+        return row.has("businessType") ? row.get("businessType").asString() : null;
+    }
+
+    private static List<JsonNode> rows(final JsonNode body) {
+        return body.get("groups").valueStream().flatMap(group -> group.get("hearings").valueStream()).toList();
     }
 
     private static List<String> names(final JsonNode group) {
