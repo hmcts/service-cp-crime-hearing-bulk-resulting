@@ -141,7 +141,7 @@ standing in for the CP context APIs).
 ## Setup
 
 <!-- SPECKIT START -->
-Features, in order (constitution 1.1.6, Increments):
+Features, in order (constitution 1.1.7, Increments):
 1. `001-hearing-search` — specified and implemented, on `main` (`specs/001-hearing-search/`:
    `spec.md`, `plan.md`, `data-model.md`, `contracts/`, `quickstart.md`, `tasks.md`,
    `checklists/`).
