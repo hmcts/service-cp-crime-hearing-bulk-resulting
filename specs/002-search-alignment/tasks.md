@@ -145,6 +145,16 @@ in every environment this service is deployed to).
 - [ ] T037 Record the decision on the evidence ownership writers need (plan.md, Ownership record and its writers) and confirm the acceptance condition in plan.md, Activation of the ownership reader (V3 and 005's draft-saved writer on `main`; 004 and 006 built on the default; their writer tests pass)
 - [ ] T038 [US2] Red: `{test}/integration/ServiceStartupIT.java` asserts the production context binds `BulkDraftVersions` to `JdbcBulkDraftVersions`; green: bind it in `ServiceConfiguration` and delete `{main}/batch/NoBulkDraftVersions.java`
 
+## Change: no hearing-date restriction (#19, business-confirmed 2026-12-07)
+
+**Goal**: FR-002 as amended: any `hearingDate`, past or future, is searched; only a missing or
+malformed date is refused (400 `INVALID_FILTER`); `HEARING_DATE_OUT_OF_RANGE` is retired and no code
+path produces it. Supersedes the "future date refused" half of T007, T008, T010 and T016's FR-006
+cases. 003's submit date check is a separate decision, not touched here.
+
+- [ ] T043 [US1] Red: `{test}/search/SearchFilterFactoryTest.java` — D + 1 and D + 365 accepted alongside D, D − 1 and D − 365 (fixed clocks either side of local midnight kept); the cases that expected `HearingDateOutOfRangeException` now expect acceptance or, for a combined fault, the other fault. `{test}/integration/HearingSearchIT.java` — tomorrow and D + 365 searched (200, listing given the date as both `startDate` and `endDate`); tomorrow + `REM` + a foreign courtroom → `BUSINESS_TYPE_NOT_ALLOWED` (FR-006 with no date check). Expected red: tomorrow answers 400 `HEARING_DATE_OUT_OF_RANGE`
+- [ ] T044 [US1] Green: `{main}/search/SearchFilterFactory.java` drops the range check (and its `Clock`, if nothing else needs it); delete `{main}/search/HearingDateOutOfRangeException.java` and its handler in `{main}/web/ProblemDetailsHandler.java` (and the case in `{test}/web/ProblemDetailsHandlerTest.java`); a test asserts no request answers `HEARING_DATE_OUT_OF_RANGE`. Docs: `README.md`, `CLAUDE.md`, `.claude/rules/design_rules.md`, `.claude/rules/technical-rules.md` (example exception name), `.claude/agents/{code-reviewer,qa,software-engineer,spec-validator}.md` say any date, past or future
+
 ## Phase 10: Polish and cross-cutting
 
 - [ ] T039 [P] Update on landing (Phase 3 done: the date rule, `GET /config` returning `maxBatchSize` only and the fixed page size in `CLAUDE.md`, `.claude/rules/design_rules.md`, `.claude/context/azure-sdk-guide.md` and the four agent files; the rest waits for its phase): `CLAUDE.md` (002 built; the search's date rule, bulk types, drafts, order), `README.md` (date window, business types, settings), `.claude/rules/design_rules.md` "Hearing Search Rules", and the quick-reference lines in `.claude/agents/{code-reviewer,qa,software-engineer,spec-validator}.md` that still state `main`'s date window, fixed business types or `search-window-days`. *Phases 1 to 6 part done (CLAUDE.md, design_rules.md, workflow.md gate 5, the four agent files, README, docker-compose.yml header); revisit when User Story 5 and phase 7b land, then tick.*
@@ -162,6 +172,7 @@ in every environment this service is deployed to).
 - **Phase 6** after Phase 5. T025 ∥ T026 → T027; T028 → T029; T030 after T029.
 - **Phase 7** after Phase 6 and its gate (T031). T032 ∥ T033 → T034.
 - **Phase 8** after 004's V3 is on `main`; **Phase 9** after Phase 8 and the decision.
+- **Change (#19)**: T043 → T044, after Phase 6; independent of Phases 7 to 9.
 - **Phase 10** last; T039 may run per phase as wording settles.
 
 Story order: US1 + US6 → US4 → US3 → US2 → US5 (spec: US5 lands last), then 7a/7b.
