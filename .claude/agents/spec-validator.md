@@ -19,7 +19,7 @@ The authoritative design is the Confluence page "Bulk resulting for enforcement:
 | # | Contract | Used for | Drift looks like |
 |---|----------|----------|------------------|
 | 2 | reference data | the court centre id and courtroom names for an OU code | the court centre or courtroom names taken from the request; a lookup of the user's court placements (retired, constitution Principle VI) |
-| 3 | listing | the hearing range search | business types outside the bulk business types (`ENF` / `ENF_AUTO`, fixed until 002's User Story 5); unallocated hearings returned; a hearing date after today accepted, or listing not given it as both `startDate` and `endDate` |
+| 3 | listing | the hearing range search | business types outside the bulk business types (`ENF` / `ENF_AUTO`, fixed until 002's User Story 5); unallocated hearings returned; any range check put back on the hearing date, or listing not given it as both `startDate` and `endDate` |
 | 4 | hearing `get.hearings` | share state per (hearing date, courtroom) | one call per hearing; share state ignored |
 | 5 | progression | the account number | fetched for rows not on the page returned |
 
