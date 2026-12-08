@@ -167,8 +167,11 @@ class HearingSearchIT {
 
         assertThat(rows(both)).isNotEmpty().allSatisfy(row -> assertThat(businessType(row))
                 .isIn("ENF", "ENF_AUTO"));
+        // Hearing 2 is in both listing answers and keeps the first code; hearing 10 is in ENF_AUTO's only.
         assertThat(rows(both)).filteredOn(row -> row.get("hearingId").asString().equals(hearing(2).toString()))
                 .singleElement().satisfies(row -> assertThat(businessType(row)).isEqualTo("ENF"));
+        assertThat(rows(both)).filteredOn(row -> row.get("hearingId").asString().equals(hearing(10).toString()))
+                .singleElement().satisfies(row -> assertThat(businessType(row)).isEqualTo("ENF_AUTO"));
         assertThat(rows(autoOnly)).isNotEmpty().allSatisfy(row -> assertThat(businessType(row))
                 .isEqualTo("ENF_AUTO"));
     }
