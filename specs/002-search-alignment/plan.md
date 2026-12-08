@@ -74,9 +74,11 @@ a separate decision). That change is released (for example 0.2.1) and `api-bulkr
 here. This is a merge gate, like T001: the feature does not merge to `main` until the bump has
 landed. No code change waits on it, since the generated interfaces do not change.
 
-*Status:* cleared on 2026-12-08. api PR #13 made the change and contract **0.3.0** released it
-(0.3.0 also carries #12's `TECHNICAL` → `TECHNICAL_FAILURE` rename of `BatchHearingStatus`, which this
-service already uses); `api-bulkresulting` is bumped to 0.3.0 with no code change.
+*Status:* cleared on 2026-12-08. The no-date-range change (this repo's #19) was made in the api repo
+by its PR #13, and contract **0.3.0** released it
+(0.3.0 also carries api PR #12's `TECHNICAL` → `TECHNICAL_FAILURE` rename of `BatchHearingStatus`; this
+service never uses the generated enum, and its batch store and `LabelStatuses` already use
+`TECHNICAL_FAILURE`); `api-bulkresulting` is bumped to 0.3.0 with no code change.
 
 [NEEDS CLARIFICATION: do listing's range search and hearing's `get.hearings` (with `roomId`) return
 ended, unshared hearings for a past date as they do for today? To be confirmed in a test
@@ -362,8 +364,8 @@ them.
 
 | Spec | Test | Kind |
 |---|---|---|
-| US1 1–4, SC-002 | `SearchFilterFactoryTest`: today, D − 1, D − 365 accepted; D + 1 refused; fixed clocks at 23:30 UTC 30 June and 00:30 GMT 1 January | unit |
-| US1 2–3, FR-006 | `HearingSearchIT`: tomorrow → 400 with no stub called; missing or malformed date, `page=0`, empty `businessType` → `INVALID_FILTER`; tomorrow plus non-bulk type plus a foreign courtroom → date error; non-bulk type plus foreign courtroom → `BUSINESS_TYPE_NOT_ALLOWED`; non-UUID caller with `page=0` → 401; no `CJSCPPUID` with a malformed date → 401 | IT |
+| US1 1–2, SC-002 | `SearchFilterFactoryTest`: today, D ± 1, D ± 365, `LocalDate.MIN` and `MAX` accepted (no clock: no range check remains, #19) | unit |
+| US1 2–3, FR-006 | `HearingSearchIT`: today, tomorrow, D ± 365 and dates from 0001-01-01 to 9999-12-31 → 200, never `HEARING_DATE_OUT_OF_RANGE`; missing or malformed date (with no CP call), `page=0`, empty `businessType` → `INVALID_FILTER`; tomorrow plus non-bulk type plus a foreign courtroom → `BUSINESS_TYPE_NOT_ALLOWED`; non-bulk type plus foreign courtroom → `BUSINESS_TYPE_NOT_ALLOWED`; non-UUID caller with `page=0` → 401; no `CJSCPPUID` with a malformed date → 401 | IT |
 | US1 1, 5 | `HearingSearchIT`: D − 1 search lists a hearing failed on D − 1, labelled; no placement read; an OU code reference data does not know → 502 | IT |
 | Paging | `HearingSearchIT`: a valid page beyond the end and `page=2147483647` → 200, empty `results`, correct totals | IT |
 | US2 1, 3–5 | `SearchDraftIT`: a version hides H for two users, the drafting one included; `targets` lists it; deleted draft lists again; a draft saved within the candidate cache window hides H; 150 eligible with 20 drafts → `totalMatched` 130, page 2 = 30 rows; draft read 401, 403, 408, 429, 500, 502, 503, 504, connection reset, empty body, `{}` on a candidate off the page → 403 / 503 / 502 per the mapping | IT |
@@ -418,11 +420,11 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 │                  the shared 5-minute cache), HearingDraftClient, ListingClient (no total → 502,
 │                  pageCount > 1 → 422), ReferenceDataClient (blank courtroom name → absent)
 ├── web/           CallerIdentityInterceptor (new), HearingsController and ConfigController
-│                  (0.2.0), SearchResponseAssembler (courtroom groups), ProblemDetailsHandler
+│                  (0.2.0, now 0.3.0), SearchResponseAssembler (courtroom groups), ProblemDetailsHandler
 └── config/        BulkResultingProperties (window and page size removed), ServiceConfiguration
                    (port bindings, interceptor registration, business type cache)
 src/main/resources/application.yaml   search-window-days and page-size removed
-gradle/libs.versions.toml             api-bulkresulting 0.2.0
+gradle/libs.versions.toml             api-bulkresulting 0.3.0 (was 0.2.0)
 docker/wiremock/   draft answers, rota business types (with and without the flag), OU code B99ZZ99 (synthetic)
 src/test/…         unit and WireMock tests per class; HearingSearchIT, SearchDraftIT, SearchLabelIT,
                    ConfigIT, BatchStateRepositoryIT
