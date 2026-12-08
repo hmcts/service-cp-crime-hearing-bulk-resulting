@@ -15,8 +15,8 @@ rows) needs 004-hearing-pipeline's Flyway V3 on `main` (see Delivery and migrati
 
 ## Summary
 
-Changes 001's `GET /hearings` and `GET /config` to contract 0.2.0: one hearing date that is today
-or earlier, no date setting, bulk business types read from reference data, hearings with a draft
+Changes 001's `GET /hearings` and `GET /config` to contract 0.2.0: one hearing date with no range
+restriction, past or future (business-confirmed, 2026-12-07), no date setting, bulk business types read from reference data, hearings with a draft
 bulk did not write hidden from everyone, the label computed from the latest attempt with the
 contract's five failure statuses, labelled hearings first in surname order, and groups by
 courtroom. Every Common Platform (CP) call stays a read made as the user; the search writes
@@ -27,7 +27,7 @@ nothing. **Migration: none** of its own; the schema it reads comes from 004's V3
 **Language/Version**: Java 25
 **Primary Dependencies**: Spring Boot 4.1 (web, validation, JDBC, actuator), RestClient on the JDK HTTP client, Caffeine, cp-auth-rules-filter 1.0.7
 **Storage**: PostgreSQL 15; reads V1's `bulk_resulting` and `bulk_resulting_hearing`, and `bulk_draft_owner` once 004's V3 exists ([data-model.md](data-model.md)); writes nothing
-**Testing**: JUnit 5, AssertJ, Mockito; client tests against WireMock; integration tests (`*IT`) through the public endpoints on Testcontainers PostgreSQL with WireMock stubs; fixed clocks either side of local midnight in winter and summer
+**Testing**: JUnit 5, AssertJ, Mockito; client tests against WireMock; integration tests (`*IT`) through the public endpoints on Testcontainers PostgreSQL with WireMock stubs
 **Target Platform**: AKS via the shared `springboot-app` chart; development test environments only while the interim authorisation rule is in force (003 enables the permission rule)
 **Project Type**: web service
 **Performance Goals**: SC-003, 95% of searches within 15 s with three users at once and 100 to 300 draft reads each: draft reads at most 10 in flight per search (001's `parallelism`), never cached; bulk business types cached up to 5 minutes, shared
@@ -49,21 +49,20 @@ nothing. **Migration: none** of its own; the schema it reads comes from 004's V3
    validation (`ouCode` 1 to 20 characters, `page` ≥ 1, `businessType` at least 1 character, so an
    empty `businessType=` is refused here), then `SearchFilterFactory` (blank `ouCode`, `page` ≥ 1)
    before any date check.
-3. Hearing date → 400 `HEARING_DATE_OUT_OF_RANGE` (below).
+3. Hearing date → 400 `INVALID_FILTER` when missing or not a real date (below); no range check remains.
 4. Business type → 400 `BUSINESS_TYPE_NOT_ALLOWED`, or reference data's 503 / 403 / 502 (below).
 5. Court and courtroom: reference data's courtrooms for the OU code (001; an OU code reference data
    does not know stays 502 `DEPENDENCY_FAILED`, now that no placement check comes before it), then a
    courtroom not at the court → 400 `INVALID_FILTER`.
 
-**Hearing date** (FR-002, FR-003). Accepted when `hearingDate` ≤ today, today being
-`LocalDate.now(clock)` on the existing `Clock` in Europe/London; no lower limit. A later date gives
-400 `HEARING_DATE_OUT_OF_RANGE` before any reference data, listing, hearing or progression call
-(the authorisation filter's own lookup is not one of these). The problem detail does not echo the
-date. FR-002's open point is taken at its default: a future date is refused; if the business later
-chooses "view but not submit" or no restriction, the change is in `SearchFilterFactory` and 003's
-submit date check together. `search-window-days` and `page-size` are removed from
-`BulkResultingProperties`, `application.yaml` and the deployment values; the page size becomes the
-constant 100 the contract fixes.
+**Hearing date** (FR-002, FR-003). No range check at all: `hearingDate` is accepted whatever its
+value relative to today, past or future (business-confirmed, 2026-12-07) — only "is it a real,
+well-formed date" is checked, giving 400 `INVALID_FILTER` otherwise; `400 HEARING_DATE_OUT_OF_RANGE`
+is retired and no code path produces it. `SearchFilterFactory` drops its `Clock`-based range check
+entirely (the `Clock` dependency may still be needed elsewhere; confirm before removing it outright).
+003's submit date check is a separate concern, not yet updated to match. `search-window-days` and
+`page-size` are removed from `BulkResultingProperties`, `application.yaml` and the deployment
+values; the page size becomes the constant 100 the contract fixes.
 
 [NEEDS CLARIFICATION: do listing's range search and hearing's `get.hearings` (with `roomId`) return
 ended, unshared hearings for a past date as they do for today? To be confirmed in a test
@@ -292,7 +291,7 @@ versions stand. Consequences, for `/speckit-tasks`:
    bump forces is `searchWindowDays`, gone from the generated `BulkResultingConfig`; its assertions
    in `HearingSearchIT` and `ServiceStartupIT` change in the same step.
 3. Each behaviour change red first, in story order. 001 tests rewritten because their expectation
-   changes: `SearchFilterFactoryTest` (past date refused, the +28 window), `HearingSearchServiceTest` (fixed
+   changes: `SearchFilterFactoryTest` (the date-range check removed entirely, past or future both accepted), `HearingSearchServiceTest` (fixed
    `ENF`/`ENF_AUTO` list, SLOTS_UNAVAILABLE label, missing `results` tolerated), `HearingRowOrderTest`
    (date then courtroom then first name), `ClientsTest` (listing's missing `results`).
 4. Phase 7a after 004's V3; phase 7b once the ownership-evidence decision is made and followed.

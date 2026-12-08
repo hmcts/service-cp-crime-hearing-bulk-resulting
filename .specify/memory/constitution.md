@@ -453,7 +453,7 @@ its requirements are final would encode guesses that are costly to undo.
 - **Secrets**: Azure Key Vault via the Secrets Store CSI driver with workload
   identity. No static key, no committed connection string, no secret in a Helm
   value or an environment default.
-- **Ownership**: results-validation-service-team (CODEOWNERS).
+- **Ownership**: resulting-domain-team (CODEOWNERS).
 
 ### Increments
 

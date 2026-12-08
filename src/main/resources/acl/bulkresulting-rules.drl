@@ -5,6 +5,13 @@ global uk.gov.moj.cpp.authz.http.providers.UserAndGroupProvider userAndGroupProv
 
 // Authorisation rules for the bulk resulting service (cp-auth-rules-filter, Drools).
 //
+// Action names are set by ActionHeaderFilter from the method and the path together, so each action
+// stands for one method on one path (bulkresulting.search-hearings is GET /hearings,
+// bulkresulting.get-config is GET /config, bulkresulting.root is GET /). Any other method gets no
+// action, the filter names it "<METHOD> <path>", no rule matches and it is refused. A request
+// carrying an application/vnd.* media type (which the filter would rank above CPP-ACTION) is
+// refused by ActionHeaderFilter with 415 or 406 before these rules run.
+//
 // INTERIM RULE. It admits any caller the gateway has identified (a request without CJSCPPUID is
 // refused with 401 before any rule runs). It must be replaced by the permission rule below once
 // the "Bulk resulting" role and the "Bulk resulting for Enforcement" permission exist in

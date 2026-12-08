@@ -1,6 +1,8 @@
 name: Build and Publish (Non-Release)
 
 on:
+  # The merge queue's candidate commit is built and tested like a PR; it never publishes.
+  merge_group:
   pull_request:
     branches:
       - master
@@ -30,8 +32,10 @@ jobs:
       AZURE_DEVOPS_ARTIFACT_USERNAME: ${{ secrets.AZURE_DEVOPS_ARTIFACT_USERNAME }}
       AZURE_DEVOPS_ARTIFACT_TOKEN: ${{ secrets.AZURE_DEVOPS_ARTIFACT_TOKEN }}
       HMCTS_ADO_PAT: ${{ secrets.HMCTS_CP_ADO_PAT }}
+    # Only a push or a catch-up dispatch publishes; pull_request and merge_group runs build and
+    # test only.
     with:
       environment: dev
-      is_publish: ${{ github.event_name != 'pull_request' }}
-      trigger_docker: ${{ github.event_name != 'pull_request' }}
-      trigger_deploy: ${{ github.event_name != 'pull_request' }}
+      is_publish: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+      trigger_docker: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+      trigger_deploy: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}

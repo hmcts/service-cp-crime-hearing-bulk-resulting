@@ -12,7 +12,7 @@ unchanged, and spec 001 stays as the record of what it specified.
 
 | Area | Today on `main` | After this feature |
 |---|---|---|
-| Hearing date | Today to today + 28 days; a past date is refused | Today or any earlier date; a future date is refused |
+| Hearing date | Today to today + 28 days; a past date is refused | Any date, past or future; no range restriction (business-confirmed, 2026-12-07) |
 | `GET /config` | `maxBatchSize`, `searchWindowDays` | `maxBatchSize` only; no date setting |
 | Business type | Fixed `ENF` / `ENF_AUTO` | The bulk business types in reference data |
 | Hearing row | No business type | Each row carries the code of the bulk business type it was found under |
@@ -25,22 +25,21 @@ unchanged, and spec 001 stays as the record of what it specified.
 
 Stories are delivered in number order, except User Story 5, which lands last (Dependencies).
 
-### User Story 1 - Search today or any earlier hearing date (Priority: P1)
+### User Story 1 - Search any hearing date, past or future (Priority: P1)
 
-A legal adviser picks one hearing date, today or any earlier date, for example to retry the next
-day the hearings that failed to share. There is no look-back limit; a future date cannot be searched
-(an assumption until the business decides, FR-002).
+A legal adviser picks one hearing date — today, any earlier date or any later date — for example to
+retry the next day the hearings that failed to share, or to check a session already in the diary.
+There is no restriction either direction (business-confirmed, 2026-12-07; this replaces CRA-395's
+original "4 week" window and resolves FR-002's earlier open clarification).
 
 **Why this priority**: Today every past date is refused, so a failed hearing cannot be retried later.
 
-**Independent Test**: `GET /hearings` with a fixed clock, searching today, yesterday, a year ago and tomorrow.
+**Independent Test**: `GET /hearings` with a fixed clock, searching today, yesterday, a year ago and a year from now.
 
 **Acceptance Scenarios** (today is D in Europe/London):
-1. **Given** D, D − 1 or D − 365, **When** the user searches it, **Then** the search runs and returns that date's hearings, a hearing that failed on D − 1 included, labelled.
-2. **Given** D + 1, **Then** the answer is 400 `HEARING_DATE_OUT_OF_RANGE` and no reference data, listing, hearing or progression call is made.
-3. **Given** no hearing date or one that is not a date, **Then** the answer is 400 `INVALID_FILTER`.
-4. **Given** 00:30 on 1 July in Europe/London (23:30 UTC on 30 June), **Then** 1 July is today and 2 July is refused.
-5. **Given** a user with no placement at the court, **When** they search it, **Then** the search runs.
+1. **Given** D, D − 1, D − 365, D + 1 or D + 365, **When** the user searches it, **Then** the search runs and returns that date's hearings, a hearing that failed on D − 1 included, labelled.
+2. **Given** no hearing date or one that is not a date, **Then** the answer is 400 `INVALID_FILTER`.
+3. **Given** a user with no placement at the court, **When** they search it, **Then** the search runs.
 
 ### User Story 2 - Hearings someone else is resulting are hidden from everyone (Priority: P1)
 
@@ -123,7 +122,6 @@ The business-type filter accepts only the bulk business types in reference data 
 
 ### Edge Cases
 
-- Just after local midnight, in winter or summer time, "today" is the new Europe/London date.
 - A date older than batch retention: searched as any other; its hearings carry no label, as their rows are gone.
 - Someone else's draft on a hearing that failed in bulk: hidden while that draft exists; listed labelled once it is deleted.
 - Bulk's own draft with a non-failure latest attempt, or with no batch rows left: listed with no label.
@@ -142,7 +140,7 @@ The business-type filter accepts only the bulk business types in reference data 
 ### Functional Requirements
 
 - **FR-001**: Feature 001's search rules and tests MUST stay in force except where this spec changes them: listing's range search on the one date, multi-day hearings dropped, candidates cached per user and filter, the share state checked fresh, account numbers for the page shown, every call as the user with 403/503/502 mapping, coded problem details and no personal data in logs.
-- **FR-002**: `GET /hearings` MUST accept one `hearingDate` that is today or any earlier date, today being the Europe/London date. A future date MUST give 400 `HEARING_DATE_OUT_OF_RANGE` before any Common Platform call; a missing or malformed date, 400 `INVALID_FILTER`. [NEEDS CLARIFICATION: the business is deciding whether a future date is refused, may be viewed but not submitted, or is unrestricted. Default: refused, as stated here.]
+- **FR-002**: `GET /hearings` MUST accept one `hearingDate` with no date-range restriction: any past or future date is valid (business-confirmed, 2026-12-07; this replaces CRA-395's original "4 week" window). A missing or malformed date MUST give 400 `INVALID_FILTER`. `400 HEARING_DATE_OUT_OF_RANGE` is retired: no `hearingDate` value gives it.
 - **FR-003**: `searchWindowDays` MUST be removed, and no date setting replaces it.
 - **FR-004**: `GET /config` MUST return the configured `maxBatchSize` only.
 - **FR-005**: The search MUST NOT read or check the user's court placements.
@@ -182,7 +180,7 @@ The business-type filter accepts only the bulk business types in reference data 
 ### Measurable Outcomes
 
 - **SC-001**: Every acceptance scenario gives exactly the expected hearings, order, groups and counts, or the expected error code.
-- **SC-002**: Today and every earlier date tried are accepted and tomorrow refused, including in the hour after local midnight in winter and summer.
+- **SC-002**: Every `hearingDate` tried — today, any earlier date and any later date — is accepted; no value gives `HEARING_DATE_OUT_OF_RANGE`.
 - **SC-003**: With three users searching at once, each search reading 100 to 300 drafts and returning 100 or more hearings, 95% complete within 15 seconds.
 - **SC-004**: A failed, still eligible, unhidden hearing is on page 1 of the next search whenever 100 or fewer are labelled, and otherwise on the pages before any unlabelled row.
 - **SC-005**: A new batch size takes effect by configuration and restart, with no release.
@@ -191,7 +189,7 @@ The business-type filter accepts only the bulk business types in reference data 
 ## Assumptions
 
 - A matching draft version alone makes a draft bulk's own (FR-015 default).
-- A future hearing date is refused until the business decides otherwise (FR-002); a change would touch this search and the submit date check of 003.
+- Business-confirmed (2026-12-07): there is no date-range restriction at all; `hearingDate` may be any past or future date (FR-002). This also touches the submit date check of 003, not yet updated to match.
 - The labelled part is one block at the top, ordered by surname, ahead of the courtroom groups (CRA-395 as updated on 3 Dec 2026).
 - The label lasts until the hearing is shared or a later batch's outcome replaces it.
 - Until the ownership reader is bound in production (after 004's V3 and the decision on the evidence its writers need), every draft hides its hearing.

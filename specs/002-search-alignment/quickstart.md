@@ -19,18 +19,11 @@ grouped by courtroom, each courtroom ordered by the displayed defendant's surnam
 draft stub answers a `version` is absent and the drafted count is logged; the other draft stubs
 answer `{"targets": []}`. `GET /config` returns `{"maxBatchSize": 100}` and nothing else.
 
-Refusals to try:
-- tomorrow's date: 400 `HEARING_DATE_OUT_OF_RANGE`, with no reference data, listing, hearing or
-  progression stub called. Clear WireMock's request journal first, then look at it:
+A future date (e.g. tomorrow's) is accepted, not refused (business-confirmed, 2026-12-07; there is
+no date-range restriction at all — `400 HEARING_DATE_OUT_OF_RANGE` is retired and no value of
+`hearingDate` produces it).
 
-  ```bash
-  curl -s -X DELETE $STUB_URL/__admin/requests
-  curl -s -H 'CJSCPPUID: 77777777-7777-4777-8777-777777777777' \
-    "$BASE_URL/bulkresulting/hearings?ouCode=B99ZZ99&hearingDate=<tomorrow>"
-  curl -s $STUB_URL/__admin/requests \
-    | grep -cE '(referencedata|listing|hearing|progression)-query-api/'   # 0
-  ```
-  (the authorisation filter's own usersgroups lookup may appear; it is not counted);
+Refusals to try:
 - `businessType=REM`: 400 `BUSINESS_TYPE_NOT_ALLOWED` (once User Story 5 is built, against the rota
   business type stub with the flag);
 - `businessType=` (empty) or `page=0`: 400 `INVALID_FILTER`;
