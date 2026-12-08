@@ -2,9 +2,10 @@
 
 **Branch**: `002-search-alignment` | **Date**: 2026-12-03 | **Spec**: [spec.md](spec.md)
 
-**API contract**: `api-cp-crime-hearing-bulk-resulting` **0.2.0** (one release for search, settings
-and batches; the service moves from 0.1.0 in this change, using a draft `0.2.0-<sha>` build until
-0.2.0 is released, which release builds reject).
+**API contract**: `api-cp-crime-hearing-bulk-resulting` **0.3.0** since 2026-12-08: 0.2.0 plus the
+no-date-range wording of #19 and the `TECHNICAL_FAILURE` rename. This plan was written against
+**0.2.0**, one release for search, settings and batches; the service moved from 0.1.0 to it, using a
+draft `0.2.0-<sha>` build until 0.2.0 was released, which release builds reject.
 **Depends on**: 001-hearing-search (on `main`), and 004-hearing-pipeline's Flyway V3 being applied for
 the schema it reads (no migration of its own). Phases 1 to 6 need nothing else and merge on their
 own. Phase 7a (the draft-ownership adapter and the tests that seed VALIDATION_FAILED or ownership
@@ -72,6 +73,10 @@ leaves the `GET /hearings` 400 description (`POST /batches` is unchanged; 003's 
 a separate decision). That change is released (for example 0.2.1) and `api-bulkresulting` is bumped
 here. This is a merge gate, like T001: the feature does not merge to `main` until the bump has
 landed. No code change waits on it, since the generated interfaces do not change.
+
+*Status:* cleared on 2026-12-08. api PR #13 made the change and contract **0.3.0** released it
+(0.3.0 also carries #12's `TECHNICAL` → `TECHNICAL_FAILURE` rename of `BatchHearingStatus`, which this
+service already uses); `api-bulkresulting` is bumped to 0.3.0 with no code change.
 
 [NEEDS CLARIFICATION: do listing's range search and hearing's `get.hearings` (with `roomId`) return
 ended, unshared hearings for a past date as they do for today? To be confirmed in a test

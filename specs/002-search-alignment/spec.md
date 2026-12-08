@@ -163,7 +163,7 @@ The business-type filter accepts only the bulk business types in reference data 
 - **FR-021**: Rows MUST be grouped by consecutive courtroom, a new group starting where the labelled rows end; each group carries the courtroom's id, its name when known and the hearing date, and appears on every page it has rows on. The labelled part is the leading groups whose rows have `failedToShare` true; no field is added for it or for the headers.
 - **FR-022**: The search MUST NOT write to the batch store or the draft-ownership record.
 - **FR-023**: The batch store MUST hold the VALIDATION_FAILED hearing status and a draft-ownership record before this feature reads them. Both are created by 004's migration (V3); this feature adds no migration. The REFUSED batch status is added by 003.
-- **FR-024**: Requests, responses and problem details MUST follow `api-cp-crime-hearing-bulk-resulting` 0.2.0.
+- **FR-024**: Requests, responses and problem details MUST follow `api-cp-crime-hearing-bulk-resulting` 0.3.0 (0.2.0 with #19's no-date-range wording for `GET /hearings` and the `TECHNICAL_FAILURE` status name).
 
 ### Key Entities
 
