@@ -175,6 +175,7 @@ public class HearingSearchService {
     private List<CandidateHearing> loadCandidates(final CallerContext caller, final SearchFilter filter) {
         final List<BusinessType> businessTypes = filter.businessType()
                 .map(List::of)
+                // Ascending code order: a hearing returned under both keeps the first code (contract).
                 .orElse(List.of(BusinessType.ENF, BusinessType.ENF_AUTO));
         final Optional<String> session = filter.session() == CourtSession.ANY
                 ? Optional.empty()
@@ -192,7 +193,7 @@ public class HearingSearchService {
                 if (hearing.isMultiDay()) {
                     multiDay++;
                 } else {
-                    unique.putIfAbsent(hearing.hearingId(), hearing);
+                    unique.putIfAbsent(hearing.hearingId(), hearing.withBusinessType(businessType.getValue()));
                 }
             }
         }
