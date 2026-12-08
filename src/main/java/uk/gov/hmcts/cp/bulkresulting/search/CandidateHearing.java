@@ -61,7 +61,7 @@ public record CandidateHearing(UUID hearingId, LocalDate hearingDate, Optional<U
      * @return the hearing carrying the code
      */
     public CandidateHearing withBusinessType(final String code) {
-        return this;
+        return new CandidateHearing(hearingId, hearingDate, courtRoomId, hearingType, hearingDayCount, cases, code);
     }
 
     /**
