@@ -68,7 +68,7 @@ AEC slice); the due-row index, claims and slot columns (004's V3); the draft-own
 `template` is the only place prompt values are stored. Each stored line keeps `lineId`,
 `childLineIds`, `resultDefinitionId`, `shortCode`, `resultLabel`, `level`, `category`,
 `nonStandaloneAncillaryResult` (boolean), `autoPopulateBooleanResult` (a result definition id as a
-UUID string, as 0.2.0 types it) and `prompts[]` (`id`,
+UUID string) and `prompts[]` (`id`,
 `promptRef`, `label`, `value`, `welshValue`) as the contract names them. The line index is the array
 position.
 
@@ -109,7 +109,7 @@ FAILED; nothing moves a batch out of REFUSED or a row out of NOT_TAKEN.
 | `bulk_resulting_hearing_latest_outcome_idx` (`hearing_id`, `updated_at`) where status is not NOT_TAKEN | V1 | keeps NOT_TAKEN rows out of the "Failed to share" label |
 | `bulk_resulting_court_created_idx` (`court_centre_id`, `created_at`) | V1 | `GET /batches?court&days` |
 | `bulk_resulting_hearing` primary key (`bulk_id`, `hearing_id`) | V1 | `GET /batches/{bulkId}` rows |
-| `bulk_resulting_batch_ref_uidx` | V2 | keeps each `batch_ref` unique; support resolves a logged `batchRef` to its `bulkId` by a database query (no endpoint of 0.2.0 takes or returns `batchRef`, and none is built here), then reads the batch with `GET /batches/{bulkId}` |
+| `bulk_resulting_batch_ref_uidx` | V2 | keeps each `batch_ref` unique; support resolves a logged `batchRef` to its `bulkId` by a database query (no endpoint of the contract takes or returns `batchRef`, and none is built here), then reads the batch with `GET /batches/{bulkId}` |
 
 ## Columns later slices read from this feature
 

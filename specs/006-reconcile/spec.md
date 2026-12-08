@@ -204,7 +204,7 @@ a worker or event that changes a row first.
 - **004-hearing-pipeline**: poller, claims, numbered slots and the cap; event wait (FR-032); sending the attendance repeat (FR-030); running a resumed row; the shared-day rule (FR-020); the roll-up rule (FR-014); the one table of call outcomes (FR-034); the dispatch switch, which stays off until this feature's expired-wait rule is in place (FR-008a). Reconcile runs whether dispatch is on or off.
 - **005-outcome-events**: parking as CONFLICT_PENDING and ALL_TARGETS_SHARED_PENDING (FR-015); the draft-ownership record on a confirmed save (FR-014); late answers (FR-017) and late successes (FR-016), through its outcome source; STATE "207" (FR-018).
 - **007-observability**: names, measurements, the dashboard and the alerts on this feature's signals.
-- **API contract**: `api-cp-crime-hearing-bulk-resulting` 0.2.0; this feature adds nothing to it.
+- **API contract**: `api-cp-crime-hearing-bulk-resulting` 0.4.0, the release 003 pins; this feature adds nothing to it.
 - **Hearing context (external)**: `hearing.get-share-result-v2` and `hearing.get-draft-result-v2`, as the submitter. No hearing change.
 
 ## Out of scope

@@ -20,7 +20,7 @@ shared-results read for a STATE "207", made as the submitter. The subscription i
 behind an outcome source: the core never sees JMS, and 004's dispatch gate sends nothing until this
 source is active.
 
-Builds against **api 0.2.0** (no endpoint or field added). Depends on **003-batch-submit** (batches,
+Builds against **api 0.4.0**, the release 003 pins (no endpoint or field added). Depends on **003-batch-submit** (batches,
 rows, the due time, `batchRef`, REFUSED) and **004-hearing-pipeline** (V3 columns, including the
 draft-ownership table and the VALIDATION_FAILED row status, commit before send, the claim, slots,
 roll-up, shared-day rule, line ids, command reference, hearing query client). It needs nothing of
@@ -209,7 +209,7 @@ taken:
 
 *Checked against constitution 1.1.6, before design and again after it.*
 
-- **I. Contract First**: no endpoint, field or controller added; api 0.2.0 unchanged. The hearing
+- **I. Contract First**: no endpoint, field or controller added; api 0.4.0 (pinned by 003) unchanged. The hearing
   events and the one query are read into records that model only the fields listed in
   [contracts/](contracts/). PASS
 - **II. TDD**: every component starts from a failing test. The first test tasks land the

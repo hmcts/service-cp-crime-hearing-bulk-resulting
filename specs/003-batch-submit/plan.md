@@ -5,9 +5,9 @@
 ## Summary
 
 Adds `POST /batches`, `GET /batches/{bulkId}` and `GET /batches`, implementing the generated
-`BatchesApi` of `api-cp-crime-hearing-bulk-resulting` **0.2.0** (the one release carrying the search,
-config and batch endpoints; built against a draft `0.2.0-<sha>` until it is released, which a release
-build refuses). The submit checks the request, answers a replay, reads the submitter's profile, the
+`BatchesApi` of `api-cp-crime-hearing-bulk-resulting` **0.4.0** (the release that removes
+`HEARING_DATE_OUT_OF_RANGE` from `POST /batches`; the batch endpoints first came in 0.2.0; built
+against a draft `0.4.0-<sha>` until it is released, which a release build refuses). The submit checks the request, answers a replay, reads the submitter's profile, the
 court centre, every hearing, listing and the template's reference data as the submitter, takes the
 hearings in one transaction under the in-flight unique index and answers 202 (or 409
 `NO_HEARINGS_TAKEN`) without processing anything. The batch reads use the batch store only. Flyway
@@ -306,7 +306,7 @@ answer (202 or 409 `NO_HEARINGS_TAKEN`), exactly as a replay; found with another
 a replay would answer; not found → 503 `DEPENDENCY_UNAVAILABLE` (nothing was written, so a resend
 is checked afresh); that read failing too → 503, and the user's resend with the same `bulkId`
 settles it as a replay. So the blanket "503 wrote nothing" holds for every store failure except
-this last one, where the batch may have been recorded. Consequences: the 0.2.0 text of `POST
+this last one, where the batch may have been recorded. Consequences: the 0.4.0 text of `POST
 /batches` ("a refused request (400, 403, 422, 502 or 503) records nothing") gains this exception
 (Contract points, below), and the hearing UI keeps the `bulkId` of a submit answered 503 and resends
 with the same `bulkId`, never a new one, so the replay rule settles it (Release restriction,
@@ -324,7 +324,7 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
   `TakenBatchHearing` adding `step` and `failureCode` when set, a NOT_TAKEN row a
   `NotTakenBatchHearing` adding `takenByBulkId`. A null `attendance_type` reads as `NOT_PRESENT`.
   Unknown → 404 `BATCH_NOT_FOUND`; a `bulkId` that is not a UUID → 400 `INVALID_REQUEST`.
-- A stored batch or row status outside the 0.2.0 enum (V1's row check still admits
+- A stored batch or row status outside the 0.4.0 enum (V1's row check still admits
   `SLOTS_UNAVAILABLE`, which nothing in 003 to 006 writes) is never mapped to another value:
   `BatchModelMapper` fails explicitly, the read answers 503 `DEPENDENCY_UNAVAILABLE` as a batch store
   failure, and an ERROR line names the batch reference and the column, never the value of any other
@@ -362,7 +362,7 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
   `bulkresulting.get-batch` and `bulkresulting.list-batches` for members of the existing
   usersgroups group "Second Line Support" (`userAndGroupProvider.isMemberOfAnyOfTheSuppliedGroups`,
   as the estate's other services admit that group); no new role, no court scope, and no other
-  action admits the group (User Story 7 scenario 2; the 0.2.0 text of `getBatch` and
+  action admits the group (User Story 7 scenario 2; the 0.4.0 text of `getBatch` and
   `listBatches`).
 - FR-037: `cp-auth-rules-filter` 1.0.7 answers any failure of its permissions read with an empty
   identity (no groups, no permissions), so under the permission rule the answer on every endpoint
@@ -371,7 +371,7 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
   profile read then gets no answer (under the interim rule, or a transient outage between the two
   reads). `AuthorisationIT` pins the 403 per endpoint.
 
-### Refusal mapping (0.2.0 variants; problem type `about:blank`, `code` always set)
+### Refusal mapping (0.4.0 variants; problem type `about:blank`, `code` always set)
 
 | Cause | Status, code | Body |
 |---|---|---|
@@ -438,9 +438,9 @@ logged: the submitter's id, the clerk's name, a prompt value, a body, a defendan
   after a 503, is delivered and tested by the hearing UI's delivery owner. Rows a test submitted
   before then stay PENDING; this feature dispatches nothing.
 
-### Contract 0.2.0 points this plan relies on
+### Contract 0.4.0 points this plan relies on
 
-All are in the unreleased 0.2.0 of `api-cp-crime-hearing-bulk-resulting`; the release is published
+All are in the unreleased 0.4.0 of `api-cp-crime-hearing-bulk-resulting` (api PR #15); the release is published
 before either this service or the hearing UI generates models from it.
 
 - `TemplateResultLine.autoPopulateBooleanResult` is an optional string (`format: uuid`). The
@@ -459,12 +459,12 @@ before either this service or the hearing UI generates models from it.
 - The `submitBatch` 503 covers the batch store (timeouts and an exhausted take loop included), and
   its "a refused request records nothing" carries the uncertain-commit exception (Taking the
   hearings): a 503 may follow a recorded batch, and the client resends with the same `bulkId`.
-- 0.2.0 carries no AEC-only status or code (no RESERVING, SLOTS_UNAVAILABLE or slot refusal); the
+- 0.4.0 carries no AEC-only status or code (no RESERVING, SLOTS_UNAVAILABLE or slot refusal); the
   AEC slice adds them in its own release. 003 to 006 write no row status outside the contract enum;
   if one is read, the mapper fails explicitly (Batch reads, above).
 - The document's `info.version` stays the `0.0.0` placeholder by the api repository's convention;
-  the release build sets `0.2.0` from the tag. This feature builds against the draft
-  `0.2.0-<sha>` until the release, which a release build refuses.
+  the release build sets `0.4.0` from the tag. This feature builds against the draft
+  `0.4.0-<sha>` until the release, which a release build refuses.
 
 ### Seams with later slices
 
@@ -488,7 +488,7 @@ before either this service or the hearing UI generates models from it.
 
 *Constitution 1.1.6.*
 
-- I Contract first: `BatchesController implements BatchesApi` (0.2.0); generated models mapped to
+- I Contract first: `BatchesController implements BatchesApi` (0.4.0); generated models mapped to
   core records at the controller; CP answers read into records of the fields used. PASS
 - II TDD: test tasks precede implementation; the compile-safe seams listed under Test approach land
   with the first test task of each story, so every red run is a failing assertion. PASS
@@ -522,7 +522,7 @@ or unauthorised and a caller may always read their own profile."; the same Princ
 
 Kinds: **unit** (plain mocks, fixed clocks), **WireMock** (an adapter against stubbed CP APIs),
 **Testcontainers** (PostgreSQL only), **IT** (the service through `POST /batches` and the two reads,
-with WireMock and Testcontainers PostgreSQL). Every IT asserts the answer body against its 0.2.0
+with WireMock and Testcontainers PostgreSQL). Every IT asserts the answer body against its 0.4.0
 variant and, for each refusal, that no batch, row or template was stored.
 
 | Spec | Test | Kind |
@@ -530,11 +530,11 @@ variant and, for each refusal, that no batch, row or template was stored.
 | US1 1, FR-024 | `BatchSubmitIT`: three hearings, `IN_PERSON` and no attendance (stored `NOT_PRESENT`); 202 body; batch columns and rows as data-model.md, rows PENDING with `next_attempt_at` set | IT |
 | US1 2 | `BatchSubmitIT`: after a 202, `GET /hearings` for that court and date lists none of the hearings and the submitter's `inFlightCount` includes them | IT |
 | US1 3, SC-004, FR-003 | `RequestFingerprintTest` (hearing order ignored, template order kept, absent and null alike, attendance default); `BatchSubmitIT`: five sequential replays, identical bodies, one batch, no CP stub called on a replay; replay after `maxBatchSize` is lowered | unit, IT |
-| US1 4, FR-005 | `BatchSubmitIT`: yesterday's, a year-old, today's and tomorrow's hearing dates each accepted; no answer carries `HEARING_DATE_OUT_OF_RANGE` | IT |
+| US1 4, FR-005 | `BatchSubmitIT`, parameterised over a past (yesterday, a year ago), today's and a future (tomorrow, a year ahead) hearing date on a fixed Europe/London clock, with the stubs set for that date: each answered 202 when every check passes; no answer carries `HEARING_DATE_OUT_OF_RANGE` | IT |
 | US1 5, FR-025, FR-029 | `BatchSubmitIT`: WireMock journal shows only `GET` queries; every request carries the submitter's `CJSCPPUID` unchanged and `CPPCLIENTCORRELATIONID` when sent; no command path called | IT |
 | US2 1–2, 7, FR-008 | `CourtConsistencyCheckTest` (check order, every failing hearing named, first failing read in request order decides); `BatchSubmitIT` per code | unit, IT |
 | US2 3, FR-009 | `BatchSubmitIT`: hearing in a non-bulk session only → 400; the search's candidate cache primed beforehand is not used | IT |
-| US2 4 | `BatchSubmitIT`: tomorrow's date passes on to the court and hearing checks (accepted when they pass); unknown court → `COURT_NOT_FOUND` | IT |
+| US2 4 | `BatchSubmitIT`: a future date on which a requested hearing has no hearing day → 400 `HEARING_NOT_ON_DATE` naming it (the normal check decides, not the date); unknown court → `COURT_NOT_FOUND` | IT |
 | US2 5 | `BatchSubmitIT`: no placement stub exists; accepted | IT |
 | US2 6, FR-010 | `BatchSubmitIT` with a stubbed `BulkBusinessTypes` bean whose set gains a type: a hearing in that type's session accepted on the next submit (the 5-minute shared cache is tested in 002) | IT |
 | Listing truncation, FR-009 | `ListingClientTest`: `pageCount` 2 with a page below this service's cap → truncated; `results` 4,000 with `pageCount` 1 → not truncated; `results` above the entries returned with `pageCount` 1 (application filtering) → not truncated; missing `pageCount` → 502; `BatchSubmitIT`: each through the submit (422, 400, 400) | WireMock, IT |
@@ -558,7 +558,7 @@ variant and, for each refusal, that no batch, row or template was stored.
 | FR-033, FR-033a, SC-007 | `TelemetryReferenceTest` (withheld for submitter id, defendant id, master defendant id; `batch_ref` random); `TemplateCheckMetricsTest` and `LoggingSubmitObserverTest` (the fields written, no expected or sent value); `SubmitLogPrivacyIT`: log capture over the suites with marker values in every personal data field listed in the spec and in prompt values, none found; a withheld `bulkId` never logged, and no line carries the `bulkId` before the decision | unit, IT |
 | FR-034 | `MigrationV2IT`: V1 rows in each status kept, `hearing_date` filled and equal to `hearing_day` (a write that makes them differ refused), REFUSED admitted, no other check widened | Testcontainers |
 | Fixtures after V2 | The batch-store seed helpers of 001's and 002's suites (`HearingSearchIT`, `SearchLabelIT`, `BatchStateRepositoryIT` and the others that insert into `bulk_resulting`) and 002's quickstart seed write `hearing_date` (equal to `hearing_day`) and `template_validation_mode`, in the same task as V2, so those suites stay green once V2 is on `main` | Testcontainers, IT |
-| FR-035, SC-006 | `ProblemDetailsHandlerTest` and every IT: each refusal's body validated against its 0.2.0 variant | unit, IT |
+| FR-035, SC-006 | `ProblemDetailsHandlerTest` and every IT: each refusal's body validated against its 0.4.0 variant | unit, IT |
 | No RESERVING | `MigrationV2IT` and `BatchSubmitIT`: no RESERVING value, `reserve_until` or REFUSED row written by any suite | IT |
 | SC-001 | `SubmitTimingIT`: 100 hearings with WireMock fixed delays; asserts the call counts (one listing call per type, one result definition call, one notepad call per short code) and at most 10 hearing and notepad reads in flight. The 10-second p95 itself is measured in performance testing | IT |
 

@@ -11,12 +11,12 @@ docker compose up -d
 U='CJSCPPUID: 77777777-7777-4777-8777-777777777777'
 BASE=$BASE_URL/bulkresulting   # BASE_URL: the service's base URL (a local run: port 4550)
 
-submit() {   # $1 = bulkId, $2 = resultLabel, $3 = short code
+submit() {   # $1 = bulkId, $2 = resultLabel, $3 = short code, $4 = hearing date (default 2026-12-01)
   curl -s -i -X POST -H "$U" -H 'Content-Type: application/json' "$BASE/batches" -d @- <<JSON
 {
   "bulkId": "$1",
   "courtCentreId": "11111111-1111-4111-8111-111111111111",
-  "hearingDate": "2026-12-01",
+  "hearingDate": "${4:-2026-12-01}",
   "hearingIds": ["33333333-3333-4333-8333-000000000001", "33333333-3333-4333-8333-000000000002"],
   "attendanceType": "IN_PERSON",
   "template": [{
@@ -34,6 +34,8 @@ JSON
 # Refusals first: none of them stores anything.
 submit "$(uuidgen)" "Changed label" WDN          # 400 TEMPLATE_INVALID, LINE_FIELD on resultLabel
 submit "$(uuidgen)" "Enforcement warrant withdrawn" AECB   # 400 AECB_NOT_SUPPORTED
+# A future date is not refused as such: the stubbed hearings sit on 2026-12-01, so the hearing check decides.
+submit "$(uuidgen)" "Enforcement warrant withdrawn" WDN 2027-01-15   # 400 HEARING_NOT_ON_DATE, both ids
 
 # Accepted, then replayed.
 B=$(uuidgen)

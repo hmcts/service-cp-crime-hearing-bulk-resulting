@@ -21,7 +21,7 @@ A legal adviser has selected enforcement hearings from one court and one hearing
 1. **Given** three hearings at the court on the hearing date, each in an `ENF` or `ENF_AUTO` session, and a WDN template that matches reference data, **When** they are submitted with attendance "In person" (or none, recorded as "Not present"), **Then** the answer is 202 with the `bulkId`, 3 taken and no NOT_TAKEN hearings; the batch is IN_PROGRESS with the court centre, hearing date, template as sent, attendance, submitter, court clerk profile and template check mode; each hearing is PENDING and due at once.
 2. **Given** an accepted batch, **When** any user searches that court and date, **Then** none of its hearings is listed and the submitter's in-flight count includes them.
 3. **Given** an accepted batch, **When** the same user resends the same submission with the same `bulkId`, alone or at the same moment as the first, **Then** there is one batch and every answer is the same 202 body.
-4. **Given** yesterday's hearings that were not resulted, **When** they are submitted today with that hearing date, **Then** the submission is accepted.
+4. **Given** hearings on a past date (yesterday's, not resulted), today's date or a future date, **When** they are submitted with that hearing date and every other check passes, **Then** the submission is accepted (202).
 5. **Given** any accepted submission, **Then** the answer did not wait for any hearing to be processed, no hearing command was sent, and every Common Platform call carried the submitter's `CJSCPPUID` unchanged.
 
 ### User Story 2 - Only hearings of this court, this date and an enforcement session are taken (Priority: P1)
@@ -34,7 +34,7 @@ A request can name any hearing, so before taking any, the service proves from th
 1. **Given** one requested hearing at another court centre, **Then** the answer is 400 `HEARING_NOT_AT_COURT` naming it, and no hearing is taken.
 2. **Given** one hearing with no hearing day on the batch's date, **Then** 400 `HEARING_NOT_ON_DATE` naming it; **given** one hearing does not return to the submitter, 400 `HEARING_NOT_FOUND`.
 3. **Given** one hearing listed only in a session that is not of a bulk business type, **Then** 400 `HEARING_NOT_BULK_BUSINESS_TYPE` naming it, even if a search listed it in an `ENF` session a minute earlier.
-4. **Given** a hearing date of tomorrow or later, **Then** the date is accepted and the submit goes on to the other checks, as for today or an earlier date (business-confirmed, 8 Dec 2026). **Given** a court centre id that reference data does not hold, 400 `COURT_NOT_FOUND`.
+4. **Given** a future hearing date on which a requested hearing has no hearing day, **Then** 400 `HEARING_NOT_ON_DATE` naming it: the date is not refused for being in the future, and the normal checks decide, as for any date (business-confirmed, 8 Dec 2026). **Given** a court centre id that reference data does not hold, 400 `COURT_NOT_FOUND`.
 5. **Given** a submitter with no placement at the court, **When** every hearing passes the checks, **Then** the submission is accepted.
 6. **Given** reference data newly marks a third business type as bulk, **When** at most 5 minutes have passed, **Then** hearings in its sessions are accepted, with no release.
 7. **Given** one hearing not found and another at another court, **Then** the answer is 400 `HEARING_NOT_FOUND` naming only the first.
