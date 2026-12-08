@@ -17,9 +17,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -34,11 +31,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -99,16 +93,6 @@ class SearchDraftIT {
         registry.add("bulkresulting.cp.base-url", WIREMOCK::baseUrl);
         registry.add("authz.http.identity-url-template", () -> WIREMOCK.baseUrl()
                 + "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions");
-    }
-
-    /** Fixes today as 2 December 2026, so the stubbed hearing day (1 December 2026) is yesterday. */
-    @TestConfiguration
-    static class FixedClock {
-        @Bean
-        @Primary
-        Clock fixedClock() {
-            return Clock.fixed(Instant.parse("2026-12-02T09:00:00Z"), ZoneId.of("Europe/London"));
-        }
     }
 
     @BeforeEach

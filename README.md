@@ -32,7 +32,7 @@ The service calls each Common Platform API **as the user** (`CJSCPPUID` passed t
 6. **batch store**, one read-only snapshot: decides what is hidden, the "failed to share" flag (from the latest bulk attempt) and the caller's in-flight count.
 7. **progression**: the account number of each case on the page shown.
 
-The hearing date is today or any earlier date (today in Europe/London); a future date is refused.
+The hearing date may be any date, past or future: there is no date-range restriction. Only a missing or malformed date is refused (400 `INVALID_FILTER`).
 
 ## Configuration
 

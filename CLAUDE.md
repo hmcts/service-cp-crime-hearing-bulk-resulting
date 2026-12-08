@@ -6,8 +6,8 @@ of them in one action. Every call it makes to the Common Platform (CP) context A
 the user**: the `CJSCPPUID` header set by the IDAM gateway is passed through unchanged.
 
 Feature 001-hearing-search is built and on `main`; `002-search-alignment` phases 1 to 6 change it
-on that feature's branch. `GET /hearings` takes a court's OU code and one hearing date, today or any
-earlier date, Europe/London (a future date is 400 `HEARING_DATE_OUT_OF_RANGE`), with an optional
+on that feature's branch. `GET /hearings` takes a court's OU code and one hearing date, any date past or
+future with no range restriction (only a missing or malformed date is 400 `INVALID_FILTER`), with an optional
 courtroom, session and business type (a code outside the bulk business types, today the fixed
 `ENF` / `ENF_AUTO` until 002's User Story 5 reads them from reference data, is 400
 `BUSINESS_TYPE_NOT_ALLOWED`). A missing or non-UUID `CJSCPPUID` is 401 before any other check. It
@@ -145,8 +145,8 @@ Features, in order (constitution 1.1.6, Increments):
 1. `001-hearing-search` — specified and implemented, on `main` (`specs/001-hearing-search/`:
    `spec.md`, `plan.md`, `data-model.md`, `contracts/`, `quickstart.md`, `tasks.md`,
    `checklists/`).
-2. `002-search-alignment` — align hearing search with the design: past dates with no look-back
-   limit, hide drafted hearings, failed hearings first. Tasked; phases 1 to 6 built on its branch.
+2. `002-search-alignment` — align hearing search with the design: any hearing date, past or
+   future, with no range restriction, hide drafted hearings, failed hearings first. Tasked; phases 1 to 6 built on its branch.
    Open: T001 (past dates confirmed in a test environment, a merge gate), User Story 5 (waits for
    reference data's bulk flag), phases 7a and 7b (wait for 004's V3 and the ownership decision).
 3. `003-batch-submit` — submit a batch: validate, take the hearings, hand over. Specified and

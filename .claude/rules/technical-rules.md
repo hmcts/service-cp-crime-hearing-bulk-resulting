@@ -40,7 +40,7 @@ private ListingClient listingClient;
 ## Error Handling
 
 - Custom exceptions extending `RuntimeException`, typed by cause (for example
-  `HearingDateOutOfRangeException`, `DependencyUnavailableException`)
+  `BusinessTypeNotAllowedException`, `DependencyUnavailableException`)
 - **NEVER swallow exceptions.** No empty catch blocks, no catch-and-log-and-continue, no returning an
   empty list or a success value from a catch block. Catch only to classify and rethrow
 - One `@ControllerAdvice` maps exceptions to RFC 9457 problem details; controllers never build error

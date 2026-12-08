@@ -65,7 +65,7 @@ A change ships only when all applicable gates are green:
    502 or 503 problem detail, never a 500, an empty result or a partial page presented as success. No empty catch, no
    catch-and-continue, no success returned from a catch block. Reviewers reject on sight.
 5. **Search-correctness gate.** Only allocated hearings of the bulk business types at the
-   requested court on the requested hearing date (today or earlier) are returned; in-flight
+   requested court on the requested hearing date (any date, past or future) are returned; in-flight
    hearings, hearings shared by bulk and hearings with a draft that is not bulk's own are hidden;
    failed shares are labelled from the latest batch; labelled rows come first, then courtroom
    groups, at most 100 rows per page; the account number is added for the page shown only. Each rule is pinned by a test.

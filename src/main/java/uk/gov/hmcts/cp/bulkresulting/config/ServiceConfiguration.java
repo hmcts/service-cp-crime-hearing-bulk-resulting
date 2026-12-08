@@ -2,7 +2,6 @@ package uk.gov.hmcts.cp.bulkresulting.config;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
-import java.time.Clock;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -39,17 +38,6 @@ import uk.gov.hmcts.cp.bulkresulting.web.CallerIdentityInterceptor;
 /** Wires the search from the bound {@code bulkresulting.*} settings. */
 @Configuration(proxyBeanMethods = false)
 public class ServiceConfiguration {
-
-    /**
-     * The clock that decides what today is.
-     *
-     * @param properties the settings
-     * @return the clock
-     */
-    @Bean
-    public Clock clock(final BulkResultingProperties properties) {
-        return Clock.system(properties.search().timeZone());
-    }
 
     /**
      * The Common Platform HTTP client.
@@ -171,12 +159,11 @@ public class ServiceConfiguration {
     /**
      * The filter factory.
      *
-     * @param clock the clock
      * @return the factory
      */
     @Bean
-    public SearchFilterFactory searchFilterFactory(final Clock clock) {
-        return new SearchFilterFactory(clock);
+    public SearchFilterFactory searchFilterFactory() {
+        return new SearchFilterFactory();
     }
 
     /**

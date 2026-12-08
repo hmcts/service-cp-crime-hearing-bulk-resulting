@@ -3,10 +3,7 @@ package uk.gov.hmcts.cp.bulkresulting.search;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -14,11 +11,9 @@ import org.junit.jupiter.api.Test;
 
 class SearchFilterFactoryTest {
 
-    private static final ZoneId LONDON = ZoneId.of("Europe/London");
-    // 23:30 UTC on 30 June is 00:30 on 1 July in London (summer time): today is 1 July.
-    private static final Clock SUMMER_CLOCK = Clock.fixed(Instant.parse("2026-06-30T23:30:00Z"), LONDON);
+    // The factory reads no clock: TODAY is only a reference point for the dates either side of it.
     private static final LocalDate TODAY = LocalDate.of(2026, 7, 1);
-    private final SearchFilterFactory factory = new SearchFilterFactory(SUMMER_CLOCK);
+    private final SearchFilterFactory factory = new SearchFilterFactory();
 
     @Nested
     @DisplayName("Hearing date: any date, past or future")
@@ -26,45 +21,33 @@ class SearchFilterFactoryTest {
 
         @Test
         void create_with_today_should_accept_it() {
-            assertAccepted(factory, TODAY);
+            assertAccepted(TODAY);
         }
 
         @Test
         void create_with_yesterday_should_accept_it() {
-            assertAccepted(factory, TODAY.minusDays(1));
+            assertAccepted(TODAY.minusDays(1));
         }
 
         @Test
         void create_with_a_date_a_year_ago_should_accept_it_as_there_is_no_look_back_limit() {
-            assertAccepted(factory, TODAY.minusDays(365));
+            assertAccepted(TODAY.minusDays(365));
         }
 
         @Test
         void create_with_tomorrow_should_accept_it_as_there_is_no_date_restriction() {
-            assertAccepted(factory, TODAY.plusDays(1));
+            assertAccepted(TODAY.plusDays(1));
         }
 
         @Test
         void create_with_a_date_a_year_ahead_should_accept_it_as_there_is_no_look_ahead_limit() {
-            assertAccepted(factory, TODAY.plusDays(365));
+            assertAccepted(TODAY.plusDays(365));
         }
 
         @Test
-        void create_just_after_midnight_in_summer_time_should_accept_the_days_either_side() {
-            assertAccepted(factory, LocalDate.of(2026, 6, 30));
-            assertAccepted(factory, LocalDate.of(2026, 7, 1));
-            assertAccepted(factory, LocalDate.of(2026, 7, 2));
-        }
-
-        @Test
-        void create_just_after_midnight_in_winter_time_should_accept_the_days_either_side() {
-            // 00:30 GMT on 1 January: London and UTC agree.
-            final SearchFilterFactory winter =
-                    new SearchFilterFactory(Clock.fixed(Instant.parse("2027-01-01T00:30:00Z"), LONDON));
-
-            assertAccepted(winter, LocalDate.of(2026, 12, 31));
-            assertAccepted(winter, LocalDate.of(2027, 1, 1));
-            assertAccepted(winter, LocalDate.of(2027, 1, 2));
+        void create_with_the_earliest_and_latest_dates_should_accept_them() {
+            assertAccepted(LocalDate.MIN);
+            assertAccepted(LocalDate.MAX);
         }
 
         @Test
@@ -87,8 +70,8 @@ class SearchFilterFactoryTest {
                     .hasMessageContaining("businessType");
         }
 
-        private void assertAccepted(final SearchFilterFactory filterFactory, final LocalDate date) {
-            assertThat(filterFactory.create("B01AA00", date, null, null, null, null).hearingDate())
+        private void assertAccepted(final LocalDate date) {
+            assertThat(factory.create("B01AA00", date, null, null, null, null).hearingDate())
                     .isEqualTo(date);
         }
     }

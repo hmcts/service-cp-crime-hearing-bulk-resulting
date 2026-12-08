@@ -78,9 +78,9 @@ responsibility and what it may depend on; keep them true as code lands.
   the user.
 - **What is searched.** Allocated hearings of the bulk business types (the `BulkBusinessTypes`
   port: the fixed `ENF` / `ENF_AUTO` until 002's User Story 5 reads them from reference data) at
-  the requested court on the requested hearing date, which must be today or any earlier date, with
-  no look-back limit, Europe/London (a future date is 400 `HEARING_DATE_OUT_OF_RANGE`, before any
-  CP call; the problem detail does not echo the date). A given business type outside the set is
+  the requested court on the requested hearing date, which may be any date, past or future, with
+  no range restriction (only a missing or malformed date is 400 `INVALID_FILTER`, before any CP
+  call; `HEARING_DATE_OUT_OF_RANGE` is retired and no request produces it). A given business type outside the set is
   400 `BUSINESS_TYPE_NOT_ALLOWED`. Listing's range search is called once per type with that date
   as both `startDate` and `endDate`; a missing or non-integer total is 502, a total at the cap or
   a `pageCount` above 1 is 422 `TOO_MANY_RESULTS`.

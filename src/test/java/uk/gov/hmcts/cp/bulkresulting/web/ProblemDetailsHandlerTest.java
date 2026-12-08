@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.MissingRequestHeaderException;
-import uk.gov.hmcts.cp.bulkresulting.search.HearingDateOutOfRangeException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidCallerException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 
@@ -33,15 +32,6 @@ class ProblemDetailsHandlerTest {
                 .isEqualTo(401);
         assertThat(handler.missingHeader(new MissingRequestHeaderException("X-OTHER", parameter)).getStatus())
                 .isEqualTo(400);
-    }
-
-    @Test
-    void hearing_date_out_of_range_should_be_400_with_its_own_code() {
-        final ProblemDetail problem = handler.hearingDateOutOfRange(
-                new HearingDateOutOfRangeException("hearingDate must not be in the past"));
-
-        assertThat(problem.getStatus()).isEqualTo(400);
-        assertThat(problem.getProperties()).containsEntry("code", "HEARING_DATE_OUT_OF_RANGE");
     }
 
     @Test

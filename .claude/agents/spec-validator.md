@@ -56,7 +56,7 @@ On every consumed call: the inbound `CJSCPPUID` passed through unchanged, exact 
 
 ### 2. Hearing search behaviour (feature 001)
 - Every functional requirement and acceptance scenario in `specs/001-hearing-search/spec.md` has code and a test.
-- No check of the user's court placements; bulk business types only (400 `BUSINESS_TYPE_NOT_ALLOWED` otherwise); `hearingDate` today or any earlier date, no look-back limit (a future date is 400 `HEARING_DATE_OUT_OF_RANGE`).
+- No check of the user's court placements; bulk business types only (400 `BUSINESS_TYPE_NOT_ALLOWED` otherwise); `hearingDate` any date, past or future, with no range restriction (only a missing or malformed date is 400 `INVALID_FILTER`; no code path produces the retired `HEARING_DATE_OUT_OF_RANGE`).
 - Share state once per (hearing date, courtroom); in-flight, shared-by-bulk and drafted hearings hidden; failed shares labelled from the latest batch.
 - Account number for the page returned only; labelled rows first, then courtroom groups; 100 per page.
 - The displayed defendant is the first defendant of the first case, in listing's order.

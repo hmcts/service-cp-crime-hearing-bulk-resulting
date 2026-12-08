@@ -70,8 +70,11 @@ environment with a past-dated fixture before User Story 1 is tasked. Default: pa
 today. If they do not, User Story 1 is not tasked until the listing and hearing owners have been
 asked for the change; the other stories go ahead.]
 
-*Status (Phase 3):* not yet confirmed. User Story 1 (T007, T008, T010 to T015) was built on the
-default above, that past dates behave as today, by decision of the feature owner. T001 stays open
+*Status (Phase 3):* not yet confirmed. T001 still concerns past dates only: whether listing and
+hearing return ended, unshared hearings for a past date. Future dates need no confirmation (they are
+listed, unshared hearings like today's; #19, T043 and T044 removed the range check). User Story 1
+(T007, T008, T010 to T015) was built on the default above, that past dates behave as today, by
+decision of the feature owner. T001 stays open
 and is a merge gate: the feature does not merge until T001's outcome is recorded here. The WireMock
 tests pin this service's behaviour only; they cannot show what listing and hearing return for a
 past date.

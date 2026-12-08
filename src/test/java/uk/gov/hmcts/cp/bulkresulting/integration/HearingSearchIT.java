@@ -20,9 +20,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -36,11 +33,8 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -99,16 +93,6 @@ class HearingSearchIT {
         registry.add("bulkresulting.cp.base-url", WIREMOCK::baseUrl);
         registry.add("authz.http.identity-url-template", () -> WIREMOCK.baseUrl()
                 + "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions");
-    }
-
-    /** Fixes today as 2 December 2026, so the stubbed hearing day (1 December 2026) is yesterday. */
-    @TestConfiguration
-    static class FixedClock {
-        @Bean
-        @Primary
-        Clock fixedClock() {
-            return Clock.fixed(Instant.parse("2026-12-02T09:00:00Z"), ZoneId.of("Europe/London"));
-        }
     }
 
     @BeforeEach
@@ -264,6 +248,16 @@ class HearingSearchIT {
             assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-03&businessType=REM&courtRoomId="
                     + UUID.randomUUID(), USER), 400, "BUSINESS_TYPE_NOT_ALLOWED");
             WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
+        }
+
+        @Test
+        void search_for_any_hearing_date_should_never_answer_hearing_date_out_of_range() throws Exception {
+            for (final String date : List.of("0001-01-01", "2025-12-02", "2026-12-01", "2026-12-02", "2026-12-03",
+                    "2026-12-30", "2026-12-31", "2027-12-02", "9999-12-31")) {
+                assertSearched(date);
+            }
+            // A combined fault with a malformed date answers the parameters, never the retired code.
+            assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-13-01", USER), 400, "INVALID_FILTER");
         }
 
         private void assertSearched(final String date) throws Exception {
