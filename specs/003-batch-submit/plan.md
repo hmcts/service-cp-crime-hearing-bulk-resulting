@@ -35,7 +35,7 @@ live there), as well as User Story 7 and the parity gate below.
 **Language/Version**: Java 25
 **Primary Dependencies**: Spring Boot 4.1 (web, validation, JDBC, Flyway, actuator, Micrometer), RestClient on the JDK HTTP client, Caffeine (002's business type cache only), cp-auth-rules-filter 1.0.7
 **Storage**: PostgreSQL 15; Flyway `V2__batch_submit.sql` ([data-model.md](data-model.md))
-**Testing**: JUnit 5, AssertJ, Mockito; WireMock for the CP APIs; Testcontainers PostgreSQL for the store, the migration and the concurrency suites; fixed clocks either side of midnight (Europe/London, winter and summer)
+**Testing**: JUnit 5, AssertJ, Mockito; WireMock for the CP APIs; Testcontainers PostgreSQL for the store, the migration and the concurrency suites
 **Target Platform**: AKS via the shared `springboot-app` chart; development test environments only until User Story 7 (release restriction)
 **Project Type**: web service
 **Performance Goals**: SC-001 (100 hearings answered within 10 s at p95): hearing reads at most 10 in flight; one listing call per bulk business type; one result definition call; one notepad call per distinct short code, at most 10 in flight; one transaction for the take
@@ -60,28 +60,27 @@ live there), as well as User Story 7 and the parity gate below.
    further check (so a replay is answered even if `maxBatchSize` has been lowered since).
 4. **Size** (FR-004): more ids than `bulkresulting.search.max-batch-size` (the value `GET /config`
    publishes) → 400 `BATCH_SIZE_EXCEEDED`.
-5. **Date** (FR-005): after today in `bulkresulting.search.time-zone` (Europe/London), from the
-   existing `Clock` → 400 `HEARING_DATE_OUT_OF_RANGE`. No lower limit.
-6. **Submitter profile** (FR-006): usersgroups logged-in user details.
-7. **Court** (FR-007): reference data organisation unit by `courtCentreId` → its OU code.
-8. **Hearings** (FR-008): every hearing's `hearing.get.hearing`, at most 10 in flight
+   No date-range check follows (FR-005): any hearing date, past or future, is accepted.
+5. **Submitter profile** (FR-006): usersgroups logged-in user details.
+6. **Court** (FR-007): reference data organisation unit by `courtCentreId` → its OU code.
+7. **Hearings** (FR-008): every hearing's `hearing.get.hearing`, at most 10 in flight
    (`bulkresulting.cp.parallelism`). All reads complete before any check is judged; if any read
    fails, the failure of the first failing hearing in request order decides the answer and no
    further read is started. Then, in order: not found, at another court centre, no hearing day on
    the date; the first check any hearing fails decides the code and names every hearing failing it.
-9. **Telemetry reference** (FR-033a): decided once, here (see below).
-10. **Business type** (FR-009, FR-010): 002's `BulkBusinessTypes`, then one fresh listing range
+8. **Telemetry reference** (FR-033a): decided once, here (see below).
+9. **Business type** (FR-009, FR-010): 002's `BulkBusinessTypes`, then one fresh listing range
     search per bulk business type (the search's candidate cache is not used). A requested hearing is
     confirmed when its id is in any answer's `hearings[]`. Unconfirmed hearings → 400
     `HEARING_NOT_BULK_BUSINESS_TYPE` naming each, unless any answer has further pages
     (`pageCount` above 1), then 422 `TOO_MANY_RESULTS`.
-11. **Template** (FR-012 to FR-018): result definitions for the date (every mode) → the next-hearing
+10. **Template** (FR-012 to FR-018): result definitions for the date (every mode) → the next-hearing
     check (`AECB_NOT_SUPPORTED`) → notepad definitions (`enforce`, `log-only`) → bulk guards and the
     consistency checks, collected into one `TEMPLATE_INVALID`. Log-only differences go to the
-    `TemplateCheckRecorder` before step 12, whether the submit is then accepted or refused.
-12. **Take and hand over** (FR-020 to FR-025): one transaction; 202 or 409 `NO_HEARINGS_TAKEN`.
+    `TemplateCheckRecorder` before step 11, whether the submit is then accepted or refused.
+11. **Take and hand over** (FR-020 to FR-025): one transaction; 202 or 409 `NO_HEARINGS_TAKEN`.
 
-Steps 6 to 11 are reads: the submit sends no command, reads no draft or shared result and takes no
+Steps 5 to 10 are reads: the submit sends no command, reads no draft or shared result and takes no
 in-flight slot. Each CP read goes through `CpHttpClient` with its timeouts and bounded retries, and
 its adapter's response checks (contracts/consumed-apis.md). Whatever step decides the answer, from
 step 2 on, `SubmitObserver.submitFinished` is called once with it (Logging, below).
@@ -378,7 +377,6 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
 |---|---|---|
 | Unreadable body, undeclared property, missing or malformed field, empty list, repeated hearing id | 400 `INVALID_REQUEST` | `SubmitRequestProblem` |
 | More hearings than `maxBatchSize` | 400 `BATCH_SIZE_EXCEEDED` | `SubmitRequestProblem` |
-| Hearing date after today | 400 `HEARING_DATE_OUT_OF_RANGE` | `SubmitRequestProblem` |
 | Organisation unit 404 or without `oucode` | 400 `COURT_NOT_FOUND` | `SubmitRequestProblem` |
 | Hearing 404 or without `hearing` | 400 `HEARING_NOT_FOUND` | `HearingCheckProblem` |
 | `hearing.courtCentre.id` is another court centre | 400 `HEARING_NOT_AT_COURT` | `HearingCheckProblem` |
@@ -413,8 +411,9 @@ logged: the submitter's id, the clerk's name, a prompt value, a body, a defendan
 
 - FR-016, template check mode per environment: `enforce` everywhere (code default); an environment
   may set `log-only` through its Helm values without a code change.
-- FR-005, future hearing dates: refused (`HEARING_DATE_OUT_OF_RANGE`) until the business decides
-  otherwise; a change would alter `RequestChecks` and 002's search date rule together.
+- FR-005, hearing dates: no range check (business-confirmed, 8 Dec 2026); any past or future date
+  is accepted, as in 002's search. `RequestChecks` reads no clock and `HEARING_DATE_OUT_OF_RANGE` is
+  never produced.
 - Batch reads: the interim rule, then the permission or "Second Line Support" once User Story 7
   lands (above). `days` up to 90 and SC-001's 10 seconds are starting values. No business-rule
   validation of results.
@@ -531,11 +530,11 @@ variant and, for each refusal, that no batch, row or template was stored.
 | US1 1, FR-024 | `BatchSubmitIT`: three hearings, `IN_PERSON` and no attendance (stored `NOT_PRESENT`); 202 body; batch columns and rows as data-model.md, rows PENDING with `next_attempt_at` set | IT |
 | US1 2 | `BatchSubmitIT`: after a 202, `GET /hearings` for that court and date lists none of the hearings and the submitter's `inFlightCount` includes them | IT |
 | US1 3, SC-004, FR-003 | `RequestFingerprintTest` (hearing order ignored, template order kept, absent and null alike, attendance default); `BatchSubmitIT`: five sequential replays, identical bodies, one batch, no CP stub called on a replay; replay after `maxBatchSize` is lowered | unit, IT |
-| US1 4, edge midnight | `RequestChecksTest`: today and yesterday accepted, tomorrow refused, with fixed clocks at 23:30 UTC 30 June and 00:30 GMT 1 January (Europe/London) | unit |
+| US1 4, FR-005 | `BatchSubmitIT`: yesterday's, a year-old, today's and tomorrow's hearing dates each accepted; no answer carries `HEARING_DATE_OUT_OF_RANGE` | IT |
 | US1 5, FR-025, FR-029 | `BatchSubmitIT`: WireMock journal shows only `GET` queries; every request carries the submitter's `CJSCPPUID` unchanged and `CPPCLIENTCORRELATIONID` when sent; no command path called | IT |
 | US2 1–2, 7, FR-008 | `CourtConsistencyCheckTest` (check order, every failing hearing named, first failing read in request order decides); `BatchSubmitIT` per code | unit, IT |
 | US2 3, FR-009 | `BatchSubmitIT`: hearing in a non-bulk session only → 400; the search's candidate cache primed beforehand is not used | IT |
-| US2 4 | `RequestChecksTest`; `BatchSubmitIT`: tomorrow → 400 with no stub called; unknown court → `COURT_NOT_FOUND` | unit, IT |
+| US2 4 | `BatchSubmitIT`: tomorrow's date passes on to the court and hearing checks (accepted when they pass); unknown court → `COURT_NOT_FOUND` | IT |
 | US2 5 | `BatchSubmitIT`: no placement stub exists; accepted | IT |
 | US2 6, FR-010 | `BatchSubmitIT` with a stubbed `BulkBusinessTypes` bean whose set gains a type: a hearing in that type's session accepted on the next submit (the 5-minute shared cache is tested in 002) | IT |
 | Listing truncation, FR-009 | `ListingClientTest`: `pageCount` 2 with a page below this service's cap → truncated; `results` 4,000 with `pageCount` 1 → not truncated; `results` above the entries returned with `pageCount` 1 (application filtering) → not truncated; missing `pageCount` → 502; `BatchSubmitIT`: each through the submit (422, 400, 400) | WireMock, IT |
@@ -589,7 +588,7 @@ specs/003-batch-submit/
 
 ```text
 src/main/java/uk/gov/hmcts/cp/bulkresulting/
-├── submit/        BatchSubmissionService (steps 3 to 12), RequestChecks (repeats, size, date),
+├── submit/        BatchSubmissionService (steps 3 to 11), RequestChecks (repeats, size),
 │                  CourtConsistencyCheck, RequestFingerprint, TelemetryReference, BatchReads;
 │                  records Submission, TemplateLine, TemplatePrompt, AttendanceType,
 │                  SubmitterProfile, HearingFacts, SubmitResult, BatchView, BatchSummaryView;

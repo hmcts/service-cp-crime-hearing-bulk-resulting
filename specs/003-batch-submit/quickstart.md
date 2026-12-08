@@ -68,7 +68,7 @@ Expected:
 - Resending under `$B` with a changed label gives 409 `BULK_ID_REUSED`, and the batch read of `$B`
   is unchanged.
 
-More refusals to try, on a fresh stack: no `CJSCPPUID` header (401); tomorrow's date (400 `HEARING_DATE_OUT_OF_RANGE`, no stub called);
+More refusals to try, on a fresh stack: no `CJSCPPUID` header (401);
 101 hearing ids (400 `BATCH_SIZE_EXCEEDED`); a hearing id the stubs do not hold (400
 `HEARING_NOT_FOUND`); an extra property in the body or a hearing id given twice (400
 `INVALID_REQUEST`); a `CJSCPPUID` that is not a UUID (401 `UNAUTHENTICATED`); `days=91` on the list
