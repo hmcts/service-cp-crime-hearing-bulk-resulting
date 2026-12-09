@@ -110,12 +110,10 @@ past date.
   filter and flag to every environment this service is deployed to; the filter, the flag, the
   no-flag answer and that rollout are reference data's change, raised with its owners as a
   dependency, not work in this repository.
-- [NEEDS CLARIFICATION: name of the filter parameter and the per-entry flag on rota business types,
-  and how the filter combines with the endpoint's existing `jurisdiction` default and validity
-  dates. Default: `bulkResulting` for both; no `jurisdiction` sent (reference data then answers
-  for the magistrates' jurisdiction); validity applied by reference data as it is today.] The
-  agreed names, the response shape (`rotaBusinessTypes[]`) and reference data's answer when no
-  entry is flagged are a rollout prerequisite of User Story 5, recorded in
+- The filter parameter and the per-entry flag are both `bulkResulting`, as reference data built them
+  on `team/CRA-395` (T031); no `jurisdiction` is sent (reference data then answers for the
+  magistrates' jurisdiction) and validity is applied by reference data as it is today. The response
+  shape and the answer when no entry is flagged are recorded in
   [contracts/consumed-apis.md](contracts/consumed-apis.md).
 - The adapter reads `rota-business-types` with the bulk filter, as the user, and keeps only entries
   whose own bulk flag is `true`. An environment that ignores the unknown filter returns every type
