@@ -198,4 +198,4 @@ not committed concurrently.
 Run each contiguous phase with the `phase-gate` skill (test-first, then code-reviewer, qa and
 spec-validator until every verdict passes).
 
-<!-- token-budget: compacted (level=medium) on 2026-12-07T16:16:53Z; original at tasks.full.md -->
+<!-- token-budget: compacted (level=medium) on 2026-12-07T16:16:53Z -->
