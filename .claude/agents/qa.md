@@ -40,7 +40,7 @@ behaviour, not the exact name.
 ### Hearing Search Tests (feature 001)
 - **Identity** — a request without `CJSCPPUID` is refused before any downstream call; every CP call carries the inbound value unchanged (asserted on every WireMock stub)
 - **No placement check** — the search does not depend on the user's court placements (constitution Principle VI); the OU code is resolved to its court centre id and courtroom names through reference data
-- **Business types** — only allocated hearings of the bulk business types (`ENF` / `ENF_AUTO`, fixed until 002's User Story 5) are returned; a given code outside them is 400 `BUSINESS_TYPE_NOT_ALLOWED`; every row carries its business type
+- **Business types** — only allocated hearings of the bulk business types (the rota business types reference data flags `bulkResulting`, today `ENF` / `ENF_AUTO`) are returned; a given code outside them is 400 `BUSINESS_TYPE_NOT_ALLOWED`; every row carries its business type
 - **Date window** — any `hearingDate`, past or future, is accepted with no range restriction (today, earlier and later dates each pinned by a test); a missing or malformed `hearingDate` is 400 `INVALID_FILTER` before any CP call; no request answers the retired `HEARING_DATE_OUT_OF_RANGE`
 - **Share state** — hearing `get.hearings` called once per (hearing date, courtroom), not per hearing; shared hearings handled as the spec says
 - **Batch state** — in-flight and shared-by-bulk hearings are hidden; a hearing with a draft that is not bulk's own is hidden (draft read fresh, a failed read fails the search); "failed to share" comes from the latest batch's attempt (five failure statuses, NOT_TAKEN ignored)

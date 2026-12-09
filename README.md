@@ -13,7 +13,7 @@ The context path is `/bulkresulting`. Through the gateway the UI calls `/api/bul
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/hearings` | Allocated magistrates' enforcement hearings (ENF, ENF_AUTO) at a court that are eligible for bulk resulting: hearings that failed to share first, by the defendant's surname, then the rest grouped by courtroom, 100 rows per page, with the caller's in-flight count and the "failed to share" flag |
+| GET | `/hearings` | Allocated magistrates' enforcement hearings of the bulk business types (the rota business types reference data flags for bulk resulting) at a court that are eligible for bulk resulting: hearings that failed to share first, by the defendant's surname, then the rest grouped by courtroom, 100 rows per page, with the caller's in-flight count and the "failed to share" flag |
 | GET | `/config` | `maxBatchSize` |
 | GET | `/actuator/health` | Liveness and readiness (no user needed) |
 
@@ -24,8 +24,8 @@ it the service answers 401. Errors are RFC 9457 problem details with a `code`.
 
 The service calls each Common Platform API **as the user** (`CJSCPPUID` passed through):
 
-1. **reference data**: the court centre id and courtroom names for the OU code. The user's court placements are not checked (constitution Principle VI); usersgroups is read only by the authorisation filter, for permissions.
-2. **listing** range search, once per business type: the candidate hearing days. More than the configured maximum (4,000) is refused with 422. Multi-day hearings are dropped. Candidates are cached for 5 minutes per user and filter.
+1. **reference data**: the bulk business types, the rota business types it flags `bulkResulting` (held 5 minutes, shared; none flagged is 502), then the court centre id and courtroom names for the OU code. The user's court placements are not checked (constitution Principle VI); usersgroups is read only by the authorisation filter, for permissions.
+2. **listing** range search, once per business type: the candidate hearing days. More than the configured maximum (4,000) is refused with 422. Multi-day hearings are dropped. Candidates are cached for 5 minutes per user, filter and business types searched.
 3. **hearing** `get.hearings`, once per date and courtroom: hearings shared for the day, or with a court application, are dropped.
 4. **batch store** (Postgres), first read: hearings in flight in a bulk batch, and hearings bulk shared for the date, are hidden.
 5. **hearing** `get-draft-result-v2`, once per hearing left, at most 10 at once and never cached: a hearing with a draft is hidden from everyone (no draft is yet recognised as bulk's own). A failed read fails the search (403, 502 or 503).

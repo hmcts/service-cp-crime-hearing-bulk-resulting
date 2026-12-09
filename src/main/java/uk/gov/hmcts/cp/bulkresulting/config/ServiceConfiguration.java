@@ -2,9 +2,11 @@ package uk.gov.hmcts.cp.bulkresulting.config;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Ticker;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -15,11 +17,11 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import uk.gov.hmcts.cp.bulkresulting.batch.BatchStateRepository;
 import uk.gov.hmcts.cp.bulkresulting.batch.NoBulkDraftVersions;
 import uk.gov.hmcts.cp.bulkresulting.cp.CpHttpClient;
-import uk.gov.hmcts.cp.bulkresulting.cp.FixedBulkBusinessTypes;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingDraftClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingQueryClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ListingClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ProgressionClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataBulkBusinessTypes;
 import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataClient;
 import uk.gov.hmcts.cp.bulkresulting.search.BoundedParallel;
 import uk.gov.hmcts.cp.bulkresulting.search.CandidateHearing;
@@ -147,13 +149,16 @@ public class ServiceConfiguration {
     }
 
     /**
-     * The bulk business types: fixed until reference data marks them.
+     * The bulk business types: the rota business types reference data marks as bulk resulting, held
+     * for 5 minutes in one entry shared by every user.
      *
-     * @return the fixed set behind the bulk business types port
+     * @param http   the Common Platform HTTP client
+     * @param ticker the time source of the hold: a bound Caffeine ticker (tests only), else the system's
+     * @return the reference data adapter behind the bulk business types port
      */
     @Bean
-    public BulkBusinessTypes bulkBusinessTypes() {
-        return new FixedBulkBusinessTypes();
+    public BulkBusinessTypes bulkBusinessTypes(final CpHttpClient http, final ObjectProvider<Ticker> ticker) {
+        return new ReferenceDataBulkBusinessTypes(http, ticker.getIfAvailable(Ticker::systemTicker));
     }
 
     /**

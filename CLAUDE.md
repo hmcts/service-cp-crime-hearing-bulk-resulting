@@ -5,12 +5,12 @@ hearings (business types `ENF` / `ENF_AUTO`) at their court and, in later featur
 of them in one action. Every call it makes to the Common Platform (CP) context APIs is made **as
 the user**: the `CJSCPPUID` header set by the IDAM gateway is passed through unchanged.
 
-Feature 001-hearing-search is built and on `main`; `002-search-alignment` phases 1 to 6 change it
-on that feature's branch. `GET /hearings` takes a court's OU code and one hearing date, any date past or
+Feature 001-hearing-search is built and on `main`; `002-search-alignment` phases 1 to 7 (User
+Story 5 included) change it on that feature's branch. `GET /hearings` takes a court's OU code and one hearing date, any date past or
 future with no range restriction (only a missing or malformed date is 400 `INVALID_FILTER`), with an optional
-courtroom, session and business type (a code outside the bulk business types, today the fixed
-`ENF` / `ENF_AUTO` until 002's User Story 5 reads them from reference data, is 400
-`BUSINESS_TYPE_NOT_ALLOWED`). A missing or non-UUID `CJSCPPUID` is 401 before any other check. It
+courtroom, session and business type (a code outside the bulk business types, the rota business
+types reference data flags `bulkResulting`, read as the user and held 5 minutes, is 400
+`BUSINESS_TYPE_NOT_ALLOWED`; reference data flagging none is 502). A missing or non-UUID `CJSCPPUID` is 401 before any other check. It
 does not check the user's court placements. It resolves the OU code to the court centre id and
 courtroom names through reference data, searches listing's range search for allocated hearings of
 each bulk business type with that date as both `startDate` and `endDate`, drops multi-day hearings,
@@ -24,8 +24,8 @@ defendant's surname, then courtroom groups by surname; 100 per page (fixed). Acc
 from progression for the page shown. `GET /config` returns `maxBatchSize` (100) only.
 
 Not built yet, each a separate feature specified and planned before any of its code lands, in
-order: the rest of `002-search-alignment` (User Story 5, bulk business types from reference data;
-phases 7a and 7b, the draft-ownership reader after 004's V3), `003-batch-submit` (`POST /batches`, batch reads, the REFUSED batch status and the template check
+order: the rest of `002-search-alignment` (phases 7a and 7b, the draft-ownership reader after
+004's V3), `003-batch-submit` (`POST /batches`, batch reads, the REFUSED batch status and the template check
 mode setting), `004-hearing-pipeline` (save draft, attendance and share through the existing
 hearing commands, as the submitter), `005-outcome-events` (outcomes from the shared durable event
 subscription, behind one outcome source port), `006-reconcile` (waits, give-ups and unconfirmed
@@ -78,7 +78,7 @@ them, and a change to them is a cross-team event. The spec-validator agent check
 compliance after implementation.
 
 ## Scope Rule
-Constitution Principle X. Built: `001-hearing-search`; `002-search-alignment` phases 1 to 6 on its
+Constitution Principle X. Built: `001-hearing-search`; `002-search-alignment` phases 1 to 7 on its
 branch. Next, in order, each a separate feature with
 its own `specs/<NNN>-<slug>/` folder: `002-search-alignment`, `003-batch-submit`,
 `004-hearing-pipeline`, `005-outcome-events`, `006-reconcile`, `007-observability`. None of their
@@ -146,9 +146,9 @@ Features, in order (constitution 1.1.7, Increments):
    `spec.md`, `plan.md`, `data-model.md`, `contracts/`, `quickstart.md`, `tasks.md`,
    `checklists/`).
 2. `002-search-alignment` — align hearing search with the design: any hearing date, past or
-   future, with no range restriction, hide drafted hearings, failed hearings first. Tasked; phases 1 to 6 built on its branch.
-   Open: T001 (past dates confirmed in a test environment, a merge gate), User Story 5 (waits for
-   reference data's bulk flag), phases 7a and 7b (wait for 004's V3 and the ownership decision).
+   future, with no range restriction, hide drafted hearings, failed hearings first. Tasked; phases 1 to 7 built on its branch.
+   Open: T001 (past dates confirmed in a test environment, a merge gate), User Story 5's gate
+   (reference data's bulk flag released and set in every environment before merge), phases 7a and 7b (wait for 004's V3 and the ownership decision).
 3. `003-batch-submit` — submit a batch: validate, take the hearings, hand over. Specified and
    planned; next: `/speckit-tasks`.
 4. `004-hearing-pipeline` — per-hearing pipeline: save draft, attendance, share, as the submitter.

@@ -45,7 +45,7 @@ You are a senior Java / Spring Boot code reviewer for the Crime Common Platform 
 
 ### Code Quality (MEDIUM)
 - A problem-detail code that is free text rather than a bounded value
-- Business types outside the bulk business types (`ENF` / `ENF_AUTO`, fixed until 002's User Story 5) returned, in-flight, shared-by-bulk or drafted hearings not hidden, a cached draft read, failed shares not labelled from the latest batch
+- Business types outside the bulk business types (the rota business types reference data flags `bulkResulting`, today `ENF` / `ENF_AUTO`) returned, in-flight, shared-by-bulk or drafted hearings not hidden, a cached draft read, failed shares not labelled from the latest batch
 - Labelled rows not first, groups not split by courtroom and the label boundary, or a page larger than 100
 - The displayed defendant chosen other than as the first defendant of the first case in listing's order
 - Missing `@Transactional` where a read must be consistent across the batch tables

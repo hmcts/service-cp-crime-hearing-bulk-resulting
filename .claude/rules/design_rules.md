@@ -77,7 +77,8 @@ responsibility and what it may depend on; keep them true as code lands.
   The OU code is resolved to its court centre id and courtroom names through reference data, as
   the user.
 - **What is searched.** Allocated hearings of the bulk business types (the `BulkBusinessTypes`
-  port: the fixed `ENF` / `ENF_AUTO` until 002's User Story 5 reads them from reference data) at
+  port: the rota business types reference data flags `bulkResulting`, read as the user with
+  `bulkResulting=true`, held 5 minutes in one shared entry; none flagged is 502) at
   the requested court on the requested hearing date, which may be any date, past or future, with
   no range restriction (only a missing or malformed date is 400 `INVALID_FILTER`, before any CP
   call; `HEARING_DATE_OUT_OF_RANGE` is retired and no request produces it). A given business type outside the set is
