@@ -6,9 +6,10 @@ import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
-import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.baseUrl;
+import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.loopbackOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.http.Fault;
@@ -41,14 +42,14 @@ class ReferenceDataBulkBusinessTypesTest {
     private static final int ATTEMPTS = 2;
     private static final String BULK_TYPES = types(entry("ENF", "true"), entry("ENF_AUTO", "true"));
 
-    private final WireMockServer wireMock = new WireMockServer(options().dynamicPort());
+    private final WireMockServer wireMock = new WireMockServer(loopbackOptions());
     private final AtomicLong nanos = new AtomicLong(1_000L);
     private ReferenceDataBulkBusinessTypes adapter;
 
     @BeforeEach
     void start() {
         wireMock.start();
-        adapter = new ReferenceDataBulkBusinessTypes(new CpHttpClient(wireMock.baseUrl(), Duration.ofSeconds(1),
+        adapter = new ReferenceDataBulkBusinessTypes(new CpHttpClient(baseUrl(wireMock), Duration.ofSeconds(1),
                 Duration.ofSeconds(2), ATTEMPTS, Duration.ofMillis(1), Duration.ofMillis(1), wait -> {
                 }), nanos::get);
     }

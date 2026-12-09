@@ -1,7 +1,8 @@
 package uk.gov.hmcts.cp.bulkresulting.integration;
 
-import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.assertj.core.api.Assertions.assertThat;
+import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.baseUrl;
+import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.loopbackOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import java.io.IOException;
@@ -32,7 +33,7 @@ class ConfigIT {
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
     private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
-    private static final WireMockServer WIREMOCK = new WireMockServer(options().dynamicPort()
+    private static final WireMockServer WIREMOCK = new WireMockServer(loopbackOptions()
             .usingFilesUnderDirectory("docker/wiremock"));
     private static final HttpClient HTTP = HttpClient.newHttpClient();
 
@@ -52,8 +53,8 @@ class ConfigIT {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
-        registry.add("bulkresulting.cp.base-url", WIREMOCK::baseUrl);
-        registry.add("authz.http.identity-url-template", () -> WIREMOCK.baseUrl()
+        registry.add("bulkresulting.cp.base-url", () -> baseUrl(WIREMOCK));
+        registry.add("authz.http.identity-url-template", () -> baseUrl(WIREMOCK)
                 + "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions");
     }
 

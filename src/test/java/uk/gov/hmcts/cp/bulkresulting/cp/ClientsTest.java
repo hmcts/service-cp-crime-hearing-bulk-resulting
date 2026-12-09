@@ -7,9 +7,10 @@ import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
-import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.baseUrl;
+import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.loopbackOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import java.time.Duration;
@@ -34,13 +35,13 @@ class ClientsTest {
 
     private static final CallerContext CALLER = new CallerContext("user-1", Optional.empty());
 
-    private final WireMockServer wireMock = new WireMockServer(options().dynamicPort());
+    private final WireMockServer wireMock = new WireMockServer(loopbackOptions());
     private CpHttpClient http;
 
     @BeforeEach
     void start() {
         wireMock.start();
-        http = new CpHttpClient(wireMock.baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(2), 1,
+        http = new CpHttpClient(baseUrl(wireMock), Duration.ofSeconds(1), Duration.ofSeconds(2), 1,
                 Duration.ofMillis(1), Duration.ofMillis(1), wait -> {
         });
     }

@@ -8,8 +8,9 @@ import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
-import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.assertj.core.api.Assertions.assertThat;
+import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.baseUrl;
+import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.loopbackOptions;
 
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -79,7 +80,7 @@ class HearingSearchIT {
     @ServiceConnection
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
 
-    static final WireMockServer WIREMOCK = new WireMockServer(options().dynamicPort()
+    static final WireMockServer WIREMOCK = new WireMockServer(loopbackOptions()
             .usingFilesUnderDirectory("docker/wiremock"));
 
     @LocalServerPort
@@ -105,8 +106,8 @@ class HearingSearchIT {
 
     @DynamicPropertySource
     static void cpBaseUrl(final DynamicPropertyRegistry registry) {
-        registry.add("bulkresulting.cp.base-url", WIREMOCK::baseUrl);
-        registry.add("authz.http.identity-url-template", () -> WIREMOCK.baseUrl()
+        registry.add("bulkresulting.cp.base-url", () -> baseUrl(WIREMOCK));
+        registry.add("authz.http.identity-url-template", () -> baseUrl(WIREMOCK)
                 + "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions");
     }
 
