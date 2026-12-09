@@ -362,9 +362,9 @@ them.
 
 | Spec | Test | Kind |
 |---|---|---|
-| US1 1–2, SC-002 | `SearchFilterFactoryTest`: today, D ± 1, D ± 365, `LocalDate.MIN` and `MAX` accepted (no clock: no range check remains, #19) | unit |
-| US1 2–3, FR-006 | `HearingSearchIT`: today, tomorrow, D ± 365 and dates from 0001-01-01 to 9999-12-31 → 200, never `HEARING_DATE_OUT_OF_RANGE`; missing or malformed date (with no CP call), `page=0`, empty `businessType` → `INVALID_FILTER`; tomorrow plus non-bulk type plus a foreign courtroom → `BUSINESS_TYPE_NOT_ALLOWED`; non-bulk type plus foreign courtroom → `BUSINESS_TYPE_NOT_ALLOWED`; non-UUID caller with `page=0` → 401; no `CJSCPPUID` with a malformed date → 401 | IT |
-| US1 1, 5 | `HearingSearchIT`: D − 1 search lists a hearing failed on D − 1, labelled; no placement read; an OU code reference data does not know → 502 | IT |
+| US1 1, SC-002 | `SearchFilterFactoryTest`: today, D ± 1, D ± 365, `LocalDate.MIN` and `MAX` accepted (no clock: no range check remains, #19) | unit |
+| US1 2, FR-006 | `HearingSearchIT`: today, tomorrow, D ± 365 and dates from 0001-01-01 to 9999-12-31 → 200, never `HEARING_DATE_OUT_OF_RANGE`; missing or malformed date (with no CP call), `page=0`, empty `businessType` → `INVALID_FILTER`; tomorrow plus non-bulk type plus a foreign courtroom → `BUSINESS_TYPE_NOT_ALLOWED`; non-bulk type plus foreign courtroom → `BUSINESS_TYPE_NOT_ALLOWED`; non-UUID caller with `page=0` → 401; no `CJSCPPUID` with a malformed date → 401 | IT |
+| US1 1, 3 | `HearingSearchIT`: D − 1 search lists a hearing failed on D − 1, labelled; no placement read; an OU code reference data does not know → 502 | IT |
 | Paging | `HearingSearchIT`: a valid page beyond the end and `page=2147483647` → 200, empty `results`, correct totals | IT |
 | US2 1, 3–5 | `SearchDraftIT`: a version hides H for two users, the drafting one included; `targets` lists it; deleted draft lists again; a draft saved within the candidate cache window hides H; 150 eligible with 20 drafts → `totalMatched` 130, page 2 = 30 rows; draft read 401, 403, 408, 429, 500, 502, 503, 504, connection reset, empty body, `{}` on a candidate off the page → 403 / 503 / 502 per the mapping | IT |
 | US2 2, US3 3 (VALIDATION_FAILED) | `SearchDraftIT`, `SearchLabelIT` (phase 7a, after V3, reader bound in the test context): bulk's version → listed labelled; a moved-on version → hidden; bulk's version with NOT_ELIGIBLE latest or no rows → listed unlabelled; VALIDATION_FAILED latest → labelled | IT |

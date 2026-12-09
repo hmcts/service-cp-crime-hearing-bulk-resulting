@@ -24,7 +24,7 @@ The court user ticked enforcement hearings, entered the results once and chose "
 2. **Given** a hearing whose save and every defendant's attendance are recorded as confirmed, **Then** the share is sent at version 1 with `courtClerk` set to the clerk profile captured at submit and the draft's result lines, each carrying `delegatedPowers` set to that profile.
 3. **Given** any command sent, **Then** it carries `CJSCPPUID` set to the submitter's id stored on the batch and `CPPCLIENTCORRELATIONID` set to `bulkId:hearingId:hearingDay:attempt:step[:defendantId]`, recorded on the row before the command was sent.
 4. **Given** a hearing with two cases and three offences and a template of two results, **Then** the draft and the share each carry six lines, with line ids that are the same on every replay and `orderedDate` set to the batch's hearing date.
-5. **Given** a batch for yesterday's hearing (a next-day retry), **Then** every `orderedDate` is yesterday and every share line's `sharedDate` is today.
+5. **Given** a batch for yesterday's hearing (a next-day retry), **Then** every `orderedDate` is yesterday and every share line's `sharedDate` is today. **Given** a batch for a future hearing date (accepted at submit, 003 FR-005), **Then** every `orderedDate` is that hearing date and every share line's `sharedDate` is today.
 6. **Given** a save, attendance or share recorded as sent, **Then** the row is next due at that step's deadline (60 seconds later, to start), and no other command is sent for the hearing meanwhile.
 
 ### User Story 2 - Attendance is recorded for every defendant before the share (Priority: P1)
@@ -191,7 +191,7 @@ An instance can stop at any moment, a call can hang, and hearing can be down for
 ## Assumptions
 
 - 003 hands a batch over IN_PROGRESS with rows PENDING and due at once, storing the submitter, court centre, hearing date, ordered template, attendance (NOT_PRESENT by default) and clerk profile (003 FR-024); each hearing is in one live batch at most.
-- `delegatedPowers` is stamped on every share line from the stored clerk profile; the draft carries no delegated-powers flag. A past hearing date (a next-day retry) is allowed; a future one never reaches the pipeline (submit refuses it for now); "today" and `sharedDate` use Europe/London.
+- `delegatedPowers` is stamped on every share line from the stored clerk profile; the draft carries no delegated-powers flag. Any hearing date, past (a next-day retry) or future, reaches the pipeline, as submit accepts any date (003 FR-005, business-confirmed 8 Dec 2026): `orderedDate` is the hearing date and `sharedDate` is today; "today" and `sharedDate` use Europe/London.
 - Waits, timings, back-off and cap are starting values for performance testing. 408 and 429 on a command are uncertain, as any failure after writing began.
 - Defendants are taken in hearing's order, cases then defendants, each id once. Hearing's backend does not require attendance before a share; the order follows Manage Hearing.
 - Under the interim rule, withdrawn permission shows only as 401 or 403 from hearing; hearing's rules admit existing groups until they admit the bulk permission (a permission check).
@@ -202,7 +202,7 @@ An instance can stop at any moment, a call can hang, and hearing can be down for
 
 - **003-batch-submit** (required): the handed-over batch and rows, the due time on the row, one live batch per hearing, and the authorisation rule FR-018a follows. **002-search-alignment**: the leftover-draft rule and draft-answer reading; its past-date search makes a next-day retry possible. Its ownership read needs this feature's migration applied.
 - **005-outcome-events** and **006-reconcile** (required before dispatch is switched on): the outcome source and outcomes recorded on the row; the expired-wait rule, settling, resuming, give-up and orphaned slots. **007-observability**: readiness, alerts and queue, slot and claim measurements.
-- **API contract**: `api-cp-crime-hearing-bulk-resulting` 0.2.0, the single release for every slice; this feature adds nothing to it, and its failure codes reach `GET /batches/{bulkId}` as `failureCode`.
+- **API contract**: `api-cp-crime-hearing-bulk-resulting` 0.4.0, the release 003 pins; this feature adds nothing to it, and its failure codes reach `GET /batches/{bulkId}` as `failureCode`.
 - **Hearing (external)**: no new command; the six calls' rules must admit the bulk permission (a permission check). Go-live gates, each with an owner named in the plan: the validator's blocking switch confirmed per environment, with no blocking rule for bulk results; the write guard shown on the deployed transport.
 - **Usersgroups**: the submitter's permissions (the "Bulk resulting for Enforcement" permission, on whatever role an administrator puts it). **Downstream contexts**: their rules must admit the bulk permission (a permission check); go-live gate: the enforcement prosecutor's SPI-out and police email turned off, and a bulk share shown to send neither (007 SC-011).
 - **Draft spike**: Manage Hearing and a bulk-written draft; the template-to-draft mapping; SC-006's golden files. **Constitution**: Principles IV and V as amended in 1.1.6 for paths with no inbound request.

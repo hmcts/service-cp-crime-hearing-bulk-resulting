@@ -2,7 +2,7 @@
 
 **Branch**: `007-observability` | **Date**: 2026-12-03 | **Spec**: [spec.md](spec.md)
 
-**API contract**: `api-cp-crime-hearing-bulk-resulting` **0.2.0** (draft, not yet released), unchanged
+**API contract**: `api-cp-crime-hearing-bulk-resulting` **0.4.0**, the release 003 pins (draft, not yet released), unchanged
 by this feature. The support view is its `GET /batches` and `GET /batches/{bulkId}`, built by 003.
 **Depends on**: Part A needs only `main` (001) and 002, except its last task, the CP call meters, which needs 004's `CallObserver` port. Part B needs 003 to 006 and its migration
 `V6__operational_telemetry.sql` (after 006's V5), so it lands after 006 (delivery order 003 → 004 → 005 → 006; this feature alongside or after).
@@ -257,7 +257,7 @@ timing change to 001 to 006; telemetry failures contained; no CP call and no ide
     court is written once reference data has resolved the OU code. **The search never logs the date
     searched**, whatever listing answers: a user may type a date of birth, and an age in days would
     give it back from the line's timestamp. It writes `hearingDateRelative` instead, `today`, `past`
-    or `future` against the Europe/London date (the same clock as 002's date rule), and nothing when
+    or `future` against the Europe/London date (the service's Europe/London `Clock`, which classifies search dates), and nothing when
     the date is missing or malformed. The summary's `listed` count is the number of hearing records
     `ListingClient` parsed, not the upstream `results` value. The submit writes `hearingDate` only
     once hearing has shown the batch's hearings on it, so it is a hearing's date, not a typed value;

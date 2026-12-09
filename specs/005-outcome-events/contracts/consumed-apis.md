@@ -2,7 +2,7 @@
 
 This feature sends **no hearing command** (FR-026). It consumes hearing's public events from the
 Common Platform broker ([hearing-public-events.md](hearing-public-events.md)) and makes one query
-call, below. The REST contract is unchanged: no endpoint or field is added (api 0.2.0).
+call, below. The REST contract is unchanged: no endpoint or field is added (api 0.4.0, the release 003 pins).
 
 ## Query: the day's shared results (STATE "207" only)
 

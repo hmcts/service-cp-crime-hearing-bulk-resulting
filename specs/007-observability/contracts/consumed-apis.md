@@ -109,5 +109,5 @@ threshold.
 | `/actuator/health`, `/actuator/health/liveness`, `/actuator/health/readiness` | status only | always |
 | `/actuator/info`, `/actuator/prometheus` | build version; measurements | only where `MANAGEMENT_ENDPOINTS_EXPOSURE` names them (local runs, or a separate management port set by `MANAGEMENT_SERVER_PORT`); never on the users' route, which forwards `/bulkresulting/actuator/**`, so no deployment's values add them on that port; checked through the route before go-live |
 
-The support view is api 0.2.0's `GET /batches?court&days` and `GET /batches/{bulkId}` (003), unchanged;
+The support view is `GET /batches?court&days` and `GET /batches/{bulkId}` of api 0.4.0, the release 003 pins (003), unchanged;
 003's rules also admit the existing usersgroups group "Second Line Support" to them.

@@ -21,7 +21,7 @@ A legal adviser has selected enforcement hearings from one court and one hearing
 1. **Given** three hearings at the court on the hearing date, each in an `ENF` or `ENF_AUTO` session, and a WDN template that matches reference data, **When** they are submitted with attendance "In person" (or none, recorded as "Not present"), **Then** the answer is 202 with the `bulkId`, 3 taken and no NOT_TAKEN hearings; the batch is IN_PROGRESS with the court centre, hearing date, template as sent, attendance, submitter, court clerk profile and template check mode; each hearing is PENDING and due at once.
 2. **Given** an accepted batch, **When** any user searches that court and date, **Then** none of its hearings is listed and the submitter's in-flight count includes them.
 3. **Given** an accepted batch, **When** the same user resends the same submission with the same `bulkId`, alone or at the same moment as the first, **Then** there is one batch and every answer is the same 202 body.
-4. **Given** yesterday's hearings that were not resulted, **When** they are submitted today with that hearing date, **Then** the submission is accepted.
+4. **Given** hearings on a past date (yesterday's, not resulted), today's date or a future date, **When** they are submitted with that hearing date and every other check passes, **Then** the submission is accepted (202).
 5. **Given** any accepted submission, **Then** the answer did not wait for any hearing to be processed, no hearing command was sent, and every Common Platform call carried the submitter's `CJSCPPUID` unchanged.
 
 ### User Story 2 - Only hearings of this court, this date and an enforcement session are taken (Priority: P1)
@@ -34,7 +34,7 @@ A request can name any hearing, so before taking any, the service proves from th
 1. **Given** one requested hearing at another court centre, **Then** the answer is 400 `HEARING_NOT_AT_COURT` naming it, and no hearing is taken.
 2. **Given** one hearing with no hearing day on the batch's date, **Then** 400 `HEARING_NOT_ON_DATE` naming it; **given** one hearing does not return to the submitter, 400 `HEARING_NOT_FOUND`.
 3. **Given** one hearing listed only in a session that is not of a bulk business type, **Then** 400 `HEARING_NOT_BULK_BUSINESS_TYPE` naming it, even if a search listed it in an `ENF` session a minute earlier.
-4. **Given** a hearing date of tomorrow (Europe/London), **Then** 400 `HEARING_DATE_OUT_OF_RANGE` and no Common Platform call is made; today is accepted. **Given** a court centre id that reference data does not hold, 400 `COURT_NOT_FOUND`.
+4. **Given** a future hearing date on which a requested hearing has no hearing day, **Then** 400 `HEARING_NOT_ON_DATE` naming it: the date is not refused for being in the future, and the normal checks decide, as for any date (business-confirmed, 8 Dec 2026). **Given** a court centre id that reference data does not hold, 400 `COURT_NOT_FOUND`.
 5. **Given** a submitter with no placement at the court, **When** every hearing passes the checks, **Then** the submission is accepted.
 6. **Given** reference data newly marks a third business type as bulk, **When** at most 5 minutes have passed, **Then** hearings in its sessions are accepted, with no release.
 7. **Given** one hearing not found and another at another court, **Then** the answer is 400 `HEARING_NOT_FOUND` naming only the first.
@@ -102,8 +102,7 @@ Once the "Bulk resulting for Enforcement" permission exists in usersgroups (CRA-
 - Replays: after the batch has moved on, the 202 recorded at submit, with nothing checked again; after a refusal by a check, checked afresh (nothing was kept); with changed content (a hearing removed after a timeout), 409 `BULK_ID_REUSED`.
 - The holding batch finishes during the submit: the hearing is taken or NOT_TAKEN, never both, never lost.
 - An already-shared, multi-day, court-application or someone-else's-draft hearing passing the checks is taken; 004 settles it.
-- Just after midnight, "today" is the Europe/London date; yesterday's date is still accepted.
-- A result valid today but not on the past hearing date, or not yet in the `BulkResulting` group, is refused as `NOT_BULK_RESULT`, naming the date.
+- A result valid today but not on the hearing date, or not yet in the `BulkResulting` group, is refused as `NOT_BULK_RESULT`, naming the date.
 - Reference data without the bulk business-type filter yields no bulk business type: the submit answers 502.
 - Listing truncates its answer for a bulk business type and a requested hearing is missing: 422 `TOO_MANY_RESULTS`.
 - The mode changes between submit and processing: the batch keeps its submit-time mode; an unknown mode stops start-up.
@@ -120,7 +119,7 @@ Once the "Bulk resulting for Enforcement" permission exists in usersgroups (CRA-
 - **FR-002**: A request without a valid `CJSCPPUID` MUST get 401. A missing, unreadable or non-conforming body (an undeclared property included), an empty hearing list or template, or a repeated hearing id MUST get 400 `INVALID_REQUEST`.
 - **FR-003**: A request whose `bulkId` is already kept MUST, from the same user with the same content (hearing order ignored, template order significant), get the original answer (202 or 409 `NO_HEARINGS_TAKEN`) with no check repeated and nothing taken or scheduled; otherwise 409 `BULK_ID_REUSED`, changing nothing. Concurrent requests with one `bulkId` MUST yield at most one batch.
 - **FR-004**: More hearing ids than the configured batch size (100 to start; the value `GET /config` publishes) MUST get 400 `BATCH_SIZE_EXCEEDED`.
-- **FR-005**: A hearing date after today (Europe/London) MUST get 400 `HEARING_DATE_OUT_OF_RANGE`; today and every earlier date MUST be accepted. [NEEDS CLARIFICATION: may a future hearing date be submitted (an open business question)? Default: refused, as here.]
+- **FR-005**: Any hearing date, past or future, MUST be accepted: there is no date-range check at submit (business-confirmed, 8 Dec 2026, as 002 FR-002 for the search). `HEARING_DATE_OUT_OF_RANGE` is retired: no hearing date gives it. A missing or malformed date is `INVALID_REQUEST` (FR-002).
 - **FR-006**: Before taking any hearing, the service MUST read the submitter's profile (user id, first and last name) from usersgroups and keep it as the court clerk. No answer MUST give 503 `AUTHORISATION_UNAVAILABLE`; a refusal (401 or 403), any other failure or an incomplete profile 502 `DEPENDENCY_FAILED`; never 401 or 403, which the user interface shows as signed out or unauthorised.
 
 **Court consistency (Principle VI)**
@@ -140,7 +139,7 @@ Once the "Bulk resulting for Enforcement" permission exists in usersgroups (CRA-
 - **FR-018**: The submit MUST NOT apply any business rule on combining results, so TEXT or ACNOTE alone is accepted (an accepted go-live risk; business-rule validation of results in bulk is a later story).
 
 **Order and atomicity**
-- **FR-019**: Checks that need no Common Platform call (FR-002 to FR-005, and a replay under FR-003) MUST come first; then the submitter, court and hearing checks (FR-006 to FR-011); then the template: first `AECB_NOT_SUPPORTED` (FR-014), then `TEMPLATE_INVALID` (FR-013, FR-015, FR-016), as the contract orders them; within `TEMPLATE_INVALID` a failure to read reference data refuses the submit (FR-030) even when another check would also refuse, and one answer lists all problems. The first refusal decides the answer. A submit refused by a check (any 400, 403, 409 `BULK_ID_REUSED`, 422, 502 or 503 decided before the hearings are taken) MUST store nothing and take no hearing (007 FR-025 records `log-only` differences of a refused submit separately). Two answers differ: a submit whose checks pass but which takes no hearing is recorded as REFUSED and answered 409 `NO_HEARINGS_TAKEN` (FR-022); and when the store cannot confirm whether the take committed, the answer is 503 and the batch may have been recorded, so a resend with the same `bulkId` is answered as a replay (FR-003).
+- **FR-019**: Checks that need no Common Platform call (FR-002 to FR-004, and a replay under FR-003) MUST come first; then the submitter, court and hearing checks (FR-006 to FR-011); then the template: first `AECB_NOT_SUPPORTED` (FR-014), then `TEMPLATE_INVALID` (FR-013, FR-015, FR-016), as the contract orders them; within `TEMPLATE_INVALID` a failure to read reference data refuses the submit (FR-030) even when another check would also refuse, and one answer lists all problems. The first refusal decides the answer. A submit refused by a check (any 400, 403, 409 `BULK_ID_REUSED`, 422, 502 or 503 decided before the hearings are taken) MUST store nothing and take no hearing (007 FR-025 records `log-only` differences of a refused submit separately). Two answers differ: a submit whose checks pass but which takes no hearing is recorded as REFUSED and answered 409 `NO_HEARINGS_TAKEN` (FR-022); and when the store cannot confirm whether the take committed, the answer is 503 and the batch may have been recorded, so a resend with the same `bulkId` is answered as a replay (FR-003).
 
 **Taking the hearings and handing over (without AEC)**
 - **FR-020**: When nothing refuses the submit, the service MUST atomically record the batch and one row per requested hearing: PENDING and due at once if taken, or NOT_TAKEN naming the holding batch if the hearing is in flight in another batch. A hearing MUST have at most one in-flight row across all batches, whatever the concurrency.
@@ -164,7 +163,7 @@ Once the "Bulk resulting for Enforcement" permission exists in usersgroups (CRA-
 - **FR-033**: Log lines MUST carry only identifiers and non-identifying facts, never defendant names, dates of birth, URNs or account numbers, the submitter's user id, the clerk's name, a prompt value or a body.
 - **FR-033a**: A `bulkId` equal to the submitter's user id or to a defendant id in the requested hearings MUST NOT be written to telemetry; such a batch gets a generated reference, from which neither can be recovered, used wherever its `bulkId` would be logged, here and by 004 to 007.
 - **FR-034**: The batch store MUST be able to record a batch as REFUSED, which V1's batch status check does not admit, while keeping every batch already stored. Schema changes MUST be additive and forward-only (Principle VIII), adding only what this feature writes; the plan chooses the migration.
-- **FR-035**: Requests, answers and problem details MUST follow `api-cp-crime-hearing-bulk-resulting` 0.2.0.
+- **FR-035**: Requests, answers and problem details MUST follow `api-cp-crime-hearing-bulk-resulting` 0.4.0 (the release that removes `HEARING_DATE_OUT_OF_RANGE` from `POST /batches`).
 
 **Enabling the permission rule (User Story 7)**
 - **FR-036**: Once the role and permission exist (CRA-394), the interim rule MUST be removed and the permission rule enabled for every action the service maps, in one rule change with no code gate; every endpoint MUST then give 403 to an identified caller without "Bulk resulting for Enforcement", with no call made by the endpoint and nothing stored, except that the two batch reads MUST also admit members of the existing usersgroups group "Second Line Support" (no new role, no court scope).
@@ -188,7 +187,7 @@ Once the "Bulk resulting for Enforcement" permission exists in usersgroups (CRA-
 - **SC-003**: Three simultaneous submits of the same 100 hearings: each hearing is taken by exactly one batch, and in each batch taken plus not taken equals 100.
 - **SC-004**: Five replays of an accepted submission give one batch and five answers identical to the first.
 - **SC-005**: Zero false refusals: the hearing user interface's lines for each bulk result other than AECB pass every check in `enforce`.
-- **SC-006**: Every refusal code, dependency failure and new authorisation action is exercised by an automated test through the public interface, against the 0.2.0 contract.
+- **SC-006**: Every refusal code, dependency failure and new authorisation action is exercised by an automated test through the public interface, against the 0.4.0 contract (the release that removes `HEARING_DATE_OUT_OF_RANGE` from `POST /batches`).
 - **SC-007**: No log line in those tests contains personal data listed in FR-033; a withheld `bulkId` never appears in telemetry.
 - **SC-008**: Once User Story 7 lands, tests show 403 from every endpoint for a caller without the permission (the batch reads admitting "Second Line Support"), and 403 from every endpoint while usersgroups is unreachable, with nothing called or stored.
 
@@ -205,7 +204,7 @@ Once the "Bulk resulting for Enforcement" permission exists in usersgroups (CRA-
 ## Dependencies and prerequisites
 
 - **Slices**: 001 (on `main`); 002 before this (its reference-data list of bulk business types); 004 processes the PENDING rows and stops a batch with broken template links (004 FR-026a); 005 and 006 are not needed.
-- **REST contract**: `api-cp-crime-hearing-bulk-resulting` 0.2.0, the single release defining search, config and batch endpoints, released before the code (Principle I).
+- **REST contract**: `api-cp-crime-hearing-bulk-resulting` 0.4.0 (the release that removes `HEARING_DATE_OUT_OF_RANGE` from `POST /batches`), released before the code (Principle I).
 - **Release restriction and gates**: while the interim rule admits any identified caller, the service stays in the development test environments; it is promoted only after User Story 7. In each environment, search and submit are given to users only once a user holding only the bulk permission is shown to complete every search and submit read there; command dispatch is switched on only after 004's release gate (the bulk-only command and reconcile checks), and PENDING rows wait meanwhile.
 - **Hearing, listing, usersgroups**: hearing's single-hearing query and listing's range search, whose access rules must admit the bulk permission (a permission check); usersgroups' logged-in user details, and the "Bulk resulting for Enforcement" permission (on a role chosen by administrators; non-selectable recommended) before User Story 7.
 - **Reference data**: organisation unit by id; the bulk flag and filter on rota business types, live before deployment; result definitions by id and date; the notepad definition query; `BulkResulting` in each bulk result's group.
