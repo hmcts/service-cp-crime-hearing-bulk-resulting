@@ -293,6 +293,17 @@ class HearingSearchIT {
             }
         }
 
+        @Test
+        void search_for_a_malformed_date_with_a_non_bulk_type_and_a_foreign_courtroom_should_be_an_invalid_filter()
+                throws Exception {
+            // FR-006: the parameter check comes before the business type and courtroom checks.
+            assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-13-01&businessType=REM&courtRoomId="
+                    + UUID.randomUUID(), USER), 400, "INVALID_FILTER");
+            for (final String api : List.of("referencedata", "listing", "hearing", "progression")) {
+                WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/" + api + "-query-api/.*")));
+            }
+        }
+
         private void assertSearched(final String date) throws Exception {
             final HttpResponse<String> response = call("/hearings?ouCode=B99ZZ99&hearingDate=" + date, USER);
 
