@@ -17,6 +17,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -33,6 +34,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -51,6 +53,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "bulkresulting.cp.initial-backoff=1ms")
+@Import(ControlledTicker.Configuration.class)
 class SearchDraftIT {
 
     private static final String OU_CODE = "B99ZZ99";
@@ -58,6 +61,8 @@ class SearchDraftIT {
     private static final String USER_B = "88888888-8888-4888-8888-888888888888";
     private static final String SEARCH_PATH = "/hearings?ouCode=" + OU_CODE + "&hearingDate=2026-12-01";
     private static final String LISTING = "/listing-query-api/query/api/rest/listing/hearings/range-search";
+    private static final String ROTA_BUSINESS_TYPES =
+            "/referencedata-query-api/query/api/rest/referencedata/rota-business-types";
     private static final String DRAFT_ACCEPT = "application/vnd.hearing.get-draft-result-v2+json";
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
     private static final GeneratedCourt GENERATED = new GeneratedCourt("B01DD00",
@@ -75,6 +80,9 @@ class SearchDraftIT {
 
     @Autowired
     private JdbcClient jdbcClient;
+
+    @Autowired
+    private ControlledTicker ticker;
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -97,10 +105,61 @@ class SearchDraftIT {
 
     @BeforeEach
     void resetState() {
+        // Past the bulk business types' hold, so each test reads them from its own stubs.
+        ticker.advance(Duration.ofMinutes(10));
         WIREMOCK.resetToDefaultMappings();
         WIREMOCK.resetRequests();
         jdbcClient.sql("DELETE FROM bulk_resulting_hearing").update();
         jdbcClient.sql("DELETE FROM bulk_resulting").update();
+    }
+
+    @Nested
+    @DisplayName("Bulk business types, with the candidates cached")
+    class BulkBusinessTypesWithCandidatesCached {
+
+        // Hearing 10 is returned by listing for ENF_AUTO only.
+
+        @Test
+        void a_type_newly_unmarked_should_apply_after_the_hold_even_with_candidates_cached() throws Exception {
+            final String user = UUID.randomUUID().toString();
+            assertThat(ids(search(user, SEARCH_PATH))).contains(hearing(10));
+            flagOnly("ENF");
+
+            assertThat(ids(search(user, SEARCH_PATH))).contains(hearing(10));
+            ticker.advance(Duration.ofMinutes(5));
+
+            assertThat(ids(search(user, SEARCH_PATH))).doesNotContain(hearing(10)).contains(hearing(1));
+            WIREMOCK.verify(2, getRequestedFor(urlPathEqualTo(LISTING)).withHeader("CJSCPPUID", equalTo(user))
+                    .withQueryParam("businessType", equalTo("ENF")));
+            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(LISTING)).withHeader("CJSCPPUID", equalTo(user))
+                    .withQueryParam("businessType", equalTo("ENF_AUTO")));
+        }
+
+        @Test
+        void a_type_newly_marked_should_apply_after_the_hold_even_with_candidates_cached() throws Exception {
+            final String user = UUID.randomUUID().toString();
+            flagOnly("ENF");
+            assertThat(ids(search(user, SEARCH_PATH))).doesNotContain(hearing(10)).contains(hearing(1));
+            flagOnly("ENF", "ENF_AUTO");
+
+            assertThat(ids(search(user, SEARCH_PATH))).doesNotContain(hearing(10));
+            ticker.advance(Duration.ofMinutes(5));
+
+            assertThat(ids(search(user, SEARCH_PATH))).contains(hearing(10), hearing(1));
+            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(LISTING)).withHeader("CJSCPPUID", equalTo(user))
+                    .withQueryParam("businessType", equalTo("ENF_AUTO")));
+        }
+
+        private void flagOnly(final String... codes) {
+            final StringBuilder body = new StringBuilder("{\"rotaBusinessTypes\":[");
+            for (int i = 0; i < codes.length; i++) {
+                body.append(i == 0 ? "" : ",").append("{\"typeCode\":\"").append(codes[i])
+                        .append("\",\"bulkResulting\":true}");
+            }
+            WIREMOCK.stubFor(get(urlPathEqualTo(ROTA_BUSINESS_TYPES)).atPriority(1).willReturn(aResponse()
+                    .withStatus(200).withHeader("Content-Type", "application/json").withBody(body.append("]}")
+                            .toString())));
+        }
     }
 
     @Nested

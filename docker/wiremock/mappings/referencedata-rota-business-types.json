@@ -1,0 +1,27 @@
+{
+  "priority": 5,
+  "request": {
+    "method": "GET",
+    "urlPath": "/referencedata-query-api/query/api/rest/referencedata/rota-business-types",
+    "queryParameters": {
+      "bulkResulting": {
+        "equalTo": "true"
+      }
+    },
+    "headers": {
+      "Accept": {
+        "equalTo": "application/vnd.referencedata.query.rota-business-types+json"
+      },
+      "CJSCPPUID": {
+        "matches": ".+"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "bodyFileName": "referencedata-rota-business-types.json",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  }
+}

@@ -15,15 +15,18 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.http.Fault;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -32,11 +35,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -55,6 +61,7 @@ import tools.jackson.databind.json.JsonMapper;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         // A zero candidate-cache TTL keeps each test's listing calls its own, whatever the run order.
         properties = {"bulkresulting.cp.initial-backoff=1ms", "bulkresulting.search.candidate-cache-ttl=0s"})
+@Import(ControlledTicker.Configuration.class)
 class HearingSearchIT {
 
     private static final String USER = "77777777-7777-4777-8777-777777777777";
@@ -63,6 +70,9 @@ class HearingSearchIT {
     private static final String R1 = "22222222-2222-4222-8222-000000000001";
     private static final String LISTING = "/listing-query-api/query/api/rest/listing/hearings/range-search";
     private static final String COURTROOMS = "/referencedata-query-api/query/api/rest/referencedata/courtrooms";
+    private static final String ROTA_BUSINESS_TYPES =
+            "/referencedata-query-api/query/api/rest/referencedata/rota-business-types";
+    private static final String ROTA_ACCEPT = "application/vnd.referencedata.query.rota-business-types+json";
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
     @Container
@@ -77,6 +87,9 @@ class HearingSearchIT {
 
     @Autowired
     private JdbcClient jdbcClient;
+
+    @Autowired
+    private ControlledTicker ticker;
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -99,6 +112,8 @@ class HearingSearchIT {
 
     @BeforeEach
     void resetState() {
+        // Past the bulk business types' hold, so each test reads them from its own stubs.
+        ticker.advance(Duration.ofMinutes(10));
         WIREMOCK.resetToDefaultMappings();
         WIREMOCK.resetRequests();
         jdbcClient.sql("DELETE FROM bulk_resulting_hearing").update();
@@ -285,6 +300,158 @@ class HearingSearchIT {
             assertThat(response.body()).doesNotContain("HEARING_DATE_OUT_OF_RANGE");
             WIREMOCK.verify(getRequestedFor(urlPathEqualTo(LISTING)).withQueryParam("startDate", equalTo(date))
                     .withQueryParam("endDate", equalTo(date)));
+        }
+    }
+
+    @Nested
+    @DisplayName("Bulk business types from reference data's bulkResulting flag")
+    class BulkBusinessTypesFromReferenceData {
+
+        @Test
+        void search_with_no_business_type_should_search_every_flagged_type_once_and_merge_them() throws Exception {
+            final JsonNode body = MAPPER.readTree(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", USER).body());
+
+            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(ROTA_BUSINESS_TYPES))
+                    .withQueryParam("bulkResulting", equalTo("true"))
+                    .withQueryParam("jurisdiction", absent())
+                    .withQueryParam("typeCode", absent())
+                    .withHeader("Accept", equalTo(ROTA_ACCEPT))
+                    .withHeader("CJSCPPUID", equalTo(USER)));
+            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(LISTING)).withQueryParam("businessType", equalTo("ENF")));
+            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(LISTING))
+                    .withQueryParam("businessType", equalTo("ENF_AUTO")));
+            // Hearing 2 is returned under both types and listed once.
+            assertThat(rowsOf(body)).filteredOn(row -> hearing(2).toString().equals(row.get("hearingId").asString()))
+                    .hasSize(1);
+        }
+
+        @Test
+        void search_for_enf_should_search_enf_only() throws Exception {
+            assertThat(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=ENF", USER).statusCode())
+                    .isEqualTo(200);
+
+            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(ROTA_BUSINESS_TYPES)));
+            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(LISTING)));
+            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(LISTING)).withQueryParam("businessType", equalTo("ENF")));
+        }
+
+        @Test
+        void search_for_a_type_reference_data_does_not_flag_should_be_refused_with_no_listing_request()
+                throws Exception {
+            assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=REM", USER), 400,
+                    "BUSINESS_TYPE_NOT_ALLOWED");
+
+            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(ROTA_BUSINESS_TYPES)));
+            WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
+        }
+
+        @Test
+        void a_type_newly_unmarked_should_apply_once_the_5_minute_hold_has_passed() throws Exception {
+            assertThat(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", USER).statusCode()).isEqualTo(200);
+            stubRotaBusinessTypes(rota("ENF"));
+
+            ticker.advance(Duration.ofMinutes(5).minusSeconds(1));
+            assertThat(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=ENF_AUTO", USER)
+                    .statusCode()).isEqualTo(200);
+
+            ticker.advance(Duration.ofSeconds(1));
+            final JsonNode body = MAPPER.readTree(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", USER).body());
+            assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=ENF_AUTO", USER), 400,
+                    "BUSINESS_TYPE_NOT_ALLOWED");
+
+            WIREMOCK.verify(2, getRequestedFor(urlPathEqualTo(ROTA_BUSINESS_TYPES)));
+            WIREMOCK.verify(2, getRequestedFor(urlPathEqualTo(LISTING))
+                    .withQueryParam("businessType", equalTo("ENF_AUTO")));
+            assertThat(rowsOf(body)).isNotEmpty().allSatisfy(row ->
+                    assertThat(row.get("businessType").asString()).isEqualTo("ENF"));
+        }
+
+        @Test
+        void a_type_newly_marked_should_apply_once_the_5_minute_hold_has_passed() throws Exception {
+            WIREMOCK.stubFor(get(urlPathEqualTo(LISTING)).withQueryParam("businessType", equalTo("REM")).atPriority(1)
+                    .willReturn(okJson("{\"results\":0,\"pageCount\":1,\"hearings\":[]}")));
+            assertThat(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", USER).statusCode()).isEqualTo(200);
+            stubRotaBusinessTypes(rota("ENF", "ENF_AUTO", "REM"));
+
+            assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=REM", USER), 400,
+                    "BUSINESS_TYPE_NOT_ALLOWED");
+            ticker.advance(Duration.ofMinutes(5));
+
+            assertThat(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=REM", USER).statusCode())
+                    .isEqualTo(200);
+            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(LISTING)).withQueryParam("businessType", equalTo("REM")));
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = {401, 403})
+        void reference_data_refusing_the_user_should_be_403_with_no_listing_request(final int status)
+                throws Exception {
+            stubRotaBusinessTypesStatus(status);
+
+            assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", USER), 403,
+                    "DEPENDENCY_ACCESS_DENIED");
+            WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = {408, 429, 503, 504})
+        void reference_data_giving_no_answer_should_be_503_with_no_listing_request(final int status)
+                throws Exception {
+            stubRotaBusinessTypesStatus(status);
+
+            assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", USER), 503,
+                    "DEPENDENCY_UNAVAILABLE");
+            WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
+        }
+
+        @Test
+        void reference_data_resetting_the_connection_should_be_503_with_no_listing_request() throws Exception {
+            WIREMOCK.stubFor(get(urlPathEqualTo(ROTA_BUSINESS_TYPES)).atPriority(1)
+                    .willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+
+            assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", USER), 503,
+                    "DEPENDENCY_UNAVAILABLE");
+            WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
+        }
+
+        @Test
+        void reference_data_failing_should_be_502_with_no_listing_request() throws Exception {
+            stubRotaBusinessTypesStatus(500);
+
+            assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", USER), 502, "DEPENDENCY_FAILED");
+            WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"{\"rotaBusinessTypes\":[]}",
+            "{\"rotaBusinessTypes\":[{\"typeCode\":\"ENF\",\"bulkResulting\":false},{\"typeCode\":\"REM\"}]}"})
+        void reference_data_flagging_no_bulk_type_should_be_502_with_no_listing_request(final String body)
+                throws Exception {
+            stubRotaBusinessTypes(body);
+
+            assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", USER), 502, "DEPENDENCY_FAILED");
+            assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=ENF", USER), 502,
+                    "DEPENDENCY_FAILED");
+            WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));
+        }
+
+        private static String rota(final String... flagged) {
+            return Stream.of(flagged).map(code -> "{\"typeCode\":\"" + code + "\",\"bulkResulting\":true}")
+                    .collect(Collectors.joining(",", "{\"rotaBusinessTypes\":[", "]}"));
+        }
+
+        private static void stubRotaBusinessTypes(final String body) {
+            WIREMOCK.stubFor(get(urlPathEqualTo(ROTA_BUSINESS_TYPES)).atPriority(1).willReturn(aResponse()
+                    .withStatus(200).withHeader("Content-Type", "application/json").withBody(body)));
+        }
+
+        private static void stubRotaBusinessTypesStatus(final int status) {
+            WIREMOCK.stubFor(get(urlPathEqualTo(ROTA_BUSINESS_TYPES)).atPriority(1)
+                    .willReturn(aResponse().withStatus(status)));
+        }
+
+        private static List<JsonNode> rowsOf(final JsonNode body) {
+            return body.get("groups").valueStream().flatMap(group -> group.get("hearings").valueStream()).toList();
         }
     }
 
