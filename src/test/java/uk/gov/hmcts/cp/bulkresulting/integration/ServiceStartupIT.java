@@ -4,8 +4,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
-import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.baseUrl;
-import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.loopbackOptions;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import java.net.URI;
@@ -24,6 +24,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 /**
  * The service starts against a real Postgres, reports ready without a user, and serves
@@ -40,7 +41,7 @@ class ServiceStartupIT {
     @ServiceConnection
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
 
-    static final WireMockServer WIREMOCK = new WireMockServer(loopbackOptions()
+    static final WireMockServer WIREMOCK = new WireMockServer(wireMockOptions()
             .usingFilesUnderDirectory("docker/wiremock"));
 
     @LocalServerPort
@@ -60,13 +61,14 @@ class ServiceStartupIT {
 
     @DynamicPropertySource
     static void cpBaseUrl(final DynamicPropertyRegistry registry) {
+        registry.add(Loopback.SERVER_ADDRESS_PROPERTY, () -> Loopback.ADDRESS);
         registry.add("bulkresulting.cp.base-url", () -> baseUrl(WIREMOCK));
         registry.add("authz.http.identity-url-template", () -> baseUrl(WIREMOCK) + PERMISSIONS);
     }
 
     private HttpResponse<String> call(final String path, final String user) throws Exception {
         final HttpRequest.Builder request = HttpRequest.newBuilder(
-                URI.create("http://localhost:" + port + "/bulkresulting" + path)).GET();
+                URI.create(baseUrl(port) + "/bulkresulting" + path)).GET();
         if (user != null) {
             request.header("CJSCPPUID", user);
         }

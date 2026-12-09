@@ -9,8 +9,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
-import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.baseUrl;
-import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.loopbackOptions;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -52,6 +52,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 /**
  * The whole search through the real HTTP stack, the real authorisation filter, a real Postgres
@@ -80,7 +81,7 @@ class HearingSearchIT {
     @ServiceConnection
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
 
-    static final WireMockServer WIREMOCK = new WireMockServer(loopbackOptions()
+    static final WireMockServer WIREMOCK = new WireMockServer(wireMockOptions()
             .usingFilesUnderDirectory("docker/wiremock"));
 
     @LocalServerPort
@@ -106,6 +107,7 @@ class HearingSearchIT {
 
     @DynamicPropertySource
     static void cpBaseUrl(final DynamicPropertyRegistry registry) {
+        registry.add(Loopback.SERVER_ADDRESS_PROPERTY, () -> Loopback.ADDRESS);
         registry.add("bulkresulting.cp.base-url", () -> baseUrl(WIREMOCK));
         registry.add("authz.http.identity-url-template", () -> baseUrl(WIREMOCK)
                 + "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions");
@@ -468,7 +470,9 @@ class HearingSearchIT {
     }
 
     @Test
-    void search_for_yesterday_should_list_a_hearing_that_failed_yesterday_labelled() throws Exception {
+    void search_for_a_past_date_should_list_a_hearing_that_failed_on_that_date_labelled_with_no_placement_read()
+            throws Exception {
+        // The fixtures are for 2026-12-01, a past date; AnyHearingDate covers today minus 1 itself.
         final UUID batch = insertBatch(USER);
         insertHearing(batch, hearing(9), "TECHNICAL_FAILURE");
 
@@ -479,6 +483,9 @@ class HearingSearchIT {
                 .flatMap(group -> group.get("hearings").valueStream()).toList();
         assertThat(rows).filteredOn(row -> hearing(9).toString().equals(row.get("hearingId").asString()))
                 .singleElement().satisfies(row -> assertThat(row.get("failedToShare").asBoolean()).isTrue());
+        // User Story 1 scenario 3: the user's court placements are never read.
+        WIREMOCK.verify(0, getRequestedFor(urlPathMatching(
+                "/usersgroups-query-api/(?!query/api/rest/usersgroups/users/logged-in-user/permissions$).*")));
     }
 
     @Test
@@ -512,6 +519,9 @@ class HearingSearchIT {
     @Test
     void search_should_refuse_a_missing_or_invalid_filter() throws Exception {
         assertProblem(call("/hearings?ouCode=B99ZZ99", USER), 400, "INVALID_FILTER");
+        for (final String api : List.of("referencedata", "listing", "hearing", "progression")) {
+            WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/" + api + "-query-api/.*")));
+        }
         assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=not-a-date", USER), 400, "INVALID_FILTER");
         assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=", USER), 400,
                 "INVALID_FILTER");
@@ -765,7 +775,7 @@ class HearingSearchIT {
     }
 
     private String base() {
-        return "http://localhost:" + port + "/bulkresulting";
+        return baseUrl(port) + "/bulkresulting";
     }
 
     private static UUID hearing(final int number) {

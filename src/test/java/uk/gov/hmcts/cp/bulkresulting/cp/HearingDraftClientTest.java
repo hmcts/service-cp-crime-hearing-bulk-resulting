@@ -8,8 +8,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.baseUrl;
-import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.loopbackOptions;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.http.Fault;
@@ -40,7 +40,7 @@ class HearingDraftClientTest {
     private static final CallerContext CALLER = new CallerContext(USER, Optional.of("correlation-1"));
     private static final int ATTEMPTS = 2;
 
-    private final WireMockServer wireMock = new WireMockServer(loopbackOptions());
+    private final WireMockServer wireMock = new WireMockServer(wireMockOptions());
     private HearingDraftClient client;
 
     @BeforeEach

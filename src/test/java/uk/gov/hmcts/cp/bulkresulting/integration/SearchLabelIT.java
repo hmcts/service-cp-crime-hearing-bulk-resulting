@@ -5,8 +5,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
-import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.baseUrl;
-import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.loopbackOptions;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import java.io.IOException;
@@ -42,6 +42,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 /**
  * User Story 4, the label and User Story 3's order (FR-012, FR-013, FR-018 to FR-022): batch rows
@@ -77,7 +78,7 @@ class SearchLabelIT {
     @ServiceConnection
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
 
-    static final WireMockServer WIREMOCK = new WireMockServer(loopbackOptions()
+    static final WireMockServer WIREMOCK = new WireMockServer(wireMockOptions()
             .usingFilesUnderDirectory("docker/wiremock"));
 
     @LocalServerPort
@@ -100,6 +101,7 @@ class SearchLabelIT {
 
     @DynamicPropertySource
     static void cpBaseUrl(final DynamicPropertyRegistry registry) {
+        registry.add(Loopback.SERVER_ADDRESS_PROPERTY, () -> Loopback.ADDRESS);
         registry.add("bulkresulting.cp.base-url", () -> baseUrl(WIREMOCK));
         registry.add("authz.http.identity-url-template", () -> baseUrl(WIREMOCK)
                 + "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions");
@@ -488,7 +490,7 @@ class SearchLabelIT {
 
     private JsonNode search(final String user, final String path) throws IOException, InterruptedException {
         final HttpResponse<String> response = http.send(HttpRequest.newBuilder(
-                        URI.create("http://localhost:" + port + "/bulkresulting" + path))
+                        URI.create(baseUrl(port) + "/bulkresulting" + path))
                 .header("CJSCPPUID", user).GET().build(), HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
         return MAPPER.readTree(response.body());

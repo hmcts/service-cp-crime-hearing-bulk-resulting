@@ -9,8 +9,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.baseUrl;
-import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.loopbackOptions;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import java.time.Duration;
@@ -35,7 +35,7 @@ class ClientsTest {
 
     private static final CallerContext CALLER = new CallerContext("user-1", Optional.empty());
 
-    private final WireMockServer wireMock = new WireMockServer(loopbackOptions());
+    private final WireMockServer wireMock = new WireMockServer(wireMockOptions());
     private CpHttpClient http;
 
     @BeforeEach

@@ -1,8 +1,8 @@
 package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.baseUrl;
-import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.loopbackOptions;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import java.io.IOException;
@@ -24,6 +24,7 @@ import org.springframework.test.context.NestedTestConfiguration;
 import org.testcontainers.containers.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 /**
  * {@code GET /config} through the real HTTP stack and authorisation filter, for two configured batch
@@ -33,7 +34,7 @@ class ConfigIT {
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
     private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
-    private static final WireMockServer WIREMOCK = new WireMockServer(loopbackOptions()
+    private static final WireMockServer WIREMOCK = new WireMockServer(wireMockOptions()
             .usingFilesUnderDirectory("docker/wiremock"));
     private static final HttpClient HTTP = HttpClient.newHttpClient();
 
@@ -53,6 +54,7 @@ class ConfigIT {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add(Loopback.SERVER_ADDRESS_PROPERTY, () -> Loopback.ADDRESS);
         registry.add("bulkresulting.cp.base-url", () -> baseUrl(WIREMOCK));
         registry.add("authz.http.identity-url-template", () -> baseUrl(WIREMOCK)
                 + "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions");
@@ -61,7 +63,7 @@ class ConfigIT {
     private static HttpResponse<String> config(final int port, final String user)
             throws IOException, InterruptedException {
         final HttpRequest.Builder request = HttpRequest.newBuilder(
-                URI.create("http://localhost:" + port + "/bulkresulting/config")).GET();
+                URI.create(baseUrl(port) + "/bulkresulting/config")).GET();
         if (user != null) {
             request.header("CJSCPPUID", user);
         }

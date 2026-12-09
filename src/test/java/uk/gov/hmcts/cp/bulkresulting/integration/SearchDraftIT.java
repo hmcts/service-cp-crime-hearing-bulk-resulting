@@ -7,8 +7,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
-import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.baseUrl;
-import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.loopbackOptions;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
@@ -44,6 +44,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 /**
  * User Story 2 on {@code NoBulkDraftVersions} (FR-014 to FR-017): hearing's draft answer stubbed per
@@ -73,7 +74,7 @@ class SearchDraftIT {
     @ServiceConnection
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
 
-    static final WireMockServer WIREMOCK = new WireMockServer(loopbackOptions()
+    static final WireMockServer WIREMOCK = new WireMockServer(wireMockOptions()
             .usingFilesUnderDirectory("docker/wiremock"));
 
     @LocalServerPort
@@ -99,6 +100,7 @@ class SearchDraftIT {
 
     @DynamicPropertySource
     static void cpBaseUrl(final DynamicPropertyRegistry registry) {
+        registry.add(Loopback.SERVER_ADDRESS_PROPERTY, () -> Loopback.ADDRESS);
         registry.add("bulkresulting.cp.base-url", () -> baseUrl(WIREMOCK));
         registry.add("authz.http.identity-url-template", () -> baseUrl(WIREMOCK)
                 + "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions");
@@ -339,7 +341,7 @@ class SearchDraftIT {
     }
 
     private HttpResponse<String> call(final String user, final String path) throws IOException, InterruptedException {
-        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/bulkresulting" + path))
+        return http.send(HttpRequest.newBuilder(URI.create(baseUrl(port) + "/bulkresulting" + path))
                 .header("CJSCPPUID", user).GET().build(), HttpResponse.BodyHandlers.ofString());
     }
 

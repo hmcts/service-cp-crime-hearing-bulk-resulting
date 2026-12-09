@@ -8,8 +8,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.baseUrl;
-import static uk.gov.hmcts.cp.bulkresulting.support.LoopbackWireMock.loopbackOptions;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.http.Fault;
@@ -42,7 +42,7 @@ class ReferenceDataBulkBusinessTypesTest {
     private static final int ATTEMPTS = 2;
     private static final String BULK_TYPES = types(entry("ENF", "true"), entry("ENF_AUTO", "true"));
 
-    private final WireMockServer wireMock = new WireMockServer(loopbackOptions());
+    private final WireMockServer wireMock = new WireMockServer(wireMockOptions());
     private final AtomicLong nanos = new AtomicLong(1_000L);
     private ReferenceDataBulkBusinessTypes adapter;
 
