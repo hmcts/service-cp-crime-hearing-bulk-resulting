@@ -16,7 +16,7 @@ one port, the outcome source (005's event subscription today), and are recorded 
 step depends on how they arrive. Nothing is dispatched while the dispatch gate is shut, which is
 the default until 005's outcome source and 006's expired-wait beans are in place.
 
-Builds against `api-cp-crime-hearing-bulk-resulting` **0.2.0** (adds nothing to it; failure codes
+Builds against the `api-cp-crime-hearing-bulk-resulting` release 003 pins, **0.4.0** (adds nothing to it; failure codes
 reach `GET /batches/{bulkId}` as `failureCode`). Depends on **003-batch-submit** (batches, rows,
 due time, V2). Migration: **V3**, the one owner of the draft-ownership record (`bulk_draft_owner`,
 no foreign key to the batch) and of the VALIDATION_FAILED row status: 003's V2 leaves them out,
@@ -203,7 +203,7 @@ Testcontainers PostgreSQL + WireMock, outcomes written as 005 and 006 would:
 
 | Suite | Covers |
 |---|---|
-| `SaveAndShareIT` | US1 1-6; SC-001, SC-002 |
+| `SaveAndShareIT` | US1 1-6; SC-001, SC-002; US1 5 on a fixed Europe/London clock for a past and a future hearing date: draft and share `orderedDate` = the hearing date, share `sharedDate` = today, attendance sent for the hearing day on the batch's (future) date |
 | `AttendanceIT` | US2 1-5 (a clerk's later attendance kept until a repeat or resume) |
 | `ReadStepIT` | US3 1-3, 6-8; flag without lines; a partly shared day (NOT_ELIGIBLE, PARTLY_SHARED, no command); a day shared on every offence with one of this batch's lines and a clerk's (SUCCESS) |
 | `TemplatePassIT` | US3 7 with every slot held by other batches: each row TECHNICAL_FAILURE (TEMPLATE_LINK) with no slot, no claim and no call; the batch rolled up; a row claimed meanwhile by an expired claim is left to the next pass |
@@ -321,6 +321,9 @@ of, each with its owner:
   is exercised whatever the setting. Owners: the hearing and results validator teams.
 - A bulk share shown to send neither SPI-out nor a police email (007 SC-011). Owner: the release
   owner.
+- Attendance and share for a future hearing date (share lines with `orderedDate` after `sharedDate`),
+  and the order date the resulting NOW carries, confirmed in a CP test environment (design O70).
+  Owner: the hearing team.
 
 ## Complexity Tracking
 

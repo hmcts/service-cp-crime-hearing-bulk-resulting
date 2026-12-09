@@ -25,7 +25,7 @@ before the call and an exact `Content-Length`.
 `isModified` true, `draftResult` `"{}"`, `shadowListed` false. `delegatedPowers` is accepted only
 on a line, never at the top level. `autoPopulateBooleanResult` is carried unchanged from the stored
 template line: in the hearing UI's lines it is a result definition id (a UUID string), which
-contract 0.2.0 must type as such before release (003's contract point).
+contract 0.4.0, the release 003 pins, types as such (003's contract point).
 
 **Draft line** (FR-025; built only after the draft spike and its golden fixtures): `resultLineId`,
 `orderedDate`, `originalText`, `resultDefinitionId`, `shortCode`, `label`, `resultLevel` (C, D, O),
