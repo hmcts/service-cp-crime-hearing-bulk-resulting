@@ -29,6 +29,7 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
  * Reference data's rota business types marked as bulk resulting, read as contracts/consumed-apis.md
  * says and held for 5 minutes in one shared entry.
  */
+@DisplayName("Reference data's bulk business types")
 class ReferenceDataBulkBusinessTypesTest {
 
     private static final String PATH = "/referencedata-query-api/query/api/rest/referencedata/rota-business-types";
@@ -94,7 +95,7 @@ class ReferenceDataBulkBusinessTypesTest {
     class Answer {
 
         @Test
-        void current_should_keep_only_the_entries_reference_data_marks_as_bulk_resulting() {
+        void current_with_mixed_flags_should_keep_only_the_entries_reference_data_marks_as_bulk_resulting() {
             answer(types(entry("ENF", "true"), entry("REM", "false"), entry("ENF_AUTO", "true"),
                     entry("APP", null), entry("CRT", "\"true\""), entry("FAM", "null")));
 
@@ -102,7 +103,14 @@ class ReferenceDataBulkBusinessTypesTest {
         }
 
         @Test
-        void current_should_leave_out_a_flagged_entry_with_no_type_code() {
+        void current_with_a_type_code_flagged_in_two_entries_should_hold_it_once() {
+            answer(types(entry("ENF", "true"), entry("ENF", "true"), entry("ENF_AUTO", "true")));
+
+            assertThat(adapter.current(CALLER)).containsExactlyInAnyOrder("ENF", "ENF_AUTO");
+        }
+
+        @Test
+        void current_with_a_flagged_entry_with_no_type_code_should_leave_it_out() {
             answer(types(entry("ENF", "true"), "{\"typeCode\":\"  \",\"bulkResulting\":true}",
                     "{\"bulkResulting\":true}"));
 
@@ -169,7 +177,7 @@ class ReferenceDataBulkBusinessTypesTest {
     class Request {
 
         @Test
-        void current_should_be_read_as_the_user_with_the_bulk_filter_only_and_the_vendor_media_type() {
+        void current_for_a_user_should_be_read_as_the_user_with_the_bulk_filter_only_and_the_vendor_media_type() {
             answer(BULK_TYPES);
 
             adapter.current(CALLER);
@@ -189,7 +197,7 @@ class ReferenceDataBulkBusinessTypesTest {
     class TheHold {
 
         @Test
-        void current_should_be_held_for_5_minutes_in_one_entry_shared_by_every_user() {
+        void current_within_5_minutes_should_be_held_in_one_entry_shared_by_every_user() {
             answer(BULK_TYPES);
 
             adapter.current(CALLER);
@@ -201,7 +209,7 @@ class ReferenceDataBulkBusinessTypesTest {
         }
 
         @Test
-        void current_should_be_read_again_once_the_5_minutes_have_passed() {
+        void current_after_5_minutes_should_be_read_again() {
             answer(BULK_TYPES);
             adapter.current(CALLER);
             answer(types(entry("ENF", "true")));
@@ -214,7 +222,19 @@ class ReferenceDataBulkBusinessTypesTest {
         }
 
         @Test
-        void current_should_not_hold_a_failure() {
+        void current_refused_for_one_user_should_not_be_held_for_another() {
+            answerStatus(403);
+            assertFails(CpDependencyException.Kind.ACCESS_DENIED);
+
+            answer(BULK_TYPES);
+
+            assertThat(adapter.current(OTHER_CALLER)).containsExactlyInAnyOrder("ENF", "ENF_AUTO");
+            wireMock.verify(2, getRequestedFor(urlPathEqualTo(PATH)));
+            wireMock.verify(1, getRequestedFor(urlPathEqualTo(PATH)).withHeader("CJSCPPUID", equalTo(OTHER_USER)));
+        }
+
+        @Test
+        void current_after_a_failure_should_not_hold_the_failure() {
             answerStatus(503);
             assertFails(CpDependencyException.Kind.UNAVAILABLE);
             answer(types(entry("REM", "false")));

@@ -504,6 +504,7 @@ class HearingSearchIT {
         assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&businessType=", USER), 400,
                 "INVALID_FILTER");
         WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(LISTING)));
+        WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(ROTA_BUSINESS_TYPES)));
         assertProblem(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01&courtRoomId="
                 + UUID.randomUUID(), USER), 400, "INVALID_FILTER");
     }
