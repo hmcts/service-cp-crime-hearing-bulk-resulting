@@ -27,8 +27,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
@@ -231,6 +235,31 @@ class HearingSearchServiceTest {
         when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(0, Optional.of(1), List.of()));
 
         assertThat(service.search(CALLER, filter(1)).totalMatched()).isZero();
+    }
+
+    @Test
+    void search_for_one_court_from_concurrent_callers_on_a_cold_cache_should_read_reference_data_once()
+            throws Exception {
+        // Each reference data read waits until a second read starts, or a second has passed: a non-atomic
+        // cache lets both searches read, an atomic one holds the second search until the first has loaded.
+        final CountDownLatch reads = new CountDownLatch(2);
+        final List<Boolean> secondReadSeen = new CopyOnWriteArrayList<>();
+        when(referenceData.court("B01AA00", CALLER)).thenAnswer(invocation -> {
+            reads.countDown();
+            secondReadSeen.add(reads.await(1, TimeUnit.SECONDS));
+            return Optional.of(COURT);
+        });
+        when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(0, List.of()));
+
+        try (ExecutorService callers = Executors.newFixedThreadPool(2)) {
+            final Future<SearchPage> first = callers.submit(() -> service.search(CALLER, filter(1)));
+            final Future<SearchPage> second = callers.submit(() -> service.search(CALLER, filter(1)));
+            assertThat(first.get(5, TimeUnit.SECONDS).totalMatched()).isZero();
+            assertThat(second.get(5, TimeUnit.SECONDS).totalMatched()).isZero();
+        }
+
+        verify(referenceData, times(1)).court(anyString(), any());
+        assertThat(secondReadSeen).containsExactly(false);
     }
 
     @Nested
