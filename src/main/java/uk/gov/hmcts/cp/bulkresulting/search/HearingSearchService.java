@@ -225,17 +225,10 @@ public class HearingSearchService {
     }
 
     private Court court(final CallerContext caller, final String ouCode) {
-        final Court cached = courtCache.getIfPresent(ouCode);
-        final Court court;
-        if (cached == null) {
-            court = referenceData.court(ouCode, caller).orElseThrow(() -> new CpDependencyException(
-                    Courts.DEPENDENCY, CpDependencyException.Kind.BAD_RESPONSE, 200,
-                    "reference data has no court centre for the OU code"));
-            courtCache.put(ouCode, court);
-        } else {
-            court = cached;
-        }
-        return court;
+        // Atomic per OU code: concurrent searches for one court on a cold entry share one reference data read.
+        return courtCache.get(ouCode, code -> referenceData.court(code, caller).orElseThrow(
+                () -> new CpDependencyException(Courts.DEPENDENCY, CpDependencyException.Kind.BAD_RESPONSE, 200,
+                        "reference data has no court centre for the OU code")));
     }
 
     // One listing query per bulk business type searched.
