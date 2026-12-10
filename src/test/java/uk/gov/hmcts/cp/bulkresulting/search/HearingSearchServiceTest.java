@@ -251,15 +251,48 @@ class HearingSearchServiceTest {
         });
         when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(0, List.of()));
 
+        // A start gate releases both searches together, so the second reaches the cold entry within the wait.
+        final CountDownLatch start = new CountDownLatch(1);
         try (ExecutorService callers = Executors.newFixedThreadPool(2)) {
-            final Future<SearchPage> first = callers.submit(() -> service.search(CALLER, filter(1)));
-            final Future<SearchPage> second = callers.submit(() -> service.search(CALLER, filter(1)));
+            final Future<SearchPage> first = callers.submit(() -> {
+                start.await();
+                return service.search(CALLER, filter(1));
+            });
+            final Future<SearchPage> second = callers.submit(() -> {
+                start.await();
+                return service.search(CALLER, filter(1));
+            });
+            start.countDown();
             assertThat(first.get(5, TimeUnit.SECONDS).totalMatched()).isZero();
             assertThat(second.get(5, TimeUnit.SECONDS).totalMatched()).isZero();
         }
 
         verify(referenceData, times(1)).court(anyString(), any());
         assertThat(secondReadSeen).containsExactly(false);
+    }
+
+    @Test
+    void search_after_reference_data_had_no_court_should_read_reference_data_again() {
+        when(referenceData.court("B01AA00", CALLER)).thenReturn(Optional.empty()).thenReturn(Optional.of(COURT));
+        when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(0, List.of()));
+
+        assertThatThrownBy(() -> service.search(CALLER, filter(1))).isInstanceOf(CpDependencyException.class);
+        assertThat(service.search(CALLER, filter(1)).totalMatched()).isZero();
+
+        verify(referenceData, times(2)).court(anyString(), any());
+    }
+
+    @Test
+    void search_with_a_failed_court_read_should_fail_with_that_exception_and_read_again_next_time() {
+        final CpDependencyException unavailable = new CpDependencyException("referencedata",
+                CpDependencyException.Kind.UNAVAILABLE, 503, "reference data is unavailable");
+        when(referenceData.court("B01AA00", CALLER)).thenThrow(unavailable).thenReturn(Optional.of(COURT));
+        when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(0, List.of()));
+
+        assertThatThrownBy(() -> service.search(CALLER, filter(1))).isSameAs(unavailable);
+        assertThat(service.search(CALLER, filter(1)).totalMatched()).isZero();
+
+        verify(referenceData, times(2)).court(anyString(), any());
     }
 
     @Nested
