@@ -19,8 +19,10 @@ import uk.gov.hmcts.cp.bulkresulting.search.ListedOffence;
 import uk.gov.hmcts.cp.bulkresulting.search.SearchPage;
 
 /**
- * Shapes a search page for the UI: rows grouped by hearing date and courtroom, in display order.
- * A group that spans pages appears on each page it has rows on.
+ * Shapes a search page for the UI (FR-021): rows in display order, grouped by consecutive
+ * courtroom, a new group starting where the labelled rows end. Each group carries the hearing date,
+ * the courtroom id and the courtroom's name when it is known. A group that spans pages appears on
+ * each page it has rows on.
  */
 public final class SearchResponseAssembler {
 
@@ -33,22 +35,26 @@ public final class SearchResponseAssembler {
      * @param page the search page
      * @return the response body
      */
-    // A new group object starts each time the hearing date or courtroom changes.
+    // A new group object starts each time the courtroom changes or the labelled rows end.
     @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
     public static HearingSearchResponse toResponse(final SearchPage page) {
         final List<HearingGroup> groups = new ArrayList<>();
         HearingGroup current = null;
+        HearingRow previous = null;
         for (final HearingRow row : page.rows()) {
-            if (current == null || !sameGroup(current, row)) {
+            if (current == null || !sameGroup(previous, row)) {
                 current = HearingGroup.builder()
                         .hearingDate(row.hearing().hearingDate())
                         .courtRoomId(row.hearing().courtRoomId().orElse(null))
-                        .courtRoomName(row.courtRoomName().orElse(null))
+                        // Court.courtRoomName already drops a blank name; kept here on purpose
+                        // so a blank name never reaches the response whatever built the row.
+                        .courtRoomName(row.courtRoomName().filter(name -> !name.isBlank()).orElse(null))
                         .hearings(new ArrayList<>())
                         .build();
                 groups.add(current);
             }
             current.getHearings().add(toHearing(row, page));
+            previous = row;
         }
         return HearingSearchResponse.builder()
                 .page(page.page())
@@ -61,9 +67,9 @@ public final class SearchResponseAssembler {
                 .build();
     }
 
-    private static boolean sameGroup(final HearingGroup group, final HearingRow row) {
-        return group.getHearingDate().equals(row.hearing().hearingDate())
-                && Objects.equals(group.getCourtRoomId(), row.hearing().courtRoomId().orElse(null));
+    private static boolean sameGroup(final HearingRow previous, final HearingRow row) {
+        return previous.failedToShare() == row.failedToShare()
+                && previous.hearing().courtRoomId().equals(row.hearing().courtRoomId());
     }
 
     private static EligibleHearing toHearing(final HearingRow row, final SearchPage page) {

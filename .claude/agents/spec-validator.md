@@ -19,7 +19,7 @@ The authoritative design is the Confluence page "Bulk resulting for enforcement:
 | # | Contract | Used for | Drift looks like |
 |---|----------|----------|------------------|
 | 2 | reference data | the court centre id and courtroom names for an OU code | the court centre or courtroom names taken from the request; a lookup of the user's court placements (retired, constitution Principle VI) |
-| 3 | listing | the hearing range search | business types other than `ENF` / `ENF_AUTO`; unallocated hearings returned; a hearing date outside today..today + `searchWindowDays`, or listing not given it as both `startDate` and `endDate` |
+| 3 | listing | the hearing range search | business types outside the bulk business types (the rota business types reference data flags `bulkResulting`, today `ENF` / `ENF_AUTO`); unallocated hearings returned; any range check put back on the hearing date, or listing not given it as both `startDate` and `endDate` |
 | 4 | hearing `get.hearings` | share state per (hearing date, courtroom) | one call per hearing; share state ignored |
 | 5 | progression | the account number | fetched for rows not on the page returned |
 
@@ -44,7 +44,7 @@ On every consumed call: the inbound `CJSCPPUID` passed through unchanged, exact 
 4. Read the application services and port interfaces; check no HTTP, JDBC, Spring Web or generated type crosses into them.
 5. Read the adapters for reference data, listing, hearing and progression, and any a later spec adds; check `CJSCPPUID`, media types, timeouts and error mapping.
 6. Read the repositories and the Flyway migrations under `src/main/resources/db/migration/`.
-7. Read `src/main/resources/application.yaml` (context path, port, `CP_BASE_URL`, timeouts, `maxBatchSize`, `searchWindowDays`, cache settings, health groups) and the `acl/*.drl` rules and `ActionHeaderFilter`.
+7. Read `src/main/resources/application.yaml` (context path, port, `CP_BASE_URL`, timeouts, `maxBatchSize`, cache settings, health groups) and the `acl/*.drl` rules and `ActionHeaderFilter`.
 8. Grep for log statements and check none carries a name, date of birth, URN, account number or body.
 
 ## Check For
@@ -56,11 +56,11 @@ On every consumed call: the inbound `CJSCPPUID` passed through unchanged, exact 
 
 ### 2. Hearing search behaviour (feature 001)
 - Every functional requirement and acceptance scenario in `specs/001-hearing-search/spec.md` has code and a test.
-- No check of the user's court placements; `ENF` / `ENF_AUTO` only; `hearingDate` within today..today + `searchWindowDays` (400 `HEARING_DATE_OUT_OF_RANGE` otherwise).
-- Share state once per (hearing date, courtroom); in-flight hearings hidden; failed shares flagged.
-- Account number for the page returned only; rows grouped by hearing date and courtroom; 100 per page.
+- No check of the user's court placements; bulk business types only (400 `BUSINESS_TYPE_NOT_ALLOWED` otherwise); `hearingDate` any date, past or future, with no range restriction (only a missing or malformed date is 400 `INVALID_FILTER`; no code path produces the retired `HEARING_DATE_OUT_OF_RANGE`).
+- Share state once per (hearing date, courtroom); in-flight, shared-by-bulk and drafted hearings hidden; failed shares labelled from the latest batch.
+- Account number for the page returned only; labelled rows first, then courtroom groups; 100 per page.
 - The displayed defendant is the first defendant of the first case, in listing's order.
-- `GET /config` returns `maxBatchSize` 100 and `searchWindowDays` 28.
+- `GET /config` returns `maxBatchSize` 100 only.
 
 ### 3. Failure handling
 - A CP API refusing the user (401 or 403) → 403 `DEPENDENCY_ACCESS_DENIED`; unreachable, timed out, or 408/429/503/504 after the named retries → 503; any other error status or an unreadable body → 502.

@@ -66,29 +66,44 @@ uk.gov.hmcts.cp.bulkresulting
 The plan for each feature fixes the real class names. Each package's `package-info.java` states its
 responsibility and what it may depend on; keep them true as code lands.
 
-## Hearing Search Rules (feature 001)
+## Hearing Search Rules (feature 001, as changed by 002-search-alignment)
 
-- **Identity first.** A request without `CJSCPPUID` is refused before any downstream call. Every CP
-  call carries that value unchanged. There is no system-user fallback.
+- **Identity first.** A missing or non-UUID `CJSCPPUID` is 401 before any parameter check or
+  downstream call (`CallerIdentityInterceptor`). Every CP call carries that value unchanged. There
+  is no system-user fallback.
+- **Order of checks** (FR-006): identity (401), parameters (400 `INVALID_FILTER`), hearing date,
+  business type, courtroom at the court (400 `INVALID_FILTER`).
 - **No placement check.** The user's court placements are not checked (constitution Principle VI).
   The OU code is resolved to its court centre id and courtroom names through reference data, as
   the user.
-- **What is searched.** Allocated magistrates' enforcement hearings — business types `ENF` and
-  `ENF_AUTO` — at the requested court on the requested hearing date, which must be from today to
-  today plus `searchWindowDays` (28) inclusive, Europe/London (otherwise 400
-  `HEARING_DATE_OUT_OF_RANGE`). Listing's range search is called with that date as both
-  `startDate` and `endDate`.
+- **What is searched.** Allocated hearings of the bulk business types (the `BulkBusinessTypes`
+  port: the rota business types reference data flags `bulkResulting`, read as the user with
+  `bulkResulting=true`, held 5 minutes in one shared entry; none flagged is 502) at
+  the requested court on the requested hearing date, which may be any date, past or future, with
+  no range restriction (only a missing or malformed date is 400 `INVALID_FILTER`, before any CP
+  call; `HEARING_DATE_OUT_OF_RANGE` is retired and no request produces it). A given business type outside the set is
+  400 `BUSINESS_TYPE_NOT_ALLOWED`. Listing's range search is called once per type with that date
+  as both `startDate` and `endDate`; a missing or non-integer total is 502, a total at the cap or
+  a `pageCount` above 1 is 422 `TOO_MANY_RESULTS`.
 - **Share state.** Checked through hearing `get.hearings` once per (hearing date, courtroom), not
   once per hearing.
-- **Own batch state.** Hearings in flight in a bulk batch (`bulk_inflight`) are hidden; hearings
-  whose last bulk share failed are flagged "failed to share" (from `bulk_resulting` /
-  `bulk_resulting_hearing`).
+- **Hiding**, each hearing counted under the first reason: 001's rules; in flight in any batch
+  (PENDING, IN_PROGRESS, UNCONFIRMED); shared by bulk for the searched date (SUCCESS,
+  SHARED_ELSEWHERE); a draft that is not bulk's own, read fresh through `get-draft-result-v2` for
+  every hearing left, never cached (until the ownership reader is bound, every draft hides). A
+  failed draft read fails the whole search. The counts are logged, never the date or a user id.
+- **Snapshot.** After the draft reads, one read-only `REPEATABLE READ` transaction decides what is
+  hidden, labelled and counted, and the caller's `inFlightCount`.
+- **Label.** "Failed to share" when the latest attempt (latest batch by `created_at`, then the
+  higher `bulk_id`, NOT_TAKEN ignored) is DRAFT_IN_PROGRESS, CONFLICT, VALIDATION_FAILED,
+  TECHNICAL_FAILURE or NOT_SHARED.
 - **Account number.** Added from progression only for the rows on the page being returned.
-- **Shape.** Rows grouped by hearing date and courtroom, 100 per page. The defendant shown on a row
-  is the **displayed defendant**: the first defendant of the first case, in the order listing
-  returns them.
-- **Config.** `GET /config` returns `maxBatchSize` (100) and `searchWindowDays` (28) from static
-  configuration.
+- **Shape.** Labelled rows first, by the displayed defendant's sort name (surname, or organisation
+  name), then the rest by courtroom name and sort name; groups split by courtroom and where the
+  labelled rows end; 100 rows per page, labelled rows counted in them. Every row carries its
+  business type. The defendant shown on a row is the **displayed defendant**: the first defendant
+  of the first case, in the order listing returns them.
+- **Config.** `GET /config` returns `maxBatchSize` (100) only, from static configuration.
 
 ## Court Consistency at Submit (constitution Principle VI; from 003-batch-submit)
 

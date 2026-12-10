@@ -15,7 +15,7 @@ No placement is read (FR-005). No event is consumed.
 
 | API | Query name | Path | Accept | Fields read |
 |---|---|---|---|---|
-| reference data (new) | `referencedata.query.rota-business-types` | `/referencedata-query-api/query/api/rest/referencedata/rota-business-types?<bulk filter>=true` | `application/vnd.referencedata.query.rota-business-types+json` | `rotaBusinessTypes[]`: `typeCode`, and the entry's bulk flag; only entries with the flag `true` count |
+| reference data (new) | `referencedata.query.rota-business-types` | `/referencedata-query-api/query/api/rest/referencedata/rota-business-types?bulkResulting=true` | `application/vnd.referencedata.query.rota-business-types+json` | `rotaBusinessTypes[]`: `typeCode`, `bulkResulting`; only entries with `bulkResulting` `true` count |
 | reference data | `referencedata.query.courtrooms` (001) | `/referencedata-query-api/query/api/rest/referencedata/courtrooms?oucode=` | `application/vnd.referencedata.ou-courtrooms+json` | `organisationunits[].id` (court centre), `courtrooms[].id` / `courtroomName` |
 | listing | `listing.range.search.hearings` (001) | `/listing-query-api/query/api/rest/listing/hearings/range-search` | `application/vnd.listing.search.hearings+json` | `results` (unpaged total), `pageCount`, `hearings[]` (`id`, `type.description`, `hearingDays[0].hearingDate` / `courtRoomId`, `hearingDayCount`, `listedCases[]`) |
 | hearing | `hearing.get.hearings` (001) | `/hearing-query-api/query/api/rest/hearing/hearings?date&courtCentreId&roomId` | `application/vnd.hearing.get.hearings+json` | `hearingSummaries[].hasSharedResults`, `hearingDays[].hasSharedResults` for the date, `courtApplicationSummaries` |
@@ -30,14 +30,20 @@ No placement is read (FR-005). No event is consumed.
   jurisdiction; it returns only entries valid at the time of the read, so the adapter does not
   apply validity dates again. With neither parameter and no entry, the answer is an empty
   `rotaBusinessTypes`; with a `typeCode` or `jurisdiction` that matches nothing, it is 404 (→ 502).
-- The bulk filter parameter and the per-entry flag are proposed, not yet in reference data.
-  [NEEDS CLARIFICATION: name of the filter parameter and the per-entry flag on rota business types.
-  Default: `bulkResulting` for both.] The names are constants in one adapter.
-- Rollout prerequisite of User Story 5, agreed with reference data and checked in a test
-  environment before the adapter is built: the two names; that the filter is combined with the
-  magistrates' jurisdiction default and the validity dates above; the response shape
-  (`rotaBusinessTypes[]` with the flag on every entry); and the answer when no entry is flagged
-  (an empty list or 404, both 502 here).
+- The bulk filter parameter and the per-entry flag are both `bulkResulting` (T031, recorded
+  9 Dec 2026 from reference data's `team/CRA-395` branch, PR hmcts/cpp-context-reference-data#464,
+  not yet on reference data's `main` or released). Reference data adds the boolean column
+  `rota_business_type.is_bulk_resulting_enabled` (not null, default `false`), the optional query
+  parameter `bulkResulting` and the entry field `bulkResulting` on every entry. With
+  `bulkResulting=true` the query keeps its jurisdiction default (none sent: the magistrates'
+  jurisdiction) and its validity dates and adds the flag. This service sends `bulkResulting=true`
+  and nothing else. When no entry is flagged and neither `typeCode` nor `jurisdiction` is sent, the
+  answer is 200 with an empty `rotaBusinessTypes` (→ 502 here); a 404 is also treated as 502. The
+  names are constants in one adapter.
+- Rollout prerequisite of User Story 5, still open: reference data's change released in a test
+  environment and, before merge, in every environment this service is deployed to; and the flag
+  set to `true` for the bulk business types by a reference data load (the change itself sets none,
+  so until the load every search answers 502).
 - Reference data ignores query parameters it does not declare, so an environment without the change
   returns every type with no flag: no entry counts, and the search answers 502.
 - Admitted for any request with a user id.

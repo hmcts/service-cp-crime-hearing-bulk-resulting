@@ -20,6 +20,8 @@ import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 
 /**
  * GETs JSON from the Common Platform context query APIs as the calling user. Every call carries

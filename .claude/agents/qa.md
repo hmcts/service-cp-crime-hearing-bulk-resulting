@@ -40,14 +40,14 @@ behaviour, not the exact name.
 ### Hearing Search Tests (feature 001)
 - **Identity** — a request without `CJSCPPUID` is refused before any downstream call; every CP call carries the inbound value unchanged (asserted on every WireMock stub)
 - **No placement check** — the search does not depend on the user's court placements (constitution Principle VI); the OU code is resolved to its court centre id and courtroom names through reference data
-- **Business types** — only `ENF` and `ENF_AUTO` allocated hearings are returned; other types and unallocated hearings are excluded
-- **Date window** — a `hearingDate` in the past or after today + `searchWindowDays` (28), Europe/London, is refused with 400 `HEARING_DATE_OUT_OF_RANGE` before any listing call; today and today + 28 are accepted; a missing or malformed `hearingDate` is 400 `INVALID_FILTER`
+- **Business types** — only allocated hearings of the bulk business types (the rota business types reference data flags `bulkResulting`, today `ENF` / `ENF_AUTO`) are returned; a given code outside them is 400 `BUSINESS_TYPE_NOT_ALLOWED`; every row carries its business type
+- **Date window** — any `hearingDate`, past or future, is accepted with no range restriction (today, earlier and later dates each pinned by a test); a missing or malformed `hearingDate` is 400 `INVALID_FILTER` before any CP call; no request answers the retired `HEARING_DATE_OUT_OF_RANGE`
 - **Share state** — hearing `get.hearings` called once per (hearing date, courtroom), not per hearing; shared hearings handled as the spec says
-- **Batch state** — a hearing in `bulk_inflight` is hidden; a hearing whose last bulk share failed is flagged "failed to share"
+- **Batch state** — in-flight and shared-by-bulk hearings are hidden; a hearing with a draft that is not bulk's own is hidden (draft read fresh, a failed read fails the search); "failed to share" comes from the latest batch's attempt (five failure statuses, NOT_TAKEN ignored)
 - **Account number** — progression called only for the rows on the page returned
-- **Shape** — rows grouped by hearing date and courtroom; 100 per page; page boundaries (0, 1, 100, 101 rows)
+- **Shape** — labelled rows first by surname, then courtroom groups by surname; 100 per page, labelled rows counted; page boundaries (0, 1, 100, 101 rows)
 - **Displayed defendant** — the first defendant of the first case, in the order listing returns them; a hearing with several cases and several defendants pins the choice
-- **Config** — `GET /config` returns `maxBatchSize` 100 and `searchWindowDays` 28
+- **Config** — `GET /config` returns `maxBatchSize` 100 only
 
 ### Court Consistency Tests (constitution Principle VI; from 003-batch-submit)
 - A hearing that hearing reports at another court centre, or on another date, refuses the whole submit and no hearing is taken — one test per check

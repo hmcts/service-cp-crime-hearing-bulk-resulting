@@ -7,13 +7,13 @@
 #   docker compose up -d postgres wiremock    # dependencies, for ./gradlew bootRun
 #   docker compose up -d                      # the service in its container as well
 #
-# `wiremock` stands in for every Common Platform API the service calls: usersgroups (the caller's
-# court centres and the permissions lookup made by the authorisation filter), reference data,
+# `wiremock` stands in for every Common Platform API the service calls: usersgroups (the permissions
+# lookup made by the authorisation filter; court placements are not read), reference data,
 # listing, hearing and progression. Its stubs in docker/wiremock/ are the ones the integration
 # test uses, so a local run answers exactly as the tests expect. Try:
 #
 #   curl -H 'CJSCPPUID: 77777777-7777-4777-8777-777777777777' \
-#     'http://localhost:4550/bulkresulting/hearings?ouCode=B01AA00&hearingDate=<a date in the next 28 days>'
+#     'http://localhost:4550/bulkresulting/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01'
 services:
   app:
     build:

@@ -2,39 +2,44 @@ package uk.gov.hmcts.cp.bulkresulting.config;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
-import java.time.Clock;
+import com.github.benmanes.caffeine.cache.Ticker;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import uk.gov.hmcts.cp.bulkresulting.batch.BatchStateRepository;
-import uk.gov.hmcts.cp.bulkresulting.cp.Court;
+import uk.gov.hmcts.cp.bulkresulting.batch.NoBulkDraftVersions;
 import uk.gov.hmcts.cp.bulkresulting.cp.CpHttpClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.HearingDraftClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingQueryClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ListingClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ProgressionClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataBulkBusinessTypes;
 import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataClient;
 import uk.gov.hmcts.cp.bulkresulting.search.BoundedParallel;
 import uk.gov.hmcts.cp.bulkresulting.search.CandidateHearing;
 import uk.gov.hmcts.cp.bulkresulting.search.HearingSearchService;
 import uk.gov.hmcts.cp.bulkresulting.search.SearchFilterFactory;
+import uk.gov.hmcts.cp.bulkresulting.search.port.AccountNumbers;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BulkBusinessTypes;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CandidateSource;
+import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
+import uk.gov.hmcts.cp.bulkresulting.search.port.Courts;
+import uk.gov.hmcts.cp.bulkresulting.search.port.HearingDrafts;
+import uk.gov.hmcts.cp.bulkresulting.search.port.ShareStates;
+import uk.gov.hmcts.cp.bulkresulting.web.CallerIdentityInterceptor;
 
 /** Wires the search from the bound {@code bulkresulting.*} settings. */
 @Configuration(proxyBeanMethods = false)
 public class ServiceConfiguration {
-
-    /**
-     * The clock that decides what today is.
-     *
-     * @param properties the settings
-     * @return the clock
-     */
-    @Bean
-    public Clock clock(final BulkResultingProperties properties) {
-        return Clock.system(properties.search().timeZone());
-    }
 
     /**
      * The Common Platform HTTP client.
@@ -60,39 +65,145 @@ public class ServiceConfiguration {
     }
 
     /**
-     * The batch store reads.
+     * Registers the caller identity check, which runs before parameter binding and validation, for
+     * the endpoints that act as the user.
      *
-     * @param jdbcClient the JDBC client
-     * @return the repository
+     * @return the web configuration
      */
     @Bean
-    public BatchStateRepository batchStateRepository(final JdbcClient jdbcClient) {
-        return new BatchStateRepository(jdbcClient);
+    public WebMvcConfigurer callerIdentity() {
+        return new WebMvcConfigurer() {
+            @Override
+            public void addInterceptors(final InterceptorRegistry registry) {
+                registry.addInterceptor(new CallerIdentityInterceptor()).addPathPatterns("/hearings");
+            }
+        };
+    }
+
+    /**
+     * The batch store reads.
+     *
+     * @param jdbcClient         the JDBC client
+     * @param transactionManager the transaction manager the snapshot runs under
+     * @return the repository behind the batch state port
+     */
+    @Bean
+    public BatchState batchState(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager) {
+        return new BatchStateRepository(jdbcClient, new TransactionTemplate(transactionManager),
+                new NoBulkDraftVersions());
+    }
+
+    /**
+     * The court centre for an OU code, from reference data.
+     *
+     * @param http the Common Platform HTTP client
+     * @return the reference data client behind the courts port
+     */
+    @Bean
+    public Courts courts(final CpHttpClient http) {
+        return new ReferenceDataClient(http);
+    }
+
+    /**
+     * The candidate hearings, from listing's range search.
+     *
+     * @param http the Common Platform HTTP client
+     * @return the listing client behind the candidate source port
+     */
+    @Bean
+    public CandidateSource candidateSource(final CpHttpClient http) {
+        return new ListingClient(http);
+    }
+
+    /**
+     * The share state, from hearing.
+     *
+     * @param http the Common Platform HTTP client
+     * @return the hearing client behind the share states port
+     */
+    @Bean
+    public ShareStates shareStates(final CpHttpClient http) {
+        return new HearingQueryClient(http);
+    }
+
+    /**
+     * The account numbers, from progression.
+     *
+     * @param http the Common Platform HTTP client
+     * @return the progression client behind the account numbers port
+     */
+    @Bean
+    public AccountNumbers accountNumbers(final CpHttpClient http) {
+        return new ProgressionClient(http);
+    }
+
+    /**
+     * The draft results, from hearing, read fresh on every search.
+     *
+     * @param http the Common Platform HTTP client
+     * @return the hearing draft client behind the hearing drafts port
+     */
+    @Bean
+    public HearingDrafts hearingDrafts(final CpHttpClient http) {
+        return new HearingDraftClient(http);
+    }
+
+    /**
+     * The bulk business types: the rota business types reference data marks as bulk resulting, held
+     * for 5 minutes in one entry shared by every user.
+     *
+     * @param http   the Common Platform HTTP client
+     * @param ticker the time source of the hold: a bound Caffeine ticker (tests only), else the system's
+     * @return the reference data adapter behind the bulk business types port
+     */
+    @Bean
+    public BulkBusinessTypes bulkBusinessTypes(final CpHttpClient http, final ObjectProvider<Ticker> ticker) {
+        return new ReferenceDataBulkBusinessTypes(http, ticker.getIfAvailable(Ticker::systemTicker));
     }
 
     /**
      * The filter factory.
      *
-     * @param clock      the clock
-     * @param properties the settings
      * @return the factory
      */
     @Bean
-    public SearchFilterFactory searchFilterFactory(final Clock clock, final BulkResultingProperties properties) {
-        return new SearchFilterFactory(clock, properties.search().searchWindowDays());
+    public SearchFilterFactory searchFilterFactory() {
+        return new SearchFilterFactory();
+    }
+
+    /**
+     * The Common Platform reads the search uses.
+     *
+     * @param courts          the court centre for an OU code
+     * @param candidateSource the candidate hearings
+     * @param shareStates     the share state
+     * @param accountNumbers  the account numbers
+     * @param businessTypes   the bulk business types
+     * @param drafts          the draft results
+     * @return the reads, grouped
+     */
+    @Bean
+    public HearingSearchService.Clients searchClients(final Courts courts, final CandidateSource candidateSource,
+                                                      final ShareStates shareStates,
+                                                      final AccountNumbers accountNumbers,
+                                                      final BulkBusinessTypes businessTypes,
+                                                      final HearingDrafts drafts) {
+        return new HearingSearchService.Clients(courts, candidateSource, shareStates, accountNumbers,
+                businessTypes, drafts);
     }
 
     /**
      * The hearing search.
      *
-     * @param http       the Common Platform HTTP client
-     * @param batchState the batch store
+     * @param clients    the Common Platform reads, each behind its port
+     * @param batchState the batch store reads
      * @param executor   the executor for parallel calls
      * @param properties the settings
      * @return the service
      */
     @Bean
-    public HearingSearchService hearingSearchService(final CpHttpClient http, final BatchStateRepository batchState,
+    public HearingSearchService hearingSearchService(final HearingSearchService.Clients clients,
+                                                     final BatchState batchState,
                                                      final ExecutorService executor,
                                                      final BulkResultingProperties properties) {
         final BulkResultingProperties.Search search = properties.search();
@@ -104,10 +215,8 @@ public class ServiceConfiguration {
                 .expireAfterWrite(search.courtCacheTtl())
                 .maximumSize(search.candidateCacheMaxEntries())
                 .build();
-        return new HearingSearchService(
-                new HearingSearchService.Clients(new ReferenceDataClient(http), new ListingClient(http),
-                        new HearingQueryClient(http), new ProgressionClient(http)),
-                batchState, new BoundedParallel(executor, properties.cp().parallelism()), candidates, courts,
-                new HearingSearchService.Limits(search.listingMaxResults(), search.pageSize()));
+        return new HearingSearchService(clients, batchState,
+                new BoundedParallel(executor, properties.cp().parallelism()), candidates, courts,
+                new HearingSearchService.Limits(search.listingMaxResults()));
     }
 }

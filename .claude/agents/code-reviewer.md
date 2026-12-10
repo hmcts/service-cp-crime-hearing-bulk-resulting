@@ -37,15 +37,16 @@ You are a senior Java / Spring Boot code reviewer for the Crime Common Platform 
 - Mutable DTOs — application values MUST be Java records or enums
 - A `RestClient` without connect and read timeouts; a retry on a non-idempotent call; a retry the spec does not name
 - A Caffeine cache without a bounded size and expiry, or one that hides a dependency failure
+- A range check on the search's `hearingDate`: any date, past or future, is accepted, and the retired `HEARING_DATE_OUT_OF_RANGE` is produced by no code path
 - Share state fetched per hearing instead of once per (hearing date, courtroom); account numbers fetched for rows not on the page returned
 - Liquibase changelog added instead of a Flyway `db/migration/V*__*.sql`; an edit to an applied migration
-- Hardcoded base URL, port or limit instead of typed `@ConfigurationProperties` (`CP_BASE_URL`, `maxBatchSize`, `searchWindowDays`)
+- Hardcoded base URL, port or limit instead of typed `@ConfigurationProperties` (`CP_BASE_URL`, `maxBatchSize`)
 - Auth rule changes in `acl/*.drl` or `ActionHeaderFilter` without a test proving the `CPP-ACTION` mapping
 
 ### Code Quality (MEDIUM)
 - A problem-detail code that is free text rather than a bounded value
-- Business types other than `ENF` / `ENF_AUTO` returned, in-flight hearings not hidden, failed shares not flagged
-- Rows not grouped by hearing date and courtroom, or a page larger than 100
+- Business types outside the bulk business types (the rota business types reference data flags `bulkResulting`, today `ENF` / `ENF_AUTO`) returned, in-flight, shared-by-bulk or drafted hearings not hidden, a cached draft read, failed shares not labelled from the latest batch
+- Labelled rows not first, groups not split by courtroom and the label boundary, or a page larger than 100
 - The displayed defendant chosen other than as the first defendant of the first case in listing's order
 - Missing `@Transactional` where a read must be consistent across the batch tables
 - Mocked-database tests where an integration test should exercise Testcontainers Postgres

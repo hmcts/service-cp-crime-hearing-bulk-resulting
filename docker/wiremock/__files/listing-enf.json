@@ -1,5 +1,5 @@
 {
-  "results": 9,
+  "results": 10,
   "pageCount": 1,
   "hearings": [
     {
@@ -481,6 +481,58 @@
                 {
                   "id": "66666666-6666-4666-8666-000000000009",
                   "offenceCode": "OF00009",
+                  "startDate": "2026-01-01",
+                  "offenceWording": "Wording",
+                  "statementOfOffence": {
+                    "title": "Fail to pay fine"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "33333333-3333-4333-8333-000000000011",
+      "allocated": true,
+      "type": {
+        "id": "99999999-9999-4999-8999-999999999999",
+        "description": "Enforcement"
+      },
+      "jurisdictionType": "MAGISTRATES",
+      "courtCentreId": "11111111-1111-4111-8111-111111111111",
+      "hearingDays": [
+        {
+          "hearingDate": "2026-12-01",
+          "startTime": "2026-12-01T11:00:00.000Z",
+          "endTime": "2026-12-01T11:30:00.000Z",
+          "durationMinutes": 30,
+          "sequence": 1,
+          "courtCentreId": "11111111-1111-4111-8111-111111111111",
+          "courtRoomId": "22222222-2222-4222-8222-000000000001"
+        }
+      ],
+      "hearingDayCount": 1,
+      "hearingDayPosition": 1,
+      "listedCases": [
+        {
+          "id": "44444444-4444-4444-8444-000000000011",
+          "caseIdentifier": {
+            "authorityId": "88888888-8888-4888-8888-888888888888",
+            "authorityCode": "ENFORC",
+            "caseReference": "URN000011"
+          },
+          "defendants": [
+            {
+              "id": "55555555-5555-4555-8555-000000000111",
+              "firstName": "Della",
+              "lastName": "Drafted",
+              "dateOfBirth": "1986-09-10",
+              "offences": [
+                {
+                  "id": "66666666-6666-4666-8666-000000000111",
+                  "offenceCode": "OF00111",
                   "startDate": "2026-01-01",
                   "offenceWording": "Wording",
                   "statementOfOffence": {

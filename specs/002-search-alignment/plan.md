@@ -2,9 +2,10 @@
 
 **Branch**: `002-search-alignment` | **Date**: 2026-12-03 | **Spec**: [spec.md](spec.md)
 
-**API contract**: `api-cp-crime-hearing-bulk-resulting` **0.2.0** (one release for search, settings
-and batches; the service moves from 0.1.0 in this change, using a draft `0.2.0-<sha>` build until
-0.2.0 is released, which release builds reject).
+**API contract**: `api-cp-crime-hearing-bulk-resulting` **0.3.0** since 2026-12-08: 0.2.0 plus the
+no-date-range wording of #19 and the `TECHNICAL_FAILURE` rename. This plan was written against
+**0.2.0**, one release for search, settings and batches; the service moved from 0.1.0 to it, using a
+draft `0.2.0-<sha>` build until 0.2.0 was released, which release builds reject.
 **Depends on**: 001-hearing-search (on `main`), and 004-hearing-pipeline's Flyway V3 being applied for
 the schema it reads (no migration of its own). Phases 1 to 6 need nothing else and merge on their
 own. Phase 7a (the draft-ownership adapter and the tests that seed VALIDATION_FAILED or ownership
@@ -64,11 +65,35 @@ entirely (the `Clock` dependency may still be needed elsewhere; confirm before r
 `page-size` are removed from `BulkResultingProperties`, `application.yaml` and the deployment
 values; the page size becomes the constant 100 the contract fixes.
 
+*Contract follow-up (#19):* the released contract 0.2.0 still describes `GET /hearings` as refusing
+a `hearingDate` after today with 400 `HEARING_DATE_OUT_OF_RANGE` (the `hearingDate` parameter and
+the 400 description). The contract is changed in `hmcts/api-cp-crime-hearing-bulk-resulting` first:
+the `hearingDate` parameter becomes "any date, past or future", and `HEARING_DATE_OUT_OF_RANGE`
+leaves the `GET /hearings` 400 description (`POST /batches` is unchanged; 003's submit date check is
+a separate decision). That change is released (for example 0.2.1) and `api-bulkresulting` is bumped
+here. This is a merge gate, like T001: the feature does not merge to `main` until the bump has
+landed. No code change waits on it, since the generated interfaces do not change.
+
+*Status:* cleared on 2026-12-08. The no-date-range change (this repo's #19) was made in the api repo
+by its PR #13, and contract **0.3.0** released it
+(0.3.0 also carries api PR #12's `TECHNICAL` → `TECHNICAL_FAILURE` rename of `BatchHearingStatus`; this
+service never uses the generated enum, and its batch store and `LabelStatuses` already use
+`TECHNICAL_FAILURE`); `api-bulkresulting` is bumped to 0.3.0 with no code change.
+
 [NEEDS CLARIFICATION: do listing's range search and hearing's `get.hearings` (with `roomId`) return
 ended, unshared hearings for a past date as they do for today? To be confirmed in a test
 environment with a past-dated fixture before User Story 1 is tasked. Default: past dates behave as
 today. If they do not, User Story 1 is not tasked until the listing and hearing owners have been
 asked for the change; the other stories go ahead.]
+
+*Status (Phase 3):* not yet confirmed. T001 still concerns past dates only: whether listing and
+hearing return ended, unshared hearings for a past date. Future dates need no confirmation (they are
+listed, unshared hearings like today's; #19, T043 and T044 removed the range check). User Story 1
+(T007, T008, T010 to T015) was built on the default above, that past dates behave as today, by
+decision of the feature owner. T001 stays open
+and is a merge gate: the feature does not merge until T001's outcome is recorded here. The WireMock
+tests pin this service's behaviour only; they cannot show what listing and hearing return for a
+past date.
 
 **Settings** (FR-004, User Story 6). `ConfigController` implements 0.2.0's `ConfigApi` and returns
 `maxBatchSize` from `bulkresulting.search.max-batch-size` (003 enforces the same value).
@@ -85,12 +110,10 @@ asked for the change; the other stories go ahead.]
   filter and flag to every environment this service is deployed to; the filter, the flag, the
   no-flag answer and that rollout are reference data's change, raised with its owners as a
   dependency, not work in this repository.
-- [NEEDS CLARIFICATION: name of the filter parameter and the per-entry flag on rota business types,
-  and how the filter combines with the endpoint's existing `jurisdiction` default and validity
-  dates. Default: `bulkResulting` for both; no `jurisdiction` sent (reference data then answers
-  for the magistrates' jurisdiction); validity applied by reference data as it is today.] The
-  agreed names, the response shape (`rotaBusinessTypes[]`) and reference data's answer when no
-  entry is flagged are a rollout prerequisite of User Story 5, recorded in
+- The filter parameter and the per-entry flag are both `bulkResulting`, as reference data built them
+  on `team/CRA-395` (T031); no `jurisdiction` is sent (reference data then answers for the
+  magistrates' jurisdiction) and validity is applied by reference data as it is today. The response
+  shape and the answer when no entry is flagged are recorded in
   [contracts/consumed-apis.md](contracts/consumed-apis.md).
 - The adapter reads `rota-business-types` with the bulk filter, as the user, and keeps only entries
   whose own bulk flag is `true`. An environment that ignores the unknown filter returns every type
@@ -339,9 +362,9 @@ them.
 
 | Spec | Test | Kind |
 |---|---|---|
-| US1 1, SC-002 | `SearchFilterFactoryTest`: today, D − 1, D − 365, D + 1 and D + 365 all accepted — no `hearingDate` value is refused | unit |
-| US1 2, FR-006 | `HearingSearchIT`: missing or malformed date, `page=0`, empty `businessType` → `INVALID_FILTER`; a malformed date plus a non-bulk business type plus a foreign courtroom → `INVALID_FILTER` (the parameter check wins first); non-bulk type plus a foreign courtroom alone → `BUSINESS_TYPE_NOT_ALLOWED`; non-UUID caller with `page=0` → 401; no `CJSCPPUID` with a malformed date → 401 | IT |
-| US1 1, 3 | `HearingSearchIT`: D − 1 search lists a hearing failed on D − 1, labelled; no placement read; an OU code reference data does not know → 502 | IT |
+| US1 1, SC-002 | `SearchFilterFactoryTest`: today, D ± 1, D ± 365, `LocalDate.MIN` and `MAX` accepted (no clock: no range check remains, #19) | unit |
+| US1 1–2, FR-002, FR-006, SC-002 | `HearingSearchIT`: today, tomorrow, D ± 365 and dates from 0001-01-01 to 9999-12-31 → 200, never `HEARING_DATE_OUT_OF_RANGE`; missing or malformed date (with no CP call), `page=0`, empty `businessType` → `INVALID_FILTER`; a malformed date plus a non-bulk business type plus a foreign courtroom → `INVALID_FILTER` with no CP call (the parameter check wins first); tomorrow plus non-bulk type plus a foreign courtroom → `BUSINESS_TYPE_NOT_ALLOWED`; non-bulk type plus foreign courtroom → `BUSINESS_TYPE_NOT_ALLOWED`; non-UUID caller with `page=0` → 401; no `CJSCPPUID` with a malformed date → 401 | IT |
+| US1 1, 3 | `HearingSearchIT`: a past-date search (2026-12-01, the fixtures' date) lists a hearing failed on that date, labelled, with no placement read; an OU code reference data does not know → 502 | IT |
 | Paging | `HearingSearchIT`: a valid page beyond the end and `page=2147483647` → 200, empty `results`, correct totals | IT |
 | US2 1, 3–5 | `SearchDraftIT`: a version hides H for two users, the drafting one included; `targets` lists it; deleted draft lists again; a draft saved within the candidate cache window hides H; 150 eligible with 20 drafts → `totalMatched` 130, page 2 = 30 rows; draft read 401, 403, 408, 429, 500, 502, 503, 504, connection reset, empty body, `{}` on a candidate off the page → 403 / 503 / 502 per the mapping | IT |
 | US2 2, US3 3 (VALIDATION_FAILED) | `SearchDraftIT`, `SearchLabelIT` (phase 7a, after V3, reader bound in the test context): bulk's version → listed labelled; a moved-on version → hidden; bulk's version with NOT_ELIGIBLE latest or no rows → listed unlabelled; VALIDATION_FAILED latest → labelled | IT |
@@ -395,11 +418,11 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 │                  the shared 5-minute cache), HearingDraftClient, ListingClient (no total → 502,
 │                  pageCount > 1 → 422), ReferenceDataClient (blank courtroom name → absent)
 ├── web/           CallerIdentityInterceptor (new), HearingsController and ConfigController
-│                  (0.2.0), SearchResponseAssembler (courtroom groups), ProblemDetailsHandler
+│                  (0.2.0, now 0.3.0), SearchResponseAssembler (courtroom groups), ProblemDetailsHandler
 └── config/        BulkResultingProperties (window and page size removed), ServiceConfiguration
                    (port bindings, interceptor registration, business type cache)
 src/main/resources/application.yaml   search-window-days and page-size removed
-gradle/libs.versions.toml             api-bulkresulting 0.2.0
+gradle/libs.versions.toml             api-bulkresulting 0.3.0 (was 0.2.0)
 docker/wiremock/   draft answers, rota business types (with and without the flag), OU code B99ZZ99 (synthetic)
 src/test/…         unit and WireMock tests per class; HearingSearchIT, SearchDraftIT, SearchLabelIT,
                    ConfigIT, BatchStateRepositoryIT

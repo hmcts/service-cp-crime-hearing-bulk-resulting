@@ -12,11 +12,11 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
-import uk.gov.hmcts.cp.bulkresulting.cp.CpDependencyException;
-import uk.gov.hmcts.cp.bulkresulting.search.HearingDateOutOfRangeException;
+import uk.gov.hmcts.cp.bulkresulting.search.BusinessTypeNotAllowedException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidCallerException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidFilterException;
 import uk.gov.hmcts.cp.bulkresulting.search.TooManyResultsException;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 
 /**
  * Maps failures to RFC 9457 problem details. Each carries a machine-readable {@code code}.
@@ -40,14 +40,14 @@ public class ProblemDetailsHandler {
     }
 
     /**
-     * A hearing date in the past or beyond the search window.
+     * A business type that is not a bulk business type.
      *
      * @param exception the failure
      * @return 400
      */
-    @ExceptionHandler(HearingDateOutOfRangeException.class)
-    public ProblemDetail hearingDateOutOfRange(final HearingDateOutOfRangeException exception) {
-        return problem(HttpStatus.BAD_REQUEST, "HEARING_DATE_OUT_OF_RANGE", exception.getMessage());
+    @ExceptionHandler(BusinessTypeNotAllowedException.class)
+    public ProblemDetail businessTypeNotAllowed(final BusinessTypeNotAllowedException exception) {
+        return problem(HttpStatus.BAD_REQUEST, "BUSINESS_TYPE_NOT_ALLOWED", exception.getMessage());
     }
 
     /**

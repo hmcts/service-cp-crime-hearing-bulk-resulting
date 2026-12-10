@@ -7,8 +7,10 @@ import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
-import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import java.time.Duration;
@@ -19,19 +21,27 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import uk.gov.hmcts.cp.bulkresulting.search.CandidateHearing;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
+import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
+import uk.gov.hmcts.cp.bulkresulting.search.port.HearingShareState;
+import uk.gov.hmcts.cp.bulkresulting.search.port.ListingQuery;
+import uk.gov.hmcts.cp.bulkresulting.search.port.ListingResult;
 
 class ClientsTest {
 
     private static final CallerContext CALLER = new CallerContext("user-1", Optional.empty());
 
-    private final WireMockServer wireMock = new WireMockServer(options().dynamicPort());
+    private final WireMockServer wireMock = new WireMockServer(wireMockOptions());
     private CpHttpClient http;
 
     @BeforeEach
     void start() {
         wireMock.start();
-        http = new CpHttpClient(wireMock.baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(2), 1,
+        http = new CpHttpClient(baseUrl(wireMock), Duration.ofSeconds(1), Duration.ofSeconds(2), 1,
                 Duration.ofMillis(1), Duration.ofMillis(1), wait -> {
         });
     }
@@ -56,6 +66,24 @@ class ClientsTest {
             assertThat(found.courtCentreId()).isEqualTo(court);
             assertThat(found.courtRoomName(room)).contains("Room 1");
             assertThat(found.hasCourtRoom(UUID.randomUUID())).isFalse();
+        });
+    }
+
+    @Test
+    void referencedata_with_a_blank_or_missing_courtroom_name_should_know_the_room_without_a_name() {
+        final UUID blank = UUID.randomUUID();
+        final UUID missing = UUID.randomUUID();
+        wireMock.stubFor(get(urlPathMatching(".*/courtrooms")).willReturn(okJson("{\"organisationunits\":["
+                + "{\"id\":\"" + UUID.randomUUID() + "\",\"oucode\":\"B01AA00\",\"courtrooms\":["
+                + "{\"id\":\"" + blank + "\",\"courtroomName\":\"   \"},{\"id\":\"" + missing + "\"}]}]}")));
+
+        final Optional<Court> result = new ReferenceDataClient(http).court("B01AA00", CALLER);
+
+        assertThat(result).hasValueSatisfying(found -> {
+            assertThat(found.hasCourtRoom(blank)).isTrue();
+            assertThat(found.hasCourtRoom(missing)).isTrue();
+            assertThat(found.courtRoomName(blank)).isEmpty();
+            assertThat(found.courtRoomName(missing)).isEmpty();
         });
     }
 
@@ -155,14 +183,74 @@ class ClientsTest {
     }
 
     @Test
-    void listing_without_results_should_count_the_hearings_and_an_empty_body_should_be_no_matches() {
-        wireMock.stubFor(get(urlPathMatching(".*/range-search")).willReturn(okJson("{\"hearings\":[]}")));
-        final ListingQuery query = new ListingQuery("B01AA00", LocalDate.of(2026, 12, 1),
-                Optional.of(UUID.randomUUID()), Optional.of("AM"), "ENF");
-
-        assertThat(new ListingClient(http).rangeSearch(query, CALLER).results()).isZero();
-
+    void listing_with_an_empty_body_should_fail_as_a_bad_response() {
         wireMock.stubFor(get(urlPathMatching(".*/range-search")).willReturn(aResponse().withStatus(200)));
-        assertThat(new ListingClient(http).rangeSearch(query, CALLER).hearings()).isEmpty();
+
+        assertListingBadResponse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "{\"hearings\":[]}",
+        "{\"results\":null,\"hearings\":[]}",
+        "{\"results\":\"7\",\"hearings\":[]}",
+        "{\"results\":7.5,\"hearings\":[]}",
+        "{\"results\":1,\"pageCount\":\"1\",\"hearings\":[]}",
+        "{\"results\":1,\"pageCount\":1.5,\"hearings\":[]}",
+        "{\"results\":99999999999999999999,\"hearings\":[]}",
+        "{\"results\":1,\"pageCount\":3000000000,\"hearings\":[]}",
+        "{\"results\":-1,\"hearings\":[]}",
+        "{\"results\":1,\"pageCount\":-1,\"hearings\":[]}"
+    })
+    void listing_with_no_usable_total_or_page_count_should_fail_as_a_bad_response(final String body) {
+        wireMock.stubFor(get(urlPathMatching(".*/range-search")).willReturn(okJson(body)));
+
+        assertListingBadResponse();
+    }
+
+    @Test
+    void listing_should_read_the_page_count_when_present() {
+        wireMock.stubFor(get(urlPathMatching(".*/range-search"))
+                .willReturn(okJson("{\"results\":3,\"pageCount\":2,\"hearings\":[]}")));
+
+        final ListingResult result = new ListingClient(http).rangeSearch(listingQuery(), CALLER);
+
+        assertThat(result.results()).isEqualTo(3);
+        assertThat(result.pageCount()).contains(2);
+    }
+
+    @Test
+    void listing_without_a_page_count_should_have_none() {
+        wireMock.stubFor(get(urlPathMatching(".*/range-search")).willReturn(okJson("{\"results\":0}")));
+
+        final ListingResult result = new ListingClient(http).rangeSearch(listingQuery(), CALLER);
+
+        assertThat(result.results()).isZero();
+        assertThat(result.pageCount()).isEmpty();
+        assertThat(result.hearings()).isEmpty();
+    }
+
+    @Test
+    void listing_with_a_null_page_count_should_have_none() {
+        wireMock.stubFor(get(urlPathMatching(".*/range-search"))
+                .willReturn(okJson("{\"results\":1,\"pageCount\":null,\"hearings\":[]}")));
+
+        final ListingResult result = new ListingClient(http).rangeSearch(listingQuery(), CALLER);
+
+        assertThat(result.results()).isEqualTo(1);
+        assertThat(result.pageCount()).isEmpty();
+    }
+
+    private static ListingQuery listingQuery() {
+        return new ListingQuery("B01AA00", LocalDate.of(2026, 12, 1), Optional.of(UUID.randomUUID()),
+                Optional.of("AM"), "ENF");
+    }
+
+    private void assertListingBadResponse() {
+        assertThatThrownBy(() -> new ListingClient(http).rangeSearch(listingQuery(), CALLER))
+                .isInstanceOfSatisfying(CpDependencyException.class, failure -> {
+                    assertThat(failure.getKind()).isEqualTo(CpDependencyException.Kind.BAD_RESPONSE);
+                    assertThat(failure.getDependency()).isEqualTo("listing");
+                });
     }
 }

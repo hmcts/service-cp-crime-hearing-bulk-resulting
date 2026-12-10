@@ -3,28 +3,86 @@ package uk.gov.hmcts.cp.bulkresulting.search;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
 
 class SearchFilterFactoryTest {
 
-    // 23:30 UTC on 30 June is 00:30 on 1 July in London: today is 1 July.
-    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-06-30T23:30:00Z"), ZoneId.of("Europe/London"));
+    // The factory reads no clock: TODAY is only a reference point for the dates either side of it.
     private static final LocalDate TODAY = LocalDate.of(2026, 7, 1);
-    private final SearchFilterFactory factory = new SearchFilterFactory(CLOCK, 28);
+    private final SearchFilterFactory factory = new SearchFilterFactory();
+
+    @Nested
+    @DisplayName("Hearing date: any date, past or future")
+    class HearingDate {
+
+        @Test
+        void create_with_today_should_accept_it() {
+            assertAccepted(TODAY);
+        }
+
+        @Test
+        void create_with_yesterday_should_accept_it() {
+            assertAccepted(TODAY.minusDays(1));
+        }
+
+        @Test
+        void create_with_a_date_a_year_ago_should_accept_it_as_there_is_no_look_back_limit() {
+            assertAccepted(TODAY.minusDays(365));
+        }
+
+        @Test
+        void create_with_tomorrow_should_accept_it_as_there_is_no_date_restriction() {
+            assertAccepted(TODAY.plusDays(1));
+        }
+
+        @Test
+        void create_with_a_date_a_year_ahead_should_accept_it_as_there_is_no_look_ahead_limit() {
+            assertAccepted(TODAY.plusDays(365));
+        }
+
+        @Test
+        void create_with_the_earliest_and_latest_dates_should_accept_them() {
+            assertAccepted(LocalDate.MIN);
+            assertAccepted(LocalDate.MAX);
+        }
+
+        @Test
+        void create_with_no_hearing_date_should_refuse_it_as_an_invalid_filter() {
+            assertThatThrownBy(() -> factory.create("B01AA00", null, null, null, null, null))
+                    .isExactlyInstanceOf(InvalidFilterException.class);
+        }
+
+        @Test
+        void create_with_an_invalid_page_and_tomorrow_should_refuse_the_page() {
+            assertThatThrownBy(() -> factory.create("B01AA00", TODAY.plusDays(1), null, null, null, 0))
+                    .isExactlyInstanceOf(InvalidFilterException.class)
+                    .hasMessageContaining("page");
+        }
+
+        @Test
+        void create_with_an_empty_business_type_and_tomorrow_should_refuse_the_business_type() {
+            assertThatThrownBy(() -> factory.create("B01AA00", TODAY.plusDays(1), null, null, "", null))
+                    .isExactlyInstanceOf(InvalidFilterException.class)
+                    .hasMessageContaining("businessType");
+        }
+
+        private void assertAccepted(final LocalDate date) {
+            assertThat(factory.create("B01AA00", date, null, null, null, null).hearingDate())
+                    .isEqualTo(date);
+        }
+    }
 
     @Test
-    void create_with_defaults_should_use_the_hearing_date_any_session_both_types_and_page_one() {
+    void create_with_defaults_should_use_the_hearing_date_any_session_every_type_and_page_one() {
         final SearchFilter filter = factory.create(" b01aa00 ", TODAY, null, null, null, null);
 
         assertThat(filter.ouCode()).isEqualTo("B01AA00");
         assertThat(filter.hearingDate()).isEqualTo(TODAY);
-        assertThat(filter.session()).isEqualTo(CourtSession.ANY);
+        assertThat(filter.session()).isEmpty();
         assertThat(filter.businessType()).isEmpty();
         assertThat(filter.courtRoomId()).isEmpty();
         assertThat(filter.page()).isEqualTo(1);
@@ -33,21 +91,14 @@ class SearchFilterFactoryTest {
     @Test
     void create_with_every_value_should_keep_them_and_drop_the_page_for_the_cache_key() {
         final UUID room = UUID.randomUUID();
-        final SearchFilter filter = factory.create("B01AA00", TODAY.plusDays(28), room, CourtSession.PM,
+        final SearchFilter filter = factory.create("B01AA00", TODAY.minusDays(3), room, "PM",
                 "ENF_AUTO", 3);
 
         assertThat(filter.courtRoomId()).contains(room);
-        assertThat(filter.businessType()).contains(BusinessType.ENF_AUTO);
+        assertThat(filter.session()).contains("PM");
+        assertThat(filter.businessType()).contains("ENF_AUTO");
         assertThat(filter.withoutPage().page()).isEqualTo(1);
-        assertThat(filter.withoutPage().hearingDate()).isEqualTo(TODAY.plusDays(28));
-    }
-
-    @Test
-    void create_with_a_hearing_date_outside_the_window_should_refuse_it_as_out_of_range() {
-        assertThatThrownBy(() -> factory.create("B01AA00", TODAY.minusDays(1), null, null, null, null))
-                .isInstanceOf(HearingDateOutOfRangeException.class).hasMessageContaining("past");
-        assertThatThrownBy(() -> factory.create("B01AA00", TODAY.plusDays(29), null, null, null, null))
-                .isInstanceOf(HearingDateOutOfRangeException.class).hasMessageContaining("28 days");
+        assertThat(filter.withoutPage().hearingDate()).isEqualTo(TODAY.minusDays(3));
     }
 
     @Test
@@ -56,12 +107,15 @@ class SearchFilterFactoryTest {
                 .isInstanceOf(InvalidFilterException.class);
         assertThatThrownBy(() -> factory.create(null, TODAY, null, null, null, null))
                 .isInstanceOf(InvalidFilterException.class);
-        assertThatThrownBy(() -> factory.create("B01AA00", null, null, null, null, null))
-                .isInstanceOf(InvalidFilterException.class)
-                .isNotInstanceOf(HearingDateOutOfRangeException.class);
         assertThatThrownBy(() -> factory.create("B01AA00", TODAY, null, null, null, 0))
                 .isInstanceOf(InvalidFilterException.class);
-        assertThatThrownBy(() -> factory.create("B01AA00", TODAY, null, null, "APP", null))
-                .isInstanceOf(InvalidFilterException.class);
+        assertThatThrownBy(() -> factory.create("B01AA00", TODAY, null, null, "", null))
+                .isInstanceOf(InvalidFilterException.class)
+                .isNotInstanceOf(BusinessTypeNotAllowedException.class);
+    }
+
+    @Test
+    void create_with_a_business_type_code_should_pass_it_on_for_the_search_to_check() {
+        assertThat(factory.create("B01AA00", TODAY, null, null, "REM", null).businessType()).contains("REM");
     }
 }

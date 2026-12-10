@@ -91,15 +91,12 @@ bulkresulting:
     parallelism: ${CP_PARALLELISM:10}
   search:
     max-batch-size: ${BULK_MAX_BATCH_SIZE:100}
-    search-window-days: ${BULK_SEARCH_WINDOW_DAYS:28}
-    page-size: ${BULK_PAGE_SIZE:100}
     # Listing caps useMaxPageSize at listing.query.rangeSearch.maxPageSize (4,000 by default).
     # A range search reporting this many results or more is refused as too broad.
     listing-max-results: ${BULK_LISTING_MAX_RESULTS:4000}
     candidate-cache-ttl: ${BULK_CANDIDATE_CACHE_TTL:5m}
     candidate-cache-max-entries: ${BULK_CANDIDATE_CACHE_MAX_ENTRIES:1000}
     court-cache-ttl: ${BULK_COURT_CACHE_TTL:60m}
-    time-zone: Europe/London
 
 logging:
   level:

@@ -6,10 +6,11 @@ import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
-import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import java.net.URI;
@@ -21,20 +22,22 @@ import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 
 class CpHttpClientTest {
 
     private static final String PATH = "/thing";
     private static final CallerContext CALLER = new CallerContext("user-1", Optional.of("corr-1"));
 
-    private final WireMockServer wireMock = new WireMockServer(options().dynamicPort());
+    private final WireMockServer wireMock = new WireMockServer(wireMockOptions());
     private final List<Duration> waits = new ArrayList<>();
     private CpHttpClient client;
 
     @BeforeEach
     void start() {
         wireMock.start();
-        client = new CpHttpClient(wireMock.baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(2), 3,
+        client = new CpHttpClient(baseUrl(wireMock), Duration.ofSeconds(1), Duration.ofSeconds(2), 3,
                 Duration.ofMillis(100), Duration.ofMillis(300), waits::add);
     }
 
@@ -159,7 +162,7 @@ class CpHttpClientTest {
     @Test
     void fetching_json_interrupted_while_waiting_should_fail_unavailable_and_keep_the_interrupt() {
         wireMock.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(429)));
-        final CpHttpClient interrupted = new CpHttpClient(wireMock.baseUrl(), Duration.ofSeconds(1),
+        final CpHttpClient interrupted = new CpHttpClient(baseUrl(wireMock), Duration.ofSeconds(1),
                 Duration.ofSeconds(1), 3, Duration.ofMillis(1), Duration.ofMillis(1), wait -> {
                     throw new InterruptedException("stop");
                 });
@@ -176,6 +179,6 @@ class CpHttpClientTest {
         query.put("a", "x y");
         query.put("b", null);
 
-        assertThat(client.uri("/c/{id}", query, "42").toString()).isEqualTo(wireMock.baseUrl() + "/c/42?a=x%20y");
+        assertThat(client.uri("/c/{id}", query, "42").toString()).isEqualTo(baseUrl(wireMock) + "/c/42?a=x%20y");
     }
 }

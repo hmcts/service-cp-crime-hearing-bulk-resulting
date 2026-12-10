@@ -15,8 +15,7 @@ import java.util.UUID;
  * @param hearingType     the hearing type description
  * @param hearingDayCount how many days the hearing has, if listing reported it
  * @param cases           the cases, in listing's order
- * @param businessType    the code of the bulk business type whose listing answer returned the
- *                        hearing; null until the search sets it
+ * @param businessType    the code of the bulk business type whose listing answer returned the hearing
  */
 public record CandidateHearing(UUID hearingId, LocalDate hearingDate, Optional<UUID> courtRoomId,
                                String hearingType, Optional<Long> hearingDayCount, List<ListedCase> cases,
@@ -31,15 +30,14 @@ public record CandidateHearing(UUID hearingId, LocalDate hearingDate, Optional<U
      * @param hearingType     the hearing type
      * @param hearingDayCount the number of hearing days
      * @param cases           the cases
-     * @param businessType    the business type code, or null
+     * @param businessType    the business type code
      */
     public CandidateHearing {
         cases = List.copyOf(cases);
     }
 
     /**
-     * A hearing as listing returned it, before the search knows which business type it was found
-     * under.
+     * A hearing day as listing returned it, before the search knows its business type.
      *
      * @param hearingId       the hearing id
      * @param hearingDate     the hearing day
@@ -58,7 +56,7 @@ public record CandidateHearing(UUID hearingId, LocalDate hearingDate, Optional<U
      * The same hearing found under a business type.
      *
      * @param code the business type code
-     * @return the hearing carrying the code
+     * @return the hearing with that business type
      */
     public CandidateHearing withBusinessType(final String code) {
         return new CandidateHearing(hearingId, hearingDate, courtRoomId, hearingType, hearingDayCount, cases, code);

@@ -3,7 +3,6 @@ package uk.gov.hmcts.cp.bulkresulting.search;
 import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
-import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
 
 /**
  * A search as the caller asked for it, with defaults applied.
@@ -11,12 +10,12 @@ import uk.gov.hmcts.cp.bulkresulting.openapi.model.CourtSession;
  * @param ouCode       the court's OU code, upper case
  * @param hearingDate  the hearing date searched
  * @param courtRoomId  the courtroom, or empty for all
- * @param session      the session; ANY for all
- * @param businessType the business type, or empty for both ENF and ENF_AUTO
+ * @param session      the session code, AM, PM or AD, or empty for any session
+ * @param businessType the business type code, or empty for every bulk business type
  * @param page         the page, from 1
  */
-public record SearchFilter(String ouCode, LocalDate hearingDate, Optional<UUID> courtRoomId, CourtSession session,
-                           Optional<BusinessType> businessType, int page) {
+public record SearchFilter(String ouCode, LocalDate hearingDate, Optional<UUID> courtRoomId,
+                           Optional<String> session, Optional<String> businessType, int page) {
 
     /**
      * The same filter without the page, which keys the candidate cache.

@@ -5,7 +5,7 @@
     "urlPath": "/referencedata-query-api/query/api/rest/referencedata/courtrooms",
     "queryParameters": {
       "oucode": {
-        "equalTo": "B01AA00"
+        "equalTo": "B99ZZ99"
       }
     },
     "headers": {

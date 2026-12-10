@@ -24,8 +24,8 @@ no date-range restriction at all — `400 HEARING_DATE_OUT_OF_RANGE` is retired 
 `hearingDate` produces it).
 
 Refusals to try:
-- `businessType=REM`: 400 `BUSINESS_TYPE_NOT_ALLOWED` (once User Story 5 is built, against the rota
-  business type stub with the flag);
+- `businessType=REM`: 400 `BUSINESS_TYPE_NOT_ALLOWED` (the rota business types stub flags only
+  `ENF` and `ENF_AUTO` for bulk resulting);
 - `businessType=` (empty) or `page=0`: 400 `INVALID_FILTER`;
 - a `CJSCPPUID` that is not a UUID, with `page=0`: 401 (identity is checked first);
 - `page=2147483647`: 200 with no rows and the same totals as page 1.

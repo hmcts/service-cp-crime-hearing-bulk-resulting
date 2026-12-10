@@ -13,8 +13,8 @@ The context path is `/bulkresulting`. Through the gateway the UI calls `/api/bul
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/hearings` | Allocated magistrates' enforcement hearings (ENF, ENF_AUTO) at a court that are eligible for bulk resulting: grouped by hearing date and courtroom, 100 rows per page, with the caller's in-flight count and the "failed to share" flag |
-| GET | `/config` | `maxBatchSize` and `searchWindowDays` |
+| GET | `/hearings` | Allocated magistrates' enforcement hearings of the bulk business types (the rota business types reference data flags for bulk resulting) at a court that are eligible for bulk resulting: hearings that failed to share first, by the defendant's surname, then the rest grouped by courtroom, 100 rows per page, with the caller's in-flight count and the "failed to share" flag |
+| GET | `/config` | `maxBatchSize` |
 | GET | `/actuator/health` | Liveness and readiness (no user needed) |
 
 Every other call needs the `CJSCPPUID` header, which the gateway sets from the user's session; without
@@ -24,14 +24,15 @@ it the service answers 401. Errors are RFC 9457 problem details with a `code`.
 
 The service calls each Common Platform API **as the user** (`CJSCPPUID` passed through):
 
-1. **usersgroups**: the user's court centres (role placements). The court searched must be one of them (403 otherwise).
-2. **reference data**: the court centre id and courtroom names for the OU code.
-3. **listing** range search, once per business type: the candidate hearing days. More than the configured maximum (4,000) is refused with 422. Multi-day hearings are dropped. Candidates are cached for 5 minutes per user and filter.
-4. **hearing** `get.hearings`, once per date and courtroom: hearings shared for the day, or with a court application, are dropped.
-5. **batch store** (Postgres): hearings in flight in a bulk batch are hidden; the "failed to share" flag comes from the latest bulk attempt.
-6. **progression**: the account number of each case on the page shown.
+1. **reference data**: the bulk business types, the rota business types it flags `bulkResulting` (held 5 minutes, shared; none flagged is 502), then the court centre id and courtroom names for the OU code. The user's court placements are not checked (constitution Principle VI); usersgroups is read only by the authorisation filter, for permissions.
+2. **listing** range search, once per business type: the candidate hearing days. More than the configured maximum (4,000) is refused with 422. Multi-day hearings are dropped. Candidates are cached for 5 minutes per user, filter and business types searched.
+3. **hearing** `get.hearings`, once per date and courtroom: hearings shared for the day, or with a court application, are dropped.
+4. **batch store** (Postgres), first read: hearings in flight in a bulk batch, and hearings bulk shared for the date, are hidden.
+5. **hearing** `get-draft-result-v2`, once per hearing left, at most 10 at once and never cached: a hearing with a draft is hidden from everyone (no draft is yet recognised as bulk's own). A failed read fails the search (403, 502 or 503).
+6. **batch store**, one read-only snapshot: decides what is hidden, the "failed to share" flag (from the latest bulk attempt) and the caller's in-flight count.
+7. **progression**: the account number of each case on the page shown.
 
-The date window is today to today plus 28 days; past dates cannot be searched.
+The hearing date may be any date, past or future: there is no date-range restriction. Only a missing or malformed date is refused (400 `INVALID_FILTER`).
 
 ## Configuration
 
@@ -42,7 +43,6 @@ The date window is today to today plus 28 days; past dates cannot be searched.
 | `SERVER_PORT` | `4550` | HTTP port |
 | `SERVER_SERVLET_CONTEXT_PATH` | `/bulkresulting` | Context path |
 | `BULK_MAX_BATCH_SIZE` | `100` | Published by `GET /config` |
-| `BULK_SEARCH_WINDOW_DAYS` | `28` | Days after today a search may reach |
 | `BULK_LISTING_MAX_RESULTS` | `4000` | Listing result count that is refused as too broad |
 | `CP_CONNECT_TIMEOUT`, `CP_READ_TIMEOUT`, `CP_MAX_ATTEMPTS`, `CP_PARALLELISM` | `2s`, `30s`, `3`, `10` | Common Platform client settings |
 
@@ -65,8 +65,11 @@ With the compose stack up:
 
 ```bash
 curl -H 'CJSCPPUID: 77777777-7777-4777-8777-777777777777' \
-  'http://localhost:4550/bulkresulting/hearings?ouCode=B01AA00&hearingDate=<a date in the next 28 days>'
+  'http://localhost:4550/bulkresulting/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01'
 ```
+
+The stubbed draft that hides hearing 11 answers for 2026-12-01 only; on another date hearing 11 has
+no draft and is listed.
 
 ## Deployment
 

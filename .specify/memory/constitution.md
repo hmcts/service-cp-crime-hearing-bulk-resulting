@@ -1,10 +1,20 @@
 <!--
 SYNC IMPACT REPORT
 ==================
-Version change: 1.1.5 → 1.1.6 (PATCH) on 2026-12-03, after 1.1.4 → 1.1.5,
+Version change: 1.1.6 → 1.1.7 (PATCH) on 2026-12-08, after 1.1.5 → 1.1.6
+(PATCH) on 2026-12-03, 1.1.4 → 1.1.5,
 1.1.3 → 1.1.4,
 1.1.2 → 1.1.3 and 1.1.1 → 1.1.2 (all PATCH) the same day, 1.1.0 → 1.1.1
 (PATCH) and 1.0.0 → 1.1.0 (MINOR), both on 2026-12-02.
+
+1.1.7: wording only. The business confirmed (2026-12-07,
+hmcts/service-cp-crime-hearing-bulk-resulting#19) that a search accepts any
+hearing date, past or future, with no range restriction; 400
+HEARING_DATE_OUT_OF_RANGE is retired for search. Technology Stack
+(Configuration) and Increments (002) reworded to match 002's FR-002; the
+1.1.2 note below is superseded on future dates. No principle changed; 003's
+submit date check is not affected by this bump. Templates: CLAUDE.md ✅
+updated (version).
 
 1.1.6: Principles IV and V worded for paths with no inbound request (the
 pipeline, event handling, reconcile), as 004-hearing-pipeline proposed and
@@ -438,7 +448,8 @@ its requirements are final would encode guesses that are costly to undo.
   `ActionHeaderFilter`; `CJSCPPUID` required.
 - **Configuration**: `maxBatchSize` 100, typed `@ConfigurationProperties`;
   `GET /config` returns `maxBatchSize` only. There is no search window: one
-  hearing date per search, today or any earlier date. The template check
+  hearing date per search, any date, past or future, with no range
+  restriction. The template check
   mode, `bulkresulting.template-validation.mode` (`enforce` by default,
   `log-only` or `off`), is recorded on each batch (003).
 - **Tests**: JUnit 5, Mockito, AssertJ; Testcontainers (PostgreSQL); WireMock
@@ -466,8 +477,9 @@ All under epic CHD-2035 / CRA-390.
   Specified and implemented, on `main` (`specs/001-hearing-search/`).
   Stories CRA-395 and CRA-394 (access). Since its spec, the check of the
   user's court placements has been removed from `main` (Principle VI).
-- `002-search-alignment` — align hearing search with the design: past dates
-  with no look-back limit, hide drafted hearings, failed hearings first. Stories
+- `002-search-alignment` — align hearing search with the design: any hearing
+  date, past or future, with no range restriction, hide drafted hearings,
+  failed hearings first. Stories
   CRA-395 and CRA-396.
 - `003-batch-submit` — submit a batch: validate, take the hearings, hand
   over; and enable the bulk resulting permission rule once the role exists.
@@ -559,4 +571,4 @@ design revision that changes a principle here is adopted by amendment.
 - Reviewers MUST block merges that silently violate a NON-NEGOTIABLE principle
   without a written waiver.
 
-**Version**: 1.1.6 | **Ratified**: 2026-11-27 | **Last Amended**: 2026-12-03
+**Version**: 1.1.7 | **Ratified**: 2026-11-27 | **Last Amended**: 2026-12-08

@@ -1,0 +1,22 @@
+{
+  "priority": 5,
+  "request": {
+    "method": "GET",
+    "urlPath": "/hearing-query-api/query/api/rest/hearing/hearings/33333333-3333-4333-8333-000000000011/2026-12-01/draft-result",
+    "headers": {
+      "Accept": {
+        "equalTo": "application/vnd.hearing.get-draft-result-v2+json"
+      },
+      "CJSCPPUID": {
+        "matches": ".+"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "bodyFileName": "hearing-draft-hearing11.json",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  }
+}

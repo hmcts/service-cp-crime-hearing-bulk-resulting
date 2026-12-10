@@ -7,15 +7,18 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import tools.jackson.databind.JsonNode;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
+import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
+import uk.gov.hmcts.cp.bulkresulting.search.port.Courts;
 
 /**
  * Maps an OU code to its court centre id and courtroom names, from reference data's
  * {@code GET /courtrooms?oucode=}.
  */
-public class ReferenceDataClient {
+public class ReferenceDataClient implements Courts {
 
     /** Short name used in logs and errors. */
-    public static final String DEPENDENCY = "referencedata";
+    public static final String DEPENDENCY = Courts.DEPENDENCY;
     private static final String PATH = "/referencedata-query-api/query/api/rest/referencedata/courtrooms";
     private static final String ACCEPT = "application/vnd.referencedata.ou-courtrooms+json";
 
@@ -37,6 +40,7 @@ public class ReferenceDataClient {
      * @param caller the calling user
      * @return the court, or empty when reference data has no such organisation unit
      */
+    @Override
     public Optional<Court> court(final String ouCode, final CallerContext caller) {
         final Map<String, Object> query = new HashMap<>();
         query.put("oucode", ouCode);
@@ -51,6 +55,9 @@ public class ReferenceDataClient {
                 .flatMap(unit -> JsonFields.uuid(unit, "id").map(id -> new Court(id, ouCode, roomNames(unit))));
     }
 
+    // A missing courtroom name is held as an empty one and a blank one as it is, so the courtroom is
+    // still at the court; Court.courtRoomName reports both as no name, so it sorts last and its
+    // group has no name.
     private static Map<UUID, String> roomNames(final JsonNode unit) {
         final Map<UUID, String> names = new LinkedHashMap<>();
         for (final JsonNode room : JsonFields.array(unit, "courtrooms")) {

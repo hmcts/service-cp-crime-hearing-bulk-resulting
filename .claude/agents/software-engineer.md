@@ -40,12 +40,12 @@ You are a senior Spring Boot developer on the Crime Common Platform (MOJ/HMCTS),
 - Package layout per `.claude/rules/design_rules.md`
 
 ### Service-specific rules (feature 001)
-- Search allocated `ENF` / `ENF_AUTO` hearings at the requested court on one `hearingDate`, from today to today + `searchWindowDays` (28) inclusive (otherwise 400 `HEARING_DATE_OUT_OF_RANGE`); listing gets that date as both `startDate` and `endDate`.
+- Search allocated hearings of the bulk business types (the rota business types reference data flags `bulkResulting`, today `ENF` / `ENF_AUTO`) at the requested court on one `hearingDate`, any date, past or future, with no range restriction (only a missing or malformed date is 400 `INVALID_FILTER`; `HEARING_DATE_OUT_OF_RANGE` is retired); listing gets that date as both `startDate` and `endDate`.
 - Share state through hearing `get.hearings` once per (hearing date, courtroom).
-- Hide hearings in `bulk_inflight`; flag "failed to share" from `bulk_resulting` / `bulk_resulting_hearing`. Read only — writes belong to the submit feature.
+- Hide hearings in flight or shared by bulk, and hearings with a draft that is not bulk's own (draft read fresh, never cached); label "failed to share" from the latest batch's attempt; one read-only snapshot decides. Read only — writes belong to the submit feature.
 - Add the account number from progression for the page returned only.
 - Group rows by hearing date and courtroom, 100 per page. The defendant shown is the **displayed defendant**: the first defendant of the first case, in listing's order.
-- `GET /config` returns `maxBatchSize` (100) and `searchWindowDays` (28) from typed configuration.
+- `GET /config` returns `maxBatchSize` (100) only, from typed configuration.
 - Every `RestClient` has connect and read timeouts; retries only where the spec names them.
 - No hardcoded URLs, ports, limits or secrets — typed `@ConfigurationProperties`, environment placeholders.
 

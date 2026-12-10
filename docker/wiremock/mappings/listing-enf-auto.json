@@ -5,7 +5,7 @@
     "urlPath": "/listing-query-api/query/api/rest/listing/hearings/range-search",
     "queryParameters": {
       "ouCode": {
-        "equalTo": "B01AA00"
+        "equalTo": "B99ZZ99"
       },
       "businessType": {
         "equalTo": "ENF_AUTO"

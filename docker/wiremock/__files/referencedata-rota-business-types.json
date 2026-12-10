@@ -1,0 +1,26 @@
+{
+  "rotaBusinessTypes": [
+    {
+      "id": "44444444-4444-4444-8444-000000000001",
+      "seqNum": 1,
+      "typeCode": "ENF",
+      "typeDescription": "Enforcement",
+      "slot": 10,
+      "duration": 60,
+      "validFrom": "2020-01-01",
+      "jurisdiction": "MAGISTRATES",
+      "bulkResulting": true
+    },
+    {
+      "id": "44444444-4444-4444-8444-000000000002",
+      "seqNum": 2,
+      "typeCode": "ENF_AUTO",
+      "typeDescription": "Enforcement (automatic)",
+      "slot": 10,
+      "duration": 60,
+      "validFrom": "2020-01-01",
+      "jurisdiction": "MAGISTRATES",
+      "bulkResulting": true
+    }
+  ]
+}
