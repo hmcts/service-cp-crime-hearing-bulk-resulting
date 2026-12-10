@@ -6,12 +6,13 @@ ARG BASE_IMAGE
 FROM ${BASE_IMAGE:-eclipse-temurin:25-jre}
 
 # install curl for debugging; take openssl past the base image's for CVE-2026-84782, and apt and
-# libbrotli1 past the base image's for CVE-2026-109518 and CVE-2026-111497, until the base image is
-# rebuilt with them. apt's own libapt-pkg dependency comes along with it: naming that library
-# package explicitly broke on this image, where it is not a directly installable package name.
+# libbrotli1 past the base image's for CVE-2026-109518 and CVE-2026-111497, and glibc (libc-bin,
+# libc6, locales) past the base image's for CVE-2026-136270, until the base image is rebuilt with
+# them. apt's own libapt-pkg dependency comes along with it: naming that library package
+# explicitly broke on this image, where it is not a directly installable package name.
 RUN apt-get update \
     && apt-get install -y curl \
-    && apt-get install -y --only-upgrade openssl libssl3t64 apt libbrotli1 \
+    && apt-get install -y --only-upgrade openssl libssl3t64 apt libbrotli1 libc-bin libc6 locales \
     && rm -rf /var/lib/apt/lists/*
 
 # run as non-root ... group and user "app"
