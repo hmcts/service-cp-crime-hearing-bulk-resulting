@@ -11,6 +11,13 @@ name: Post-merge catch-up
 # does reach it), and dispatches each of the three workflows that has no run for that commit yet.
 # A run that already exists, whatever its outcome, is left alone: this catches up, it does not
 # retry.
+#
+# A push's own runs are registered some seconds after the push lands, so a check made in that gap
+# finds none and would dispatch a duplicate that publishes the same artefact version (a 409 from
+# the feed for whichever run publishes second). So nothing is judged missing until the push that
+# made the current head of main is at least SETTLE_SECONDS old, by the repository activity API's
+# timestamp (a push not yet recorded there counts as new): a younger push is waited out first, and
+# if main moves during that wait the new head is left to the next tick.
 
 on:
   pull_request:
@@ -40,22 +47,57 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
+          SETTLE_SECONDS: '180'
         run: |
           set -euo pipefail
-          # A merge by a person triggers the push runs itself; on that path, wait for them to be
-          # registered before deciding they are missing.
+          # A merged PR's close event arrives with its push; give the push a moment to land.
           if [ "$EVENT" = "pull_request" ]; then
-            sleep 120
+            sleep 30
           fi
           head=$(gh api "repos/$REPO/commits/main" --jq .sha)
           echo "head of main: $head"
+          # Wait until the push that made this head is old enough for its own runs to be
+          # registered. The head is the newest push to main, so a head the activity API does not
+          # list yet is a push too new to be recorded: it waits the full settle time.
+          pushed_at=$(gh api "repos/$REPO/activity?ref=refs/heads/main&per_page=20" \
+                        --jq "[.[] | select(.after == \"$head\")][0].timestamp // empty")
+          if [ -n "$pushed_at" ]; then
+            age=$(( $(date -u +%s) - $(date -u -d "$pushed_at" +%s) ))
+            echo "head pushed at $pushed_at, ${age}s ago"
+          else
+            age=0
+            echo "head not yet in the activity record"
+          fi
+          if [ "$age" -lt "$SETTLE_SECONDS" ]; then
+            remaining=$(( SETTLE_SECONDS - age ))
+            echo "waiting ${remaining}s for the push's own runs to be registered"
+            sleep "$remaining"
+            # A dispatch runs at whatever main is then, so a head that moved during the wait is
+            # left to the next tick, which settles it afresh.
+            latest=$(gh api "repos/$REPO/commits/main" --jq .sha)
+            if [ "$latest" != "$head" ]; then
+              echo "main moved to $latest during the wait; leaving it to the next tick"
+              exit 0
+            fi
+          fi
+          count_runs() {
+            gh run list --repo "$REPO" --workflow "$1" --branch main --limit 20 \
+              --json headSha --jq "[.[] | select(.headSha == \"$head\")] | length"
+          }
           for workflow in ci-draft.yml codeql.yml secrets-scanner.yml; do
-            runs=$(gh run list --repo "$REPO" --workflow "$workflow" --branch main --limit 20 \
-                     --json headSha --jq "[.[] | select(.headSha == \"$head\")] | length")
+            runs=$(count_runs "$workflow")
             if [ "$runs" -gt 0 ]; then
               echo "$workflow: $runs run(s) for $head, nothing to do"
             else
               gh workflow run "$workflow" --repo "$REPO" --ref main
               echo "$workflow: no run for $head, dispatched"
+              # Wait for the dispatched run to be listed, so a queued catch-up that follows this
+              # one does not find it missing and dispatch it again.
+              for _ in $(seq 1 12); do
+                if [ "$(count_runs "$workflow")" -gt 0 ]; then
+                  break
+                fi
+                sleep 5
+              done
             fi
           done
