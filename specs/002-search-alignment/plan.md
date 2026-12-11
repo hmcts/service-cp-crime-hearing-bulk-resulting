@@ -29,13 +29,25 @@ nothing. **Migration: none** of its own; the schema it reads comes from 004's V3
 **Primary Dependencies**: Spring Boot 4.1 (web, validation, JDBC, actuator), RestClient on the JDK HTTP client, Caffeine, cp-auth-rules-filter 1.0.7
 **Storage**: PostgreSQL 15; reads V1's `bulk_resulting` and `bulk_resulting_hearing`, and `bulk_draft_owner` once 004's V3 exists ([data-model.md](data-model.md)); writes nothing
 **Testing**: JUnit 5, AssertJ, Mockito; client tests against WireMock; integration tests (`*IT`) through the public endpoints on Testcontainers PostgreSQL with WireMock stubs
-**Target Platform**: AKS via the shared `springboot-app` chart; development test environments only while the interim authorisation rule is in force (003 enables the permission rule)
+**Target Platform**: AKS via the shared `springboot-app` chart; development test environments only while the interim authorisation rule is in force (FR-005a; CRA-394 is the gate, not yet shipped)
 **Project Type**: web service
 **Performance Goals**: SC-003, 95% of searches within 15 s with three users at once and 100 to 300 draft reads each: draft reads at most 10 in flight per search (001's `parallelism`), never cached; bulk business types cached up to 5 minutes, shared
 **Constraints**: every CP call as the user; no personal data, user id or draft content in logs; the search's own lines carry counts only; no write to the batch store or the ownership record
 **Scale/Scope**: up to listing's cap (4,000) candidates per business type; 100 rows a page
 
 ## Decisions
+
+**Authorisation** (FR-005a). The "Bulk resulting for Enforcement" permission check happens in the
+authorisation filter (`cp-auth-rules-filter`, Drools rules in `acl/bulkresulting-rules.drl`),
+upstream of the controller and of `CallerIdentityInterceptor`; a caller without it is refused 403
+(the rule's own answer, which may carry no code) before FR-006's order even starts. Today
+`acl/bulkresulting-rules.drl` carries the INTERIM rule, admitting any caller the gateway has
+identified: CRA-394 has not yet shipped the "Bulk resulting" role or the "Bulk resulting for
+Enforcement" permission in usersgroups. This plan makes no code change for FR-005a: switching the
+Drools rule to check the real permission is deferred until CRA-394 lands, tracked as a release gate
+(Deployment gates, spec.md). Until then `GET /hearings` and `GET /config` stay open to any
+identified caller, which is why Technical Context restricts this feature's rollout to development
+test environments.
 
 **Order of checks** (FR-006). The first failure decides:
 1. Identity: a `CJSCPPUID` that is missing (001's handling) or not a UUID → 401 `UNAUTHENTICATED`.
@@ -438,3 +450,4 @@ and `batch`.
 | This feature ships no migration; its ownership adapter and two acceptance scenarios land in phase 7a, after 004's V3, as spec FR-023 states | One owner for `bulk_draft_owner` and the VALIDATION_FAILED widening, created before their first writer; the pre-assigned Flyway versions stand | A V2 here: renumbers 003 to 006 and splits one table's definition across features |
 | `NoBulkDraftVersions` bound until phase 7b (Principle X) | The table does not exist yet, and once it does, the evidence 004's resume and 006's give-up writes need is still open; finding no record errs towards hiding | Waiting for V3 to ship any of 002: blocks the date, label and order changes on an unrelated slice. Binding the reader at V3: lists hearings whose draft a clerk saved |
 | `FixedBulkBusinessTypes` bound until User Story 5 (Principle X) | Reference data's flag is not yet in any environment; the fixed set is `main`'s behaviour | Building User Story 5 first: blocks the slice on another team's change |
+| The interim authorisation rule (admits any identified caller) stays in `acl/bulkresulting-rules.drl` until CRA-394 ships (Principle X) | The "Bulk resulting" role and "Bulk resulting for Enforcement" permission do not yet exist in usersgroups | Blocking 002 on CRA-394: ties an unrelated team's Jira story to this feature's merge |
