@@ -111,7 +111,7 @@ A change ships only when all applicable gates are green:
   - every functional requirement and acceptance scenario in the spec has code and a test
   - court consistency at submit, the explicit-failure mapping and the privacy rules above
   - nothing from a later feature (the constitution's Increments, `002-search-alignment` to
-    `007-observability`) built ahead of its spec, and no AEC slot booking while it is deferred
+    `008-aec-slot-booking`) built ahead of its spec, and no AEC slot booking outside 008
 - Returns: **COMPLIANT** or **DRIFT DETECTED** with severity-rated findings
 - NEVER modifies code — reports only
 

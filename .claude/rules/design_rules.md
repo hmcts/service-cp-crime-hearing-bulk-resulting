@@ -4,8 +4,8 @@ This service is a **contract-first REST application**. Its surface is the API de
 `hmcts/api-cp-crime-hearing-bulk-resulting` (context path `/bulkresulting`) plus Spring Boot
 Actuator. Feature 001-hearing-search provides `GET /hearings` and `GET /config`. The later
 features, each with its own spec, are listed in order in the constitution's Increments
-(`002-search-alignment` to `007-observability`); AEC next-hearing slot booking is deferred until
-its requirements are final. The authoritative design is the Confluence page "Bulk resulting for
+(`002-search-alignment` to `008-aec-slot-booking`); AEC next-hearing slot booking is
+`008-aec-slot-booking`. The authoritative design is the Confluence page "Bulk resulting for
 enforcement: solution design"
 (https://hmcts.atlassian.net/wiki/spaces/CRA/pages/390956203); specs restate the rules they need.
 
@@ -149,11 +149,10 @@ responsibility and what it may depend on; keep them true as code lands.
 - Anything of a later feature before its spec exists: the features in the constitution's
   Increments (`002-search-alignment`, `003-batch-submit`, `004-hearing-pipeline`,
   `005-outcome-events`, `006-reconcile`, `007-observability`).
-- AEC next-hearing slot booking, deferred until its requirements are final: session picking,
-  courtscheduler reservations, slot release, a system user for them, and partial-versus-whole
-  submit.
+- AEC next-hearing slot booking in any feature other than `008-aec-slot-booking`.
 - A check of the user's court placements (constitution Principle VI).
 - Any change to the CP context services themselves, or a redefinition of their APIs.
-- Any route that acts as a system user on a user's request.
+- Any route that acts as a system user on a user's request, other than the three courtscheduler
+  calls of constitution Principle V (008: session read, bulk reservation, release).
 - The user interface: a bulk resulting component of the existing hearing user interface consumes
   this service and is not specified here.

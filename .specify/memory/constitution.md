@@ -1,11 +1,31 @@
 <!--
 SYNC IMPACT REPORT
 ==================
-Version change: 1.1.6 → 1.1.7 (PATCH) on 2026-12-08, after 1.1.5 → 1.1.6
+Version change: 1.1.7 → 1.2.0 (MINOR) on 2026-12-14, after 1.1.6 → 1.1.7
+(PATCH) on 2026-12-08, after 1.1.5 → 1.1.6
 (PATCH) on 2026-12-03, 1.1.4 → 1.1.5,
 1.1.3 → 1.1.4,
 1.1.2 → 1.1.3 and 1.1.1 → 1.1.2 (all PATCH) the same day, 1.1.0 → 1.1.1
 (PATCH) and 1.0.0 → 1.1.0 (MINOR), both on 2026-12-02.
+
+1.2.0: AEC next-hearing slot booking is no longer deferred; it is feature
+008-aec-slot-booking, which proposes this amendment. Principle V gains one
+named exception: the service's own system user calls courtscheduler for
+exactly three operations (the session read at submit, the bulk reservation
+and release), because courtscheduler admits only system users to them. Every
+other rule of Principle V stands: hearing commands still carry the user, or
+on a path with no inbound request the stored submitter; the bulk role is
+still checked at submit; and who asked for each reservation is traceable
+from the batch store, not logged (Principle VII). Principle I adds courtscheduler to the consumed CP APIs. Principle X
+replaces the deferral with feature 008 and narrows "out of scope
+throughout" accordingly. Technology Stack (outbound HTTP) and Increments
+updated. MINOR, not MAJOR: a narrow, named carve-out that invalidates no
+existing practice; nothing on main or in specs 002 to 007 calls
+courtscheduler. Follow-up (Governance step 3): /speckit-analyze re-run on
+002 to 007. Templates: CLAUDE.md ✅ updated (version, scope, feature
+list); .claude/rules/design_rules.md, workflow.md, technical-rules.md ✅
+updated (scope, system-user exception); .claude/agents/code-reviewer.md,
+spec-validator.md, software-engineer.md ✅ updated (same).
 
 1.1.7: wording only. The business confirmed (2026-12-07,
 hmcts/service-cp-crime-hearing-bulk-resulting#19) that a search accepts any
@@ -142,8 +162,8 @@ Follow-up TODOs:
   - Technology Stack names main's three batch tables and, since 1.1.5,
     the planned migrations V2 to V6; a feature whose migration changes
     from its plan amends that line (PATCH) as it lands.
-  - If the deferred AEC slice keeps courtscheduler calls as the service's
-    own system user, Principles V and X are amended before it is specified.
+  - Done in 1.2.0: Principles V and X amended for the AEC slice's
+    courtscheduler calls as the service's own system user.
 -->
 
 # service-cp-crime-hearing-bulk-resulting Constitution
@@ -160,8 +180,8 @@ Feature 001-hearing-search was the first increment: `GET /hearings` and
 listed in order under Increments: search alignment, batch submit
 (`POST /batches`), the per-hearing pipeline (save draft, attendance and
 share through the existing hearing commands, as the submitter), outcome
-events, reconcile, and observability. AEC next-hearing slot booking is
-deferred until its requirements are final. The user interface is a bulk
+events, reconcile, and observability, then AEC next-hearing slot booking
+(feature 008). The user interface is a bulk
 resulting component of the existing hearing user interface; it consumes
 this service's contract and is not specified here. The authoritative design
 is the Confluence page "Bulk resulting for enforcement: solution design"
@@ -184,7 +204,7 @@ consumes through the `apiSpec` Gradle configuration.
 - Release builds reject draft `X.Y.Z-<sha>` api versions
   (`./gradlew validateApiSpecVersions`).
 - The CP context APIs this service calls (usersgroups, reference data,
-  listing, hearing and progression) and the hearing public events it
+  listing, hearing, progression and, from feature 008, courtscheduler) and the hearing public events it
   consumes are **consumed, never redefined**. Their responses and payloads
   are read into records that model only the fields this service reads; a
   change to them is a cross-team event, not a spec.
@@ -297,6 +317,19 @@ the caller and to support.
   endpoint's action mapping is pinned by a test.
 - Later features that write (save draft, attendance, share) do so through the
   existing hearing commands, as the user, under the same rule.
+- **The one exception: courtscheduler slot calls (feature 008).** The
+  service's own system user, a member of courtscheduler's `SYSTEM_USERS`,
+  makes exactly three courtscheduler calls: the session read at submit, the
+  bulk reservation of a batch's next-hearing slots, and the release of a
+  booking id. Courtscheduler admits only system users to them. Nothing else
+  uses that identity: no hearing, listing, progression, reference data or
+  usersgroups call, and no fallback when a user call fails. The person's
+  bulk role is checked at submit before any of these calls, and who asked
+  for each reservation and release is traceable from the batch store (its
+  stored submitter), never by a user id in a log line (Principle VII). A
+  refusal of the system user (401 or 403) is the service's own fault: 502
+  at submit, a technical failure in the background, never 403 to the user.
+  The share-time slot check is made by hearing, not by this service.
 
 **Rationale**: CP context services apply their own permissions to the user.
 Acting as the user keeps those checks in force and the audit trail truthful.
@@ -389,7 +422,7 @@ outside this repository.
 
 **Rationale**: everything committed is published, permanently.
 
-### X. Scope — Specified Increments, AEC Slot Booking Deferred
+### X. Scope — Specified Increments
 
 - Feature 001-hearing-search is built: `GET /hearings` and `GET /config`.
 - The next increments are separate features, listed in order under
@@ -403,22 +436,24 @@ outside this repository.
   and no stub that pretends to succeed. The batch tables stay read only
   until `003-batch-submit`; from then on each feature writes only what its
   spec names.
-- **AEC next-hearing slot booking is deferred** until its requirements are
-  final. No feature specifies or builds AEC session picking, courtscheduler
-  reservations, slot release, a system user for them, a choice between
-  partial and whole submits, the RESERVING state of a submit that reserves,
-  or the recovery of a submit that died while reserving. A spec that touches them says "deferred to a
-  later AEC slice" under Out of scope. AEC slot booking is specified as its
-  own feature once its requirements are final.
+- **AEC next-hearing slot booking is feature `008-aec-slot-booking`.** It
+  specifies the AECB submit, the session read, the batch's bulk reservation
+  in a background reserve step, slot release, and its system user
+  (Principle V). Specs 002 to 007 keep their "deferred to a later AEC slice"
+  lines as the record of what they specified; 008 states what of them it
+  supersedes. Nothing of 008 is built before its spec, and no AEC behaviour
+  lands in an earlier feature.
 - The user interface is not specified here. Its consumer is a bulk resulting
   component of the existing hearing user interface, built against the
   published contract (Principle I).
 - Out of scope throughout: changes to the CP context services themselves,
-  and any route that acts as a system user on a user's request.
+  and any route that acts as a system user on a user's request, other than
+  the three courtscheduler calls Principle V names.
 
 **Rationale**: small, specified increments keep each change reviewable and
-keep unfinished behaviour out of production. Building slot booking before
-its requirements are final would encode guesses that are costly to undo.
+keep unfinished behaviour out of production. Slot booking was held back
+until its requirements were final, so that it would not encode guesses that
+are costly to undo.
 
 ## Technology Stack & Deployment
 
@@ -442,6 +477,8 @@ its requirements are final would encode guesses that are costly to undo.
   holds its DDL.
 - **Outbound HTTP**: Spring `RestClient` to the CP context APIs at
   `CP_BASE_URL`, as the user, with connect and read timeouts on every client.
+  From feature 008, one separate courtscheduler client acts as the service's
+  system user, for the three calls Principle V names only.
 - **Caching**: Caffeine, only where a spec names it, bounded in size and
   expiry.
 - **Auth**: `cp-auth-rules-filter` 1.0.7 (Drools, `acl/*.drl`) plus
@@ -492,8 +529,10 @@ All under epic CHD-2035 / CRA-390.
   Story CRA-401.
 - `007-observability` — observability, alerting and operability. No story
   (non-functional).
-- AEC next-hearing slot booking, with the recovery of a submit that died
-  while reserving — deferred until its requirements are final (Principle X).
+- `008-aec-slot-booking` — AEC next-hearing slot booking: the AECB submit
+  with its session, the batch's bulk reservation (Jira LPT-2770, CRA-468)
+  in a background reserve step, and release. Story CRA-416 and the AEC parts
+  of CRA-397 and CRA-398.
 - Retention and purge of old batch data, kept events, draft-ownership
   records and recorded operational events — not in 002 to 007; specified as its own feature, after 007, once
   the batch data retention period is decided. Until it lands, nothing is purged.
@@ -571,4 +610,4 @@ design revision that changes a principle here is adopted by amendment.
 - Reviewers MUST block merges that silently violate a NON-NEGOTIABLE principle
   without a written waiver.
 
-**Version**: 1.1.7 | **Ratified**: 2026-11-27 | **Last Amended**: 2026-12-08
+**Version**: 1.2.0 | **Ratified**: 2026-11-27 | **Last Amended**: 2026-12-14

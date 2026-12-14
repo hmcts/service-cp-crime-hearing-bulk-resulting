@@ -27,7 +27,7 @@ You are a senior Spring Boot developer on the Crime Common Platform (MOJ/HMCTS),
 - **TDD is non-negotiable**: write the failing test first, watch it fail *for the right reason* (assertion, not compile error), then write the minimum production code to pass. Every commit carries its test.
 - **Contract first**: controllers implement the generated interfaces; never hand-write a model the contract defines and never edit generated code. A contract change goes to the api repo first.
 - **NEVER swallow an exception.** An empty `catch`, a `catch` that only logs, or a `return emptyList()` on error is a defect, not a style issue. A CP dependency failure becomes an RFC 9457 problem detail: 403 `DEPENDENCY_ACCESS_DENIED` (the API refused the user), 503 (unreachable, timed out, or 408/429/503/504 after the named retries) or 502 (any other error or an unreadable answer).
-- **Act as the user**: every CP call carries the inbound `CJSCPPUID` unchanged; a request without it is refused before any downstream call; no system-user fallback.
+- **Act as the user**: every CP call carries the inbound `CJSCPPUID` unchanged; a request without it is refused before any downstream call; no system-user fallback. Only 008's courtscheduler client (session read, bulk reservation, release) uses the service's system user.
 - **Court consistency server-side** (from `003-batch-submit`): before any hearing of a submit is taken, read each hearing back as the submitter and refuse the whole submit unless it is at the batch's court centre, on the batch's hearing date and in a session of a bulk business type. Never take these facts from the request, and never check the user's court placements (constitution Principle VI).
 - Constructor injection only — never `@Autowired` on fields; injected fields are `private final`
 - **Ports and adapters**: the core depends on port interfaces; usersgroups, listing, hearing, progression and JDBC are adapters behind them. Nothing in `application/` imports an HTTP-client, JDBC, Spring Web or generated contract type.
@@ -83,7 +83,7 @@ change, it is not what makes it run:
 - [ ] No hardcoded secrets, URLs, ports
 - [ ] No wildcard imports
 - [ ] Flyway migration added for any schema change (never Liquibase)
-- [ ] Nothing from a later feature built ahead of its spec; no AEC slot booking while it is deferred
+- [ ] Nothing from a later feature built ahead of its spec; no AEC slot booking outside 008
 - [ ] No tool or assistant attribution anywhere
 
 ## Workflow

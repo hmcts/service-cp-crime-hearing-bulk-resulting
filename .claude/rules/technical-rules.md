@@ -59,7 +59,9 @@ private ListingClient listingClient;
 
 - Spring `RestClient` with connect and read timeouts on every client; no client without them
 - Every call to a CP context API is made **as the user**: the inbound `CJSCPPUID` is passed through
-  unchanged. There is no system-user fallback on a user request
+  unchanged. There is no system-user fallback on a user request. The one exception (constitution
+  Principle V, from 008): a separate courtscheduler client acts as the service's system user for the
+  session read, the bulk reservation and release only
 - Base URL from `CP_BASE_URL`; exact CPP vendor media types on every request, asserted in tests
 - Retries only where the spec names them, bounded, and never on a non-idempotent call
 - Caffeine caches only what the spec names, with a bounded size and expiry; a cache never hides a
