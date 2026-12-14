@@ -1,0 +1,363 @@
+package uk.gov.hmcts.cp.bulkresulting.batch;
+
+import java.sql.Array;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Supplier;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.BatchFacts;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.FinalOutcome;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRowRef;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
+import uk.gov.hmcts.cp.bulkresulting.submit.AttendanceType;
+
+/**
+ * The pipeline's row store over {@code bulk_resulting_hearing} and {@code bulk_inflight}, under the
+ * row contract (004 contracts/row-contract.md).
+ *
+ * <p>The claim takes due IN_PROGRESS rows at DRAFT_SAVED or ATTENDANCE_SENT (the steps this slice
+ * advances), locking the row and its batch ({@code FOR SHARE}) and a free slot with
+ * {@code SKIP LOCKED} only, so it never waits. Every later write is a compare-and-set on
+ * {@code row_version}, fenced by the claim token and {@code claim_deadline_at > clock_timestamp()}.
+ * A final move locks batch, then slot, then makes the fenced compare-and-set its first write, frees
+ * the slot and rolls the batch up (FR-012, FR-014), in one transaction.</p>
+ *
+ * <p>Each transaction sets {@code idle_in_transaction_session_timeout} to the idle limit and
+ * {@code lock_timeout} and {@code statement_timeout} to the write reserve. Not built in this slice:
+ * the per-statement allowances computed from the processing deadline (004 plan, Transaction bounds).</p>
+ */
+public class JdbcHearingRows implements HearingRows {
+
+    private static final JsonMapper MAPPER = JsonMapper.builder().build();
+    private static final String BULK_ID = "bulkId";
+    private static final String HEARING_ID = "hearingId";
+    private static final String VERSION = "version";
+    private static final String TOKEN = "token";
+    private static final String BUDGET = "budgetMillis";
+    private static final String FENCE = "\n" + """
+             WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version
+               AND claim_token = :token AND claim_deadline_at > clock_timestamp()""";
+    private static final String RELEASE_CLAIM = """
+            claim_owner = NULL, claim_token = NULL, claim_expires_at = NULL, claim_deadline_at = NULL,
+            row_version = row_version + 1""";
+
+    private final JdbcClient jdbcClient;
+    private final TransactionTemplate transactions;
+    private final Settings settings;
+
+    /**
+     * The store's timings.
+     *
+     * @param claim              how long a claim lasts
+     * @param processingDeadline the processing deadline from the claim, before the claim's expiry
+     * @param budget             the step's retry budget
+     * @param writeReserve       the time a write may take ({@code lock_timeout}, {@code statement_timeout})
+     * @param idleLimit          {@code idle_in_transaction_session_timeout}
+     * @param maxInflight        the slots in use, from 1
+     */
+    public record Settings(Duration claim, Duration processingDeadline, Duration budget, Duration writeReserve,
+                           Duration idleLimit, int maxInflight) {
+    }
+
+    /**
+     * Creates the store.
+     *
+     * @param jdbcClient   the JDBC client
+     * @param transactions the transactions to run in (READ COMMITTED)
+     * @param settings     the timings
+     */
+    public JdbcHearingRows(final JdbcClient jdbcClient, final TransactionTemplate transactions,
+                           final Settings settings) {
+        this.jdbcClient = jdbcClient;
+        this.transactions = new TransactionTemplate(transactions.getTransactionManager(), transactions);
+        this.transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.settings = settings;
+    }
+
+    @Override
+    public List<PipelineRow> claim(final String owner, final int limit) {
+        return transactions.execute(status -> {
+            bound();
+            final List<HearingRowRef> due = jdbcClient.sql("""
+                            SELECT h.bulk_id, h.hearing_id
+                            FROM bulk_resulting_hearing h
+                            JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
+                            WHERE h.status = 'IN_PROGRESS' AND h.step IN ('DRAFT_SAVED', 'ATTENDANCE_SENT')
+                              AND h.next_attempt_at <= now()
+                              AND (h.claim_token IS NULL OR h.claim_expires_at < now())
+                            ORDER BY h.next_attempt_at, h.bulk_id, h.hearing_id
+                            LIMIT :limit
+                            FOR UPDATE OF h SKIP LOCKED
+                            FOR SHARE OF b SKIP LOCKED""")
+                    .param("limit", limit)
+                    .query((rs, rowNum) -> new HearingRowRef(rs.getObject("bulk_id", UUID.class),
+                            rs.getObject("hearing_id", UUID.class)))
+                    .list();
+            final List<PipelineRow> claimed = new ArrayList<>();
+            for (final HearingRowRef ref : due) {
+                claimOne(ref, owner).ifPresent(claimed::add);
+            }
+            return claimed;
+        });
+    }
+
+    private Optional<PipelineRow> claimOne(final HearingRowRef ref, final String owner) {
+        final Optional<Integer> held = jdbcClient.sql("""
+                        SELECT inflight_slot FROM bulk_resulting_hearing
+                        WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND inflight_slot IS NOT NULL""")
+                .param(BULK_ID, ref.bulkId())
+                .param(HEARING_ID, ref.hearingId())
+                .query(Integer.class)
+                .optional();
+        final Optional<Integer> slot = held.isPresent() ? held : takeSlot(ref);
+        return slot.map(token -> jdbcClient.sql("""
+                        UPDATE bulk_resulting_hearing h
+                           SET claim_owner = :owner, claim_token = :token,
+                               claim_expires_at = clock_timestamp() + :claimMillis * interval '1 millisecond',
+                               claim_deadline_at = clock_timestamp() + :deadlineMillis * interval '1 millisecond',
+                               inflight_slot = :slot, row_version = h.row_version + 1
+                          FROM bulk_resulting b
+                         WHERE b.bulk_id = h.bulk_id AND h.bulk_id = :bulkId AND h.hearing_id = :hearingId
+                        RETURNING h.bulk_id, h.hearing_id, h.row_version, h.claim_token, h.step, h.attempt,
+                                  h.attempts, h.pending_defendant_id, h.confirmed_defendant_ids,
+                                  h.command_correlation_id, h.repeat_used_correlation_id, h.read_targets::text
+                                  AS read_targets, h.inflight_slot,
+                                  (h.step_started_at IS NOT NULL
+                                   AND now() >= h.step_started_at + :budgetMillis * interval '1 millisecond')
+                                  AS budget_spent,
+                                  b.created_by, b.hearing_date, b.attendance_type, COALESCE(b.batch_ref, b.bulk_id)
+                                  AS log_ref""")
+                .param("owner", owner)
+                .param(TOKEN, UUID.randomUUID())
+                .param("claimMillis", settings.claim().toMillis())
+                .param("deadlineMillis", settings.processingDeadline().toMillis())
+                .param("slot", token)
+                .param(BULK_ID, ref.bulkId())
+                .param(HEARING_ID, ref.hearingId())
+                .param(BUDGET, settings.budget().toMillis())
+                .query((rs, rowNum) -> row(rs))
+                .single());
+    }
+
+    private Optional<Integer> takeSlot(final HearingRowRef ref) {
+        final Optional<Integer> free = jdbcClient.sql("""
+                        SELECT token_id FROM bulk_inflight
+                        WHERE hearing_id IS NULL AND token_id <= :max
+                        ORDER BY token_id LIMIT 1
+                        FOR UPDATE SKIP LOCKED""")
+                .param("max", settings.maxInflight())
+                .query(Integer.class)
+                .optional();
+        free.ifPresent(token -> BatchRollup.exactlyOne(jdbcClient.sql("""
+                        UPDATE bulk_inflight SET bulk_id = :bulkId, hearing_id = :hearingId, taken_at = now()
+                        WHERE token_id = :slot AND hearing_id IS NULL""")
+                .param(BULK_ID, ref.bulkId())
+                .param(HEARING_ID, ref.hearingId())
+                .param("slot", token)
+                .update(), "slot take"));
+        return free;
+    }
+
+    private static PipelineRow row(final ResultSet rs) throws SQLException {
+        final String step = rs.getString("step");
+        return new PipelineRow(new HearingRowRef(rs.getObject("bulk_id", UUID.class),
+                rs.getObject("hearing_id", UUID.class)),
+                rs.getInt("row_version"), rs.getObject("claim_token", UUID.class),
+                step == null ? null : Step.valueOf(step), rs.getInt("attempt"), rs.getInt("attempts"),
+                rs.getObject("pending_defendant_id", UUID.class), uuids(rs.getArray("confirmed_defendant_ids")),
+                rs.getString("command_correlation_id"), rs.getString("repeat_used_correlation_id"),
+                readTargets(rs.getString("read_targets")), rs.getInt("inflight_slot"), rs.getBoolean("budget_spent"),
+                new BatchFacts(rs.getObject("created_by", UUID.class), rs.getObject("hearing_date", LocalDate.class),
+                        AttendanceType.fromValue(rs.getString("attendance_type")),
+                        rs.getObject("log_ref", UUID.class)));
+    }
+
+    private static List<UUID> uuids(final Array array) throws SQLException {
+        return array == null ? List.of() : Arrays.asList((UUID[]) array.getArray());
+    }
+
+    /**
+     * Reads {@code read_targets}; a row this slice advances always has one (it is at or past
+     * DRAFT_SAVED), so a missing or malformed value is a store fault.
+     */
+    @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
+    private static ReadTargets readTargets(final String json) {
+        if (json == null) {
+            throw new IllegalStateException("A row at or past DRAFT_SAVED has no read targets");
+        }
+        final List<ReadTargets.CaseTargets> cases = new ArrayList<>();
+        for (final JsonNode caseNode : MAPPER.readTree(json)) {
+            final List<ReadTargets.DefendantTargets> defendants = new ArrayList<>();
+            for (final JsonNode defendant : caseNode.path("defendants")) {
+                final List<UUID> offences = new ArrayList<>();
+                defendant.path("offenceIds").forEach(offence -> offences.add(UUID.fromString(offence.asString())));
+                final JsonNode master = defendant.path("masterDefendantId");
+                defendants.add(new ReadTargets.DefendantTargets(
+                        UUID.fromString(defendant.path("defendantId").asString()),
+                        master.isString() ? UUID.fromString(master.asString()) : null, offences));
+            }
+            cases.add(new ReadTargets.CaseTargets(UUID.fromString(caseNode.path("caseId").asString()), defendants));
+        }
+        return new ReadTargets(cases);
+    }
+
+    @Override
+    public Optional<Integer> recordAttendanceSent(final PipelineRow row, final String correlationId,
+                                                  final UUID defendantId, final Duration eventWait) {
+        return inTransaction(() -> jdbcClient.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET step = 'ATTENDANCE_SENT', pending_defendant_id = :defendantId,
+                               attempts = CASE WHEN command_correlation_id IS DISTINCT FROM :correlationId
+                                               THEN 0 ELSE attempts END,
+                               step_started_at = CASE WHEN command_correlation_id IS DISTINCT FROM :correlationId
+                                                      THEN now() ELSE step_started_at END,
+                               command_correlation_id = :correlationId,
+                               next_attempt_at = now() + :waitMillis * interval '1 millisecond',
+                               row_version = row_version + 1, updated_at = now()""" + FENCE + """
+
+                        RETURNING row_version""")
+                .param("defendantId", defendantId)
+                .param("correlationId", correlationId)
+                .param("waitMillis", eventWait.toMillis())
+                .params(fenceParams(row, row.rowVersion()))
+                .query(Integer.class)
+                .optional());
+    }
+
+    @Override
+    public Optional<Integer> recordRepeatSent(final PipelineRow row, final Duration eventWait) {
+        return inTransaction(() -> jdbcClient.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET repeat_used_correlation_id = command_correlation_id,
+                               next_attempt_at = now() + :waitMillis * interval '1 millisecond',
+                               row_version = row_version + 1""" + FENCE + """
+
+                        RETURNING row_version""")
+                .param("waitMillis", eventWait.toMillis())
+                .params(fenceParams(row, row.rowVersion()))
+                .query(Integer.class)
+                .optional());
+    }
+
+    @Override
+    public boolean mayStillSend(final PipelineRow row, final int version, final boolean retry,
+                                final Duration sendWindow) {
+        return jdbcClient.sql("""
+                        SELECT count(*) FROM bulk_resulting_hearing""" + FENCE + """
+
+                           AND claim_deadline_at > clock_timestamp() + :windowMillis * interval '1 millisecond'
+                           AND (NOT :retry OR step_started_at IS NULL
+                                OR now() < step_started_at + :budgetMillis * interval '1 millisecond')""")
+                .param("windowMillis", sendWindow.toMillis())
+                .param("retry", retry)
+                .param(BUDGET, settings.budget().toMillis())
+                .params(fenceParams(row, version))
+                .query(Integer.class)
+                .single() == 1;
+    }
+
+    @Override
+    public boolean release(final PipelineRow row, final int version) {
+        return inTransaction(() -> jdbcClient.sql("UPDATE bulk_resulting_hearing SET " + RELEASE_CLAIM + FENCE)
+                .params(fenceParams(row, version))
+                .update() == 1);
+    }
+
+    @Override
+    public boolean waitAgain(final PipelineRow row, final Duration delay) {
+        return inTransaction(() -> jdbcClient.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET next_attempt_at = now() + :delayMillis * interval '1 millisecond',
+                        """ + RELEASE_CLAIM + FENCE)
+                .param("delayMillis", delay.toMillis())
+                .params(fenceParams(row, row.rowVersion()))
+                .update() == 1);
+    }
+
+    @Override
+    public boolean rollBackNotSent(final PipelineRow row, final int version, final Duration delay,
+                                   final Duration budget, final String detail) {
+        return inTransaction(() -> jdbcClient.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET step = :step, pending_defendant_id = :pending, repeat_used_correlation_id = :marker,
+                               attempts = attempts + 1, failure_detail = :detail, updated_at = now(),
+                               next_attempt_at = LEAST(now() + :delayMillis * interval '1 millisecond',
+                                                       step_started_at + :budgetMillis * interval '1 millisecond'),
+                        """ + RELEASE_CLAIM + FENCE)
+                .param("step", row.step() == null ? null : row.step().name())
+                .param("pending", row.pendingDefendantId())
+                .param("marker", row.repeatUsedCorrelationId())
+                .param("detail", detail)
+                .param("delayMillis", delay.toMillis())
+                .param(BUDGET, budget.toMillis())
+                .params(fenceParams(row, version))
+                .update() == 1);
+    }
+
+    @Override
+    public boolean finish(final PipelineRow row, final int version, final FinalOutcome outcome, final String detail) {
+        return inTransaction(() -> {
+            final UUID bulkId = row.ref().bulkId();
+            final UUID hearingId = row.ref().hearingId();
+            jdbcClient.sql("SELECT bulk_id FROM bulk_resulting WHERE bulk_id = :bulkId FOR UPDATE")
+                    .param(BULK_ID, bulkId).query(UUID.class).single();
+            final boolean heldSlot = jdbcClient.sql("""
+                            SELECT token_id FROM bulk_inflight
+                            WHERE bulk_id = :bulkId AND hearing_id = :hearingId FOR UPDATE""")
+                    .param(BULK_ID, bulkId).param(HEARING_ID, hearingId).query(Integer.class).optional().isPresent();
+            final boolean moved = jdbcClient.sql("""
+                            UPDATE bulk_resulting_hearing
+                               SET status = :status, failure_code = :code,
+                                   failure_detail = COALESCE(:detail, failure_detail),
+                                   next_attempt_at = NULL, inflight_slot = NULL, updated_at = now(),
+                            """ + RELEASE_CLAIM + FENCE)
+                    .param("status", outcome.status())
+                    .param("code", outcome.failureCode())
+                    .param("detail", detail)
+                    .params(fenceParams(row, version))
+                    .update() == 1;
+            if (moved) {
+                BatchRollup.freeSlotAndRollUp(jdbcClient, bulkId, hearingId, heldSlot);
+            }
+            return moved;
+        });
+    }
+
+    private <T> T inTransaction(final Supplier<T> work) {
+        return transactions.execute(status -> {
+            bound();
+            return work.get();
+        });
+    }
+
+    private void bound() {
+        jdbcClient.sql("""
+                        SELECT set_config('idle_in_transaction_session_timeout', :idle, true),
+                               set_config('lock_timeout', :reserve, true),
+                               set_config('statement_timeout', :reserve, true)""")
+                .param("idle", settings.idleLimit().toMillis() + "ms")
+                .param("reserve", settings.writeReserve().toMillis() + "ms")
+                .query((rs, rowNum) -> rowNum)
+                .list();
+    }
+
+    private static Map<String, Object> fenceParams(final PipelineRow row, final int version) {
+        return Map.of(BULK_ID, row.ref().bulkId(), HEARING_ID, row.ref().hearingId(), VERSION, version,
+                TOKEN, row.claimToken());
+    }
+}

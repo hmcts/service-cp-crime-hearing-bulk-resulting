@@ -335,7 +335,7 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
 - The problem handler tells a path variable (`INVALID_REQUEST`) from a query parameter
   (`INVALID_FILTER`). No CP call; no defendant data, clerk name or prompt value.
 
-### Authorisation (FR-031, FR-031a, FR-036, FR-037)
+### Authorisation (FR-031, FR-031a, FR-036, FR-036a, FR-037)
 
 - `ActionHeaderFilter` already maps by method and path, delivered ahead of this feature: its route
   list pairs methods with a whole-path pattern (GET (and HEAD) for a read), other methods on a
@@ -354,9 +354,16 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
   answers carry no `code` (FR-032). The guard relies on running before the authorisation filter:
   `authz.http.filter-order` must not be set at or below `HIGHEST_PRECEDENCE`. No change here; the
   batch endpoints consume and produce plain JSON.
-- The interim rule admits the three new actions. The commented permission rule names all six
-  actions; User Story 7 removes the interim rule and enables it in one rule change, with no code
-  gate, after the permission's object and action strings are confirmed against usersgroups' data.
+- The interim rule admits the two batch reads, never `bulkresulting.submit-batch`. The submit has
+  its own active rule, "Allow - bulk resulting for enforcement - submit", which requires
+  `hasPermission` with object "Bulk resulting for Enforcement" (FR-036a). The filter matches a
+  permission on `<object>_<action>`, case ignored; until the action string is confirmed against
+  usersgroups' data (CRA-394) the rule names the placeholder `<to be confirmed>`, which no real
+  permission matches, so every submit gets the filter's 403. The commented permission rule names
+  the other actions the service maps (the batch reads join it when they are built); User Story 7 removes the interim rule, enables it and folds the submit
+  rule into it in one rule change, with no code gate, after the permission's object and action
+  strings are confirmed. Confirming the string changes the submit rule and the permission stub in
+  `BatchSubmitIT` only.
 - Under the permission rule every action needs "Bulk resulting for Enforcement" (FR-036, User
   Story 7 scenario 1, SC-008). A second commented rule, enabled in the same change, admits
   `bulkresulting.get-batch` and `bulkresulting.list-batches` for members of the existing
@@ -368,8 +375,9 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
   identity (no groups, no permissions), so under the permission rule the answer on every endpoint
   is the filter's own 403, before the endpoint runs; the plan adds no check of its own. The 503
   `AUTHORISATION_UNAVAILABLE` stays the submit's answer when the filter admitted the caller and the
-  profile read then gets no answer (under the interim rule, or a transient outage between the two
-  reads). `AuthorisationIT` pins the 403 per endpoint.
+  profile read then gets no answer (a transient outage between the two reads). `AuthorisationIT`
+  pins the 403 per endpoint; `BatchSubmitIT` pins the submit's 403 without the permission and when
+  the permissions read fails.
 
 ### Refusal mapping (0.4.0 variants; problem type `about:blank`, `code` always set)
 
@@ -428,7 +436,7 @@ logged: the submitter's id, the clerk's name, a prompt value, a body, a defendan
   deployed. The control that keeps the feature from users is the permission: no user outside the
   development test environments is given "Bulk resulting for Enforcement" until User Story 7's
   rule is enabled there and every gate below has passed there; the interim rule, which admits the
-  batch actions, is never deployed beyond the development test environments. Gates, each owned as
+  batch reads, is never deployed beyond the development test environments. Gates, each owned as
   named: (1) a user holding only the bulk permission, with one `CJSCPPUID`, completes every read and
   write the flow needs (this feature's reads and listing search; 004's draft save, attendance and
   share; 006's reads), checked by the release owner once the upstream rules are in; (2) 004's
@@ -553,7 +561,7 @@ variant and, for each refusal, that no batch, row or template was stored.
 | US5 3 | `BatchSubmitIT`: other user, and same user with a hearing removed → 409 `BULK_ID_REUSED`, nothing changed | IT |
 | US5 4–5, FR-006, FR-030 | `UsersGroupsProfileClientTest`, `OrganisationUnitClientTest`, `HearingClientTest`, `ResultDefinitionClientTest`, `NotepadClientTest`: 401, 403, 404, 408, 429, 500, 503, 504, connection reset, and each malformed body of the response checks → the mapped code; `NotepadClientTest` also reads a CP-shaped answer whose `promptChoices` entries carry no `ruleType` (as reference data sends them) and whose duration `children` carry string `minValue`/`maxValue` → accepted, while a `childResultDefinitions` entry without a valid `ruleType` → 502; `BatchSubmitIT`: one row per dependency through the submit | WireMock, IT |
 | US6 1–2, FR-026–FR-028 | `BatchReadsIT`: detail of a mixed and a wholly refused batch (common row fields on both variants), order, 404, malformed `bulkId` → `INVALID_REQUEST`; list over 40 days with `days` 7, default 30, 0 and 91 and a bad `court` → `INVALID_FILTER`; no CP stub called; a stored status outside the enum → 503 | IT |
-| US7 1–3, SC-008, FR-031, FR-031a, FR-036, FR-037 | `ActionHeaderFilterTest` (the three new mappings, other methods on the batch paths unmapped, `/batches/{id}/more` unmapped; the vendor media type guard is pinned by the tests delivered with it); `AuthorisationIT`: interim rule admits; with the permission rule, a caller without the permission → 403 from every endpoint (the two reads included) with no stub called and nothing stored; a "Second Line Support" member without the permission → 200 from both reads, 403 from the submit, search and config; usersgroups permissions read failing → the filter's 403 from every endpoint, nothing called or stored | unit, IT |
+| US7 1–3, SC-008, FR-031, FR-031a, FR-036, FR-037 | `ActionHeaderFilterTest` (the three new mappings, other methods on the batch paths unmapped, `/batches/{id}/more` unmapped; the vendor media type guard is pinned by the tests delivered with it); `BatchSubmitIT`: the submit without the permission, or with the permissions read failing → 403, nothing called or stored (FR-036a); `AuthorisationIT`: interim rule admits the reads, not the submit; with the permission rule, a caller without the permission → 403 from every endpoint (the two reads included) with no stub called and nothing stored; a "Second Line Support" member without the permission → 200 from both reads, 403 from the submit, search and config; usersgroups permissions read failing → the filter's 403 from every endpoint, nothing called or stored | unit, IT |
 | FR-016 start-up | `TemplateValidationModeBindingTest`: `Enforce`, `log_only` and an empty value stop the context; `modeInForce` called once | unit |
 | FR-033, FR-033a, SC-007 | `TelemetryReferenceTest` (withheld for submitter id, defendant id, master defendant id; `batch_ref` random); `TemplateCheckMetricsTest` and `LoggingSubmitObserverTest` (the fields written, no expected or sent value); `SubmitLogPrivacyIT`: log capture over the suites with marker values in every personal data field listed in the spec and in prompt values, none found; a withheld `bulkId` never logged, and no line carries the `bulkId` before the decision | unit, IT |
 | FR-034 | `MigrationV2IT`: V1 rows in each status kept, `hearing_date` filled and equal to `hearing_day` (a write that makes them differ refused), REFUSED admitted, no other check widened | Testcontainers |
@@ -616,7 +624,7 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 └── web/           BatchesController, BatchModelMapper, CallerIdentityInterceptor (+ /batches),
                    ProblemDetailsHandler (new codes and variants, store failures, path vs query)
 src/main/resources/
-├── acl/bulkresulting-rules.drl       interim rule + three actions; commented permission rule
+├── acl/bulkresulting-rules.drl       interim rule + two reads; submit permission rule; commented permission rule
 ├── application.yaml                  template-validation.mode, take timeouts,
 │                                     fail-on-unknown-properties
 └── db/migration/V2__batch_submit.sql

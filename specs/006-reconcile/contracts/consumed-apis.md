@@ -93,7 +93,7 @@ elapsed) and counted in the run line; never the body.
 ## Access
 
 Hearing authorises each query independently, by the stored submitter's groups at the time of the
-read; bulk's own submit rule (which under the interim rule admits any identified caller) guarantees
+read; bulk's own submit rule (which requires "Bulk resulting for Enforcement", 003 FR-036a) guarantees
 neither. The share-result query admits a narrower set of groups than the draft query (it does not
 admit System Users, which reconcile never uses). Either query may therefore answer 403 for a
 submitter who could submit, or whose groups were later removed; that is a refused read, handled as

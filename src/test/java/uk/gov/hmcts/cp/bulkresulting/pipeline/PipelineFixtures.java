@@ -1,0 +1,72 @@
+package uk.gov.hmcts.cp.bulkresulting.pipeline;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+import uk.gov.hmcts.cp.bulkresulting.submit.AttendanceType;
+
+/** Synthetic pipeline rows. */
+public final class PipelineFixtures {
+
+    /** A batch. */
+    public static final UUID BULK = UUID.fromString("b0000000-0000-4000-8000-000000000001");
+    /** A hearing. */
+    public static final UUID HEARING = UUID.fromString("a0000000-0000-4000-8000-000000000001");
+    /** The submitter. */
+    public static final UUID SUBMITTER = UUID.fromString("77777777-7777-4777-8777-777777777777");
+    /** The hearing day. */
+    public static final LocalDate DAY = LocalDate.of(2026, 12, 1);
+    /** First defendant. */
+    public static final UUID D1 = UUID.fromString("d0000000-0000-4000-8000-000000000001");
+    /** Second defendant. */
+    public static final UUID D2 = UUID.fromString("d0000000-0000-4000-8000-000000000002");
+    /** A case. */
+    public static final UUID C1 = UUID.fromString("c0000000-0000-4000-8000-000000000001");
+    /** Another case. */
+    public static final UUID C2 = UUID.fromString("c0000000-0000-4000-8000-000000000002");
+    /** The claim. */
+    public static final UUID TOKEN = UUID.fromString("e0000000-0000-4000-8000-000000000001");
+
+    private PipelineFixtures() {
+    }
+
+    /**
+     * Two cases: D1 under the first, D2 and D1 again under the second.
+     *
+     * @return the targets
+     */
+    public static ReadTargets targets() {
+        return new ReadTargets(List.of(
+                new ReadTargets.CaseTargets(C1, List.of(new ReadTargets.DefendantTargets(D1, null, List.of()))),
+                new ReadTargets.CaseTargets(C2, List.of(new ReadTargets.DefendantTargets(D2, null, List.of()),
+                        new ReadTargets.DefendantTargets(D1, null, List.of())))));
+    }
+
+    /**
+     * A claimed row.
+     *
+     * @param step      the step
+     * @param pending   the defendant awaited
+     * @param confirmed the defendants confirmed
+     * @param commandId the current id
+     * @param attempts  tries so far
+     * @param spent     whether the budget is spent
+     * @return the row
+     */
+    public static PipelineRow row(final Step step, final UUID pending, final List<UUID> confirmed,
+                                  final String commandId, final int attempts, final boolean spent) {
+        return new PipelineRow(new HearingRowRef(BULK, HEARING), 3, TOKEN, step, 1, attempts, pending, confirmed,
+                commandId, null, targets(), 1, spent,
+                new BatchFacts(SUBMITTER, DAY, AttendanceType.NOT_PRESENT, BULK));
+    }
+
+    /**
+     * The attendance id for a defendant in attempt 1.
+     *
+     * @param defendant the defendant
+     * @return the id
+     */
+    public static String attendanceId(final UUID defendant) {
+        return CorrelationId.attendance(new HearingRowRef(BULK, HEARING), DAY, 1, defendant).value();
+    }
+}

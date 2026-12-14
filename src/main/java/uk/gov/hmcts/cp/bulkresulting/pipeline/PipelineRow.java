@@ -1,0 +1,50 @@
+package uk.gov.hmcts.cp.bulkresulting.pipeline;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * A claimed hearing row, as read in the claim transaction.
+ *
+ * @param ref                     the row
+ * @param rowVersion              the compare-and-set version read at claim
+ * @param claimToken              this worker's claim
+ * @param step                    the step, or null when not read
+ * @param attempt                 the attempt, from 1
+ * @param attempts                tries of the current step (back-off)
+ * @param pendingDefendantId      the defendant whose attendance is awaited, or null
+ * @param confirmedDefendantIds   defendants whose attendance 005 has confirmed in this attempt
+ * @param commandCorrelationId    the current command's correlation id, or null
+ * @param repeatUsedCorrelationId the attendance-repeat marker, or null
+ * @param readTargets             the ids read
+ * @param inflightSlot            the slot held, from the claim
+ * @param budgetSpent             true when a retry's 15-minute budget has run out (FR-035)
+ * @param batch                   the batch's facts
+ */
+public record PipelineRow(HearingRowRef ref, int rowVersion, UUID claimToken, Step step, int attempt, int attempts,
+                          UUID pendingDefendantId, List<UUID> confirmedDefendantIds, String commandCorrelationId,
+                          String repeatUsedCorrelationId, ReadTargets readTargets, Integer inflightSlot,
+                          boolean budgetSpent, BatchFacts batch) {
+
+    /**
+     * Copies the list.
+     *
+     * @param ref                     the row
+     * @param rowVersion              the version
+     * @param claimToken              the claim
+     * @param step                    the step
+     * @param attempt                 the attempt
+     * @param attempts                the tries
+     * @param pendingDefendantId      the awaited defendant
+     * @param confirmedDefendantIds   the confirmed defendants
+     * @param commandCorrelationId    the current correlation id
+     * @param repeatUsedCorrelationId the repeat marker
+     * @param readTargets             the ids read
+     * @param inflightSlot            the slot
+     * @param budgetSpent             whether the budget is spent
+     * @param batch                   the batch
+     */
+    public PipelineRow {
+        confirmedDefendantIds = List.copyOf(confirmedDefendantIds);
+    }
+}

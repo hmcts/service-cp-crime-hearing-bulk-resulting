@@ -1,0 +1,309 @@
+package uk.gov.hmcts.cp.bulkresulting.pipeline;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.D1;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.D2;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.DAY;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.HEARING;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.SUBMITTER;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.attendanceId;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.row;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.InactiveOutcomeSource;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.UnreachableUnconfirmedMove;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.WaitAgainExpiredWaitRule;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitDecision;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingCommands;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
+import uk.gov.hmcts.cp.bulkresulting.submit.AttendanceType;
+
+@ExtendWith(MockitoExtension.class)
+class PipelineWorkerTest {
+
+    private static final Duration WAIT = Duration.ofSeconds(60);
+    private static final Duration WINDOW = Duration.ofSeconds(5);
+    private static final Backoff BACKOFF = new Backoff(List.of(Duration.ofSeconds(5), Duration.ofSeconds(10)),
+            Duration.ofMinutes(2), Duration.ofMinutes(15));
+
+    @Mock
+    private HearingRows rows;
+    @Mock
+    private HearingCommands commands;
+    @Mock
+    private ExpiredWaitRule rule;
+    @Mock
+    private UnconfirmedMove move;
+
+    private PipelineWorker worker;
+
+    @BeforeEach
+    void setUp() {
+        worker = new PipelineWorker(rows, commands, rule, move, new PipelineWorker.Settings(WAIT, WINDOW, BACKOFF));
+    }
+
+    private void sendable(final PipelineRow row, final String id, final java.util.UUID defendant) {
+        when(rows.recordAttendanceSent(row, id, defendant, WAIT)).thenReturn(Optional.of(4));
+        when(rows.mayStillSend(eq(row), eq(4), anyBoolean(), eq(WINDOW))).thenReturn(true);
+    }
+
+    @Nested
+    @DisplayName("Attendance, one defendant at a time (User Story 2)")
+    class Attendance {
+
+        @Test
+        void run_after_the_save_should_record_then_send_the_first_defendant_as_the_submitter() {
+            final PipelineRow row = row(Step.DRAFT_SAVED, null, List.of(), null, 0, false);
+            sendable(row, attendanceId(D1), D1);
+            when(commands.attendance(any())).thenReturn(new CallResult.Accepted());
+            when(rows.release(row, 4)).thenReturn(true);
+
+            worker.run(row);
+
+            final ArgumentCaptor<AttendanceCommand> sent = ArgumentCaptor.forClass(AttendanceCommand.class);
+            verify(commands).attendance(sent.capture());
+            assertThat(sent.getValue()).isEqualTo(new AttendanceCommand(SUBMITTER, attendanceId(D1), HEARING, D1, DAY,
+                    AttendanceType.NOT_PRESENT));
+            verify(rows).mayStillSend(row, 4, false, WINDOW);
+            verify(rows).release(row, 4);
+        }
+
+        @Test
+        void run_after_the_first_confirmation_should_send_the_second_defendant() {
+            final PipelineRow row = row(Step.ATTENDANCE_SENT, null, List.of(D1), attendanceId(D1), 0, false);
+            sendable(row, attendanceId(D2), D2);
+            when(commands.attendance(any())).thenReturn(new CallResult.Uncertain("status=503"));
+            when(rows.release(row, 4)).thenReturn(true);
+
+            worker.run(row);
+
+            verify(commands).attendance(new AttendanceCommand(SUBMITTER, attendanceId(D2), HEARING, D2, DAY,
+                    AttendanceType.NOT_PRESENT));
+            verify(rows).release(row, 4);
+        }
+
+        @Test
+        void run_with_every_defendant_confirmed_should_send_nothing_and_wait_for_the_share() {
+            final PipelineRow row = row(Step.ATTENDANCE_SENT, null, List.of(D1, D2), attendanceId(D2), 0, false);
+
+            worker.run(row);
+
+            verifyNoInteractions(commands);
+            verify(rows).waitAgain(row, WAIT);
+        }
+
+        @Test
+        void run_before_the_save_is_confirmed_should_send_nothing() {
+            final PipelineRow row = row(Step.DRAFT_SENT, null, List.of(), null, 0, false);
+
+            worker.run(row);
+
+            verifyNoInteractions(commands);
+            verify(rows).waitAgain(row, WAIT);
+        }
+
+        @Test
+        void a_lost_record_should_send_nothing() {
+            final PipelineRow row = row(Step.DRAFT_SAVED, null, List.of(), null, 0, false);
+            when(rows.recordAttendanceSent(row, attendanceId(D1), D1, WAIT)).thenReturn(Optional.empty());
+
+            worker.run(row);
+
+            verifyNoInteractions(commands);
+            verify(rows, never()).mayStillSend(any(), anyInt(), anyBoolean(), any());
+        }
+
+        @Test
+        void a_failed_pre_send_check_should_roll_back_without_sending() {
+            final PipelineRow row = row(Step.DRAFT_SAVED, null, List.of(), null, 0, false);
+            when(rows.recordAttendanceSent(row, attendanceId(D1), D1, WAIT)).thenReturn(Optional.of(4));
+            when(rows.mayStillSend(row, 4, false, WINDOW)).thenReturn(false);
+
+            worker.run(row);
+
+            verifyNoInteractions(commands);
+            verify(rows).rollBackNotSent(row, 4, Duration.ofSeconds(5), Duration.ofMinutes(15),
+                    "step=att;failure=pre-send-check");
+        }
+    }
+
+    @Nested
+    @DisplayName("Call results (FR-034)")
+    class CallResults {
+
+        private final PipelineRow row = row(Step.DRAFT_SAVED, null, List.of(), null, 0, false);
+
+        @BeforeEach
+        void sendableRow() {
+            sendable(row, attendanceId(D1), D1);
+        }
+
+        @Test
+        void refused_should_be_not_eligible_not_permitted() {
+            when(commands.attendance(any())).thenReturn(new CallResult.Refused(403));
+            when(rows.finish(row, 4, FinalOutcome.NOT_PERMITTED, "step=att;dependency=hearing;status=403")).thenReturn(true);
+
+            worker.run(row);
+
+            verify(rows).finish(row, 4, FinalOutcome.NOT_PERMITTED, "step=att;dependency=hearing;status=403");
+        }
+
+        @Test
+        void rejected_should_be_technical_failure_request_rejected() {
+            when(commands.attendance(any())).thenReturn(new CallResult.Rejected(400));
+            when(rows.finish(row, 4, FinalOutcome.REQUEST_REJECTED, "step=att;dependency=hearing;status=400"))
+                    .thenReturn(false);
+
+            worker.run(row);
+
+            verify(rows).finish(row, 4, FinalOutcome.REQUEST_REJECTED, "step=att;dependency=hearing;status=400");
+        }
+
+        @Test
+        void not_sent_should_roll_back_and_back_off() {
+            when(commands.attendance(any())).thenReturn(new CallResult.NotSent("failure=connection-refused"));
+
+            worker.run(row);
+
+            verify(rows).rollBackNotSent(row, 4, Duration.ofSeconds(5), Duration.ofMinutes(15),
+                    "step=att;dependency=hearing;failure=connection-refused");
+        }
+
+        @Test
+        void a_lost_release_should_change_nothing_more() {
+            when(commands.attendance(any())).thenReturn(new CallResult.Accepted());
+            when(rows.release(row, 4)).thenReturn(false);
+
+            worker.run(row);
+
+            verify(rows).release(row, 4);
+            verify(rows, never()).finish(any(), anyInt(), any(), any());
+        }
+    }
+
+    @Nested
+    @DisplayName("Retries and the budget (FR-035)")
+    class Retries {
+
+        @Test
+        void a_retry_of_the_same_id_should_be_sent_as_a_retry() {
+            final PipelineRow row = row(Step.DRAFT_SAVED, null, List.of(), attendanceId(D1), 2, false);
+            sendable(row, attendanceId(D1), D1);
+            when(commands.attendance(any())).thenReturn(new CallResult.NotSent("failure=timeout"));
+
+            worker.run(row);
+
+            verify(rows).mayStillSend(row, 4, true, WINDOW);
+            verify(rows).rollBackNotSent(row, 4, Duration.ofMinutes(2), Duration.ofMinutes(15),
+                    "step=att;dependency=hearing;failure=timeout");
+        }
+
+        @Test
+        void a_retry_with_the_budget_spent_should_fail_with_no_call() {
+            final PipelineRow row = row(Step.DRAFT_SAVED, null, List.of(), attendanceId(D1), 1, true);
+            when(rows.finish(row, 3, FinalOutcome.DEPENDENCY_UNAVAILABLE, null)).thenReturn(true);
+
+            worker.run(row);
+
+            verifyNoInteractions(commands);
+            verify(rows).finish(row, 3, FinalOutcome.DEPENDENCY_UNAVAILABLE, null);
+        }
+
+        @Test
+        void a_new_id_with_a_spent_budget_should_still_be_sent() {
+            final PipelineRow row = row(Step.ATTENDANCE_SENT, null, List.of(D1), attendanceId(D1), 1, true);
+            sendable(row, attendanceId(D2), D2);
+            when(commands.attendance(any())).thenReturn(new CallResult.Accepted());
+            when(rows.release(row, 4)).thenReturn(true);
+
+            worker.run(row);
+
+            verify(rows).mayStillSend(row, 4, false, WINDOW);
+        }
+    }
+
+    @Nested
+    @DisplayName("Expired wait (FR-033)")
+    class ExpiredWait {
+
+        private final PipelineRow row = row(Step.ATTENDANCE_SENT, D1, List.of(), attendanceId(D1), 0, false);
+
+        @Test
+        void wait_should_be_due_one_event_wait_later_with_no_call() {
+            when(rule.decide(Step.ATTENDANCE_SENT, attendanceId(D1), null)).thenReturn(ExpiredWaitDecision.WAIT);
+
+            worker.run(row);
+
+            verify(rows).waitAgain(row, WAIT);
+            verifyNoInteractions(commands, move);
+        }
+
+        @Test
+        void unconfirm_should_use_the_move_under_the_claim() {
+            when(rule.decide(Step.ATTENDANCE_SENT, attendanceId(D1), null)).thenReturn(ExpiredWaitDecision.UNCONFIRM);
+            when(move.moveToUnconfirmed(row.ref(), 3, PipelineFixtures.TOKEN)).thenReturn(false);
+
+            worker.run(row);
+
+            verify(move).moveToUnconfirmed(row.ref(), 3, PipelineFixtures.TOKEN);
+            verifyNoInteractions(commands);
+        }
+
+        @Test
+        void repeat_should_record_the_marker_then_resend_the_same_id_and_value() {
+            when(rule.decide(Step.ATTENDANCE_SENT, attendanceId(D1), null)).thenReturn(ExpiredWaitDecision.REPEAT);
+            when(rows.recordRepeatSent(row, WAIT)).thenReturn(Optional.of(4));
+            when(rows.mayStillSend(row, 4, true, WINDOW)).thenReturn(true);
+            when(commands.attendance(any())).thenReturn(new CallResult.Accepted());
+            when(rows.release(row, 4)).thenReturn(true);
+
+            worker.run(row);
+
+            verify(commands).attendance(new AttendanceCommand(SUBMITTER, attendanceId(D1), HEARING, D1, DAY,
+                    AttendanceType.NOT_PRESENT));
+        }
+
+        @Test
+        void repeat_with_the_budget_spent_or_lost_should_send_nothing() {
+            final PipelineRow spent = row(Step.ATTENDANCE_SENT, D1, List.of(), attendanceId(D1), 0, true);
+            when(rule.decide(any(), any(), any())).thenReturn(ExpiredWaitDecision.REPEAT);
+            when(rows.finish(spent, 3, FinalOutcome.DEPENDENCY_UNAVAILABLE, null)).thenReturn(true);
+            when(rows.recordRepeatSent(row, WAIT)).thenReturn(Optional.empty());
+
+            worker.run(spent);
+            worker.run(row);
+
+            verifyNoInteractions(commands);
+        }
+    }
+
+    @Test
+    void the_defaults_should_wait_never_move_and_never_be_active() {
+        assertThat(new WaitAgainExpiredWaitRule().decide(Step.ATTENDANCE_SENT, "id", null))
+                .isEqualTo(ExpiredWaitDecision.WAIT);
+        assertThat(new InactiveOutcomeSource().active()).isFalse();
+        assertThatThrownBy(() -> new UnreachableUnconfirmedMove().moveToUnconfirmed(row(Step.ATTENDANCE_SENT, D1,
+                List.of(), null, 0, false).ref(), 1, PipelineFixtures.TOKEN)).isInstanceOf(IllegalStateException.class);
+    }
+}

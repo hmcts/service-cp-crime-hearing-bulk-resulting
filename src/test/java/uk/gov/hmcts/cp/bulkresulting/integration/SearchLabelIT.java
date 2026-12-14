@@ -531,9 +531,10 @@ class SearchLabelIT {
                        final LocalDate hearingDay) {
         jdbcClient.sql("""
                         INSERT INTO bulk_resulting (bulk_id, created_by, created_at, request_hash, court_centre_id,
-                                                    hearing_day, template, status)
+                                                    hearing_day, hearing_date, template, status,
+                                                    template_validation_mode)
                         VALUES (:bulkId, :createdBy, :createdAt, 'hash', '11111111-1111-4111-8111-111111111111',
-                                :hearingDay, '[]'::jsonb, 'IN_PROGRESS')
+                                :hearingDay, :hearingDay, '[]'::jsonb, 'IN_PROGRESS', 'enforce')
                         """)
                 .param("bulkId", bulkId)
                 .param("createdBy", UUID.fromString(createdBy))

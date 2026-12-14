@@ -7,7 +7,8 @@ global uk.gov.moj.cpp.authz.http.providers.UserAndGroupProvider userAndGroupProv
 //
 // Action names are set by ActionHeaderFilter from the method and the path together, so each action
 // stands for one method on one path (bulkresulting.search-hearings is GET /hearings,
-// bulkresulting.get-config is GET /config, bulkresulting.root is GET /). Any other method gets no
+// bulkresulting.get-config is GET /config, bulkresulting.root is GET /, bulkresulting.submit-batch is
+// POST /batches). Any other method gets no
 // action, the filter names it "<METHOD> <path>", no rule matches and it is refused. A request
 // carrying an application/vnd.* media type (which the filter would rank above CPP-ACTION) is
 // refused by ActionHeaderFilter with 415 or 406 before these rules run.
@@ -15,12 +16,29 @@ global uk.gov.moj.cpp.authz.http.providers.UserAndGroupProvider userAndGroupProv
 // INTERIM RULE. It admits any caller the gateway has identified (a request without CJSCPPUID is
 // refused with 401 before any rule runs). It must be replaced by the permission rule below once
 // the "Bulk resulting" role and the "Bulk resulting for Enforcement" permission exist in
-// usersgroups (CRA-394).
+// usersgroups (CRA-394). It does not admit bulkresulting.submit-batch: no caller may take hearings
+// without the permission.
 rule "Allow - interim - any identified caller"
 when
   $o: Outcome()
   $a: Action(name in ("bulkresulting.search-hearings", "bulkresulting.get-config", "bulkresulting.root"))
   eval(true)
+then
+  $o.setSuccess(true);
+end
+
+// SUBMIT PERMISSION RULE, ACTIVE. POST /batches needs the "Bulk resulting for Enforcement"
+// permission (003 FR-036a), ahead of the other actions. The filter matches a permission on
+// "<object>_<action>", case ignored. The action string is NOT YET CONFIRMED against the usersgroups
+// static data (CRA-394): until the placeholder below is replaced by the confirmed action, no real
+// permission matches it and every submit is refused with 403. Replace it in the same change as the
+// permission rule below, and in the test fixture that grants it (BatchSubmitIT).
+rule "Allow - bulk resulting for enforcement - submit"
+when
+  $o: Outcome()
+  $a: Action(name == "bulkresulting.submit-batch")
+  eval(userAndGroupProvider.hasPermission($a,
+      "{\"object\":\"Bulk resulting for Enforcement\",\"action\":\"<to be confirmed>\"}"))
 then
   $o.setSuccess(true);
 end

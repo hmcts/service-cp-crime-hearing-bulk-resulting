@@ -1,0 +1,214 @@
+package uk.gov.hmcts.cp.bulkresulting.events;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.BULK;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.D1;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.D2;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.DAY;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.HEARING;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.attendanceId;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.targets;
+
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId.CommandStep;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
+
+class OutcomeRulesTest {
+
+    private static final PayloadFields ATTENDANCE_PAYLOAD = new PayloadFields(false, HEARING, D1, DAY, null, null, null,
+            null);
+
+    private static CorrelationId att(final int attempt, final UUID defendant) {
+        return new CorrelationId(BULK, HEARING, DAY, attempt, CommandStep.ATTENDANCE, defendant);
+    }
+
+    private static KeptEvent attendanceEvent(final CorrelationId id) {
+        return new KeptEvent(UUID.randomUUID(), OutcomeEventName.DEFENDANT_ATTENDANCE_UPDATED, id, ATTENDANCE_PAYLOAD);
+    }
+
+    private static HearingRowState row(final String status, final String code, final Step step, final int attempt,
+                                       final UUID pending, final List<UUID> confirmed, final String commandId) {
+        return new HearingRowState(status, code, step, attempt, pending, confirmed, commandId, null, targets(), 7);
+    }
+
+    private static HearingRowState waitingOnD1() {
+        return row("IN_PROGRESS", null, Step.ATTENDANCE_SENT, 1, D1, List.of(), attendanceId(D1));
+    }
+
+    @Nested
+    @DisplayName("Receipt checks (rules 1 and 2)")
+    class Receipt {
+
+        @Test
+        void a_missing_required_field_or_a_malformed_one_should_be_malformed() {
+            final CorrelationId id = att(1, D1);
+            assertThat(OutcomeRules.receiptCheck(OutcomeEventName.DEFENDANT_ATTENDANCE_UPDATED, id,
+                    new PayloadFields(false, HEARING, null, null, null, null, null, null)))
+                    .contains(OutcomeRules.MALFORMED_PAYLOAD);
+            assertThat(OutcomeRules.receiptCheck(OutcomeEventName.DEFENDANT_ATTENDANCE_UPDATED, id,
+                    new PayloadFields(true, HEARING, D1, null, null, null, null, null)))
+                    .contains(OutcomeRules.MALFORMED_PAYLOAD);
+            assertThat(OutcomeRules.receiptCheck(OutcomeEventName.MANAGE_RESULTS_FAILED, id,
+                    new PayloadFields(false, HEARING, null, null, "STATE", null, null, null)))
+                    .contains(OutcomeRules.MALFORMED_PAYLOAD);
+            assertThat(OutcomeRules.receiptCheck(OutcomeEventName.DRAFT_RESULT_SAVED, id,
+                    new PayloadFields(false, null, null, null, null, null, null, null)))
+                    .contains(OutcomeRules.MALFORMED_PAYLOAD);
+        }
+
+        @Test
+        void a_payload_that_disagrees_with_the_correlation_id_should_be_a_mismatch() {
+            final CorrelationId id = att(1, D1);
+            for (final PayloadFields payload : List.of(
+                    new PayloadFields(false, UUID.randomUUID(), D1, DAY, null, null, null, null),
+                    new PayloadFields(false, HEARING, D2, DAY, null, null, null, null),
+                    new PayloadFields(false, HEARING, D1, DAY.plusDays(1), null, null, null, null))) {
+                assertThat(OutcomeRules.receiptCheck(OutcomeEventName.DEFENDANT_ATTENDANCE_UPDATED, id, payload))
+                        .contains(OutcomeRules.PAYLOAD_MISMATCH);
+            }
+        }
+
+        @Test
+        void a_well_formed_payload_should_pass_and_an_empty_success_needs_nothing() {
+            assertThat(OutcomeRules.receiptCheck(OutcomeEventName.DEFENDANT_ATTENDANCE_UPDATED, att(1, D1),
+                    ATTENDANCE_PAYLOAD)).isEmpty();
+            assertThat(OutcomeRules.receiptCheck(OutcomeEventName.HEARING_RESULTED_SUCCESS,
+                    new CorrelationId(BULK, HEARING, DAY, 1, CommandStep.SHARE, null),
+                    new PayloadFields(false, null, null, null, null, null, null, null))).isEmpty();
+        }
+    }
+
+    @Nested
+    @DisplayName("Attendance (rules 3 to 12)")
+    class AttendanceRules {
+
+        @Test
+        void the_awaited_defendants_answer_should_confirm_it() {
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D1)), waitingOnD1()))
+                    .isEqualTo(new Decision.ConfirmAttendance(D1, 7));
+        }
+
+        @Test
+        void an_expired_wait_unconfirmed_row_should_still_confirm() {
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D1)),
+                    row("UNCONFIRMED", null, Step.ATTENDANCE_SENT, 1, D1, List.of(), attendanceId(D1))))
+                    .isEqualTo(new Decision.ConfirmAttendance(D1, 7));
+        }
+
+        @Test
+        void an_event_that_does_not_answer_the_step_should_be_not_an_answer() {
+            final KeptEvent saved = new KeptEvent(UUID.randomUUID(), OutcomeEventName.DRAFT_RESULT_SAVED, att(1, D1),
+                    ATTENDANCE_PAYLOAD);
+
+            assertThat(OutcomeRules.judge(saved, waitingOnD1())).isEqualTo(new Decision.NoChange(OutcomeRules.NOT_AN_ANSWER));
+        }
+
+        @Test
+        void a_save_or_share_answer_should_wait_for_its_rules() {
+            final KeptEvent saved = new KeptEvent(UUID.randomUUID(), OutcomeEventName.DRAFT_RESULT_SAVED,
+                    new CorrelationId(BULK, HEARING, DAY, 1, CommandStep.SAVE, null), ATTENDANCE_PAYLOAD);
+
+            assertThat(OutcomeRules.judge(saved, waitingOnD1())).isEqualTo(new Decision.Wait(OutcomeRules.RULE_NOT_BUILT));
+        }
+
+        @Test
+        void an_answer_before_the_command_is_recorded_should_wait() {
+            final HearingRowState savedOnly = row("IN_PROGRESS", null, Step.DRAFT_SAVED, 1, null, List.of(), null);
+
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D1)), savedOnly))
+                    .isEqualTo(new Decision.Wait(OutcomeRules.AWAITING_COMMAND));
+            assertThat(OutcomeRules.judge(attendanceEvent(att(2, D1)), waitingOnD1()))
+                    .isEqualTo(new Decision.Wait(OutcomeRules.AWAITING_COMMAND));
+        }
+
+        @Test
+        void a_try_rolled_back_should_be_command_not_sent() {
+            final HearingRowState rolledBack = row("IN_PROGRESS", null, Step.DRAFT_SAVED, 1, null, List.of(),
+                    attendanceId(D1));
+
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D1)), rolledBack))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.COMMAND_NOT_SENT));
+        }
+
+        @Test
+        void an_answer_for_a_row_past_the_command_should_be_moved_on() {
+            final HearingRowState atD1 = waitingOnD1();
+            final CorrelationId earlierAttempt = att(1, D2);
+            final HearingRowState laterAttempt = row("IN_PROGRESS", null, Step.ATTENDANCE_SENT, 2, D1, List.of(),
+                    "x");
+            final HearingRowState shareSent = row("IN_PROGRESS", null, Step.SHARE_SENT, 1, null, List.of(D1, D2), "y");
+            final HearingRowState atD2 = row("IN_PROGRESS", null, Step.ATTENDANCE_SENT, 1, D2, List.of(D1),
+                    attendanceId(D2));
+
+            assertThat(OutcomeRules.judge(attendanceEvent(earlierAttempt), laterAttempt))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_MOVED_ON));
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D2)), shareSent))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_MOVED_ON));
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D2)), atD1))
+                    .isEqualTo(new Decision.Wait(OutcomeRules.AWAITING_COMMAND));
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D1)), atD2))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_MOVED_ON));
+        }
+
+        @Test
+        void a_later_defendants_try_rolled_back_after_a_confirmation_should_be_command_not_sent() {
+            final HearingRowState rolledBack = row("IN_PROGRESS", null, Step.ATTENDANCE_SENT, 1, null, List.of(D1),
+                    attendanceId(D2));
+
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D2)), rolledBack))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.COMMAND_NOT_SENT));
+        }
+
+        @Test
+        void a_second_answer_for_a_confirmed_defendant_should_change_nothing() {
+            final HearingRowState confirmed = row("IN_PROGRESS", null, Step.ATTENDANCE_SENT, 1, null, List.of(D1),
+                    attendanceId(D1));
+
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D1)), confirmed))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_MOVED_ON));
+        }
+
+        @Test
+        void a_final_or_parked_row_should_change_nothing_whether_or_not_recorded() {
+            final HearingRowState finalRecorded = row("NOT_ELIGIBLE", "NOT_PERMITTED", Step.ATTENDANCE_SENT, 1, D1,
+                    List.of(), attendanceId(D1));
+            final HearingRowState parkedRecorded = row("UNCONFIRMED", "CONFLICT_PENDING", Step.ATTENDANCE_SENT, 1, D1,
+                    List.of(), attendanceId(D1));
+            final HearingRowState finalNotRecorded = row("TECHNICAL_FAILURE", "REQUEST_REJECTED", Step.DRAFT_SAVED, 1,
+                    null, List.of(), null);
+            final HearingRowState parkedNotRecorded = row("UNCONFIRMED", "CONFLICT_PENDING", Step.DRAFT_SAVED, 1,
+                    null, List.of(), null);
+
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D1)), finalRecorded))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_FINAL));
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D1)), parkedRecorded))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_PARKED));
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D1)), finalNotRecorded))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_FINAL));
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D1)), parkedNotRecorded))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_PARKED));
+        }
+
+        @Test
+        void a_repeat_answer_should_be_recorded_as_sent() {
+            final HearingRowState repeated = new HearingRowState("IN_PROGRESS", null, Step.ATTENDANCE_SENT, 1, D1,
+                    List.of(), attendanceId(D1), attendanceId(D1), targets(), 9);
+
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D1)), repeated))
+                    .isEqualTo(new Decision.ConfirmAttendance(D1, 9));
+        }
+    }
+
+    @Test
+    void event_names_should_round_trip_and_refuse_others() {
+        for (final OutcomeEventName name : OutcomeEventName.values()) {
+            assertThat(OutcomeEventName.fromWireName(name.wireName())).contains(name);
+        }
+        assertThat(OutcomeEventName.fromWireName("public.hearing.other")).isEmpty();
+    }
+}

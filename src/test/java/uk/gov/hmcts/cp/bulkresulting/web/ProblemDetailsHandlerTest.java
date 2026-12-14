@@ -9,6 +9,7 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidCallerException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
 
 class ProblemDetailsHandlerTest {
 
@@ -37,5 +38,16 @@ class ProblemDetailsHandlerTest {
     @Test
     void invalid_caller_should_be_401() {
         assertThat(handler.invalidCaller(new InvalidCallerException("bad")).getStatus()).isEqualTo(401);
+    }
+
+    @Test
+    void a_batch_store_failure_should_be_503_dependency_unavailable_without_the_exception_text() {
+        final ProblemDetail problem = handler.batchStoreUnavailable(new BatchStoreUnavailableException(
+                "internal detail not for callers", new IllegalStateException("connection refused")));
+
+        assertThat(problem.getStatus()).isEqualTo(503);
+        assertThat(problem.getProperties()).containsEntry("code", "DEPENDENCY_UNAVAILABLE");
+        assertThat(problem.getDetail() + problem.getTitle() + problem.getProperties())
+                .doesNotContain("internal detail").doesNotContain("connection refused");
     }
 }

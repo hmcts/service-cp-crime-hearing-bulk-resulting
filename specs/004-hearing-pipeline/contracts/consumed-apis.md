@@ -61,12 +61,12 @@ command checks the user's access to the hearing before queueing (403).
 | `hearing.get-draft-result-v2` | `GET /hearings/{hearingId}/{hearingDay}/draft-result` | `application/vnd.hearing.get-draft-result-v2+json` | Hearing returns the stored payload as saved. Top-level `version` (integer → a draft). A string `body` with `__metadata__` and no `version` → the UI's compressed draft (a draft, never bulk's; not decoded). With no draft hearing returns its targets shape (`targets`, no `version`) → L = 0 |
 | `hearing.get-share-result-v2` | `GET /hearings/{hearingId}/{hearingDay}/share-results` | `application/vnd.hearing.get-share-result-v2+json` | `resultLines[]` (`resultLineId`, `offenceId`, `sharedDate`, `delegatedPowers.userId`). No day-level flag: a line with a `sharedDate` is a shared line; the day is shared only when every target offence has one, partly shared when some have ([row-contract.md](row-contract.md), Shared-day rule); none, or an empty list, means not shared |
 
-## usersgroups (only under the permission rule)
+## usersgroups (always: the submit is behind the permission from the start, 003 FR-036a)
 
 `GET /usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions`,
 Accept `application/vnd.usersgroups.get-logged-in-user-permissions+json`, as the submitter.
 Read: `groups[]`, `permissions[]` (`object`, `action`), given to the service's Drools rules for
-`bulkresulting.submit-batch`. Under the interim rule no call is made.
+`bulkresulting.submit-batch`.
 
 ## Not called
 

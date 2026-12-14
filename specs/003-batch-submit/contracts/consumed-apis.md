@@ -111,12 +111,12 @@ the first in request order decides.
 The authorisation filter reads `/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions`
 (`application/vnd.usersgroups.get-logged-in-user-permissions+json`) as the caller before the
 endpoint runs. On any failure it carries on with no groups or permissions: the interim rule still
-admits the caller (the submit then fails at read 1 with 503), and the permission rule of User Story 7
-refuses with the filter's own 403 on every endpoint (spec FR-037).
+admits the caller to the batch reads, while the submit's permission rule (spec FR-036a) and, after
+User Story 7, every permission rule refuse with the filter's own 403 (spec FR-037).
 
 | Endpoint | Action (`CPP-ACTION`) | Interim rule | Permission rule (User Story 7) |
 |---|---|---|---|
-| `POST /batches` | `bulkresulting.submit-batch` | any identified caller | "Bulk resulting for Enforcement" |
+| `POST /batches` | `bulkresulting.submit-batch` | never: "Bulk resulting for Enforcement" from the start (FR-036a) | "Bulk resulting for Enforcement" |
 | `GET /batches/{bulkId}` | `bulkresulting.get-batch` | any identified caller | "Bulk resulting for Enforcement", or a member of the group "Second Line Support" |
 | `GET /batches` | `bulkresulting.list-batches` | any identified caller | "Bulk resulting for Enforcement", or a member of the group "Second Line Support" |
 

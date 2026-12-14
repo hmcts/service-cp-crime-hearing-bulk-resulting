@@ -1,0 +1,128 @@
+package uk.gov.hmcts.cp.bulkresulting.support;
+
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+/** Seeds and reads synthetic batch and hearing rows for the pipeline and event suites. */
+public final class PipelineRows {
+
+    /** The submitter. */
+    public static final UUID USER = UUID.fromString("77777777-7777-4777-8777-777777777777");
+    /** A batch. */
+    public static final UUID BULK = UUID.fromString("b0000000-0000-4000-8000-000000000001");
+    /** First defendant. */
+    public static final UUID D1 = UUID.fromString("d0000000-0000-4000-8000-000000000001");
+    /** Second defendant. */
+    public static final UUID D2 = UUID.fromString("d0000000-0000-4000-8000-000000000002");
+    /** The hearing day. */
+    public static final String DAY = "2026-12-01";
+    /** D1 under the first case; D2 and D1 again under the second. */
+    public static final String TARGETS = """
+            [{"caseId": "c0000000-0000-4000-8000-000000000001",
+              "defendants": [{"defendantId": "%1$s", "offenceIds": ["f0000000-0000-4000-8000-000000000001"]}]},
+             {"caseId": "c0000000-0000-4000-8000-000000000002",
+              "defendants": [{"defendantId": "%2$s", "masterDefendantId": "%2$s", "offenceIds": []},
+                             {"defendantId": "%1$s", "offenceIds": []}]}]""".formatted(D1, D2);
+
+    private PipelineRows() {
+    }
+
+    /**
+     * Empties the batch tables and frees every slot.
+     *
+     * @param jdbc the JDBC client
+     */
+    public static void clear(final JdbcClient jdbc) {
+        jdbc.sql("UPDATE bulk_inflight SET bulk_id = NULL, hearing_id = NULL, taken_at = NULL").update();
+        jdbc.sql("DELETE FROM bulk_event_inbox").update();
+        jdbc.sql("UPDATE bulk_resulting_hearing SET inflight_slot = NULL").update();
+        jdbc.sql("DELETE FROM bulk_resulting_hearing").update();
+        jdbc.sql("DELETE FROM bulk_resulting").update();
+    }
+
+    /**
+     * Seeds a batch.
+     *
+     * @param jdbc       the JDBC client
+     * @param attendance the batch's attendance
+     */
+    public static void batch(final JdbcClient jdbc, final String attendance) {
+        jdbc.sql("""
+                        INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
+                                                    hearing_date, template, attendance_type, status, hearing_count,
+                                                    template_validation_mode)
+                        VALUES (:b, :u, 'hash', '11111111-1111-4111-8111-111111111111', DATE '2026-12-01',
+                                DATE '2026-12-01', '[]'::jsonb, :a, 'IN_PROGRESS', 1, 'enforce')""")
+                .param("b", BULK).param("u", USER).param("a", attendance).update();
+    }
+
+    /**
+     * Seeds a due row.
+     *
+     * @param jdbc      the JDBC client
+     * @param hearingId the hearing
+     * @param status    the status
+     * @param step      the step
+     * @param extra     further SQL assignments, or empty
+     */
+    public static void row(final JdbcClient jdbc, final UUID hearingId, final String status, final String step,
+                           final String extra) {
+        jdbc.sql("""
+                        INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, step, attempt, read_targets,
+                                                            next_attempt_at)
+                        VALUES (:b, :h, :s, :step, 1, CAST(:t AS jsonb), now() - interval '1 second')""")
+                .param("b", BULK).param("h", hearingId).param("s", status).param("step", step).param("t", TARGETS)
+                .update();
+        if (!extra.isEmpty()) {
+            jdbc.sql("UPDATE bulk_resulting_hearing SET " + extra + " WHERE hearing_id = :h").param("h", hearingId)
+                    .update();
+        }
+    }
+
+    /**
+     * Reads a row.
+     *
+     * @param jdbc      the JDBC client
+     * @param hearingId the hearing
+     * @return its columns
+     */
+    public static Map<String, Object> read(final JdbcClient jdbc, final UUID hearingId) {
+        return jdbc.sql("""
+                        SELECT status, step, failure_code, failure_detail, pending_defendant_id::text AS pending,
+                               array_to_string(confirmed_defendant_ids, ',') AS confirmed, command_correlation_id,
+                               row_version, claim_token IS NULL AS unclaimed, inflight_slot, attempts,
+                               step_started_at IS NOT NULL AS started, next_attempt_at <= now() AS due,
+                               next_attempt_at IS NULL AS not_due
+                        FROM bulk_resulting_hearing WHERE hearing_id = :h""")
+                .param("h", hearingId).query().singleRow();
+    }
+
+    /**
+     * Records an attendance as confirmed, as 005 does (004's row contract).
+     *
+     * @param jdbc      the JDBC client
+     * @param hearingId the hearing
+     * @param defendant the defendant
+     */
+    public static void confirm(final JdbcClient jdbc, final UUID hearingId, final UUID defendant) {
+        jdbc.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET confirmed_defendant_ids = array_append(confirmed_defendant_ids, :d),
+                               pending_defendant_id = NULL, attempts = 0, step_started_at = NULL,
+                               next_attempt_at = now() - interval '1 second', row_version = row_version + 1
+                         WHERE hearing_id = :h""")
+                .param("d", defendant).param("h", hearingId).update();
+    }
+
+    /**
+     * An attendance correlation id in attempt 1.
+     *
+     * @param hearingId the hearing
+     * @param defendant the defendant
+     * @return the id
+     */
+    public static String attendanceId(final UUID hearingId, final UUID defendant) {
+        return BULK + ":" + hearingId + ":" + DAY + ":1:att:" + defendant;
+    }
+}

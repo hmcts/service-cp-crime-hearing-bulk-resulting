@@ -1,0 +1,6 @@
+/**
+ * The pipeline's ports: the row store, hearing's commands, the dispatch gate, the outcome source and
+ * the expired-wait pair 006 replaces (row-contract.md). Adapters implement them in {@code batch},
+ * {@code cp}, {@code scheduling} and {@code events}.
+ */
+package uk.gov.hmcts.cp.bulkresulting.pipeline.port;

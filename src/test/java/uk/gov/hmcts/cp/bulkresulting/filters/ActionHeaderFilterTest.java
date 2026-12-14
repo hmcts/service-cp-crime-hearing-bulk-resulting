@@ -60,7 +60,9 @@ class ActionHeaderFilterTest {
         "HEAD, /,              bulkresulting.root",
         "GET,  /hearings;x=y,  bulkresulting.search-hearings",
         "GET,  /%68earings,    bulkresulting.search-hearings",
-        "GET,  /config;jsessionid=1, bulkresulting.get-config"})
+        "GET,  /config;jsessionid=1, bulkresulting.get-config",
+        "POST, /batches,       bulkresulting.submit-batch",
+        "POST, /batches;x=y,   bulkresulting.submit-batch"})
     void each_get_and_head_mapping_should_get_its_action(final String method, final String path,
                                                          final String action) throws Exception {
         final HttpServletRequest seen = pass(request(method, path));
@@ -72,8 +74,10 @@ class ActionHeaderFilterTest {
 
     @Test
     void the_action_constants_should_name_the_rule_actions() {
-        assertThat(List.of(ActionHeaderFilter.SEARCH_HEARINGS, ActionHeaderFilter.GET_CONFIG, ActionHeaderFilter.ROOT))
-                .containsExactly("bulkresulting.search-hearings", "bulkresulting.get-config", "bulkresulting.root");
+        assertThat(List.of(ActionHeaderFilter.SEARCH_HEARINGS, ActionHeaderFilter.GET_CONFIG, ActionHeaderFilter.ROOT,
+                ActionHeaderFilter.SUBMIT_BATCH))
+                .containsExactly("bulkresulting.search-hearings", "bulkresulting.get-config", "bulkresulting.root",
+                        "bulkresulting.submit-batch");
     }
 
     @Test
@@ -114,6 +118,10 @@ class ActionHeaderFilterTest {
         "get,    /hearings",
         "GET,    /hearings/extra",
         "GET,    /batches",
+        "HEAD,   /batches",
+        "PUT,    /batches",
+        "DELETE, /batches",
+        "POST,   /batches/extra",
         "GET,    /unknown"})
     void other_methods_and_paths_should_get_no_action_and_lose_the_callers(final String method, final String path)
             throws Exception {

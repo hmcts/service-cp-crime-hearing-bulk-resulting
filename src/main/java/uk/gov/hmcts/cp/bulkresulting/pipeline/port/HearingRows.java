@@ -1,0 +1,104 @@
+package uk.gov.hmcts.cp.bulkresulting.pipeline.port;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.FinalOutcome;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
+
+/**
+ * The hearing rows, under the row contract. Every write after the claim is a compare-and-set on the
+ * row version, fenced by the worker's claim token and processing deadline, and bumps the version;
+ * a lost compare-and-set is an empty result or false, never an exception.
+ */
+public interface HearingRows {
+
+    /**
+     * Claims due rows this slice can advance, each with an in-flight slot (taken in the same
+     * transaction when the row holds none), skipping locked rows, batches and slots.
+     *
+     * @param owner the worker instance
+     * @param limit the most rows to claim
+     * @return the claimed rows
+     */
+    List<PipelineRow> claim(String owner, int limit);
+
+    /**
+     * (b): records an attendance as sent before the call. When the id is new, {@code attempts} is 0
+     * and {@code step_started_at} now.
+     *
+     * @param row           the claimed row
+     * @param correlationId the id
+     * @param defendantId   the defendant
+     * @param eventWait     the deadline from now
+     * @return the new version, or empty when the compare-and-set was lost
+     */
+    Optional<Integer> recordAttendanceSent(PipelineRow row, String correlationId, UUID defendantId,
+                                           Duration eventWait);
+
+    /**
+     * (b) for 006's REPEAT: sets the repeat marker to the current id and a new deadline.
+     *
+     * @param row       the claimed row
+     * @param eventWait the deadline from now
+     * @return the new version, or empty when lost
+     */
+    Optional<Integer> recordRepeatSent(PipelineRow row, Duration eventWait);
+
+    /**
+     * The pre-send check: the claim, version and deadline still hold, with enough time to send, and a
+     * retry's budget is not spent.
+     *
+     * @param row        the claimed row
+     * @param version    the version (b) wrote
+     * @param retry      whether this send is a retry
+     * @param sendWindow the time the send needs before the deadline
+     * @return whether the command may be sent
+     */
+    boolean mayStillSend(PipelineRow row, int version, boolean retry, Duration sendWindow);
+
+    /**
+     * Releases the claim after an accepted or uncertain call, the row unchanged otherwise.
+     *
+     * @param row     the claimed row
+     * @param version the version (b) wrote
+     * @return false when lost
+     */
+    boolean release(PipelineRow row, int version);
+
+    /**
+     * Releases the claim, due again after a delay, the row unchanged otherwise (WAIT, or a step not
+     * built in this slice).
+     *
+     * @param row   the claimed row
+     * @param delay due after it
+     * @return false when lost
+     */
+    boolean waitAgain(PipelineRow row, Duration delay);
+
+    /**
+     * Takes back a command shown not sent: the claim-time step, defendant and marker restored, the
+     * id and {@code step_started_at} kept, {@code attempts} + 1, the cause recorded, due after the
+     * back-off capped at the budget's end.
+     *
+     * @param row     the claimed row, as read at claim
+     * @param version the version (b) wrote
+     * @param delay   the back-off
+     * @param budget  the step's budget
+     * @param detail  the bounded cause
+     * @return false when lost
+     */
+    boolean rollBackNotSent(PipelineRow row, int version, Duration delay, Duration budget, String detail);
+
+    /**
+     * Moves the row to a final status, releasing its slot and rolling the batch up (FR-012, FR-014).
+     *
+     * @param row     the claimed row
+     * @param version the version held
+     * @param outcome the status and code
+     * @param detail  the bounded detail, or null to keep the recorded one
+     * @return false when lost
+     */
+    boolean finish(PipelineRow row, int version, FinalOutcome outcome, String detail);
+}

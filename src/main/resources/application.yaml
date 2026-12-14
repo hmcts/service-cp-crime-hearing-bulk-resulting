@@ -18,6 +18,18 @@ spring:
     # Optional fields the service has no value for are left out of the response, as the contract
     # describes ("absent when the case has none").
     default-property-inclusion: non_null
+    deserialization:
+      # A request property the contract does not declare is 400 INVALID_REQUEST (003 FR-002). The CP
+      # clients keep their own lenient mapper.
+      fail-on-unknown-properties: true
+  artemis:
+    # 005: hearing's public events. No connection is made unless bulkresulting.events.enabled is true.
+    # No default broker URL (005 data model): with events enabled and mode native, start-up is refused
+    # until ARTEMIS_BROKER_URL is set.
+    mode: native
+    broker-url: ${ARTEMIS_BROKER_URL:}
+    user: ${ARTEMIS_USER:}
+    password: ${ARTEMIS_PASSWORD:}
 
 server:
   port: ${SERVER_PORT:4550}
@@ -43,6 +55,10 @@ management:
     health:
       probes:
         enabled: true
+  health:
+    # Readiness never depends on the broker; the durable subscription keeps events through an outage.
+    jms:
+      enabled: false
   metrics:
     tags:
       service: service-cp-crime-hearing-bulk-resulting
@@ -97,6 +113,44 @@ bulkresulting:
     candidate-cache-ttl: ${BULK_CANDIDATE_CACHE_TTL:5m}
     candidate-cache-max-entries: ${BULK_CANDIDATE_CACHE_MAX_ENTRIES:1000}
     court-cache-ttl: ${BULK_COURT_CACHE_TTL:60m}
+  submit:
+    # POST /batches is served only when true. It stays false in every deployed environment until the
+    # court consistency (003 FR-007 to FR-011) and template checks (FR-012 to FR-018) are built.
+    # Submitting also needs the "Bulk resulting for Enforcement" permission (acl/bulkresulting-rules.drl),
+    # whose action string is still to be confirmed (CRA-394); until then every submit is refused 403.
+    enabled: ${BULK_SUBMIT_ENABLED:false}
+    take:
+      lock-timeout: ${BULK_SUBMIT_TAKE_LOCK_TIMEOUT:2s}
+      statement-timeout: ${BULK_SUBMIT_TAKE_STATEMENT_TIMEOUT:5s}
+      idle-timeout: ${BULK_SUBMIT_TAKE_IDLE_TIMEOUT:5s}
+  template-validation:
+    mode: ${BULK_TEMPLATE_VALIDATION_MODE:enforce}
+  inflight:
+    max-hearings: ${BULK_INFLIGHT_MAX_HEARINGS:10}
+  pipeline:
+    # off (the default everywhere), on, or unguarded (local runs and tests only; logs a WARN).
+    dispatch: ${BULK_PIPELINE_DISPATCH:off}
+    poll-interval: ${BULK_PIPELINE_POLL_INTERVAL:2s}
+    workers: ${BULK_PIPELINE_WORKERS:10}
+    claim: ${BULK_PIPELINE_CLAIM:2m}
+    processing-deadline: ${BULK_PIPELINE_PROCESSING_DEADLINE:90s}
+    send-window: ${BULK_PIPELINE_SEND_WINDOW:5s}
+    write-reserve: ${BULK_PIPELINE_WRITE_RESERVE:5s}
+    idle-limit: ${BULK_PIPELINE_IDLE_LIMIT:1s}
+    event-wait: ${BULK_PIPELINE_EVENT_WAIT:60s}
+    backoff-steps: ${BULK_PIPELINE_BACKOFF_STEPS:5s,10s,20s,40s}
+    backoff-repeat: ${BULK_PIPELINE_BACKOFF_REPEAT:2m}
+    backoff-budget: ${BULK_PIPELINE_BACKOFF_BUDGET:15m}
+    connect-timeout: ${BULK_PIPELINE_CONNECT_TIMEOUT:2s}
+    read-timeout: ${BULK_PIPELINE_READ_TIMEOUT:15s}
+  events:
+    enabled: ${BULK_EVENTS_ENABLED:false}
+    sweep-interval: ${BULK_EVENTS_SWEEP_INTERVAL:1m}
+    max-failed-applications: ${BULK_EVENTS_MAX_FAILED_APPLICATIONS:5}
+    sweep-batch-size: ${BULK_EVENTS_SWEEP_BATCH_SIZE:100}
+    redelivery-pause-cap: ${BULK_EVENTS_REDELIVERY_PAUSE_CAP:30s}
+    applier-parallelism: ${BULK_EVENTS_APPLIER_PARALLELISM:4}
+    read-claim: ${BULK_EVENTS_READ_CLAIM:1m}
 
 logging:
   level:

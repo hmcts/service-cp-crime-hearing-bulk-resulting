@@ -786,9 +786,9 @@ class HearingSearchIT {
         final UUID bulkId = UUID.randomUUID();
         jdbcClient.sql("""
                         INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
-                                                    template, status)
+                                                    hearing_date, template, status, template_validation_mode)
                         VALUES (:bulkId, :createdBy, 'hash', '11111111-1111-4111-8111-111111111111',
-                                DATE '2026-12-01', '[]'::jsonb, 'IN_PROGRESS')
+                                DATE '2026-12-01', DATE '2026-12-01', '[]'::jsonb, 'IN_PROGRESS', 'enforce')
                         """)
                 .param("bulkId", bulkId)
                 .param("createdBy", UUID.fromString(createdBy))

@@ -1,0 +1,99 @@
+package uk.gov.hmcts.cp.bulkresulting.config;
+
+import java.util.concurrent.ExecutorService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBatchStore;
+import uk.gov.hmcts.cp.bulkresulting.cp.CpHttpClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.HearingClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.UsersGroupsProfileClient;
+import uk.gov.hmcts.cp.bulkresulting.search.BoundedParallel;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchSubmissionService;
+import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
+import uk.gov.hmcts.cp.bulkresulting.submit.port.Hearings;
+import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitterProfiles;
+import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
+
+/** Wires the batch submit (003) from the bound {@code bulkresulting.*} settings. */
+@Configuration(proxyBeanMethods = false)
+public class SubmitConfiguration {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(SubmitConfiguration.class);
+
+    /**
+     * The template check mode in force, parsed and logged at start-up; an unknown value stops it.
+     *
+     * @param properties the settings
+     * @return the mode
+     */
+    @Bean
+    public TemplateValidationMode templateValidationMode(final BulkResultingProperties properties) {
+        final TemplateValidationMode mode = TemplateValidationMode.fromValue(properties.templateValidation().mode());
+        LOGGER.info("Template check mode in force: {}", mode.value());
+        return mode;
+    }
+
+    /**
+     * The submitter's profile, from usersgroups.
+     *
+     * @param http the Common Platform HTTP client
+     * @return the usersgroups client behind the profiles port
+     */
+    @Bean
+    public SubmitterProfiles submitterProfiles(final CpHttpClient http) {
+        return new UsersGroupsProfileClient(http);
+    }
+
+    /**
+     * The hearings, from hearing's {@code get.hearing}.
+     *
+     * @param http the Common Platform HTTP client
+     * @return the hearing client behind the hearings port
+     */
+    @Bean
+    public Hearings submitHearings(final CpHttpClient http) {
+        return new HearingClient(http);
+    }
+
+    /**
+     * The batch store's submit side.
+     *
+     * @param jdbcClient         the JDBC client
+     * @param transactionManager the transaction manager the take runs under
+     * @param properties         the settings
+     * @return the JDBC store behind the batch store port
+     */
+    @Bean
+    public BatchStore batchStore(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager,
+                                 final BulkResultingProperties properties) {
+        final BulkResultingProperties.Take take = properties.submit().take();
+        return new JdbcBatchStore(jdbcClient, new TransactionTemplate(transactionManager),
+                new JdbcBatchStore.Timeouts(take.lockTimeout(), take.statementTimeout(), take.idleTimeout()));
+    }
+
+    /**
+     * The batch submit.
+     *
+     * @param profiles   the submitter's profile
+     * @param hearings   the hearings
+     * @param store      the batch store
+     * @param executor   the executor for parallel reads
+     * @param mode       the template check mode in force
+     * @param properties the settings
+     * @return the service
+     */
+    @Bean
+    public BatchSubmissionService batchSubmissionService(final SubmitterProfiles profiles, final Hearings hearings,
+                                                         final BatchStore store, final ExecutorService executor,
+                                                         final TemplateValidationMode mode,
+                                                         final BulkResultingProperties properties) {
+        return new BatchSubmissionService(profiles, hearings, store,
+                new BoundedParallel(executor, properties.cp().parallelism()),
+                new BatchSubmissionService.Settings(properties.search().maxBatchSize(), mode));
+    }
+}

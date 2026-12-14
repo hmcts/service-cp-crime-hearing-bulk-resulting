@@ -1,0 +1,182 @@
+package uk.gov.hmcts.cp.bulkresulting.config;
+
+import jakarta.jms.ConnectionFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jms.annotation.EnableJms;
+import org.springframework.jms.config.DefaultJmsListenerContainerFactory;
+import org.springframework.jms.config.JmsListenerEndpointRegistry;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import uk.gov.hmcts.cp.bulkresulting.events.EventIntake;
+import uk.gov.hmcts.cp.bulkresulting.events.EventSweep;
+import uk.gov.hmcts.cp.bulkresulting.events.OutcomeEventApplier;
+import uk.gov.hmcts.cp.bulkresulting.events.jms.HearingOutcomeListener;
+import uk.gov.hmcts.cp.bulkresulting.events.jms.PublicEventsErrorHandler;
+import uk.gov.hmcts.cp.bulkresulting.events.jms.SubscriptionOutcomeSource;
+import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcIntakeLookup;
+import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcKeptEventStore;
+import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcOutcomeTransactions;
+import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.OutcomeSource;
+
+/**
+ * Wires the outcome events (005) when {@code bulkresulting.events.enabled} is true: the subscription,
+ * the intake, the applier and the sweep. With false nothing here exists and no broker connection is
+ * attempted; 004's inactive outcome source stays in place.
+ */
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(prefix = "bulkresulting.events", name = "enabled", havingValue = "true")
+@EnableJms
+public class OutcomeEventsConfiguration {
+
+    private static final String NATIVE = "native";
+
+    /**
+     * Refuses start-up when the events are enabled against a native broker without a broker URL, so
+     * the service never falls back to a broker on localhost (005 data model: no default).
+     *
+     * @param environment the environment
+     */
+    public OutcomeEventsConfiguration(final Environment environment) {
+        requireBrokerUrl(environment.getProperty("spring.artemis.mode", NATIVE),
+                environment.getProperty("spring.artemis.broker-url"));
+    }
+
+    /**
+     * The broker URL check.
+     *
+     * @param mode      {@code spring.artemis.mode}
+     * @param brokerUrl {@code spring.artemis.broker-url}
+     * @throws IllegalStateException naming the setting when the mode is native and the URL is blank
+     */
+    /* default */ static void requireBrokerUrl(final String mode, final String brokerUrl) {
+        if (NATIVE.equalsIgnoreCase(mode) && (brokerUrl == null || brokerUrl.isBlank())) {
+            throw new IllegalStateException("spring.artemis.broker-url (ARTEMIS_BROKER_URL) must be set when "
+                    + "bulkresulting.events.enabled is true");
+        }
+    }
+
+    /**
+     * The listener container factory: topic, shared durable subscription with no client id,
+     * transacted, one consumer per instance, the sanitised error handler.
+     *
+     * @param connectionFactory the broker connection
+     * @return the factory
+     */
+    @Bean
+    public DefaultJmsListenerContainerFactory publicEventsContainerFactory(final ConnectionFactory connectionFactory) {
+        final DefaultJmsListenerContainerFactory factory = new DefaultJmsListenerContainerFactory();
+        factory.setConnectionFactory(connectionFactory);
+        factory.setPubSubDomain(true);
+        factory.setSubscriptionDurable(true);
+        factory.setSubscriptionShared(true);
+        factory.setSessionTransacted(true);
+        factory.setConcurrency("1");
+        factory.setErrorHandler(new PublicEventsErrorHandler());
+        return factory;
+    }
+
+    /**
+     * The kept events.
+     *
+     * @param jdbcClient         the JDBC client
+     * @param transactionManager the transaction manager
+     * @param events             the settings
+     * @return the store
+     */
+    @Bean
+    public KeptEventStore keptEventStore(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager,
+                                         final OutcomeEventsProperties events) {
+        return new JdbcKeptEventStore(jdbcClient, new TransactionTemplate(transactionManager), events.sweepInterval(),
+                events.maxFailedApplications());
+    }
+
+    /**
+     * The applier.
+     *
+     * @param jdbcClient         the JDBC client
+     * @param transactionManager the transaction manager
+     * @param store              the kept events
+     * @param events             the settings
+     * @return the applier
+     */
+    @Bean
+    public OutcomeEventApplier outcomeEventApplier(final JdbcClient jdbcClient,
+                                                   final PlatformTransactionManager transactionManager,
+                                                   final KeptEventStore store, final OutcomeEventsProperties events) {
+        return new OutcomeEventApplier(new JdbcOutcomeTransactions(jdbcClient, new TransactionTemplate(transactionManager),
+                events.sweepInterval()), store);
+    }
+
+    /**
+     * The intake.
+     *
+     * @param jdbcClient the JDBC client
+     * @param store      the kept events
+     * @param applier    the applier
+     * @return the intake
+     */
+    @Bean
+    public EventIntake eventIntake(final JdbcClient jdbcClient, final KeptEventStore store,
+                                   final OutcomeEventApplier applier) {
+        return new EventIntake(new JdbcIntakeLookup(jdbcClient), store, applier);
+    }
+
+    /**
+     * The listener.
+     *
+     * @param intake the intake
+     * @param events the settings
+     * @return the listener
+     */
+    @Bean
+    public HearingOutcomeListener hearingOutcomeListener(final EventIntake intake, final OutcomeEventsProperties events) {
+        return new HearingOutcomeListener(intake, new HearingOutcomeListener.RedeliveryPause(events.redeliveryPauseCap()));
+    }
+
+    /**
+     * 005's outcome source, replacing 004's inactive default.
+     *
+     * @param registry the listener registry
+     * @return the source
+     */
+    @Bean
+    public OutcomeSource subscriptionOutcomeSource(final JmsListenerEndpointRegistry registry) {
+        return new SubscriptionOutcomeSource(registry);
+    }
+
+    /**
+     * The sweep, scheduled every sweep interval.
+     *
+     * @param store   the kept events
+     * @param applier the applier
+     * @param events  the settings
+     * @return the scheduled sweep
+     */
+    @Bean
+    public ScheduledSweep eventSweep(final KeptEventStore store, final OutcomeEventApplier applier,
+                                     final OutcomeEventsProperties events) {
+        return new ScheduledSweep(new EventSweep(store, applier, events.sweepBatchSize()));
+    }
+
+    /** Schedules the core's sweep. */
+    public static class ScheduledSweep {
+
+        private final EventSweep sweep;
+
+        /* default */ ScheduledSweep(final EventSweep sweep) {
+            this.sweep = sweep;
+        }
+
+        /** One sweep. */
+        @Scheduled(fixedDelayString = "${bulkresulting.events.sweep-interval}")
+        public void run() {
+            sweep.sweep();
+        }
+    }
+}
