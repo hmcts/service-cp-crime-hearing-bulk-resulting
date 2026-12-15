@@ -150,6 +150,24 @@ class BatchSubmitIT {
                         UUID.randomUUID(), caseOf(n, 2), UUID.randomUUID(), UUID.randomUUID()))));
     }
 
+    /**
+     * A hearing with an attendance already recorded for its defendant on the day and no draft
+     * (synthetic). The attendance field's shape is illustrative, not taken from hearing's contract;
+     * the submit reads only the fields 003 names, so it must not change the outcome.
+     */
+    private static void stubHearingWithAttendance(final int n, final String attendance) {
+        final UUID defendant = UUID.randomUUID();
+        WIREMOCK.stubFor(get(urlPathEqualTo(HEARING_PATH + hearing(n))).willReturn(okJson("""
+                {"hearing": {"id": "%s", "courtCentre": {"id": "%s"},
+                  "hearingDays": [{"sittingDay": "%sT10:00:00.000Z"}],
+                  "prosecutionCases": [
+                    {"id": "%s", "defendants": [{"id": "%s", "offences": [{"id": "%s"}]}]}],
+                  "defendantAttendance": [{"defendantId": "%s",
+                    "attendanceDays": [{"day": "%s", "attendanceType": "%s"}]}]}}"""
+                .formatted(hearing(n), COURT, DAY, caseOf(n, 1), defendant, UUID.randomUUID(), defendant, DAY,
+                        attendance))));
+    }
+
     private static String body(final UUID bulkId, final List<UUID> hearingIds, final String attendance) {
         final String ids = String.join(",", hearingIds.stream().map(id -> "\"" + id + "\"").toList());
         final String attendanceField = attendance == null ? "" : ", \"attendanceType\": \"" + attendance + "\"";
@@ -264,6 +282,25 @@ class BatchSubmitIT {
 
             assertThat(jdbcClient.sql("SELECT attendance_type FROM bulk_resulting WHERE bulk_id = :b")
                     .param("b", bulkId).query(String.class).single()).isEqualTo("NOT_PRESENT");
+        }
+
+        @Test
+        void a_mixed_batch_with_and_without_existing_attendance_should_take_every_hearing() throws Exception {
+            stubHearingWithAttendance(1, "IN_PERSON");
+            stubHearing(2);
+            final UUID bulkId = UUID.randomUUID();
+
+            final HttpResponse<String> response = submit(USER, body(bulkId, List.of(hearing(1), hearing(2)),
+                    "BY_VIDEO"));
+
+            assertThat(response.statusCode()).isEqualTo(ACCEPTED);
+            final JsonNode answer = json(response);
+            assertThat(answer.get("takenCount").asInt()).isEqualTo(2);
+            assertThat(answer.get("notTakenHearingIds")).isEmpty();
+            assertThat(jdbcClient.sql("SELECT attendance_type FROM bulk_resulting WHERE bulk_id = :b")
+                    .param("b", bulkId).query(String.class).single()).isEqualTo("BY_VIDEO");
+            assertThat(jdbcClient.sql("SELECT count(*) FROM bulk_resulting_hearing WHERE bulk_id = :b"
+                    + " AND status = 'PENDING'").param("b", bulkId).query(Integer.class).single()).isEqualTo(2);
         }
 
         @Test

@@ -3,7 +3,10 @@ package uk.gov.hmcts.cp.bulkresulting.integration;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
@@ -54,6 +57,7 @@ class AttendanceIT {
 
     private static final String COMMAND = "/hearing-command-api/command/api/rest/hearing/hearings";
     private static final String CONTENT_TYPE = "application/vnd.hearing.update-defendant-attendance-on-hearing-day+json";
+    private static final String HEARING_QUERY = "/hearing-query-api/query/api/rest/hearing/hearings/";
 
     @Container
     @ServiceConnection
@@ -159,6 +163,83 @@ class AttendanceIT {
 
             WIREMOCK.verify(postRequestedFor(urlPathEqualTo(COMMAND))
                     .withRequestBody(equalToJson(body(hearing, D1, "BY_VIDEO"))));
+        }
+    }
+
+    @Nested
+    @DisplayName("The batch's attendance replaces whatever is recorded (FR-029, CRA-401)")
+    class ExistingAttendance {
+
+        @Test
+        void an_explicit_selection_should_be_sent_to_every_defendant_whatever_is_recorded() {
+            final UUID hearing = UUID.randomUUID();
+            stubExistingAttendance(hearing, "NOT_PRESENT");
+            PipelineRows.batch(jdbc, "IN_PERSON");
+            PipelineRows.row(jdbc, hearing, "IN_PROGRESS", "DRAFT_SAVED", "");
+
+            poller.poll();
+            PipelineRows.confirm(jdbc, hearing, D1);
+            poller.poll();
+
+            assertThat(attendanceCalls()).hasSize(2);
+            WIREMOCK.verify(postRequestedFor(urlPathEqualTo(COMMAND))
+                    .withRequestBody(equalToJson(body(hearing, D1, "IN_PERSON"))));
+            WIREMOCK.verify(postRequestedFor(urlPathEqualTo(COMMAND))
+                    .withRequestBody(equalToJson(body(hearing, D2, "IN_PERSON"))));
+            assertNoHearingRecordRead(hearing);
+        }
+
+        @Test
+        void a_mixed_batch_should_send_the_batchs_attendance_to_hearings_with_and_without_existing_attendance() {
+            final UUID withExisting = UUID.randomUUID();
+            final UUID withNone = UUID.randomUUID();
+            final List<UUID> hearings = List.of(withExisting, withNone);
+            stubExistingAttendance(withExisting, "IN_PERSON");
+            PipelineRows.batch(jdbc, "BY_VIDEO");
+            PipelineRows.row(jdbc, withExisting, "IN_PROGRESS", "DRAFT_SAVED", "");
+            PipelineRows.row(jdbc, withNone, "IN_PROGRESS", "DRAFT_SAVED", "");
+
+            for (final UUID defendant : List.of(D1, D2)) {
+                poller.poll();
+                for (final UUID hearing : hearings) {
+                    assertThat(PipelineRows.read(jdbc, hearing)).as("awaiting %s", defendant)
+                            .containsEntry("pending", defendant.toString());
+                    PipelineRows.confirm(jdbc, hearing, defendant);
+                }
+            }
+            poller.poll();
+
+            assertThat(attendanceCalls()).hasSize(4);
+            for (final UUID hearing : hearings) {
+                for (final UUID defendant : List.of(D1, D2)) {
+                    WIREMOCK.verify(1, postRequestedFor(urlPathEqualTo(COMMAND))
+                            .withRequestBody(equalToJson(body(hearing, defendant, "BY_VIDEO"))));
+                }
+                assertThat(PipelineRows.read(jdbc, hearing)).as("both wait for the share alike")
+                        .containsEntry("status", "IN_PROGRESS").containsEntry("confirmed", D1 + "," + D2);
+                assertNoHearingRecordRead(hearing);
+            }
+        }
+
+        /**
+         * The attendance step takes its defendants from the stored read targets (FR-019), so it
+         * makes no {@code get.hearing} call; reads in other steps are allowed (FR-016) and not checked here.
+         */
+        private static void assertNoHearingRecordRead(final UUID hearingId) {
+            WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(HEARING_QUERY + hearingId)));
+        }
+
+        /**
+         * Stubs hearing's record with an attendance already recorded for both defendants on the
+         * hearing day (synthetic). The field shape is illustrative, not taken from hearing's contract,
+         * and nothing here parses it: the batch's attendance is sent whatever is recorded.
+         */
+        private static void stubExistingAttendance(final UUID hearingId, final String attendance) {
+            WIREMOCK.stubFor(get(urlPathEqualTo(HEARING_QUERY + hearingId)).willReturn(okJson("""
+                    {"hearing": {"id": "%1$s", "defendantAttendance": [
+                      {"defendantId": "%2$s", "attendanceDays": [{"day": "%5$s", "attendanceType": "%4$s"}]},
+                      {"defendantId": "%3$s", "attendanceDays": [{"day": "%5$s", "attendanceType": "%4$s"}]}]}}"""
+                    .formatted(hearingId, D1, D2, attendance, PipelineRows.DAY))));
         }
     }
 
