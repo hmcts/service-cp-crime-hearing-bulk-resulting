@@ -71,6 +71,8 @@ class HearingSearchIT {
     private static final String OTHER_COURT = "B01ZZ00";
     private static final String R1 = "22222222-2222-4222-8222-000000000001";
     private static final String LISTING = "/listing-query-api/query/api/rest/listing/hearings/range-search";
+    private static final String PERMISSIONS =
+            "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions";
     private static final String COURTROOMS = "/referencedata-query-api/query/api/rest/referencedata/courtrooms";
     private static final String ROTA_BUSINESS_TYPES =
             "/referencedata-query-api/query/api/rest/referencedata/rota-business-types";
@@ -593,15 +595,34 @@ class HearingSearchIT {
     }
 
     @Test
-    void any_identified_caller_should_pass_authorisation_and_the_permissions_lookup_should_be_made_as_them()
+    void a_caller_with_the_bulk_permission_should_pass_authorisation_and_the_permissions_lookup_should_be_made_as_them()
             throws Exception {
-        final String stranger = UUID.randomUUID().toString();
+        final String caller = UUID.randomUUID().toString();
 
-        assertThat(call("/config", stranger).statusCode()).isEqualTo(200);
-        assertThat(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", stranger).statusCode()).isEqualTo(200);
-        WIREMOCK.verify(getRequestedFor(urlPathEqualTo(
-                "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions"))
-                .withHeader("CJSCPPUID", equalTo(stranger)));
+        assertThat(call("/config", caller).statusCode()).isEqualTo(200);
+        assertThat(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", caller).statusCode()).isEqualTo(200);
+        WIREMOCK.verify(getRequestedFor(urlPathEqualTo(PERMISSIONS)).withHeader("CJSCPPUID", equalTo(caller)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "[]",
+        "[{\"permissionId\":\"cccccccc-cccc-4ccc-8ccc-cccccccccccc\",\"object\":\"BCM\",\"action\":\"View\"}]",
+        "[{\"permissionId\":\"dddddddd-dddd-4ddd-8ddd-dddddddddddd\","
+            + "\"object\":\"Bulk resulting for Enforcement\",\"action\":\"Edit\"}]"})
+    void a_caller_without_the_bulk_permission_should_be_refused_before_any_cp_call(final String permissions)
+            throws Exception {
+        final String caller = UUID.randomUUID().toString();
+        WIREMOCK.stubFor(get(urlPathEqualTo(PERMISSIONS)).atPriority(1)
+                .withHeader("CJSCPPUID", equalTo(caller))
+                .willReturn(okJson("{\"groups\":[{\"groupId\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\","
+                        + "\"groupName\":\"Legal Advisers\"}],\"switchableRoles\":[],\"permissions\":"
+                        + permissions + "}")));
+
+        assertThat(call("/config", caller).statusCode()).isEqualTo(403);
+        assertThat(call("/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01", caller).statusCode()).isEqualTo(403);
+        WIREMOCK.verify(0, getRequestedFor(urlPathMatching(
+                "/(?!usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions$).*")));
     }
 
     @Test
