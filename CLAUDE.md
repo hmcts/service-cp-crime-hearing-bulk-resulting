@@ -81,12 +81,13 @@ compliance after implementation.
 Constitution Principle X. Built: `001-hearing-search`; `002-search-alignment` phases 1 to 7 on its
 branch. Next, in order, each a separate feature with
 its own `specs/<NNN>-<slug>/` folder: `002-search-alignment`, `003-batch-submit`,
-`004-hearing-pipeline`, `005-outcome-events`, `006-reconcile`, `007-observability`. None of their
+`004-hearing-pipeline`, `005-outcome-events`, `006-reconcile`, `007-observability`,
+`008-aec-slot-booking`. None of their
 behaviour is built ahead of its spec. The batch tables are read only until `003-batch-submit`; from
-then on each feature writes only what its spec names. AEC next-hearing slot booking (session
-picking, courtscheduler reservations, slot release, a system user for them, partial-versus-whole
-submit, the RESERVING state and the recovery of a submit that died while reserving) is deferred until its requirements are final; a spec that touches it says "deferred to a
-later AEC slice" under Out of scope.
+then on each feature writes only what its spec names. AEC next-hearing slot booking is feature
+`008-aec-slot-booking` (constitution 1.2.0); its courtscheduler calls are the one system-user
+exception in Principle V. Specs 002 to 007 keep their "deferred to a later AEC slice" lines; 008
+states what of them it supersedes.
 
 Court consistency is checked server-side at submit (Principle VI): every hearing must be at the
 batch's court centre, on the batch's hearing date and in a session of a bulk business type, as the
@@ -141,7 +142,7 @@ standing in for the CP context APIs).
 ## Setup
 
 <!-- SPECKIT START -->
-Features, in order (constitution 1.1.7, Increments):
+Features, in order (constitution 1.2.0, Increments):
 1. `001-hearing-search` — specified and implemented, on `main` (`specs/001-hearing-search/`:
    `spec.md`, `plan.md`, `data-model.md`, `contracts/`, `quickstart.md`, `tasks.md`,
    `checklists/`).
@@ -159,6 +160,8 @@ Features, in order (constitution 1.1.7, Increments):
    next: `/speckit-tasks`.
 7. `007-observability` — observability, alerting and operability. Specified and planned; next:
    `/speckit-tasks`.
+8. `008-aec-slot-booking` — AEC next-hearing slot booking: AECB submit with its session, the
+   batch's bulk reservation (LPT-2770) in a background reserve step, and release. Being specified.
 
 Flyway: V1 on `main`; V2 = 003 (with the REFUSED batch status and the template check mode), V3 = 004
 (also the draft-ownership record and the VALIDATION_FAILED row status), V4 = 005, V5 = 006,
@@ -166,8 +169,7 @@ V6 = 007 (`V6__operational_telemetry.sql`); 002 ships no migration and depends o
 Telemetry seam: each slice owns hook ports with defaults and imports no 007 type; 007 supplies
 the beans.
 
-AEC next-hearing slot booking, with the recovery of a submit that died while reserving, is
-deferred until its requirements are final. The purge of old batch data is a later increment, after
+AEC next-hearing slot booking is `008-aec-slot-booking`. The purge of old batch data is a later increment, after
 007, once the batch data retention period is decided. Each feature is specified under `specs/<NNN>-<slug>/` before any of its code lands; `/speckit-plan` and
 `/speckit-tasks` follow on the feature's own branch. The Spec Kit scripts resolve the active
 feature from `SPECIFY_FEATURE_DIRECTORY` if set, then from `.specify/feature.json` (rewritten by

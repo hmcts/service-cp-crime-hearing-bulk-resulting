@@ -32,7 +32,7 @@ On every consumed call: the inbound `CJSCPPUID` passed through unchanged, exact 
 | 6 | **Explicit failure** — CP dependency failures become 403 `DEPENDENCY_ACCESS_DENIED`/502/503 RFC 9457 problem details; nothing swallowed | constitution |
 | 7 | **Acting as the user, and court consistency at submit** (no check of the user's court placements) | constitution |
 | 8 | **Privacy in telemetry** — no names, DOB, URNs or account numbers in logs, metrics or traces | constitution |
-| 9 | **Scope** — the features in the constitution's Increments, each built only after its spec; AEC slot booking deferred | constitution; `specs/` |
+| 9 | **Scope** — the features in the constitution's Increments, each built only after its spec; AEC slot booking only in 008 | constitution; `specs/` |
 
 > Where this file and the constitution disagree, the constitution wins.
 
@@ -68,13 +68,13 @@ On every consumed call: the inbound `CJSCPPUID` passed through unchanged, exact 
 - Problem details carry bounded codes; no exception text, stack traces or downstream bodies.
 
 ### 4. Identity, authorisation and court consistency
-- A request without `CJSCPPUID` is refused before any downstream call; no system-user fallback.
+- A request without `CJSCPPUID` is refused before any downstream call; no system-user fallback. The only system-user calls are 008's three courtscheduler calls (constitution Principle V).
 - `ActionHeaderFilter` sets `CPP-ACTION` from the path for every endpoint; the Drools rules match the spec.
 - From `003-batch-submit` (constitution Principle VI): before any hearing of a submit is taken, every hearing is read back as the submitter and checked to be at the batch's court centre, on the batch's hearing date and in a session of a bulk business type; any failure refuses the whole submit; none of these facts is taken from the request; the user's court placements are not checked.
 
 ### 5. Persistence and scope
 - Flyway only; migrations forward-only. Batch tables read only until `003-batch-submit`; from then on written only as the active spec names.
-- No code of a later feature (the constitution's Increments, `002-search-alignment` to `007-observability`) without its spec, and no AEC slot booking while it is deferred.
+- No code of a later feature (the constitution's Increments, `002-search-alignment` to `008-aec-slot-booking`) without its spec, and no AEC slot booking outside 008.
 - No real data or internal hostnames in the repository; it is public.
 
 ## Scope Gate — check the story before reporting
