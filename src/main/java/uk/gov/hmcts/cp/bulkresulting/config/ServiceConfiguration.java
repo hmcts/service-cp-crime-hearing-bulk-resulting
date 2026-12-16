@@ -75,7 +75,7 @@ public class ServiceConfiguration {
         return new WebMvcConfigurer() {
             @Override
             public void addInterceptors(final InterceptorRegistry registry) {
-                registry.addInterceptor(new CallerIdentityInterceptor()).addPathPatterns("/hearings");
+                registry.addInterceptor(new CallerIdentityInterceptor()).addPathPatterns("/hearings", "/batches");
             }
         };
     }

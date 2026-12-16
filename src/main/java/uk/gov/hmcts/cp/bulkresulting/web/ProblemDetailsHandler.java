@@ -6,6 +6,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -17,6 +19,7 @@ import uk.gov.hmcts.cp.bulkresulting.search.InvalidCallerException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidFilterException;
 import uk.gov.hmcts.cp.bulkresulting.search.TooManyResultsException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
+import uk.gov.hmcts.cp.bulkresulting.submit.SubmitRequestRefusedException;
 
 /**
  * Maps failures to RFC 9457 problem details. Each carries a machine-readable {@code code}.
@@ -27,6 +30,29 @@ public class ProblemDetailsHandler {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ProblemDetailsHandler.class);
     private static final String CODE = "code";
+
+    /**
+     * Handles malformed bodies and violations of the generated request constraints.
+     *
+     * @param exception the binding or validation failure
+     * @return 400 with the invalid request code
+     */
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentNotValidException.class})
+    public ProblemDetail unreadableBody(final Exception exception) {
+        return problem(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
+                "The request body is missing, unreadable or not in the contract's schema");
+    }
+
+    /**
+     * A submission refused before any Common Platform call.
+     *
+     * @param exception the failure
+     * @return 400 with the refusal code
+     */
+    @ExceptionHandler(SubmitRequestRefusedException.class)
+    public ProblemDetail submitRequestRefused(final SubmitRequestRefusedException exception) {
+        return problem(HttpStatus.BAD_REQUEST, exception.getCode().name(), exception.getMessage());
+    }
 
     /**
      * A filter the service refuses.
