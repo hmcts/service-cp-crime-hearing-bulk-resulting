@@ -56,11 +56,12 @@ class BulkResultingRulesTest {
     }
 
     @Nested
-    @DisplayName("Search and config need the Bulk resulting for Enforcement permission")
+    @DisplayName("Search, config and batch submission need the Bulk resulting for Enforcement permission")
     class Permission {
 
         @ParameterizedTest
-        @ValueSource(strings = {"bulkresulting.search-hearings", "bulkresulting.get-config"})
+        @ValueSource(strings = {"bulkresulting.search-hearings", "bulkresulting.get-config",
+            "bulkresulting.submit-batch"})
         void evaluate_withThePermission_should_allow(final String name) {
             final Action action = action(name);
             when(userAndGroupProvider.hasPermission(action, bulkResultingForEnforcementAccessPermission()))
@@ -71,7 +72,8 @@ class BulkResultingRulesTest {
         }
 
         @ParameterizedTest
-        @ValueSource(strings = {"bulkresulting.search-hearings", "bulkresulting.get-config"})
+        @ValueSource(strings = {"bulkresulting.search-hearings", "bulkresulting.get-config",
+            "bulkresulting.submit-batch"})
         void evaluate_withoutThePermission_should_refuse(final String name) {
             final Action action = action(name);
             when(userAndGroupProvider.hasPermission(action, bulkResultingForEnforcementAccessPermission()))

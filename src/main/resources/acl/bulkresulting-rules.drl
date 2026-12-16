@@ -8,7 +8,7 @@ global uk.gov.moj.cpp.authz.http.providers.UserAndGroupProvider userAndGroupProv
 //
 // Action names are set by ActionHeaderFilter from the method and the path together, so each action
 // stands for one method on one path (bulkresulting.search-hearings is GET /hearings,
-// bulkresulting.get-config is GET /config, bulkresulting.root is GET /). Any other method gets no
+// bulkresulting.get-config is GET /config, bulkresulting.root is GET /, bulkresulting.submit-batch is POST /batches). Any other method gets no
 // action, the filter names it "<METHOD> <path>", no rule matches and it is refused. A request
 // carrying an application/vnd.* media type (which the filter would rank above CPP-ACTION) is
 // refused by ActionHeaderFilter with 415 or 406 before these rules run. A request without
@@ -16,12 +16,12 @@ global uk.gov.moj.cpp.authz.http.providers.UserAndGroupProvider userAndGroupProv
 //
 // The permission strings are built in PermissionRuleConstants, as progression builds its own.
 
-// Search and config need the "Bulk resulting for Enforcement" permission (CRA-394), held through
+// Search, config and batch submission need the "Bulk resulting for Enforcement" permission (CRA-394), held through
 // the "Bulk resulting" role in usersgroups (002 FR-005a).
 rule "Allow - bulk resulting for enforcement"
 when
   $o: Outcome()
-  $a: Action(name in ("bulkresulting.search-hearings", "bulkresulting.get-config"))
+  $a: Action(name in ("bulkresulting.search-hearings", "bulkresulting.get-config", "bulkresulting.submit-batch"))
   eval(userAndGroupProvider.hasPermission($a, PermissionRuleConstants.bulkResultingForEnforcementAccessPermission()))
 then
   $o.setSuccess(true);

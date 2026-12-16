@@ -24,6 +24,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import tools.jackson.databind.json.JsonMapper;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 /**
@@ -105,5 +106,55 @@ class ServiceStartupIT {
 
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.body()).contains("bulk-resulting");
+    }
+
+    @Test
+    void batch_stub_should_accept_all_hearings_for_a_permitted_user() throws Exception {
+        final UUID bulkId = UUID.randomUUID();
+        final String body = submission(bulkId, """
+                ["33333333-3333-4333-8333-000000000001", "33333333-3333-4333-8333-000000000002"]
+                """);
+        final HttpResponse<String> response = submit(body);
+
+        assertThat(response.statusCode()).isEqualTo(202);
+        final JsonMapper mapper = JsonMapper.builder().build();
+        assertThat(mapper.readTree(response.body())).isEqualTo(mapper.readTree("""
+                {"bulkId":"%s","takenCount":2,"notTakenHearingIds":[]}
+                """.formatted(bulkId)));
+    }
+
+    @Test
+    void batch_stub_should_refuse_an_empty_hearing_list() throws Exception {
+        final HttpResponse<String> response = submit(submission(UUID.randomUUID(), "[]"));
+
+        assertThat(response.statusCode()).isEqualTo(400);
+        assertThat(response.body()).contains("INVALID_REQUEST");
+    }
+
+    private static String submission(final UUID bulkId, final String hearingIds) {
+        return """
+                {
+                  "bulkId": "%s",
+                  "courtCentreId": "11111111-1111-4111-8111-111111111111",
+                  "hearingDate": "2026-12-01",
+                  "hearingIds": %s,
+                  "attendanceType": "NOT_PRESENT",
+                  "template": [{
+                    "lineId": "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
+                    "resultDefinitionId": "dddddddd-dddd-4ddd-8ddd-000000000001",
+                    "shortCode": "BWTD", "resultLabel": "Enforcement warrant with bail (dated)",
+                    "level": "OFFENCE", "category": "A", "prompts": []
+                  }]
+                }
+                """.formatted(bulkId, hearingIds);
+    }
+
+    private HttpResponse<String> submit(final String body) throws Exception {
+        final HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl(port) + "/bulkresulting/batches"))
+                .header("CJSCPPUID", UUID.randomUUID().toString())
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 }

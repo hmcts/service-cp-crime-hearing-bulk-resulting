@@ -53,6 +53,7 @@ class ActionHeaderFilterTest {
     @ParameterizedTest
     @CsvSource({
         "GET,  /hearings,      bulkresulting.search-hearings",
+        "POST, /batches,       bulkresulting.submit-batch",
         "GET,  /config,        bulkresulting.get-config",
         "GET,  /,              bulkresulting.root",
         "HEAD, /hearings,      bulkresulting.search-hearings",
@@ -105,6 +106,8 @@ class ActionHeaderFilterTest {
         "PATCH,  /hearings",
         "POST,   /hearings;x=y",
         "POST,   /%68earings",
+        "GET,    /batches",
+        "POST,   /batches/other",
         "POST,   /config",
         "PUT,    /config",
         "DELETE, /config",

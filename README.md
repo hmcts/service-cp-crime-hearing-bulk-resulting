@@ -14,6 +14,7 @@ The context path is `/bulkresulting`. Through the gateway the UI calls `/api/bul
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/hearings` | Allocated magistrates' enforcement hearings of the bulk business types (the rota business types reference data flags for bulk resulting) at a court that are eligible for bulk resulting: hearings that failed to share first, by the defendant's surname, then the rest grouped by courtroom, 100 rows per page, with the caller's in-flight count and the "failed to share" flag |
+| POST | `/batches` | UI stub. Returns 202 for valid, authorised submissions. No hearings are saved, queued or shared. |
 | GET | `/config` | `maxBatchSize` |
 | GET | `/actuator/health` | Liveness and readiness (no user needed) |
 
