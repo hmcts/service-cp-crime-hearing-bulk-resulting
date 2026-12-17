@@ -1,7 +1,6 @@
 package uk.gov.hmcts.cp.bulkresulting.web;
 
 import java.util.Optional;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
@@ -12,15 +11,13 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchSubmissionService;
 
 /**
- * {@code POST /batches} (003 FR-001). Present only when {@code bulkresulting.submit.enabled} is true:
- * the court consistency and template checks are not built yet, so no deployed environment may take
- * hearings through it (constitution Principle VI). A submit also needs the "Bulk resulting for
- * Enforcement" permission ({@code acl/bulkresulting-rules.drl}); the interim rule does not admit it. The
- * batch reads are not built in this slice; the
- * generated interface answers them 501.
+ * {@code POST /batches} (003 FR-001). Unless {@code bulkresulting.submit.enabled} is true the UI stub
+ * answers and no hearing is taken: the court consistency and template checks are not built yet, so no
+ * deployed environment may take hearings (constitution Principle VI). Either way a submit needs the
+ * "Bulk resulting for Enforcement" permission ({@code acl/bulkresulting-rules.drl}). The batch reads
+ * are not built in this slice; the generated interface answers them 501.
  */
 @RestController
-@ConditionalOnProperty(prefix = "bulkresulting.submit", name = "enabled", havingValue = "true")
 public class BatchesController implements BatchesApi {
 
     private final BatchSubmissionService submissionService;

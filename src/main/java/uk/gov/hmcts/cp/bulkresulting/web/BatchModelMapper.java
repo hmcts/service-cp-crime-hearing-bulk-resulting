@@ -26,6 +26,10 @@ final class BatchModelMapper {
      * @return the submission
      */
     /* default */ static Submission toSubmission(final BatchSubmission body) {
+        if (body.getBulkId() == null || body.getCourtCentreId() == null || body.getHearingDate() == null) {
+            throw new SubmitRequestRefusedException(SubmitRequestRefusedException.Code.INVALID_REQUEST,
+                    "bulkId, courtCentreId and hearingDate are required");
+        }
         return new Submission(body.getBulkId(), body.getCourtCentreId(), body.getHearingDate(),
                 listOrEmpty(body.getHearingIds()),
                 listOrEmpty(body.getTemplate()).stream().map(BatchModelMapper::toLine).toList(),

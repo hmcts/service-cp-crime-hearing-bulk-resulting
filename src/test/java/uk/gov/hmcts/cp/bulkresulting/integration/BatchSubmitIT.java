@@ -115,15 +115,15 @@ class BatchSubmitIT {
     }
 
     /**
-     * Stubs the authorisation filter's permissions read. The action string mirrors the rule's
-     * placeholder in acl/bulkresulting-rules.drl and changes with it once confirmed (CRA-394).
+     * Stubs the authorisation filter's permissions read. The strings are those of
+     * PermissionRuleConstants (CRA-394).
      */
     private static void grantSubmitPermission(final boolean granted) {
         final String permission = granted
                 ? "{\"permissionId\": \"" + UUID.randomUUID() + "\", \"object\": \"Bulk resulting for Enforcement\","
-                        + " \"action\": \"<to be confirmed>\"}"
+                        + " \"action\": \"Home page link\"}"
                 : "{\"permissionId\": \"" + UUID.randomUUID() + "\", \"object\": \"Some Other Object\","
-                        + " \"action\": \"<to be confirmed>\"}";
+                        + " \"action\": \"Home page link\"}";
         WIREMOCK.stubFor(get(urlPathEqualTo(PERMISSIONS)).willReturn(aResponse().withStatus(200)
                 .withHeader("Content-Type", "application/json")
                 .withBody("{\"groups\": [], \"switchableRoles\": [], \"permissions\": [" + permission + "]}")));

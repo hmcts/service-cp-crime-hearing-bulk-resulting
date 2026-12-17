@@ -114,10 +114,11 @@ bulkresulting:
     candidate-cache-max-entries: ${BULK_CANDIDATE_CACHE_MAX_ENTRIES:1000}
     court-cache-ttl: ${BULK_COURT_CACHE_TTL:60m}
   submit:
-    # POST /batches is served only when true. It stays false in every deployed environment until the
-    # court consistency (003 FR-007 to FR-011) and template checks (FR-012 to FR-018) are built.
-    # Submitting also needs the "Bulk resulting for Enforcement" permission (acl/bulkresulting-rules.drl),
-    # whose action string is still to be confirmed (CRA-394); until then every submit is refused 403.
+    # POST /batches takes hearings only when true; otherwise the UI stub answers 202 and stores
+    # nothing. Only true or false: any other value, or an empty one, stops start-up. It stays false in
+    # every deployed environment until the court consistency (003 FR-007 to FR-011) and template checks
+    # (FR-012 to FR-018) are built.
+    # Submitting also needs the "Bulk resulting for Enforcement" permission (acl/bulkresulting-rules.drl).
     enabled: ${BULK_SUBMIT_ENABLED:false}
     take:
       lock-timeout: ${BULK_SUBMIT_TAKE_LOCK_TIMEOUT:2s}

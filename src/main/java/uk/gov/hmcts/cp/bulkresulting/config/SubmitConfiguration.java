@@ -3,6 +3,7 @@ package uk.gov.hmcts.cp.bulkresulting.config;
 import java.util.concurrent.ExecutorService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -14,6 +15,7 @@ import uk.gov.hmcts.cp.bulkresulting.cp.HearingClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.UsersGroupsProfileClient;
 import uk.gov.hmcts.cp.bulkresulting.search.BoundedParallel;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchSubmissionService;
+import uk.gov.hmcts.cp.bulkresulting.submit.StoredBatchSubmissionService;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.Hearings;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitterProfiles;
@@ -77,7 +79,7 @@ public class SubmitConfiguration {
     }
 
     /**
-     * The batch submit.
+     * The batch submit that takes hearings, only when {@code bulkresulting.submit.enabled} is true.
      *
      * @param profiles   the submitter's profile
      * @param hearings   the hearings
@@ -88,12 +90,13 @@ public class SubmitConfiguration {
      * @return the service
      */
     @Bean
+    @ConditionalOnProperty(prefix = "bulkresulting.submit", name = "enabled", havingValue = "true")
     public BatchSubmissionService batchSubmissionService(final SubmitterProfiles profiles, final Hearings hearings,
                                                          final BatchStore store, final ExecutorService executor,
                                                          final TemplateValidationMode mode,
                                                          final BulkResultingProperties properties) {
-        return new BatchSubmissionService(profiles, hearings, store,
+        return new StoredBatchSubmissionService(profiles, hearings, store,
                 new BoundedParallel(executor, properties.cp().parallelism()),
-                new BatchSubmissionService.Settings(properties.search().maxBatchSize(), mode));
+                new StoredBatchSubmissionService.Settings(properties.search().maxBatchSize(), mode));
     }
 }

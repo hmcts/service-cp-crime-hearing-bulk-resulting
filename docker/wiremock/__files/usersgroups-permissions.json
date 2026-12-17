@@ -6,5 +6,12 @@
     }
   ],
   "switchableRoles": [],
-  "permissions": []
+  "permissions": [
+    {
+      "permissionId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "object": "Bulk resulting for Enforcement",
+      "action": "Home page link",
+      "description": "Bulk resulting for Enforcement"
+    }
+  ]
 }

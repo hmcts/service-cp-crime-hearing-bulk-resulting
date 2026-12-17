@@ -14,6 +14,7 @@ The context path is `/bulkresulting`. Through the gateway the UI calls `/api/bul
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/hearings` | Allocated magistrates' enforcement hearings of the bulk business types (the rota business types reference data flags for bulk resulting) at a court that are eligible for bulk resulting: hearings that failed to share first, by the defendant's surname, then the rest grouped by courtroom, 100 rows per page, with the caller's in-flight count and the "failed to share" flag |
+| POST | `/batches` | By default a UI stub: returns 202 for valid, authorised submissions, and no hearings are saved, queued or shared. With `BULK_SUBMIT_ENABLED=true` it takes and stores the hearings; keep it `false` in every deployed environment until the court consistency and template checks are built |
 | GET | `/config` | `maxBatchSize` |
 | GET | `/actuator/health` | Liveness and readiness (no user needed) |
 
@@ -43,12 +44,13 @@ The hearing date may be any date, past or future: there is no date-range restric
 | `SERVER_PORT` | `4550` | HTTP port |
 | `SERVER_SERVLET_CONTEXT_PATH` | `/bulkresulting` | Context path |
 | `BULK_MAX_BATCH_SIZE` | `100` | Published by `GET /config` |
+| `BULK_SUBMIT_ENABLED` | `false` | `true` or `false` only. `false`: the UI stub answers `POST /batches`; `true`: the submit takes hearings |
 | `BULK_LISTING_MAX_RESULTS` | `4000` | Listing result count that is refused as too broad |
 | `CP_CONNECT_TIMEOUT`, `CP_READ_TIMEOUT`, `CP_MAX_ATTEMPTS`, `CP_PARALLELISM` | `2s`, `30s`, `3`, `10` | Common Platform client settings |
 
-Authorisation uses `cp-auth-rules-filter` with the rules in `src/main/resources/acl/`. The active rule
-is interim and admits any identified caller; it is replaced by the "Bulk resulting for Enforcement"
-permission rule once that permission exists in usersgroups.
+Authorisation uses `cp-auth-rules-filter` with the rules in `src/main/resources/acl/`. Search,
+config and batch submission need the "Bulk resulting for Enforcement" permission, held through the
+"Bulk resulting" role in usersgroups; the service root admits any identified caller.
 
 ## Build and run
 

@@ -31,8 +31,8 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
 /**
- * With the default settings {@code POST /batches} is not served: the court consistency and template
- * checks are not built yet, so no hearing can be taken (constitution Principle VI).
+ * With the default settings the UI stub answers {@code POST /batches}: the court consistency and
+ * template checks are not built yet, so no hearing can be taken (constitution Principle VI).
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -87,23 +87,68 @@ class BatchSubmitDisabledIT {
     }
 
     @Test
-    void submit_with_the_default_settings_should_not_be_served_and_store_nothing() throws Exception {
-        // Granted, so the filter admits the caller and the 404 shows the endpoint is not served.
+    void submit_with_the_default_settings_should_be_answered_by_the_stub_and_store_nothing() throws Exception {
+        stubPermission("Bulk resulting for Enforcement");
+
+        assertThat(submit(UUID.randomUUID().toString())).isEqualTo(202);
+        assertNothingStoredOrCalled();
+    }
+
+    @Test
+    void submit_without_the_permission_should_be_refused_403_by_default() throws Exception {
+        stubPermission("Some Other Object");
+
+        assertThat(submit(UUID.randomUUID().toString())).isEqualTo(403);
+        assertNothingStoredOrCalled();
+    }
+
+    @Test
+    void submit_without_a_user_should_be_refused_401() throws Exception {
+        stubPermission("Bulk resulting for Enforcement");
+
+        assertThat(submit(null)).isEqualTo(401);
+        assertNothingStoredOrCalled();
+    }
+
+    private static void stubPermission(final String object) {
         WIREMOCK.stubFor(get(urlPathEqualTo(
                 "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions"))
                 .willReturn(okJson("{\"groups\": [], \"switchableRoles\": [], \"permissions\": [{\"permissionId\": \""
-                        + UUID.randomUUID() + "\", \"object\": \"Bulk resulting for Enforcement\","
-                        + " \"action\": \"<to be confirmed>\"}]}")));
-        final HttpResponse<String> response = HttpClient.newHttpClient().send(
-                HttpRequest.newBuilder(URI.create(baseUrl(port) + "/bulkresulting/batches"))
-                        .header("CJSCPPUID", UUID.randomUUID().toString())
-                        .header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofString("{\"bulkId\": \"" + UUID.randomUUID() + "\"}"))
-                        .build(), HttpResponse.BodyHandlers.ofString());
+                        + UUID.randomUUID() + "\", \"object\": \"" + object + "\","
+                        + " \"action\": \"Home page link\"}]}")));
+    }
 
-        assertThat(response.statusCode()).isEqualTo(404);
+    private int submit(final String user) throws Exception {
+        final HttpRequest.Builder request = HttpRequest.newBuilder(
+                        URI.create(baseUrl(port) + "/bulkresulting/batches"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(submission()));
+        if (user != null) {
+            request.header("CJSCPPUID", user);
+        }
+        return HttpClient.newHttpClient().send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode();
+    }
+
+    private void assertNothingStoredOrCalled() {
         assertThat(jdbcClient.sql("SELECT count(*) FROM bulk_resulting").query(Integer.class).single()).isZero();
         assertThat(WIREMOCK.getAllServeEvents()).allSatisfy(event -> assertThat(event.getRequest().getUrl())
                 .contains("/permissions"));
+    }
+
+    private static String submission() {
+        return """
+                {
+                  "bulkId": "%s",
+                  "courtCentreId": "11111111-1111-4111-8111-111111111111",
+                  "hearingDate": "2026-12-01",
+                  "hearingIds": ["33333333-3333-4333-8333-000000000001"],
+                  "template": [{
+                    "lineId": "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
+                    "resultDefinitionId": "dddddddd-dddd-4ddd-8ddd-000000000001",
+                    "shortCode": "BWTD", "resultLabel": "Enforcement warrant with bail (dated)",
+                    "level": "OFFENCE", "category": "A", "prompts": []
+                  }]
+                }
+                """.formatted(UUID.randomUUID());
     }
 }

@@ -354,18 +354,15 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
   answers carry no `code` (FR-032). The guard relies on running before the authorisation filter:
   `authz.http.filter-order` must not be set at or below `HIGHEST_PRECEDENCE`. No change here; the
   batch endpoints consume and produce plain JSON.
-- The interim rule admits the two batch reads, never `bulkresulting.submit-batch`. The submit has
-  its own active rule, "Allow - bulk resulting for enforcement - submit", which requires
-  `hasPermission` with object "Bulk resulting for Enforcement" (FR-036a). The filter matches a
-  permission on `<object>_<action>`, case ignored; until the action string is confirmed against
-  usersgroups' data (CRA-394) the rule names the placeholder `<to be confirmed>`, which no real
-  permission matches, so every submit gets the filter's 403. The commented permission rule names
-  the other actions the service maps (the batch reads join it when they are built); User Story 7 removes the interim rule, enables it and folds the submit
-  rule into it in one rule change, with no code gate, after the permission's object and action
-  strings are confirmed. Confirming the string changes the submit rule and the permission stub in
-  `BatchSubmitIT` only.
+- The interim rule is removed. One active rule, "Allow - bulk resulting for enforcement", admits
+  search, config and `bulkresulting.submit-batch` with object "Bulk resulting for Enforcement" and
+  action "Home page link" (`PermissionRuleConstants`, FR-036a). The filter matches a permission on
+  `<object>_<action>`, case ignored. No rule admits the batch reads; they join it when they are built.
+- `bulkresulting.submit.enabled` (default false) selects the `BatchSubmissionService` bean:
+  `StubBatchSubmissionService` (202, nothing taken or stored) or `StoredBatchSubmissionService`. It
+  stays false in deployed environments until FR-007 to FR-018 are built.
 - Under the permission rule every action needs "Bulk resulting for Enforcement" (FR-036, User
-  Story 7 scenario 1, SC-008). A second commented rule, enabled in the same change, admits
+  Story 7 scenario 1, SC-008). A second rule, added with the batch reads, admits
   `bulkresulting.get-batch` and `bulkresulting.list-batches` for members of the existing
   usersgroups group "Second Line Support" (`userAndGroupProvider.isMemberOfAnyOfTheSuppliedGroups`,
   as the estate's other services admit that group); no new role, no court scope, and no other
@@ -410,7 +407,7 @@ once per submit, accepted or refused, after the answer is decided and before it 
 never changing it. `SubmitSummary` carries: outcome (`accepted` or the problem code), court centre
 id and hearing date where they were checked, the reference once decided (`bulkId`, or `batch_ref`
 when withheld), requested, taken and not-taken counts, calls per dependency and elapsed time.
-`BatchSubmissionService` writes no summary line itself: the default bean `LoggingSubmitObserver`
+`StoredBatchSubmissionService` writes no summary line itself: the default bean `LoggingSubmitObserver`
 (in `telemetry`, `@ConditionalOnMissingBean`) writes the one INFO summary line with field names
 from 007's telemetry contract, and 007's bean replaces it, so there is never a second line. Never
 logged: the submitter's id, the clerk's name, a prompt value, a body, a defendant field.
@@ -422,8 +419,7 @@ logged: the submitter's id, the clerk's name, a prompt value, a body, a defendan
 - FR-005, hearing dates: no range check (business-confirmed, 8 Dec 2026); any past or future date
   is accepted, as in 002's search. `RequestChecks` reads no clock and `HEARING_DATE_OUT_OF_RANGE` is
   never produced.
-- Batch reads: the interim rule, then the permission or "Second Line Support" once User Story 7
-  lands (above). `days` up to 90 and SC-001's 10 seconds are starting values. No business-rule
+- Batch reads: the permission or "Second Line Support" (above). `days` up to 90 and SC-001's 10 seconds are starting values. No business-rule
   validation of results.
 - The request carries no search filter; `filter` is left null.
 - A submitter holding only the bulk permission gets 403 `DEPENDENCY_ACCESS_DENIED` until hearing's and
@@ -434,9 +430,8 @@ logged: the submitter's id, the clerk's name, a prompt value, a body, a defendan
   grant it.
 - **Release restriction and rollout control.** A taken hearing stays PENDING until 004 is
   deployed. The control that keeps the feature from users is the permission: no user outside the
-  development test environments is given "Bulk resulting for Enforcement" until User Story 7's
-  rule is enabled there and every gate below has passed there; the interim rule, which admits the
-  batch reads, is never deployed beyond the development test environments. Gates, each owned as
+  development test environments is given "Bulk resulting for Enforcement" until
+  every gate below has passed there. Gates, each owned as
   named: (1) a user holding only the bulk permission, with one `CJSCPPUID`, completes every read and
   write the flow needs (this feature's reads and listing search; 004's draft save, attendance and
   share; 006's reads), checked by the release owner once the upstream rules are in; (2) 004's
@@ -561,7 +556,7 @@ variant and, for each refusal, that no batch, row or template was stored.
 | US5 3 | `BatchSubmitIT`: other user, and same user with a hearing removed → 409 `BULK_ID_REUSED`, nothing changed | IT |
 | US5 4–5, FR-006, FR-030 | `UsersGroupsProfileClientTest`, `OrganisationUnitClientTest`, `HearingClientTest`, `ResultDefinitionClientTest`, `NotepadClientTest`: 401, 403, 404, 408, 429, 500, 503, 504, connection reset, and each malformed body of the response checks → the mapped code; `NotepadClientTest` also reads a CP-shaped answer whose `promptChoices` entries carry no `ruleType` (as reference data sends them) and whose duration `children` carry string `minValue`/`maxValue` → accepted, while a `childResultDefinitions` entry without a valid `ruleType` → 502; `BatchSubmitIT`: one row per dependency through the submit | WireMock, IT |
 | US6 1–2, FR-026–FR-028 | `BatchReadsIT`: detail of a mixed and a wholly refused batch (common row fields on both variants), order, 404, malformed `bulkId` → `INVALID_REQUEST`; list over 40 days with `days` 7, default 30, 0 and 91 and a bad `court` → `INVALID_FILTER`; no CP stub called; a stored status outside the enum → 503 | IT |
-| US7 1–3, SC-008, FR-031, FR-031a, FR-036, FR-037 | `ActionHeaderFilterTest` (the three new mappings, other methods on the batch paths unmapped, `/batches/{id}/more` unmapped; the vendor media type guard is pinned by the tests delivered with it); `BatchSubmitIT`: the submit without the permission, or with the permissions read failing → 403, nothing called or stored (FR-036a); `AuthorisationIT`: interim rule admits the reads, not the submit; with the permission rule, a caller without the permission → 403 from every endpoint (the two reads included) with no stub called and nothing stored; a "Second Line Support" member without the permission → 200 from both reads, 403 from the submit, search and config; usersgroups permissions read failing → the filter's 403 from every endpoint, nothing called or stored | unit, IT |
+| US7 1–3, SC-008, FR-031, FR-031a, FR-036, FR-037 | `ActionHeaderFilterTest` (the three new mappings, other methods on the batch paths unmapped, `/batches/{id}/more` unmapped; the vendor media type guard is pinned by the tests delivered with it); `BatchSubmitIT`: the submit without the permission, or with the permissions read failing → 403, nothing called or stored (FR-036a); `AuthorisationIT`: a caller without the permission → 403 from every endpoint (the two reads included) with no stub called and nothing stored; a "Second Line Support" member without the permission → 200 from both reads, 403 from the submit, search and config; usersgroups permissions read failing → the filter's 403 from every endpoint, nothing called or stored | unit, IT |
 | FR-016 start-up | `TemplateValidationModeBindingTest`: `Enforce`, `log_only` and an empty value stop the context; `modeInForce` called once | unit |
 | FR-033, FR-033a, SC-007 | `TelemetryReferenceTest` (withheld for submitter id, defendant id, master defendant id; `batch_ref` random); `TemplateCheckMetricsTest` and `LoggingSubmitObserverTest` (the fields written, no expected or sent value); `SubmitLogPrivacyIT`: log capture over the suites with marker values in every personal data field listed in the spec and in prompt values, none found; a withheld `bulkId` never logged, and no line carries the `bulkId` before the decision | unit, IT |
 | FR-034 | `MigrationV2IT`: V1 rows in each status kept, `hearing_date` filled and equal to `hearing_day` (a write that makes them differ refused), REFUSED admitted, no other check widened | Testcontainers |
@@ -596,7 +591,7 @@ specs/003-batch-submit/
 
 ```text
 src/main/java/uk/gov/hmcts/cp/bulkresulting/
-├── submit/        BatchSubmissionService (steps 3 to 11), RequestChecks (repeats, size),
+├── submit/        StoredBatchSubmissionService (steps 3 to 11), RequestChecks (repeats, size),
 │                  CourtConsistencyCheck, RequestFingerprint, TelemetryReference, BatchReads;
 │                  records Submission, TemplateLine, TemplatePrompt, AttendanceType,
 │                  SubmitterProfile, HearingFacts, SubmitResult, BatchView, BatchSummaryView;
@@ -624,7 +619,7 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 └── web/           BatchesController, BatchModelMapper, CallerIdentityInterceptor (+ /batches),
                    ProblemDetailsHandler (new codes and variants, store failures, path vs query)
 src/main/resources/
-├── acl/bulkresulting-rules.drl       interim rule + two reads; submit permission rule; commented permission rule
+├── acl/bulkresulting-rules.drl       permission rule (search, config, submit); the two reads join when built
 ├── application.yaml                  template-validation.mode, take timeouts,
 │                                     fail-on-unknown-properties
 └── db/migration/V2__batch_submit.sql

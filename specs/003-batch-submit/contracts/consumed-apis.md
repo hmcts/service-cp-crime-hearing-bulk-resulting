@@ -110,15 +110,14 @@ the first in request order decides.
 
 The authorisation filter reads `/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions`
 (`application/vnd.usersgroups.get-logged-in-user-permissions+json`) as the caller before the
-endpoint runs. On any failure it carries on with no groups or permissions: the interim rule still
-admits the caller to the batch reads, while the submit's permission rule (spec FR-036a) and, after
-User Story 7, every permission rule refuse with the filter's own 403 (spec FR-037).
+endpoint runs. On any failure it carries on with no groups or permissions, so
+every permission rule refuses with the filter's own 403 (spec FR-037).
 
-| Endpoint | Action (`CPP-ACTION`) | Interim rule | Permission rule (User Story 7) |
-|---|---|---|---|
-| `POST /batches` | `bulkresulting.submit-batch` | never: "Bulk resulting for Enforcement" from the start (FR-036a) | "Bulk resulting for Enforcement" |
-| `GET /batches/{bulkId}` | `bulkresulting.get-batch` | any identified caller | "Bulk resulting for Enforcement", or a member of the group "Second Line Support" |
-| `GET /batches` | `bulkresulting.list-batches` | any identified caller | "Bulk resulting for Enforcement", or a member of the group "Second Line Support" |
+| Endpoint | Action (`CPP-ACTION`) | Permission rule (the reads join when built) |
+|---|---|---|
+| `POST /batches` | `bulkresulting.submit-batch` | "Bulk resulting for Enforcement" |
+| `GET /batches/{bulkId}` | `bulkresulting.get-batch` | "Bulk resulting for Enforcement", or a member of the group "Second Line Support" |
+| `GET /batches` | `bulkresulting.list-batches` | "Bulk resulting for Enforcement", or a member of the group "Second Line Support" |
 
 "Second Line Support" is an existing usersgroups group, read from the same permissions answer
 (`groups[]`); no new role. It admits only the two batch reads (spec FR-036).

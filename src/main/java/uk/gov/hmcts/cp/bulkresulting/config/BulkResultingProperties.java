@@ -25,8 +25,9 @@ public record BulkResultingProperties(@Valid @NotNull Cp cp, @Valid @NotNull Sea
     /**
      * Batch submit settings.
      *
-     * @param enabled whether {@code POST /batches} is served; false until the court consistency and
-     *                template checks are built (constitution Principle VI)
+     * @param enabled whether {@code POST /batches} takes hearings; when false the UI stub answers and
+     *                stores nothing. False until the court consistency and template checks are built
+     *                (constitution Principle VI)
      * @param take    the take's transaction bounds
      */
     public record Submit(boolean enabled, @Valid @NotNull Take take) {

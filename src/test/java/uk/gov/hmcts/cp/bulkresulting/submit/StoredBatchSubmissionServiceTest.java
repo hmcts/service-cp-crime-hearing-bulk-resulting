@@ -35,7 +35,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitterProfiles;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
 
 @DisplayName("Batch submit (003 FR-001 to FR-006, FR-020 to FR-024, as far as this slice builds them)")
-class BatchSubmissionServiceTest {
+class StoredBatchSubmissionServiceTest {
 
     private static final UUID USER = UUID.fromString("66666666-6666-4666-8666-666666666666");
     private static final CallerContext CALLER = new CallerContext(USER.toString(), Optional.empty());
@@ -50,8 +50,8 @@ class BatchSubmissionServiceTest {
     private final Hearings hearings = mock(Hearings.class);
     private final BatchStore store = mock(BatchStore.class);
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
-    private final BatchSubmissionService service = new BatchSubmissionService(profiles, hearings, store,
-            new BoundedParallel(executor, 2), new BatchSubmissionService.Settings(2, TemplateValidationMode.LOG_ONLY));
+    private final StoredBatchSubmissionService service = new StoredBatchSubmissionService(profiles, hearings, store,
+            new BoundedParallel(executor, 2), new StoredBatchSubmissionService.Settings(2, TemplateValidationMode.LOG_ONLY));
 
     @AfterEach
     void stopExecutor() {
