@@ -4,7 +4,7 @@
 
 -- The batch's one hearing date. V1's hearing_day is kept, NOT NULL, and written equal to it.
 ALTER TABLE bulk_resulting ADD COLUMN hearing_date DATE;
-UPDATE bulk_resulting SET hearing_date = hearing_day;
+UPDATE bulk_resulting SET hearing_date = hearing_day WHERE hearing_date IS NULL;
 ALTER TABLE bulk_resulting ALTER COLUMN hearing_date SET NOT NULL;
 -- 002 reads hearing_day and 004 to 007 read hearing_date: the two never differ.
 ALTER TABLE bulk_resulting ADD CONSTRAINT bulk_resulting_hearing_date_check
@@ -12,7 +12,7 @@ ALTER TABLE bulk_resulting ADD CONSTRAINT bulk_resulting_hearing_date_check
 
 -- The template check mode in force at submit. Rows written before V2 take the code default.
 ALTER TABLE bulk_resulting ADD COLUMN template_validation_mode TEXT;
-UPDATE bulk_resulting SET template_validation_mode = 'enforce';
+UPDATE bulk_resulting SET template_validation_mode = 'enforce' WHERE template_validation_mode IS NULL;
 ALTER TABLE bulk_resulting ALTER COLUMN template_validation_mode SET NOT NULL;
 ALTER TABLE bulk_resulting ADD CONSTRAINT bulk_resulting_template_validation_mode_check
     CHECK (template_validation_mode IN ('enforce', 'log-only', 'off'));
