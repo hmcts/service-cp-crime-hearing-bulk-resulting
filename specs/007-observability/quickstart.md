@@ -40,7 +40,7 @@ Expected:
   `2026-12-01`, `11111111-1111-4111-8111-111111111111` or
   `77777777-7777-4777-8777-777777777777`.
 - `bulk_cp_call_duration_seconds` has at least the series for `referencedata.query.courtrooms`,
-  `listing.range.search.hearings`, `hearing.get.hearings`, `progression.query.prosecutioncase` and
+  `listing.range.search.hearings`, `hearing.get.hearings`, `progression.query.prosecutioncase-v2` and
   `hearing.get-draft-result-v2` with `origin="search"` (and `referencedata.query.rota-business-types`
   once 002's User Story 5 is in), and a `_max`; `http_server_requests_seconds` has `uri` set to the route template.
 

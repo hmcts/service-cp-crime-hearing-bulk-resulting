@@ -5,7 +5,7 @@
     "urlPath": "/progression-query-api/query/api/rest/progression/prosecutioncases/44444444-4444-4444-8444-000000000001",
     "headers": {
       "Accept": {
-        "equalTo": "application/vnd.progression.query.prosecutioncase+json"
+        "equalTo": "application/vnd.progression.query.prosecutioncase-v2+json"
       },
       "CJSCPPUID": {
         "matches": ".+"

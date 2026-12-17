@@ -150,6 +150,18 @@ class ClientsTest {
     }
 
     @Test
+    void progression_should_ask_for_the_v2_query() {
+        final UUID caseId = UUID.randomUUID();
+        final String path = "/progression-query-api/query/api/rest/progression/prosecutioncases/" + caseId;
+        wireMock.stubFor(get(urlPathEqualTo(path)).willReturn(okJson("{\"prosecutionCase\":{}}")));
+
+        new ProgressionClient(http).accountNumber(caseId, CALLER);
+
+        wireMock.verify(getRequestedFor(urlPathEqualTo(path))
+                .withHeader("Accept", equalTo("application/vnd.progression.query.prosecutioncase-v2+json")));
+    }
+
+    @Test
     void listing_should_map_hearings_and_skip_those_without_an_id_or_day() {
         final UUID hearingId = UUID.randomUUID();
         final UUID hearingRoom = UUID.randomUUID();

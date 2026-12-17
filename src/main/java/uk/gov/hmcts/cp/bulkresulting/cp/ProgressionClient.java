@@ -8,7 +8,7 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 
 /**
  * Reads a case's enforcement account number from progression: {@code prosecutionCase.relatedUrn}
- * on {@code progression.query.prosecutioncase}. Progression answers 200 with an empty body for a
+ * on {@code progression.query.prosecutioncase-v2}. Progression answers 200 with an empty body for a
  * case it does not hold, which means no account number.
  */
 public class ProgressionClient implements AccountNumbers {
@@ -16,7 +16,7 @@ public class ProgressionClient implements AccountNumbers {
     /** Short name used in logs and errors. */
     public static final String DEPENDENCY = "progression";
     private static final String PATH = "/progression-query-api/query/api/rest/progression/prosecutioncases/{caseId}";
-    private static final String ACCEPT = "application/vnd.progression.query.prosecutioncase+json";
+    private static final String ACCEPT = "application/vnd.progression.query.prosecutioncase-v2+json";
 
     private final CpHttpClient http;
 
