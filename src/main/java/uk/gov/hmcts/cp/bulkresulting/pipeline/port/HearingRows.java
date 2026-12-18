@@ -1,11 +1,13 @@
 package uk.gov.hmcts.cp.bulkresulting.pipeline.port;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.FinalOutcome;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
 
 /**
  * The hearing rows, under the row contract. Every write after the claim is a compare-and-set on the
@@ -93,6 +95,7 @@ public interface HearingRows {
 
     /**
      * Moves the row to a final status, releasing its slot and rolling the batch up (FR-012, FR-014).
+     * A status with no failure code (SUCCESS, DRAFT_IN_PROGRESS) clears the failure detail (FR-042).
      *
      * @param row     the claimed row
      * @param version the version held
@@ -101,4 +104,40 @@ public interface HearingRows {
      * @return false when lost
      */
     boolean finish(PipelineRow row, int version, FinalOutcome outcome, String detail);
+
+    /**
+     * Records the read (row-contract.md, "Read recorded"): step READ, the version read and the ids
+     * read; {@code attempts} 0 and {@code step_started_at} cleared, as the save is a new step; failure
+     * detail cleared; due now; claim released; slot kept.
+     *
+     * @param row         the claimed row
+     * @param versionRead the version read, L
+     * @param targets     the ids read
+     * @return false when lost
+     */
+    boolean recordRead(PipelineRow row, int versionRead, ReadTargets targets);
+
+    /**
+     * Backs off a query that may pass later (row-contract.md, "Back-off"): {@code attempts} + 1, the
+     * cause recorded, due after the delay capped at the step's budget end, claim released, slot kept.
+     *
+     * @param row    the claimed row
+     * @param delay  the back-off
+     * @param budget the step's budget
+     * @param detail the bounded cause
+     * @return false when lost
+     */
+    boolean backOff(PipelineRow row, Duration delay, Duration budget, String detail);
+
+    /**
+     * Moves the row to SHARED_ELSEWHERE with the sharer and the shared date (start of that day,
+     * Europe/London), as {@link #finish} does otherwise (FR-020).
+     *
+     * @param row      the claimed row
+     * @param version  the version held
+     * @param sharedBy the sharer, or null
+     * @param sharedOn the shared date, or null
+     * @return false when lost
+     */
+    boolean finishShared(PipelineRow row, int version, UUID sharedBy, LocalDate sharedOn);
 }

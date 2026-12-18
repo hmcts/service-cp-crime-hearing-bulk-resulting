@@ -7,13 +7,18 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcDraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.HearingReadClient;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadStep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DispatchGate;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingCommands;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.PipelinePoller;
@@ -56,10 +61,47 @@ public class PipelineConfiguration {
     }
 
     /**
+     * Hearing's queries for the read step, on their own client and the pipeline's timeouts, with no
+     * retry.
+     *
+     * @param properties the service settings
+     * @param pipeline   the pipeline settings
+     * @return the client behind the queries port
+     */
+    @Bean
+    public HearingQueries hearingQueries(final BulkResultingProperties properties, final PipelineProperties pipeline) {
+        return new HearingReadClient(properties.cp().baseUrl(), pipeline.connectTimeout(), pipeline.readTimeout());
+    }
+
+    /**
+     * The draft-ownership record.
+     *
+     * @param jdbcClient the JDBC client
+     * @return the reader behind the port
+     */
+    @Bean
+    public DraftOwners draftOwners(final JdbcClient jdbcClient) {
+        return new JdbcDraftOwners(jdbcClient);
+    }
+
+    /**
+     * The read step.
+     *
+     * @param queries     hearing's queries
+     * @param draftOwners the draft-ownership record
+     * @return the step
+     */
+    @Bean
+    public ReadStep readStep(final HearingQueries queries, final DraftOwners draftOwners) {
+        return new ReadStep(queries, draftOwners);
+    }
+
+    /**
      * The worker.
      *
      * @param rows     the row store
      * @param commands hearing's commands
+     * @param readStep the read step
      * @param rule     the expired-wait rule
      * @param move     the move to UNCONFIRMED
      * @param pipeline the settings
@@ -67,9 +109,9 @@ public class PipelineConfiguration {
      */
     @Bean
     public PipelineWorker pipelineWorker(final HearingRows rows, final HearingCommands commands,
-                                         final ExpiredWaitRule rule, final UnconfirmedMove move,
-                                         final PipelineProperties pipeline) {
-        return new PipelineWorker(rows, commands, rule, move, new PipelineWorker.Settings(pipeline.eventWait(),
+                                         final ReadStep readStep, final ExpiredWaitRule rule,
+                                         final UnconfirmedMove move, final PipelineProperties pipeline) {
+        return new PipelineWorker(rows, commands, readStep, rule, move, new PipelineWorker.Settings(pipeline.eventWait(),
                 pipeline.sendWindow(), new Backoff(pipeline.backoffSteps(), pipeline.backoffRepeat(),
                 pipeline.backoffBudget())));
     }

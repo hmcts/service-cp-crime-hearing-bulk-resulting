@@ -24,6 +24,8 @@ public final class PipelineFixtures {
     public static final UUID C1 = UUID.fromString("c0000000-0000-4000-8000-000000000001");
     /** Another case. */
     public static final UUID C2 = UUID.fromString("c0000000-0000-4000-8000-000000000002");
+    /** The batch's court centre. */
+    public static final UUID COURT = UUID.fromString("11111111-1111-4111-8111-111111111111");
     /** The claim. */
     public static final UUID TOKEN = UUID.fromString("e0000000-0000-4000-8000-000000000001");
 
@@ -57,7 +59,7 @@ public final class PipelineFixtures {
                                   final String commandId, final int attempts, final boolean spent) {
         return new PipelineRow(new HearingRowRef(BULK, HEARING), 3, TOKEN, step, 1, attempts, pending, confirmed,
                 commandId, null, targets(), 1, spent,
-                new BatchFacts(SUBMITTER, DAY, AttendanceType.NOT_PRESENT, BULK));
+                new BatchFacts(SUBMITTER, DAY, AttendanceType.NOT_PRESENT, BULK, COURT, 2));
     }
 
     /**

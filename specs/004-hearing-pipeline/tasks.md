@@ -1,0 +1,156 @@
+# Tasks: Per-hearing pipeline: save draft, attendance, share, as the submitter
+
+**Input**: `specs/004-hearing-pipeline/` — plan.md, spec.md, data-model.md, contracts/consumed-apis.md,
+contracts/row-contract.md, quickstart.md
+**Branch**: built in slices on `dev/CRA-477` (PR #32) and the branches after it
+**Tests**: mandatory (constitution Principle II). Every behaviour task is a pair: a **red** test task
+that lands its compile-safe seams (ports, records, constructors, stub methods) so the recorded red run
+is a failing assertion, never a compile error; then a **green** implementation task that quotes the
+green run. Record both in the task line when ticking it. Mechanical tasks (no behaviour change) keep
+the suite green throughout.
+
+**Paths**: `{main}` = `src/main/java/uk/gov/hmcts/cp/bulkresulting`,
+`{test}` = `src/test/java/uk/gov/hmcts/cp/bulkresulting`.
+
+**Starting point** (commit `b0b30b8`, PR #32): V3, the settings, the claim of rows at DRAFT_SAVED or
+ATTENDANCE_SENT with an in-flight slot, the fenced compare-and-set writes, the final move with slot
+release and roll-up, the not-sent rollback, back-off, the correlation id, the attendance command and
+its classification, the expired-wait ports with 004's WAIT-only defaults, the dispatch gate and the
+poller are built, with User Story 2's attendance step. Those tasks are ticked below against that
+commit. Nothing reads a hearing yet, so no row reaches DRAFT_SAVED except by a test.
+
+**Gates carried from the plan**:
+- **FR-025 (draft spike)**: the draft builder and the save step (Phase 7) are not built until the draft
+  spike has reported and the six golden fixtures from the hearing UI's own builder exist (plan.md,
+  Spec NEEDS CLARIFICATION). Every other phase goes ahead.
+- **Re-check before the first command** (FR-018): the read step (Phase 3) sends no command, so it
+  lands before the re-check (Phase 4). No command step (save, share) may land before Phase 4.
+- **Dispatch** stays `off` in every deployed environment until 005's outcome source and 006's
+  expired-wait beans are in place (FR-008a).
+
+**Phase map**: Phase 1 setup · Phase 2 foundational (mostly done in PR #32) · Phase 3 US3 read step ·
+Phase 4 US3 re-check and permission sweep · Phase 5 US3 template pass · Phase 6 US1 share ·
+Phase 7 US1 save (**gated**) · Phase 8 US2 remainder · Phase 9 US4 cap and fairness · Phase 10 US5
+faults and outages · Phase 11 polish.
+
+## Phase 1: Setup
+
+- [x] T001 Flyway `src/main/resources/db/migration/V3__hearing_pipeline.sql` per data-model.md: the widened row status check (VALIDATION_FAILED), `bulk_draft_owner`, the new row and slot columns, constraints and indexes (`b0b30b8`)
+- [x] T002 [P] Settings `bulkresulting.pipeline.*` and `bulkresulting.inflight.max-hearings` in `{main}/config/PipelineProperties.java`, `{main}/config/InflightProperties.java` and `src/main/resources/application.yaml`, refused at start-up naming the setting (`{test}/config/PipelinePropertiesTest.java`) (`b0b30b8`)
+
+## Phase 2: Foundational
+
+**Purpose**: the row store, the claim, the call classification and the seams every step uses.
+
+- [x] T003 Row store `{main}/batch/JdbcHearingRows.java` behind `{main}/pipeline/port/HearingRows.java`: claim with `FOR UPDATE OF h SKIP LOCKED` / batch `FOR SHARE SKIP LOCKED` / free slot `SKIP LOCKED`; fenced CAS writes; `finish` locking batch then slot, CAS first, slot freed and batch rolled up by `{main}/batch/BatchRollup.java` (`b0b30b8`)
+- [x] T004 [P] `{main}/pipeline/CorrelationId.java` (`save`, `att`, `share`) and `{main}/pipeline/Backoff.java` with `{test}/pipeline/CorrelationIdTest.java` and `{test}/pipeline/BackoffTest.java` (`b0b30b8`)
+- [x] T005 [P] `{main}/pipeline/CallResult.java` and the command client `{main}/cp/HearingCommandClient.java` (HTTP/1.1, exact `Content-Length`, no retry, FR-034's command column) with `{test}/cp/HearingCommandClientTest.java` (`b0b30b8`)
+- [x] T006 [P] Expired-wait ports `{main}/pipeline/port/ExpiredWaitRule.java`, `ExpiredWaitDecision.java`, `UnconfirmedMove.java` with defaults in `{main}/pipeline/defaults/`, `OutcomeSource` with `InactiveOutcomeSource`, wired by `{main}/config/PipelineDefaultsAutoConfiguration.java` (`b0b30b8`)
+- [x] T007 [P] Dispatch gate `{main}/scheduling/ConfiguredDispatchGate.java` (`off`, `on`, `unguarded`) and poller `{main}/scheduling/PipelinePoller.java` with `{test}/scheduling/ConfiguredDispatchGateTest.java` and `PipelinePollerTest.java` (`b0b30b8`)
+- [ ] T008 Write guard: `{main}/cp/GuardedCommandClient.java` (guarded body publisher, send window checked when the JDK client first asks for the body); red first in `{test}/cp/HearingCommandClientIT.java` with a slow-connect and a stalled-write stub proving the client asks for the body only after the connection is up (plan.md, Write guard). Must land before any save or share is sent
+- [ ] T009 [P] Transaction bounds in full: per-statement `lock_timeout` / `statement_timeout` computed by the server from `claim_deadline_at` and `clock_timestamp()` (plan.md, Transaction bounds), replacing the fixed write-reserve allowance in `{main}/batch/JdbcHearingRows.java`; red first in `{test}/integration/FaultIT.java` (lock wait outlasting the deadline ends by `lock_timeout`)
+- [ ] T010 [P] Hook ports with no-op defaults: `PollGate` (`ReadinessPollGate`, open on `ACCEPTING_TRAFFIC`), `PipelineObserver`, `CallObserver` in `{main}/pipeline/port/` and `{main}/pipeline/defaults/`, called at the sites plan.md lists; the poller checks `PollGate` before the dispatch gate
+
+**Checkpoint**: T003–T007 are enough for Phase 3; T008 blocks Phases 6 and 7.
+
+## Phase 3: User Story 3 — the read step (P1) ✅
+
+**Goal**: a PENDING row is claimed (PENDING → IN_PROGRESS, attempt 1, slot taken), its hearing is read
+as the submitter, and either the row is settled (SUCCESS, SHARED_ELSEWHERE, NOT_ELIGIBLE,
+DRAFT_IN_PROGRESS, TECHNICAL_FAILURE) with nothing written to hearing, or READ is recorded with the
+version read (L) and the ids read, due at once for the save. Not in this phase: the re-check
+(Phase 4), the template pass (Phase 5). A row at READ is not claimed until the save is built.
+
+**Independent Test**: stub hearing's three queries per case, run the poller, and check the status,
+code, roll-up and stored ids, and that no command was sent (`ReadStepIT`).
+
+- [x] T011 [US3] Mechanical: move the draft-answer classification out of `{main}/cp/HearingDraftClient.java` into `{main}/cp/hearing/DraftAnswerParser.java` (a static `classify(JsonNode)` returning `search.HearingDraft`, throwing the same `CpDependencyException` for an unusable body); `HearingDraftClient` calls it; `{test}/cp/HearingDraftClientTest.java` passes unchanged (plan.md, Draft rule). Green: `./gradlew test --tests '*HearingDraftClientTest'` → 30 tests in its three suites, 0 failed, unchanged
+- [x] T012 [P] [US3] Red: `{test}/pipeline/ResultLineIdsTest.java` (type-3 UUID of `bulkresulting:{bulkId}:{hearingId}:{offenceId}:{templateLineIndex}`, stable, distinct per index and offence; `isThisBatchs` true only for an index below the template's line count) and `{test}/pipeline/SharedDayRuleTest.java` (SHARED with one of this batch's lines and a clerk's → SHARED, this batch's; SHARED with none → others', sharer = first shared line's user id, date = latest `sharedDate`; PARTLY_SHARED; NOT_SHARED for no shared line or an empty list; a line with no `sharedDate` ignored; a shared line for an offence not read counts for neither side; deleted and disabled lines count, as the row contract's default). Seams: `{main}/pipeline/ResultLineIds.java`, `{main}/pipeline/SharedDayRule.java`, `{main}/pipeline/ShareLine.java` returning fixed values. Red (`./gradlew test --tests '*ResultLineIdsTest' --tests '*SharedDayRuleTest' -Dtest.noFailFast=true`): `ResultLineIdsTest` 3/3 failed (the seam returned the nil UUID), `SharedDayRuleTest` 3 shared cases failed on `expected: Shared[...] but was: NotShared[]`; the not-shared cases passed against the seam
+- [x] T013 [US3] Green: `{main}/pipeline/ResultLineIds.java` and `{main}/pipeline/SharedDayRule.java` (row-contract.md, Shared-day rule). Green: 11 tests, 0 failed. Gate round 1: `of` renamed `lineId` (PMD ShortMethodName); the rule's partly-shared branch reordered (PMD ConfusingTernary); still 11/11
+- [x] T014 [US3] Red: `{test}/pipeline/ReadStepTest.java` (plain mocks): a day flagged shared → share result read and judged (SUCCESS; SHARED_ELSEWHERE with sharer and date; NOT_ELIGIBLE PARTLY_SHARED; flag set but no shared line → back off with `failure=shared-flag-without-lines`); otherwise the first failing check of MULTI_DAY, WRONG_DATE, WRONG_COURT, HAS_APPLICATION, NO_OFFENCES; otherwise the draft: no draft → READ at L = 0, bulk's own leftover at 3 (`bulk_draft_owner` names 3) → READ at L = 3, someone else's versioned draft or the compressed form → DRAFT_IN_PROGRESS; every query result of FR-034's query column (401/403 → NOT_PERMITTED, unavailable → back off, other status → REQUEST_REJECTED, unreadable → UNREADABLE_RESPONSE) for each of the three reads; no draft read when the day is shared or a check fails. Seams: ports `{main}/pipeline/port/HearingQueries.java` and `{main}/pipeline/port/DraftOwners.java`; records `{main}/pipeline/QueryResult.java`, `HearingRead.java`, `DraftAnswer.java`, `ReadDecision.java`; `{main}/pipeline/ReadStep.java` returning a fixed decision; `BatchFacts` gains `courtCentreId` and `templateLineCount`. Red (`./gradlew test --tests '*ReadStepTest' -Dtest.noFailFast=true`): 38 tests, 38 failed (37 `AssertionFailedError`, 1 `WantedButNotInvoked`). The pipeline reads `search.HearingDraft`, the shared parser's answer, so no `DraftAnswer` record was added
+- [x] T015 [US3] Green: `{main}/pipeline/ReadStep.java` (FR-019 to FR-021, plan.md, Read step and Shared day). Green: 38 tests, 0 failed. Gate round 1 (code-reviewer, spec-validator, qa): the hearing-level flag counts only on a hearing whose one day is the batch's date (it had also counted on another date or no day, so a relisted shared hearing backed off to DEPENDENCY_UNAVAILABLE); SUCCESS and DRAFT_IN_PROGRESS carry no failure detail (FR-042); the sealed switch names every case; new cases for FR-019a precedence (a shared day settles before any check) and the batch's own day flagged on a multi-day hearing. Red: 9 of 99 failed across `ReadStepTest` and `ReadStepIT` (2 `NullPointerException` from a share result read when it must not be, 7 detail assertions); green: 135 tests in the affected suites, 0 failed
+- [x] T016 [US3] Red: `{test}/pipeline/StepPlannerTest.java` (no step → `NextAction.Read`; READ → not built until the save) and `{test}/pipeline/PipelineWorkerTest.java` (Read: budget spent with `attempts` > 0 → TECHNICAL_FAILURE DEPENDENCY_UNAVAILABLE with no query; each `ReadDecision` applied through the rows port: `recordRead`, `backOff` with the next delay, `finish`, `finishShared`; a lost write logged and nothing else; no command ever sent from a read). Seams: `NextAction.Read`; `HearingRows.recordRead`, `backOff`, `finishShared` (in `JdbcHearingRows` throwing `UnsupportedOperationException`); the worker's constructor takes `ReadStep`. Red (`./gradlew test --tests '*PipelineWorkerTest' --tests '*StepPlannerTest' -Dtest.noFailFast=true`): 30 tests, 7 failed (6 `WantedButNotInvoked` in the worker's read tests, 1 planner assertion); the attendance tests stayed green. Seams also include `cp/HearingReadClient.java` and `batch/JdbcDraftOwners.java` stubs and their beans, so the context compiles
+- [x] T017 [US3] Green: `{main}/pipeline/StepPlanner.java` and `{main}/pipeline/PipelineWorker.java`. Green: 30 tests, 0 failed
+- [x] T018 [P] [US3] Red: `{test}/cp/HearingReadClientTest.java` (WireMock): `get.hearing`, `get-draft-result-v2` and `get-share-result-v2` paths and exact `Accept` types; `CJSCPPUID` = the submitter and no `CPPCLIENTCORRELATIONID`; one request per call, a 503 not retried; 2xx mapped (court centre, days and flags, applications, cases, defendants with master defendant, offences in hearing's order; share lines; draft answer through `DraftAnswerParser`); 401/403, 408/429/5xx/timeout/refused, 404 and other statuses, and unreadable bodies each mapped to their `QueryResult`. Seam: `{main}/cp/HearingReadClient.java` implementing `HearingQueries` and answering unavailable. Red (`./gradlew test --tests '*HearingReadClientTest' -Dtest.noFailFast=true`): 38 tests, 38 failed (31 assertion, 7 WireMock verification). Gate round 1: a `disabled` line mapped as shared (pin, passed on its first run). Not covered: a connect timeout (no reliable stub; classified as `failure=timeout` with the read timeout)
+- [x] T019 [US3] Green: `{main}/cp/HearingReadClient.java` on its own JDK-backed `RestClient` with the pipeline's connect and read timeouts and no retry (consumed-apis.md, Hearing queries). Green: 38 tests, 0 failed
+- [x] T020 [US3] Red: `{test}/integration/ReadStepIT.java` (Testcontainers + WireMock, dispatch `unguarded`): a PENDING row's first claim (IN_PROGRESS, `attempt` 1, a slot, `step_started_at` set) and READ recorded with `version_read` and `read_targets` (ids only, hearing's order), due now, slot kept, not claimed again; US3 scenario 1 (SUCCESS; SHARED_ELSEWHERE with `shared_by`, `shared_at`; PARTLY_SHARED), 2 (each code), 3 (DRAFT_IN_PROGRESS; legacy answer → L = 0; bulk's leftover at 3 → L = 3), 6 (403 → NOT_PERMITTED, the other row untouched), 8 (PARTIAL 3/1/1/1; FAILED); flag without lines backs off and at the budget's end is TECHNICAL_FAILURE DEPENDENCY_UNAVAILABLE; every final move frees its slot; no command in the WireMock journal; a due row holding a slot is claimed before one without. Seams: `{main}/batch/JdbcDraftOwners.java` answering none. Red (`./gradlew test --tests '*ReadStepIT' -Dtest.noFailFast=true`): 17 tests, 17 failed on assertions (no PENDING row was claimed). Gate round 1: slot release asserted for SUCCESS, PARTLY_SHARED and NOT_PERMITTED; an unreadable 2xx end to end (TECHNICAL_FAILURE UNREADABLE_RESPONSE, one request); a privacy case with a planted marker in a 403 body, an unreadable body and a hearing answer, and no sharer, submitter or defendant id in any log line (pins, passed on their first run)
+- [x] T021 [US3] Green: `{main}/batch/JdbcHearingRows.java` (claim of PENDING and IN_PROGRESS rows with no step, first claim PENDING → IN_PROGRESS with `attempt` 1, `attempts` 0 and `step_started_at` now; slot holders first; the batch's court centre and template line count read; `recordRead`, `backOff`, `finishShared`), `{main}/batch/JdbcDraftOwners.java`, wiring in `{main}/config/PipelineConfiguration.java`, `package-info.java` of `pipeline`, `pipeline.port`, `batch` and `cp` kept true. Green: 17 tests, 0 failed; `AttendanceIT` unchanged and green. Also adds the poll order's `b.created_at` tie-break (T040's ordering part). Row contract "Read recorded" amended: `attempts` 0, `step_started_at` NULL and the failure detail cleared (gate round 1, code-reviewer and spec-validator). Full build: `./gradlew build jacocoTestReport -Dtest.noFailFast=true` → BUILD SUCCESSFUL (see the phase checkpoint)
+
+**Checkpoint**: a handed-over batch is read and settled or left at READ; nothing is written to hearing. Phase gate: code-reviewer PASS, qa and spec-validator findings fixed in round 1 (see T013, T015, T018, T020, T021); `./gradlew build jacocoTestReport -Dtest.noFailFast=true` → BUILD SUCCESSFUL, 676 tests, 0 failed, line 2483/2546 (0.975), branch 967/1069 (0.905).
+
+## Phase 4: User Story 3 — re-check and permission sweep (P1)
+
+- [ ] T022 [US3] Red: `{test}/security/AccessRecheckTest.java` and `{test}/cp/UsersGroupsPermissionsClientIT.java` (logged-in-user permissions as the submitter; FR-034 query column). Seams: `{main}/pipeline/port/AccessRecheck.java`, `{main}/security/DroolsAccessRecheck.java`, `{main}/cp/UsersGroupsPermissionsClient.java`
+- [ ] T023 [US3] Green: re-check over the service's Drools rules for `bulkresulting.submit-batch` (FR-018, FR-018a); pass recorded in `recheck_passed_at` by the read step
+- [ ] T024 [US3] Red: `{test}/integration/PermissionSweepIT.java` (US3 scenarios 4 and 5; SC-008 first half; the races plan.md lists)
+- [ ] T025 [US3] Green: `{main}/pipeline/PermissionSweep.java` and its store method (plan.md, Permission withdrawn; FR-018b)
+
+## Phase 5: User Story 3 — template pass (P1)
+
+- [ ] T026 [US3] Red: `{test}/integration/TemplatePassIT.java` (US3 scenario 7 with every slot held)
+- [ ] T027 [US3] Green: the template pass first in each poll in `{main}/scheduling/PipelinePoller.java`, reusing 003's `TemplateLinkCheck` (FR-026a)
+
+## Phase 6: User Story 1 — the share (P1); needs T008 and Phase 4
+
+- [ ] T028 [US1] Red: `{test}/pipeline/ShareLineBuilderTest.java` (golden share files per result, delegated powers on; FR-023, FR-024, `orderedDate` and `sharedDate` Europe/London)
+- [ ] T029 [US1] Green: `{main}/pipeline/ShareLineBuilder.java`
+- [ ] T030 [US1] Red: share step in `PipelineWorkerTest` and `{test}/integration/SaveAndShareIT.java` (share half of US1 scenarios 2–6; `share_correlation_ids` appended at (b), dropped by a not-sent rollback)
+- [ ] T031 [US1] Green: `HearingCommands.share`, the share (b) and rollback in `JdbcHearingRows`, the worker's share step
+
+## Phase 7: User Story 1 — the save (P1) ⛔ gated on the draft spike (FR-025)
+
+**Gate**: do not start until the draft spike has reported and the six golden fixtures (WDN, NBWT,
+BWTD, BWTU, TEXT, ACNOTE; draft and share, delegated powers on) generated by the hearing UI's own
+builder are in `src/test/resources`. Record the spike's outcome under plan.md's FR-025 marker first.
+
+- [ ] T032 [US1] Red: `{test}/pipeline/DraftBuilderTest.java` (golden draft files; relations one per line)
+- [ ] T033 [US1] Green: `{main}/pipeline/DraftBuilder.java`
+- [ ] T034 [US1] Red: save step in `PipelineWorkerTest` and `SaveAndShareIT` (US1 scenarios 1, 3, 4, 6: saved at L + 1, never resent once possibly sent; claim of READ rows)
+- [ ] T035 [US1] Green: `HearingCommands.save`, the save (b) in `JdbcHearingRows`, the worker's save step, READ added to the claim
+
+## Phase 8: User Story 2 — remainder (P1)
+
+- [x] T036 [US2] Attendance one defendant at a time, the batch's value replacing any recorded, one per distinct defendant, the repeat on REPEAT (`StepPlannerTest`, `PipelineWorkerTest`, `{test}/integration/AttendanceIT.java`) (`b0b30b8`, `02b8a45`)
+- [ ] T037 [US2] Red: resumed attempt ownership (US2 scenario 5; plan.md, Resumed attempt ownership, default branch) in `AttendanceIT`
+- [ ] T038 [US2] Green: `DraftOwners` check in the claim transaction of a resumed attempt's first command
+
+## Phase 9: User Story 4 — cap and fairness (P1)
+
+- [ ] T039 [US4] Red: `{test}/integration/SlotsIT.java` (three instances; US4 scenarios 1–4; SC-003; caps 15, 5 and mixed 10/5; `PipelineInvariants`)
+- [ ] T040 [US4] Green: any claim changes `SlotsIT` needs (the `created_at` tie-break and slot holders first landed with T021)
+
+## Phase 10: User Story 5 — crashes, slow calls and outages (P2)
+
+- [ ] T041 [US5] Red: `{test}/integration/FaultIT.java` (US5 scenarios 1, 2, 4–8; SC-004)
+- [ ] T042 [US5] Green: fixes `FaultIT` needs
+- [ ] T043 [US5] Red-or-pin: `{test}/integration/OutageIT.java` (US5 scenario 3; SC-005, test clock)
+
+## Phase 11: Polish and cross-cutting
+
+- [ ] T044 [P] `{test}/integration/PrivacyIT.java` (SC-009: marker values; logs, failure details, rows)
+- [ ] T045 [P] `{test}/integration/MigrationV3IT.java` (FR-045: V1 → V2 → V3 with rows present; 003's statements on V3)
+- [ ] T046 [P] `docker/wiremock/` stubs for save, attendance, share (202) and the three reads, synthetic
+- [ ] T047 `CLAUDE.md` feature summary and README settings table for the pipeline
+
+## Dependencies and execution order
+
+- Phase 2's done tasks are enough for Phase 3. T008 (write guard) blocks Phases 6 and 7; Phase 4
+  (re-check) blocks Phases 6 and 7.
+- Phase 3: T011 first; T012 and T018 in parallel with T014; T016 after T015; T020 last.
+- Phase 7 waits for the FR-025 gate whatever else is done.
+- Phases 9 and 10 can run once Phase 6 lands; 005 and 006 joint suites are theirs (plan.md, Testing).
+
+## Parallel examples
+
+- Phase 3: T012 (`ResultLineIdsTest`, `SharedDayRuleTest`) and T018 (`HearingReadClientTest`) touch
+  different files from T014 (`ReadStepTest`).
+- Phase 11: T044, T045, T046 are independent.
+
+## Implementation strategy
+
+Build Phase 3 now: it writes nothing to hearing and settles every hearing that cannot be bulk
+resulted. Then Phase 4 and T008, then the share (Phase 6). The save (Phase 7) lands when the draft
+spike reports; until then rows rest at READ, holding their slots, with dispatch `off` in every
+deployed environment.
+
+<!-- token-budget: compacted (level=medium) on 2026-12-18T11:11:01Z; original at tasks.full.md -->

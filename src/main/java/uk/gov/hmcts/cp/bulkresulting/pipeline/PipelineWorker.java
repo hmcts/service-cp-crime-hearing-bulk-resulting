@@ -12,8 +12,9 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 
 /**
- * Runs one claimed row one action forward (004 User Story 2): records the command as sent (b),
- * checks again, sends it as the submitter and records the call's result by FR-034. Never moves a row
+ * Runs one claimed row one action forward. The read (004 User Story 3) reads the hearing as the
+ * submitter and records what it decided, sending nothing. A command (User Story 2's attendance)
+ * is recorded as sent (b), checked again, sent as the submitter and its result recorded by FR-034. Never moves a row
  * past a sent step on a 2xx: only 005's recorded outcome does (FR-038). Logs identifiers and bounded
  * values only: the batch's log reference, the hearing id, the step and the result.
  */
@@ -24,6 +25,7 @@ public class PipelineWorker {
 
     private final HearingRows rows;
     private final HearingCommands commands;
+    private final ReadStep readStep;
     private final ExpiredWaitRule expiredWaitRule;
     private final UnconfirmedMove unconfirmedMove;
     private final Settings settings;
@@ -43,14 +45,17 @@ public class PipelineWorker {
      *
      * @param rows            the row store
      * @param commands        hearing's commands
+     * @param readStep        the read step
      * @param expiredWaitRule the expired-wait rule
      * @param unconfirmedMove the move to UNCONFIRMED
      * @param settings        the timings
      */
-    public PipelineWorker(final HearingRows rows, final HearingCommands commands, final ExpiredWaitRule expiredWaitRule,
-                          final UnconfirmedMove unconfirmedMove, final Settings settings) {
+    public PipelineWorker(final HearingRows rows, final HearingCommands commands, final ReadStep readStep,
+                          final ExpiredWaitRule expiredWaitRule, final UnconfirmedMove unconfirmedMove,
+                          final Settings settings) {
         this.rows = rows;
         this.commands = commands;
+        this.readStep = readStep;
         this.expiredWaitRule = expiredWaitRule;
         this.unconfirmedMove = unconfirmedMove;
         this.settings = settings;
@@ -63,7 +68,9 @@ public class PipelineWorker {
      */
     public void run(final PipelineRow row) {
         final NextAction action = StepPlanner.plan(row);
-        if (action instanceof NextAction.SendAttendance send) {
+        if (action instanceof NextAction.Read) {
+            read(row);
+        } else if (action instanceof NextAction.SendAttendance send) {
             sendAttendance(row, send.defendantId());
         } else if (action instanceof NextAction.AwaitOutcome) {
             expiredWait(row);
@@ -73,6 +80,43 @@ public class PipelineWorker {
                             ? "every attendance confirmed, the share step is not built"
                             : "needs a step not built");
             waitAgain(row);
+        }
+    }
+
+    private void read(final PipelineRow row) {
+        if (row.attempts() > 0 && row.budgetSpent()) {
+            finish(row, row.rowVersion(), FinalOutcome.DEPENDENCY_UNAVAILABLE, null);
+            LOGGER.info("Pipeline run: batch={}, hearing={}, step=read, result=budget-spent", row.batch().logRef(),
+                    row.ref().hearingId());
+        } else {
+            final String result = switch (readStep.read(row)) {
+                case ReadDecision.Recorded recorded -> {
+                    if (!rows.recordRead(row, recorded.versionRead(), recorded.targets())) {
+                        lost(row, "read");
+                    }
+                    yield "read";
+                }
+                case ReadDecision.Settled settled -> {
+                    finish(row, row.rowVersion(), settled.outcome(), settled.detail());
+                    yield settled.outcome().failureCode() == null ? settled.outcome().status()
+                            : settled.outcome().status() + ";code=" + settled.outcome().failureCode();
+                }
+                case ReadDecision.SharedElsewhere shared -> {
+                    if (!rows.finishShared(row, row.rowVersion(), shared.sharedBy(), shared.sharedOn())) {
+                        lost(row, "finish");
+                    }
+                    yield "SHARED_ELSEWHERE";
+                }
+                case ReadDecision.BackOff backOff -> {
+                    if (!rows.backOff(row, settings.backoff().delay(row.attempts() + 1), settings.backoff().budget(),
+                            backOff.detail())) {
+                        lost(row, "back-off");
+                    }
+                    yield "back-off";
+                }
+            };
+            LOGGER.info("Pipeline run: batch={}, hearing={}, step=read, result={}", row.batch().logRef(),
+                    row.ref().hearingId(), result);
         }
     }
 

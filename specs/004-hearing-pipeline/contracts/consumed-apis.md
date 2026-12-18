@@ -83,8 +83,9 @@ courtscheduler.
 | Connection refused, connect timeout, the write guard's own exception (before any body byte) | Back off | Not sent: roll back, back off |
 | Other status (3xx, 400, 404, 409, 415, …) | TECHNICAL_FAILURE REQUEST_REJECTED | TECHNICAL_FAILURE REQUEST_REJECTED |
 
-This table is the pipeline's classification. `PipelineHttpClient` and `HearingReadClient` return a
-`CallResult` and classify nothing: each caller classifies it. 005's STATE "207" read follows its own
+This table is the pipeline's classification. `HearingCommandClient` returns a `CallResult` and
+`HearingReadClient` a `QueryResult`, each sorted by this table's column for its kind and nothing
+more: what an answer means (a settled row, a back-off) is the read step's. 005's STATE "207" read follows its own
 data model; 006's reconcile reads, on their own client instance and timeouts (read 10 s), treat 400,
 404, 409 and 415 as a failed read that leaves the row, never TECHNICAL_FAILURE (006 plan, to confirm with
 the design owner).

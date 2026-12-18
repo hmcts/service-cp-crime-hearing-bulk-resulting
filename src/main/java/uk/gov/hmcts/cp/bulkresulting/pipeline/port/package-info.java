@@ -1,5 +1,6 @@
 /**
- * The pipeline's ports: the row store, hearing's commands, the dispatch gate, the outcome source and
+ * The pipeline's ports: the row store, hearing's commands and queries, the draft-ownership record,
+ * the dispatch gate, the outcome source and
  * the expired-wait pair 006 replaces (row-contract.md). Adapters implement them in {@code batch},
  * {@code cp}, {@code scheduling} and {@code events}.
  */

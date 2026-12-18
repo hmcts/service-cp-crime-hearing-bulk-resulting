@@ -37,9 +37,14 @@ class StepPlannerTest {
     }
 
     @Test
+    void plan_of_a_row_not_read_should_be_the_read() {
+        assertThat(StepPlanner.plan(row(null, null, List.of(), null, 0, false))).isEqualTo(new NextAction.Read());
+    }
+
+    @Test
     @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
     void plan_before_the_save_is_confirmed_should_never_send_attendance() {
-        for (final Step step : new Step[] {null, Step.READ, Step.DRAFT_SENT, Step.SHARE_SENT}) {
+        for (final Step step : new Step[] {Step.READ, Step.DRAFT_SENT, Step.SHARE_SENT}) {
             assertThat(StepPlanner.plan(row(step, null, List.of(), null, 0, false))).isEqualTo(new NextAction.NotBuilt());
         }
     }

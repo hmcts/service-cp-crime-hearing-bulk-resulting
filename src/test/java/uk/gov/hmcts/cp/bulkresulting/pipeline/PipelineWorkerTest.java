@@ -55,12 +55,15 @@ class PipelineWorkerTest {
     private ExpiredWaitRule rule;
     @Mock
     private UnconfirmedMove move;
+    @Mock
+    private ReadStep readStep;
 
     private PipelineWorker worker;
 
     @BeforeEach
     void setUp() {
-        worker = new PipelineWorker(rows, commands, rule, move, new PipelineWorker.Settings(WAIT, WINDOW, BACKOFF));
+        worker = new PipelineWorker(rows, commands, readStep, rule, move,
+                new PipelineWorker.Settings(WAIT, WINDOW, BACKOFF));
     }
 
     private void sendable(final PipelineRow row, final String id, final java.util.UUID defendant) {
@@ -294,6 +297,85 @@ class PipelineWorkerTest {
             worker.run(spent);
             worker.run(row);
 
+            verifyNoInteractions(commands);
+        }
+    }
+
+    @Nested
+    @DisplayName("The read step (User Story 3): decisions recorded, nothing sent")
+    class ReadRuns {
+
+        private final PipelineRow unread = row(null, null, List.of(), null, 0, false);
+
+        @Test
+        void a_recorded_read_should_record_read_with_the_version_and_ids() {
+            when(readStep.read(unread)).thenReturn(new ReadDecision.Recorded(2, PipelineFixtures.targets()));
+            when(rows.recordRead(unread, 2, PipelineFixtures.targets())).thenReturn(true);
+
+            worker.run(unread);
+
+            verify(rows).recordRead(unread, 2, PipelineFixtures.targets());
+            verifyNoInteractions(commands);
+        }
+
+        @Test
+        void a_settled_read_should_finish_with_its_code_and_detail() {
+            when(readStep.read(unread)).thenReturn(new ReadDecision.Settled(FinalOutcome.WRONG_COURT, "step=read"));
+            when(rows.finish(unread, 3, FinalOutcome.WRONG_COURT, "step=read")).thenReturn(true);
+
+            worker.run(unread);
+
+            verify(rows).finish(unread, 3, FinalOutcome.WRONG_COURT, "step=read");
+            verifyNoInteractions(commands);
+        }
+
+        @Test
+        void a_day_shared_elsewhere_should_finish_with_the_sharer_and_date() {
+            final java.util.UUID clerk = java.util.UUID.randomUUID();
+            when(readStep.read(unread)).thenReturn(new ReadDecision.SharedElsewhere(clerk, DAY));
+            when(rows.finishShared(unread, 3, clerk, DAY)).thenReturn(true);
+
+            worker.run(unread);
+
+            verify(rows).finishShared(unread, 3, clerk, DAY);
+            verifyNoInteractions(commands);
+        }
+
+        @Test
+        void a_read_that_may_pass_later_should_back_off_by_the_tries_so_far() {
+            final PipelineRow tried = row(null, null, List.of(), null, 1, false);
+            when(readStep.read(tried)).thenReturn(new ReadDecision.BackOff("step=read;dependency=hearing;status=503"));
+            when(rows.backOff(tried, Duration.ofSeconds(10), Duration.ofMinutes(15),
+                    "step=read;dependency=hearing;status=503")).thenReturn(true);
+
+            worker.run(tried);
+
+            verify(rows).backOff(tried, Duration.ofSeconds(10), Duration.ofMinutes(15),
+                    "step=read;dependency=hearing;status=503");
+            verifyNoInteractions(commands);
+        }
+
+        @Test
+        void a_retry_with_the_budget_spent_should_fail_with_no_read() {
+            final PipelineRow spent = row(null, null, List.of(), null, 3, true);
+            when(rows.finish(spent, 3, FinalOutcome.DEPENDENCY_UNAVAILABLE, null)).thenReturn(true);
+
+            worker.run(spent);
+
+            verify(rows).finish(spent, 3, FinalOutcome.DEPENDENCY_UNAVAILABLE, null);
+            verifyNoInteractions(readStep, commands);
+        }
+
+        @Test
+        void a_lost_write_should_change_nothing_more() {
+            when(readStep.read(unread)).thenReturn(new ReadDecision.Recorded(0, PipelineFixtures.targets()));
+            when(rows.recordRead(unread, 0, PipelineFixtures.targets())).thenReturn(false);
+
+            worker.run(unread);
+
+            verify(rows).recordRead(unread, 0, PipelineFixtures.targets());
+            verify(rows, never()).waitAgain(any(), any());
+            verify(rows, never()).release(any(), anyInt());
             verifyNoInteractions(commands);
         }
     }

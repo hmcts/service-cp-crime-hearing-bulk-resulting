@@ -10,7 +10,7 @@ by any writer, frees the slot (`bulk_id`, `hearing_id`, `taken_at` NULL, matched
 | Transition | Writer | Status | Step / attendance fields | Attempt, correlation id | `next_attempt_at` | Claim | Slot |
 |---|---|---|---|---|---|---|---|
 | Template pass | 004, on an unclaimed PENDING row | TECHNICAL_FAILURE (TEMPLATE_LINK) | unchanged | unchanged | NULL | none | none held |
-| Read recorded | 004 | IN_PROGRESS | READ; `version_read`, `read_targets`, `recheck_passed_at` | unchanged | now | released | kept |
+| Read recorded | 004 | IN_PROGRESS | READ; `version_read`, `read_targets`, `recheck_passed_at`; failure detail cleared | `attempts` 0, `step_started_at` NULL (the read's budget has ended; the save's (b) starts a new one, as after a confirmation); attempt and id unchanged | now | released | kept |
 | Command sent (b) | 004 | unchanged | DRAFT_SENT; ATTENDANCE_SENT + `pending_defendant_id`; SHARE_SENT | id set; share id appended to `share_correlation_ids` if absent; `attempts` 0, `step_started_at` now when the id is new | now + event wait | kept | kept |
 | Repeat sent (b) | 004 on 006's REPEAT | unchanged | unchanged; `repeat_used_correlation_id` = current id | unchanged | now + event wait | kept | kept |
 | Call accepted (2xx) | 004 | unchanged | unchanged | unchanged | unchanged | released | kept |

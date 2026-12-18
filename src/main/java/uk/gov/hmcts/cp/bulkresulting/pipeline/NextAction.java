@@ -3,8 +3,12 @@ package uk.gov.hmcts.cp.bulkresulting.pipeline;
 import java.util.UUID;
 
 /** What a run does next for a row, decided from its recorded state alone (FR-038). */
-public sealed interface NextAction permits NextAction.SendAttendance, NextAction.Share, NextAction.AwaitOutcome,
+public sealed interface NextAction permits NextAction.Read, NextAction.SendAttendance, NextAction.Share, NextAction.AwaitOutcome,
         NextAction.NotBuilt {
+
+    /** The row has not been read: the read step (FR-022). */
+    record Read() implements NextAction {
+    }
 
     /**
      * Send the batch's attendance for this defendant (FR-029).
@@ -22,7 +26,7 @@ public sealed interface NextAction permits NextAction.SendAttendance, NextAction
     record AwaitOutcome() implements NextAction {
     }
 
-    /** The row's step needs a step this slice does not build (the read, the save). */
+    /** The row's step needs a step not built yet (the save, the share). */
     record NotBuilt() implements NextAction {
     }
 }

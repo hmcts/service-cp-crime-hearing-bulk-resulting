@@ -1,8 +1,11 @@
 /**
- * The per-hearing pipeline's application core (004-hearing-pipeline), as far as this slice builds it:
- * User Story 2, attendance for every defendant before the share.
+ * The per-hearing pipeline's application core (004-hearing-pipeline), as far as it is built: User
+ * Story 3's read step and User Story 2, attendance for every defendant before the share.
  *
- * <p>Built: the claim of a due row that 005 has recorded at DRAFT_SAVED (or at ATTENDANCE_SENT with
+ * <p>Built: the read step ({@code ReadStep}: the hearing read as the submitter, a shared day judged
+ * by {@code SharedDayRule} with {@code ResultLineIds}, the eligibility checks and the draft rule; the
+ * row settled, backed off or left at READ with the version and ids read, nothing written to hearing);
+ * the claim of a due row that 005 has recorded at DRAFT_SAVED (or at ATTENDANCE_SENT with
  * the last defendant confirmed), an in-flight slot taken in the claim, the step planner's attendance
  * order (FR-029, FR-038), the correlation id (FR-017), commit-before-send with a fenced
  * compare-and-set and a pre-send check (FR-005, FR-005a), the call-result table for a command
@@ -10,12 +13,12 @@
  * defaults (FR-033), final moves that release the slot and roll the batch up (FR-012, FR-014), and the
  * dispatch gate (FR-008a).</p>
  *
- * <p>Not built yet: the access re-check and the read step (User Story 3), the save and the share
- * (User Story 1), the template pass, the permission sweep, the write guard and the full transaction
+ * <p>Not built yet: the access re-check (User Story 3), the save and the share (User Story 1), the template pass, the permission sweep, the write guard and the full transaction
  * bounds (User Story 5), and 007's hook ports. A row whose every defendant is confirmed waits for the
  * share step, one event wait at a time, holding its slot.</p>
  *
- * <p>Depends only on {@code pipeline.port} and {@code submit} (the attendance type); never on JDBC,
- * HTTP or Spring.</p>
+ * <p>Depends only on {@code pipeline.port}, {@code submit} (the attendance type) and
+ * {@code search.HearingDraft} (the draft answer, shared with the search); never on JDBC, HTTP or
+ * Spring.</p>
  */
 package uk.gov.hmcts.cp.bulkresulting.pipeline;

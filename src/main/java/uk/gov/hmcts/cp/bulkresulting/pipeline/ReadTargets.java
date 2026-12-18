@@ -34,6 +34,18 @@ public record ReadTargets(List<CaseTargets> cases) {
     }
 
     /**
+     * Every offence id read, once.
+     *
+     * @return the offence ids
+     */
+    public Set<UUID> offenceIds() {
+        final Set<UUID> ids = new LinkedHashSet<>();
+        cases.forEach(caseTargets -> caseTargets.defendants()
+                .forEach(defendant -> ids.addAll(defendant.offenceIds())));
+        return Set.copyOf(ids);
+    }
+
+    /**
      * One case.
      *
      * @param caseId     the case
