@@ -28,6 +28,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplatePrompt;
 public final class DraftBuilder {
 
     private static final String STANDALONE = "standalone";
+    private static final String DEFINITION_MISSING = "failure=definition-missing";
     private static final String PART_TYPE = "TXT";
     private static final Set<String> PART_TYPES = Set.of("NAMEADDRESS", "ADDRESS");
 
@@ -47,7 +48,11 @@ public final class DraftBuilder {
     public static Outcome lines(final HearingRowRef row, final ReadTargets targets, final List<TemplateLine> template,
                                 final Map<UUID, ResultDefinition> definitions, final LocalDate orderedDate) {
         final List<List<Integer>> childIndexes = template.stream().map(line -> childIndexes(template, line)).toList();
-        final Optional<String> failure = IntStream.range(0, template.size())
+        // A missing definition is the root cause wherever its line sits, so it is looked for first.
+        final Optional<String> failure = template.stream()
+                .anyMatch(line -> !definitions.containsKey(line.resultDefinitionId()))
+                ? Optional.of(DEFINITION_MISSING)
+                : IntStream.range(0, template.size())
                 .mapToObj(index -> failure(template, childIndexes, definitions, index))
                 .flatMap(Optional::stream)
                 .findFirst();
@@ -57,14 +62,12 @@ public final class DraftBuilder {
                 orderedDate)));
     }
 
-    /** Why one template line cannot be drafted, if it cannot. */
+    /** Why one template line cannot be drafted, if it cannot; every line's definition is present. */
     private static Optional<String> failure(final List<TemplateLine> template, final List<List<Integer>> childIndexes,
                                             final Map<UUID, ResultDefinition> definitions, final int index) {
         final ResultDefinition definition = definitions.get(template.get(index).resultDefinitionId());
         final String failure;
-        if (definition == null) {
-            failure = "failure=definition-missing";
-        } else if (prompts(template.get(index).prompts(), definition).isEmpty()) {
+        if (prompts(template.get(index).prompts(), definition).isEmpty()) {
             failure = "failure=definition-prompt-missing";
         } else if (ruleType(template, childIndexes, definitions, index).isEmpty()) {
             failure = "failure=child-rule-missing";
