@@ -142,4 +142,18 @@ public interface HearingRows {
      * @return false when lost
      */
     boolean finishShared(PipelineRow row, int version, UUID sharedBy, LocalDate sharedOn);
+
+    /**
+     * The permission sweep (FR-018b; plan.md, Permission withdrawn): in one transaction, the batch
+     * locked, the initiating row validated under its lock, then it and every PENDING or IN_PROGRESS row
+     * of the batch not yet past its re-check, claimed or not, moved to NOT_ELIGIBLE
+     * (PERMISSION_WITHDRAWN), their slots freed and the batch rolled up. Rows past the re-check carry
+     * on. When the initiating row's claim, version, status, step or deadline no longer holds, nothing is
+     * written.
+     *
+     * @param row    the claimed row whose re-check found the permission gone
+     * @param detail the bounded detail
+     * @return the rows moved, the initiating row included; 0 when lost
+     */
+    int withdrawPermission(PipelineRow row, String detail);
 }

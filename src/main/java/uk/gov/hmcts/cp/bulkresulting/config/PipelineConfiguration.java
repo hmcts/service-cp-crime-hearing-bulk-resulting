@@ -14,6 +14,7 @@ import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingReadClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.UsersGroupsPermissionsClient;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.PermissionSweep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadStep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.AccessRecheck;
@@ -156,9 +157,9 @@ public class PipelineConfiguration {
     public PipelineWorker pipelineWorker(final HearingRows rows, final HearingCommands commands,
                                          final ReadStep readStep, final ExpiredWaitRule rule,
                                          final UnconfirmedMove move, final PipelineProperties pipeline) {
-        return new PipelineWorker(rows, commands, readStep, rule, move, new PipelineWorker.Settings(pipeline.eventWait(),
-                pipeline.sendWindow(), new Backoff(pipeline.backoffSteps(), pipeline.backoffRepeat(),
-                pipeline.backoffBudget())));
+        return new PipelineWorker(rows, commands, readStep, new PermissionSweep(rows), rule, move,
+                new PipelineWorker.Settings(pipeline.eventWait(), pipeline.sendWindow(),
+                        new Backoff(pipeline.backoffSteps(), pipeline.backoffRepeat(), pipeline.backoffBudget())));
     }
 
     /**

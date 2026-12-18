@@ -26,6 +26,7 @@ public class PipelineWorker {
     private final HearingRows rows;
     private final HearingCommands commands;
     private final ReadStep readStep;
+    private final PermissionSweep permissionSweep;
     private final ExpiredWaitRule expiredWaitRule;
     private final UnconfirmedMove unconfirmedMove;
     private final Settings settings;
@@ -46,16 +47,18 @@ public class PipelineWorker {
      * @param rows            the row store
      * @param commands        hearing's commands
      * @param readStep        the read step
+     * @param permissionSweep the permission sweep
      * @param expiredWaitRule the expired-wait rule
      * @param unconfirmedMove the move to UNCONFIRMED
      * @param settings        the timings
      */
     public PipelineWorker(final HearingRows rows, final HearingCommands commands, final ReadStep readStep,
-                          final ExpiredWaitRule expiredWaitRule, final UnconfirmedMove unconfirmedMove,
-                          final Settings settings) {
+                          final PermissionSweep permissionSweep, final ExpiredWaitRule expiredWaitRule,
+                          final UnconfirmedMove unconfirmedMove, final Settings settings) {
         this.rows = rows;
         this.commands = commands;
         this.readStep = readStep;
+        this.permissionSweep = permissionSweep;
         this.expiredWaitRule = expiredWaitRule;
         this.unconfirmedMove = unconfirmedMove;
         this.settings = settings;
@@ -115,7 +118,9 @@ public class PipelineWorker {
                     yield "back-off";
                 }
                 case ReadDecision.PermissionWithdrawn withdrawn -> {
-                    finish(row, row.rowVersion(), FinalOutcome.PERMISSION_WITHDRAWN, withdrawn.detail());
+                    if (!permissionSweep.sweep(row, withdrawn.detail())) {
+                        lost(row, "sweep");
+                    }
                     yield "NOT_ELIGIBLE;code=PERMISSION_WITHDRAWN";
                 }
             };

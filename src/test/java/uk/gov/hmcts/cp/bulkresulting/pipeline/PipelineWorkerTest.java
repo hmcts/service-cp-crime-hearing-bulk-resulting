@@ -62,7 +62,7 @@ class PipelineWorkerTest {
 
     @BeforeEach
     void setUp() {
-        worker = new PipelineWorker(rows, commands, readStep, rule, move,
+        worker = new PipelineWorker(rows, commands, readStep, new PermissionSweep(rows), rule, move,
                 new PipelineWorker.Settings(WAIT, WINDOW, BACKOFF));
     }
 
@@ -371,14 +371,29 @@ class PipelineWorkerTest {
         }
 
         @Test
-        void a_permission_withdrawn_should_make_the_row_not_eligible_permission_withdrawn() {
+        void a_permission_withdrawn_should_sweep_the_batch_through_the_store() {
             final String detail = "step=read;dependency=usersgroups;failure=permission-withdrawn";
             when(readStep.read(unread)).thenReturn(new ReadDecision.PermissionWithdrawn(detail));
-            when(rows.finish(unread, 3, FinalOutcome.PERMISSION_WITHDRAWN, detail)).thenReturn(true);
+            when(rows.withdrawPermission(unread, detail)).thenReturn(3);
 
             worker.run(unread);
 
-            verify(rows).finish(unread, 3, FinalOutcome.PERMISSION_WITHDRAWN, detail);
+            verify(rows).withdrawPermission(unread, detail);
+            verify(rows, never()).finish(any(), anyInt(), any(), any());
+            verifyNoInteractions(commands);
+        }
+
+        @Test
+        void a_sweep_whose_initiating_row_moved_on_should_change_nothing_more() {
+            final String detail = "step=read;dependency=usersgroups;failure=permission-withdrawn";
+            when(readStep.read(unread)).thenReturn(new ReadDecision.PermissionWithdrawn(detail));
+            when(rows.withdrawPermission(unread, detail)).thenReturn(0);
+
+            worker.run(unread);
+
+            verify(rows).withdrawPermission(unread, detail);
+            verify(rows, never()).finish(any(), anyInt(), any(), any());
+            verify(rows, never()).waitAgain(any(), any());
             verifyNoInteractions(commands);
         }
 

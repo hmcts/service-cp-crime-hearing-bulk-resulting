@@ -376,6 +376,12 @@ public class JdbcHearingRows implements HearingRows {
         });
     }
 
+    @Override
+    public int withdrawPermission(final PipelineRow row, final String detail) {
+        // Seam: only the initiating row is moved until the sweep is built.
+        return finish(row, row.rowVersion(), FinalOutcome.PERMISSION_WITHDRAWN, detail) ? 1 : 0;
+    }
+
     /** Two parameters that may be null, which {@link Map#of} does not hold. */
     private static Map<String, Object> nullable(final String firstName, final Object first, final String secondName,
                                                 final Object second) {
