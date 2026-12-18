@@ -80,7 +80,7 @@ Named by 004's plan.
 
 | Call | When | Records |
 |---|---|---|
-| `attemptEnded`: `CpOperation`, origin, step, outcome, HTTP status or failure kind, elapsed, attempt number, retried or final | each attempt of each CP call, also from 001 to 003's `CpHttpClient` (`getJson` and `getJsonOrAbsent`), once 004's port is on `main` | `bulk.cp.call.duration`, `bulk.cp.call.retries`; `cp call retried` / `cp call failed` lines |
+| `attemptEnded`: `CpOperation`, origin, step, outcome, HTTP status or failure kind (telemetry.md's `failureKind` set, `send_window` included), elapsed, attempt number, retried or final | each attempt of each CP call, also from 001 to 003's `CpHttpClient` (`getJson` and `getJsonOrAbsent`), once 004's port is on `main` | `bulk.cp.call.duration`, `bulk.cp.call.retries`; `cp call retried` / `cp call failed` lines |
 
 ## 005 `OutcomeEventObserver` (default `NoOpOutcomeEventObserver`)
 
