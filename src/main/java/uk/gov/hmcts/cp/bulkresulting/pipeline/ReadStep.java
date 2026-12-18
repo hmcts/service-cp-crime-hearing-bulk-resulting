@@ -29,7 +29,8 @@ import uk.gov.hmcts.cp.bulkresulting.search.HearingDraft;
  *     or, flagged with no shared line, a back-off.</li>
  *     <li>Otherwise the first failing check of MULTI_DAY, WRONG_DATE, WRONG_COURT, HAS_APPLICATION,
  *     NO_OFFENCES (FR-019a).</li>
- *     <li>Otherwise {@code get-draft-result-v2} (FR-021): no draft is L = 0; a versioned draft whose
+ *     <li>Otherwise {@code get-draft-result-v2} (FR-021): no draft is L = 0, or L = the version of an
+ *     empty draft (plan.md, Draft rule); a versioned draft whose
  *     version the draft-ownership record names is bulk's own leftover, L = that version; any other
  *     draft is DRAFT_IN_PROGRESS.</li>
  * </ol>
@@ -139,8 +140,8 @@ public class ReadStep {
 
     private ReadDecision draft(final PipelineRow row, final HearingRead hearing, final HearingDraft draft) {
         final ReadDecision decision;
-        if (draft instanceof HearingDraft.None) {
-            decision = new ReadDecision.Recorded(0, hearing.targets());
+        if (draft instanceof HearingDraft.None none) {
+            decision = new ReadDecision.Recorded(none.version(), hearing.targets());
         } else if (draft instanceof HearingDraft.Versioned versioned && bulksOwn(row, versioned.version())) {
             decision = new ReadDecision.Recorded(versioned.version(), hearing.targets());
         } else {

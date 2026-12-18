@@ -8,7 +8,11 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
  * Classifies hearing's {@code get-draft-result-v2} answer without reading the draft's content.
  *
  * <ul>
- *     <li>a top-level {@code version} that is a whole number: a draft with that version;</li>
+ *     <li>a top-level {@code version} that is a whole number, with {@code resultLines} absent or an
+ *     empty object: no draft, with that version as the day's last (an empty draft, as hearing keeps it
+ *     once a clerk deletes every result line; decided 18 Dec 2026);</li>
+ *     <li>a top-level {@code version} that is a whole number, with result lines: a draft with that
+ *     version;</li>
  *     <li>no {@code version}, a string {@code body} and an object {@code __metadata__}: the
  *     compressed form, a draft that is not bulk's;</li>
  *     <li>no {@code version} and a {@code targets} array (possibly empty): no draft;</li>
@@ -19,6 +23,7 @@ public final class DraftAnswerParser {
 
     private static final String DEPENDENCY = "hearing";
     private static final String VERSION = "version";
+    private static final String RESULT_LINES = "resultLines";
     private static final int HTTP_OK = 200;
 
     private DraftAnswerParser() {
@@ -37,7 +42,7 @@ public final class DraftAnswerParser {
         }
         final HearingDraft draft;
         if (body.has(VERSION)) {
-            draft = versioned(body.get(VERSION));
+            draft = versioned(body.get(VERSION), body.get(RESULT_LINES));
         } else if (body.path("body").isString() && body.path("__metadata__").isObject()) {
             draft = new HearingDraft.NotBulks();
         } else if (body.path("targets").isArray()) {
@@ -48,11 +53,12 @@ public final class DraftAnswerParser {
         return draft;
     }
 
-    private static HearingDraft versioned(final JsonNode version) {
+    private static HearingDraft versioned(final JsonNode version, final JsonNode resultLines) {
         if (!version.isIntegralNumber() || !version.canConvertToInt()) {
             throw unusable("a version that is not a whole number");
         }
-        return new HearingDraft.Versioned(version.intValue());
+        final boolean empty = resultLines == null || resultLines.isObject() && resultLines.isEmpty();
+        return empty ? new HearingDraft.None(version.intValue()) : new HearingDraft.Versioned(version.intValue());
     }
 
     /**

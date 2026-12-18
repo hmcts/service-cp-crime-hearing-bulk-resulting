@@ -347,7 +347,9 @@ public class HearingSearchService {
             return kept;
         }
 
-        // Bulk's own draft is the one whose version bulk recorded for the hearing and date.
+        // Bulk's own draft is the one whose version bulk recorded for the hearing and date. An empty
+        // draft is no draft, whatever its version. Every variant is named so a new one fails to compile.
+        @SuppressWarnings("PMD.UnusedLocalVariable")
         private static boolean isBulksOrNone(final UUID hearingId, final HearingDraft hearingDraft,
                                              final BatchSnapshot snapshot) {
             final Integer written = snapshot.versionsWritten().get(hearingId);
