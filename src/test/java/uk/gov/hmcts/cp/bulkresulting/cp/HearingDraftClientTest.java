@@ -121,6 +121,14 @@ class HearingDraftClientTest {
             assertThat(client.draft(HEARING, DAY, CALLER)).isEqualTo(new HearingDraft.None(5));
         }
 
+        @Test
+        void draft_with_a_whole_number_version_and_an_empty_result_lines_array_should_be_a_draft_with_that_version() {
+            // Only resultLines absent or an empty object is an empty draft (plan.md, Draft rule).
+            answer("{\"version\":5,\"resultLines\":[]}");
+
+            assertThat(client.draft(HEARING, DAY, CALLER)).isEqualTo(new HearingDraft.Versioned(5));
+        }
+
         @ParameterizedTest
         @ValueSource(strings = {"", "null", "{}", "[]", "{\"version\":\"3\",\"targets\":[]}",
             "{\"version\":2.5,\"targets\":[]}", "{\"version\":null,\"targets\":[]}",

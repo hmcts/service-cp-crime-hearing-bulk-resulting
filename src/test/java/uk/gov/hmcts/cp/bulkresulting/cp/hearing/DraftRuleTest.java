@@ -67,6 +67,15 @@ class DraftRuleTest {
         }
 
         @ParameterizedTest
+        @ValueSource(strings = {"{\"version\":4,\"resultLines\":[]}", "{\"version\":4,\"resultLines\":null}",
+            "{\"version\":4,\"resultLines\":\"x\"}"})
+        void classify_an_integer_version_with_result_lines_neither_absent_nor_an_empty_object_should_be_a_draft(
+                final String body) {
+            // Only resultLines absent or an empty object is an empty draft (plan.md, Draft rule).
+            assertThat(classify(body)).isEqualTo(new HearingDraft.Versioned(4));
+        }
+
+        @ParameterizedTest
         @ValueSource(strings = {"{\"body\":\"H4sIAAAAAAAA\",\"__metadata__\":{\"compressed\":true}}",
             "{\"body\":\"x\",\"__metadata__\":{},\"resultLines\":{}}"})
         void classify_the_compressed_form_should_be_a_draft_that_is_not_bulks(final String body) {
