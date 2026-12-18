@@ -16,6 +16,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -62,6 +63,8 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
 public class JdbcHearingRows implements HearingRows {
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
+    private static final Pattern UUID_TEXT =
+            Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
     private static final String BULK_ID = "bulkId";
     private static final String HEARING_ID = "hearingId";
     private static final String VERSION = "version";
@@ -148,10 +151,12 @@ public class JdbcHearingRows implements HearingRows {
                         JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
                         WHERE h.status = 'PENDING' AND h.next_attempt_at <= now()
                           AND (h.claim_token IS NULL OR h.claim_expires_at < now())
+                          AND NOT h.bulk_id = ANY(:skipped)
                         GROUP BY h.bulk_id, b.batch_ref, b.bulk_id, b.created_at
                         ORDER BY min(h.next_attempt_at), b.created_at, h.bulk_id
                         LIMIT :limit""")
                 .param("limit", limit)
+                .param("skipped", skipped.toArray(new UUID[0]))
                 .query((rs, rowNum) -> new DueBatch(rs.getObject("bulk_id", UUID.class),
                         rs.getObject("log_ref", UUID.class)))
                 .list();
@@ -159,7 +164,7 @@ public class JdbcHearingRows implements HearingRows {
 
     /**
      * The stored template's links: each line's {@code lineId} and {@code childLineIds}, as 003 wrote
-     * them; a link that is not a UUID string is a store fault.
+     * them; a line id or link that is not a UUID string is a store fault, answered empty.
      */
     @Override
     @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
@@ -168,22 +173,22 @@ public class JdbcHearingRows implements HearingRows {
                 .param(BULK_ID, bulkId).query(String.class).single();
         final List<TemplateLine> lines = new ArrayList<>();
         for (final JsonNode line : MAPPER.readTree(json)) {
-            final List<UUID> children = new ArrayList<>();
-            for (final JsonNode child : line.path("childLineIds")) {
-                children.add(uuid(child));
-            }
+            final List<JsonNode> links = new ArrayList<>();
+            line.path("childLineIds").forEach(links::add);
             final JsonNode lineId = line.path("lineId");
-            lines.add(new TemplateLine(lineId.isMissingNode() || lineId.isNull() ? null : uuid(lineId), children,
+            final boolean noId = lineId.isMissingNode() || lineId.isNull();
+            if (!links.stream().allMatch(JdbcHearingRows::isUuid) || !noId && !isUuid(lineId)) {
+                return Optional.empty();
+            }
+            lines.add(new TemplateLine(noId ? null : UUID.fromString(lineId.asString()),
+                    links.stream().map(link -> UUID.fromString(link.asString())).toList(),
                     null, null, null, null, null, null, null, null));
         }
         return Optional.of(lines);
     }
 
-    private static UUID uuid(final JsonNode node) {
-        if (!node.isString()) {
-            throw new IllegalStateException("A stored template link is not a line id");
-        }
-        return UUID.fromString(node.asString());
+    private static boolean isUuid(final JsonNode node) {
+        return node.isString() && UUID_TEXT.matcher(node.asString()).matches();
     }
 
     @Override
