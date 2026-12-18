@@ -676,6 +676,30 @@ class PipelineWorkerTest {
             verifyNoInteractions(commands);
             verify(rows, never()).recordShareSent(any(), any(), any());
         }
+
+        @Test
+        void a_store_fault_reading_the_batch_should_escape_with_nothing_written_or_sent() {
+            when(batches.shareBatch(PipelineFixtures.BULK))
+                    .thenThrow(new IllegalStateException("A batch at the share has no clerk profile"));
+
+            assertThatThrownBy(() -> worker.run(row)).isInstanceOf(IllegalStateException.class);
+
+            verifyNoInteractions(commands);
+            verify(rows, never()).recordShareSent(any(), any(), any());
+        }
+
+        @Test
+        void a_template_link_to_no_line_should_escape_with_nothing_written_or_sent() {
+            final TemplateLine dangling = new TemplateLine(UUID.fromString("10000000-0000-4000-8000-0000000000aa"),
+                    List.of(UUID.fromString("10000000-0000-4000-8000-0000000000bb")), UUID.randomUUID(), "WDN",
+                    "Synthetic withdrawn", ResultLevel.OFFENCE, "F", null, null, List.of());
+            when(batches.shareBatch(PipelineFixtures.BULK)).thenReturn(new ShareBatch(List.of(dangling), CLERK));
+
+            assertThatThrownBy(() -> worker.run(row)).isInstanceOf(IllegalStateException.class);
+
+            verifyNoInteractions(commands);
+            verify(rows, never()).recordShareSent(any(), any(), any());
+        }
     }
 
     @Nested
