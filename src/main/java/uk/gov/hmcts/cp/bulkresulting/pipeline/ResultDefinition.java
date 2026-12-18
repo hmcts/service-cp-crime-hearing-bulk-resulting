@@ -10,7 +10,7 @@ import java.util.UUID;
  * @param id                    the result definition
  * @param resultDefinitionGroup the group, written on each draft line; null when absent
  * @param prompts               the definition's prompts
- * @param children              the definition's child definitions, with their rule types
+ * @param children              the definition's child rules ({@code resultDefinitionRules}): child and rule type
  */
 public record ResultDefinition(UUID id, String resultDefinitionGroup, List<Prompt> prompts, List<Child> children) {
 

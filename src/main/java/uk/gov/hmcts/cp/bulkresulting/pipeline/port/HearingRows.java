@@ -80,7 +80,8 @@ public interface HearingRows {
 
     /**
      * (b): records the save as sent before the call: step DRAFT_SENT, the id current; when the id is
-     * new, {@code attempts} is 0 and {@code step_started_at} now.
+     * new, {@code attempts} is 0 and {@code step_started_at} now, unless a back-off of the save's
+     * reference data read already set it (FR-035: the budget runs from the start of the step).
      *
      * @param row           the claimed row
      * @param correlationId the save's id

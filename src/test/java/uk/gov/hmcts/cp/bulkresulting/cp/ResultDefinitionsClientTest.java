@@ -49,13 +49,15 @@ class ResultDefinitionsClientTest {
     private static final UUID CHILD = UUID.fromString("20000000-0000-4000-8000-000000000002");
     private static final UUID PROMPT = UUID.fromString("40000000-0000-4000-8000-000000000001");
     private static final UUID PART = UUID.fromString("40000000-0000-4000-8000-000000000002");
+    /** The by-ids answer as reference data gives it: children's rules in resultDefinitionRules, the other list null. */
     private static final String BODY = """
             {"resultDefinitions": [
               {"id": "%s", "resultDefinitionGroup": "Synthetic group", "label": "ignored",
                "prompts": [{"id": "%s", "reference": "dateToAttend", "type": "DATE"},
                            {"id": "%s", "reference": "addressLine1", "type": "ADDRESS",
                             "referenceDataKey": "attendAddress", "componentLabel": "Address"}],
-               "childResultDefinitions": [{"childResultDefinitionId": "%s", "ruleType": "mandatory"}]},
+               "childResultDefinitions": null,
+               "resultDefinitionRules": [{"childResultDefinitionId": "%s", "ruleType": "mandatory"}]},
               {"id": "%s"}]}""".formatted(PARENT, PROMPT, PART, CHILD, CHILD);
     private static final WireMockServer WIREMOCK = new WireMockServer(Loopback.wireMockOptions());
 
@@ -140,7 +142,7 @@ class ResultDefinitionsClientTest {
     @Test
     void null_prompts_and_children_should_be_read_as_none() {
         answer(okJson("{\"resultDefinitions\": [{\"id\": \"" + PARENT + "\", \"prompts\": null,"
-                + " \"childResultDefinitions\": null}]}"));
+                + " \"resultDefinitionRules\": null}]}"));
 
         assertThat(read()).isEqualTo(new QueryResult.Ok<>(Map.of(PARENT,
                 new ResultDefinition(PARENT, null, List.of(), List.of()))));
@@ -160,8 +162,12 @@ class ResultDefinitionsClientTest {
         "{\"resultDefinitions\": [{\"id\": \"not-a-uuid\"}]}",
         "{\"resultDefinitions\": [{\"id\": \"20000000-0000-4000-8000-000000000001\", \"prompts\": {}}]}",
         "{\"resultDefinitions\": [{\"id\": \"20000000-0000-4000-8000-000000000001\", \"prompts\": [{}]}]}",
+        "{\"resultDefinitions\": [{\"id\": \"20000000-0000-4000-8000-000000000001\", \"prompts\": [{\"id\":"
+            + " \"30000000-0000-4000-8000-000000000001\", \"reference\": \"dateToAttend\"}]}]}",
+        "{\"resultDefinitions\": [{\"id\": \"20000000-0000-4000-8000-000000000001\", \"prompts\": [{\"id\":"
+            + " \"30000000-0000-4000-8000-000000000001\", \"reference\": \"dateToAttend\", \"type\": null}]}]}",
         "{\"resultDefinitions\": [{\"id\": \"20000000-0000-4000-8000-000000000001\","
-            + " \"childResultDefinitions\": [{\"ruleType\": \"optional\"}]}]}"})
+            + " \"resultDefinitionRules\": [{\"ruleType\": \"optional\"}]}]}"})
     void an_answer_lacking_what_the_save_needs_should_be_unreadable(final String body) {
         answer(okJson(body));
 

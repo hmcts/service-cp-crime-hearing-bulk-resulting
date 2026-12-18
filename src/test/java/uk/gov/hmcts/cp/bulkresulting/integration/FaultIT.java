@@ -1155,6 +1155,32 @@ class FaultIT {
         }
 
         @Test
+        void a_first_save_after_a_back_off_whose_budget_ends_after_its_b_should_not_be_sent_and_its_next_claim_should_fail_it() {
+            // A reference data back-off at READ started the save's budget; the save's id is new, so this is
+            // not a retry of a command, but the step's budget still binds the pre-send check (FR-035).
+            seed("READ", "attempts = 1, step_started_at = now() - interval '15 minutes' + interval '2 seconds'");
+            final FaultyRows rows = instance();
+            rows.beforePreSend(FaultIT.this::awaitBudgetSpent);
+
+            worker(rows, commands(), WAIT).run(claim(rows));
+
+            assertThat(commandsSent()).isEmpty();
+            assertThat(stored()).containsEntry("step", "READ").containsEntry("attempts", 1)
+                    .containsEntry("failure_detail", "step=save;failure=pre-send-check").containsEntry("due", true);
+
+            final FaultyRows next = instance();
+            next.beforePreSend(() -> {
+                throw new AssertionError("no pre-send check: the budget is spent at the claim");
+            });
+            worker(next, commands(), WAIT).run(claim(next));
+
+            assertThat(commandsSent()).isEmpty();
+            assertThat(stored()).containsEntry("status", "TECHNICAL_FAILURE")
+                    .containsEntry("failure_code", "DEPENDENCY_UNAVAILABLE").containsEntry("unclaimed", true);
+            assertThat(holdsSlot()).isFalse();
+        }
+
+        @Test
         void a_repeat_at_attempts_0_whose_budget_ends_after_its_b_should_not_be_sent_and_its_next_claim_should_fail_it() {
             seed("ATTENDANCE_SENT", "pending_defendant_id = '" + D1 + "', command_correlation_id = '"
                     + PipelineRows.attendanceId(hearing, D1) + "', attempts = 0,"

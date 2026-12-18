@@ -19,6 +19,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
@@ -80,7 +81,7 @@ class SaveAndShareIT {
             {"resultDefinitions": [
               {"id": "%s", "resultDefinitionGroup": "Synthetic warrants",
                "prompts": [{"id": "40000000-0000-4000-8000-000000000001", "reference": "dateToAttend", "type": "DATE"}],
-               "childResultDefinitions": [{"childResultDefinitionId": "%s", "ruleType": "optional"}]},
+               "resultDefinitionRules": [{"childResultDefinitionId": "%s", "ruleType": "optional"}]},
               {"id": "%s", "resultDefinitionGroup": "Synthetic conditions", "prompts": []}]}"""
             .formatted(PARENT_DEFINITION, CHILD_DEFINITION, CHILD_DEFINITION);
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
@@ -178,6 +179,11 @@ class SaveAndShareIT {
                         VALUES (:b, :h, 'IN_PROGRESS', 'READ', 1, CAST(:t AS jsonb), :v, now(),
                                 now() - interval '1 second')""")
                 .param("b", BULK).param("h", hearingId).param("t", TARGETS).param("v", versionRead).update();
+    }
+
+    private OffsetDateTime stepStartedAt(final UUID hearingId) {
+        return jdbc.sql("SELECT step_started_at FROM bulk_resulting_hearing WHERE hearing_id = :h")
+                .param("h", hearingId).query(OffsetDateTime.class).single();
     }
 
     private static String saveId(final UUID hearingId, final LocalDate hearingDate) {
@@ -341,7 +347,7 @@ class SaveAndShareIT {
         void a_template_line_with_no_definition_on_the_date_should_be_template_link_with_no_command() {
             WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).willReturn(okJson("""
                     {"resultDefinitions": [{"id": "%s", "prompts": [{"id": "40000000-0000-4000-8000-000000000001",
-                      "reference": "dateToAttend", "type": "DATE"}], "childResultDefinitions": [
+                      "reference": "dateToAttend", "type": "DATE"}], "resultDefinitionRules": [
                       {"childResultDefinitionId": "%s", "ruleType": "optional"}]}]}"""
                     .formatted(PARENT_DEFINITION, CHILD_DEFINITION))));
             final UUID hearing = UUID.randomUUID();
@@ -374,6 +380,30 @@ class SaveAndShareIT {
                     .containsEntry("failure_detail", "step=save;dependency=referencedata;status=503")
                     .containsEntry("unclaimed", true).containsEntry("due", false);
             assertThat(secondsUntilDue(hearing)).as("the first back-off").isBetween(3.0, 5.5);
+        }
+
+        @Test
+        void a_save_after_a_reference_data_back_off_should_keep_the_budget_that_back_off_started() {
+            WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH))
+                    .willReturn(aResponse().withStatus(503)));
+            final UUID hearing = UUID.randomUUID();
+            batch(YESTERDAY);
+            read(hearing, 0);
+            poller.poll();
+            assertThat(stored(hearing)).as("the back-off started the save's budget").containsEntry("step", "READ")
+                    .containsEntry("attempts", 1).containsEntry("started", true);
+            jdbc.sql("UPDATE bulk_resulting_hearing SET next_attempt_at = now() - interval '1 second'"
+                            + " WHERE hearing_id = :h")
+                    .param("h", hearing).update();
+            final OffsetDateTime started = stepStartedAt(hearing);
+            WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).willReturn(okJson(DEFINITIONS)));
+
+            poller.poll();
+
+            assertThat(commandsSent()).hasSize(1);
+            assertThat(stored(hearing)).containsEntry("step", "DRAFT_SENT").containsEntry("attempts", 0);
+            assertThat(stepStartedAt(hearing)).as("FR-035: one budget from the start of the step")
+                    .isEqualTo(started);
         }
     }
 

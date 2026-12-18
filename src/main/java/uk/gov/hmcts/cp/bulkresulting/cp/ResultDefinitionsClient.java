@@ -20,8 +20,9 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ResultDefinitions;
  * result is classified by FR-034's query column ({@link PipelineQueryHttp}). Only the fields the draft
  * needs are read: each definition's {@code id} and {@code resultDefinitionGroup}, its prompts'
  * {@code id}, {@code reference}, {@code type}, {@code referenceDataKey} and {@code componentLabel},
- * and its child definitions' {@code childResultDefinitionId} and {@code ruleType}. A 2xx with no
- * {@code resultDefinitions} array, or a definition, prompt or child with no id, is unreadable. A
+ * and its child rules' ({@code resultDefinitionRules}) {@code childResultDefinitionId} and
+ * {@code ruleType}. A 2xx with no {@code resultDefinitions} array, a definition, prompt or rule with no
+ * id, or a prompt with no type, is unreadable. A
  * definition missing on the date is simply absent from the answer; the draft builder decides what that
  * means.
  */
@@ -73,14 +74,21 @@ public class ResultDefinitionsClient implements ResultDefinitions {
         return new ResultDefinition(uuid(definition, ID),
                 JsonFields.text(definition, "resultDefinitionGroup").orElse(null),
                 array(definition, "prompts").stream().map(prompt -> new ResultDefinition.Prompt(uuid(prompt, ID),
-                        text(prompt, "reference"), text(prompt, "type"), text(prompt, "referenceDataKey"),
+                        text(prompt, "reference"), required(prompt, "type"), text(prompt, "referenceDataKey"),
                         text(prompt, "componentLabel"))).toList(),
-                array(definition, "childResultDefinitions").stream().map(child -> new ResultDefinition.Child(
-                        uuid(child, "childResultDefinitionId"), text(child, "ruleType"))).toList());
+                // Reference data's stored payload names the children's rules resultDefinitionRules; the
+                // by-ids query returns that payload as stored, although its response schema omits the field.
+                array(definition, "resultDefinitionRules").stream().map(rule -> new ResultDefinition.Child(
+                        uuid(rule, "childResultDefinitionId"), text(rule, "ruleType"))).toList());
     }
 
     private static String text(final JsonNode node, final String field) {
         return JsonFields.text(node, field).orElse(null);
+    }
+
+    /** A field the draft cannot be written without: absent, null or blank is an unreadable answer. */
+    private static String required(final JsonNode node, final String field) {
+        return JsonFields.text(node, field).orElseThrow(UnreadableAnswerException::new);
     }
 
     /** A field absent or null is empty; present, it must be an array. */

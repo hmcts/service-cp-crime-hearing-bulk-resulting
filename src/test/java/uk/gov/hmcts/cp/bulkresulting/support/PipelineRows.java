@@ -36,7 +36,7 @@ public final class PipelineRows {
     /** Reference data's synthetic definition of the template's one line, on the hearing date. */
     public static final String DEFINITIONS = """
             {"resultDefinitions": [{"id": "20000000-0000-4000-8000-000000000001",
-              "resultDefinitionGroup": "Synthetic group", "prompts": [], "childResultDefinitions": []}]}""";
+              "resultDefinitionGroup": "Synthetic group", "prompts": [], "resultDefinitionRules": []}]}""";
     /** A synthetic clerk profile, as 003 stores it. */
     public static final String CLERK = """
             {"userId": "77777777-7777-4777-8777-777777777777", "firstName": "Synthetic", "lastName": "Clerk"}""";

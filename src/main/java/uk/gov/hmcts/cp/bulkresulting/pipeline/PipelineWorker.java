@@ -276,12 +276,14 @@ public class PipelineWorker {
             case DraftBuilder.Built built -> {
                 final String correlationId = CorrelationId.save(row.ref(), row.batch().hearingDate(), row.attempt())
                         .value();
-                final boolean retry = correlationId.equals(row.commandCorrelationId()) && row.attempts() > 0;
+                // The pre-send check tests the step's budget whenever one is running: on a retry of the save,
+                // and on a first save after a back-off of the step (reference data), whose id is new (FR-035).
+                final boolean budgetRunning = row.attempts() > 0;
                 final SaveCommand command = new SaveCommand(row.batch().submitterId(), correlationId,
                         row.ref().hearingId(), row.batch().hearingDate(), row.versionRead() + 1, built.lines());
                 final long prepared = System.nanoTime();
                 rows.recordSaveSent(row, correlationId, settings.eventWait())
-                        .ifPresentOrElse(version -> send(row, version, retry, SAVE_STEP,
+                        .ifPresentOrElse(version -> send(row, version, budgetRunning, SAVE_STEP,
                                         window -> commands.save(command, window), prepared),
                                 () -> lost(row, "record"));
             }

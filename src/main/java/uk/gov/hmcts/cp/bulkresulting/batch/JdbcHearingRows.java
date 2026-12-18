@@ -436,7 +436,11 @@ public class JdbcHearingRows implements HearingRows {
                 .optional());
     }
 
-    /** The save's (b): step DRAFT_SENT, its id current; a new id starts the save's budget (row contract). */
+    /**
+     * The save's (b): step DRAFT_SENT, its id current. A new id starts the save's budget unless a back-off
+     * of the step (its reference data read or the re-check) already started it: FR-035's 15 minutes run
+     * from the start of the step (row contract).
+     */
     @Override
     public Optional<Integer> recordSaveSent(final PipelineRow row, final String correlationId,
                                             final Duration eventWait) {
@@ -446,7 +450,8 @@ public class JdbcHearingRows implements HearingRows {
                                attempts = CASE WHEN command_correlation_id IS DISTINCT FROM :correlationId
                                                THEN 0 ELSE attempts END,
                                step_started_at = CASE WHEN command_correlation_id IS DISTINCT FROM :correlationId
-                                                      THEN now() ELSE step_started_at END,
+                                                      THEN COALESCE(step_started_at, now())
+                                                      ELSE step_started_at END,
                                command_correlation_id = :correlationId,
                                next_attempt_at = now() + :waitMillis * interval '1 millisecond',
                                row_version = row_version + 1, updated_at = now()""" + FENCE + RETURNING_VERSION)
