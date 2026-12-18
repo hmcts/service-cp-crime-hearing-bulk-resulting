@@ -414,17 +414,18 @@ public class JdbcHearingRows implements HearingRows {
             int moved = 0;
             if (locked.stream().anyMatch(candidate -> candidate.isStillClaimedAsJudged(row))
                     && withdraw(bulkId, initiating, row.rowVersion(), detail, row.claimToken()) == 1) {
-                BatchRollup.freeSlotAndRollUp(jdbcClient, bulkId, initiating, slotHolders.contains(initiating));
+                BatchRollup.freeSlot(jdbcClient, bulkId, initiating, slotHolders.contains(initiating));
                 moved = 1;
                 for (final LockedRow other : locked) {
                     if (!other.hearingId().equals(initiating) && other.notYetPastRecheck()) {
                         BatchRollup.exactlyOne(withdraw(bulkId, other.hearingId(), other.rowVersion(), detail, null),
                                 "permission sweep");
-                        BatchRollup.freeSlotAndRollUp(jdbcClient, bulkId, other.hearingId(),
+                        BatchRollup.freeSlot(jdbcClient, bulkId, other.hearingId(),
                                 slotHolders.contains(other.hearingId()));
                         moved++;
                     }
                 }
+                BatchRollup.rollUp(jdbcClient, bulkId);
             }
             return moved;
         });

@@ -26,6 +26,22 @@ final class BatchRollup {
      */
     /* default */ static void freeSlotAndRollUp(final JdbcClient jdbcClient, final UUID bulkId, final UUID hearingId,
                                                  final boolean heldSlot) {
+        freeSlot(jdbcClient, bulkId, hearingId, heldSlot);
+        rollUp(jdbcClient, bulkId);
+    }
+
+    /**
+     * Frees the row's slot only; a caller that moves several rows in one transaction frees each and
+     * then rolls the batch up once with {@link #rollUp}.
+     *
+     * @param jdbcClient the JDBC client, in the caller's transaction
+     * @param bulkId     the batch
+     * @param hearingId  the hearing
+     * @param heldSlot   whether the caller found, and locked, a slot held by the row
+     * @throws IllegalStateException when the release changed other than the one slot held
+     */
+    /* default */ static void freeSlot(final JdbcClient jdbcClient, final UUID bulkId, final UUID hearingId,
+                                        final boolean heldSlot) {
         final int released = jdbcClient.sql("""
                         UPDATE bulk_inflight SET bulk_id = NULL, hearing_id = NULL, taken_at = NULL
                         WHERE bulk_id = :bulkId AND hearing_id = :hearingId""")
@@ -35,6 +51,16 @@ final class BatchRollup {
         if (released != (heldSlot ? 1 : 0)) {
             throw new IllegalStateException("A slot release changed " + released + " rows");
         }
+    }
+
+    /**
+     * Recomputes the batch's counts and, once no row is open, its status.
+     *
+     * @param jdbcClient the JDBC client, in the caller's transaction
+     * @param bulkId     the batch
+     * @throws IllegalStateException when the roll-up changed other than the one batch row
+     */
+    /* default */ static void rollUp(final JdbcClient jdbcClient, final UUID bulkId) {
         exactlyOne(jdbcClient.sql("""
                         UPDATE bulk_resulting b
                            SET hearing_count = s.total, not_taken_count = s.not_taken, done_count = s.done,
