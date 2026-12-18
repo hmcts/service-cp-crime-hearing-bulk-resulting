@@ -11,6 +11,9 @@ final class BatchRollup {
 
     private static final int ONE_ROW = 1;
 
+    /** For a transaction bounded once at its start, not before each statement: checks nothing. */
+    /* default */ static final Runnable UNBOUNDED = () -> {};
+
     private BatchRollup() {
     }
 
@@ -21,13 +24,14 @@ final class BatchRollup {
      * @param bulkId     the batch
      * @param hearingId  the hearing
      * @param heldSlot   whether the caller found, and locked, a slot held by the row
+     * @param bound      run before each statement: the caller's transaction bounds
      * @throws IllegalStateException when the release changed other than the one slot held, so that the
      *                               whole transaction rolls back (004 data model, slot writes)
      */
     /* default */ static void freeSlotAndRollUp(final JdbcClient jdbcClient, final UUID bulkId, final UUID hearingId,
-                                                 final boolean heldSlot) {
-        freeSlot(jdbcClient, bulkId, hearingId, heldSlot);
-        rollUp(jdbcClient, bulkId);
+                                                 final boolean heldSlot, final Runnable bound) {
+        freeSlot(jdbcClient, bulkId, hearingId, heldSlot, bound);
+        rollUp(jdbcClient, bulkId, bound);
     }
 
     /**
@@ -38,10 +42,12 @@ final class BatchRollup {
      * @param bulkId     the batch
      * @param hearingId  the hearing
      * @param heldSlot   whether the caller found, and locked, a slot held by the row
+     * @param bound      run before the statement: the caller's transaction bounds
      * @throws IllegalStateException when the release changed other than the one slot held
      */
     /* default */ static void freeSlot(final JdbcClient jdbcClient, final UUID bulkId, final UUID hearingId,
-                                        final boolean heldSlot) {
+                                        final boolean heldSlot, final Runnable bound) {
+        bound.run();
         final int released = jdbcClient.sql("""
                         UPDATE bulk_inflight SET bulk_id = NULL, hearing_id = NULL, taken_at = NULL
                         WHERE bulk_id = :bulkId AND hearing_id = :hearingId""")
@@ -58,9 +64,11 @@ final class BatchRollup {
      *
      * @param jdbcClient the JDBC client, in the caller's transaction
      * @param bulkId     the batch
+     * @param bound      run before the statement: the caller's transaction bounds
      * @throws IllegalStateException when the roll-up changed other than the one batch row
      */
-    /* default */ static void rollUp(final JdbcClient jdbcClient, final UUID bulkId) {
+    /* default */ static void rollUp(final JdbcClient jdbcClient, final UUID bulkId, final Runnable bound) {
+        bound.run();
         exactlyOne(jdbcClient.sql("""
                         UPDATE bulk_resulting b
                            SET hearing_count = s.total, not_taken_count = s.not_taken, done_count = s.done,

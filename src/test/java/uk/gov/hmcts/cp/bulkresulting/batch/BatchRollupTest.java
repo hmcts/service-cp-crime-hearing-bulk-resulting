@@ -28,17 +28,17 @@ class BatchRollupTest {
 
     @Test
     void a_release_that_matches_the_held_slot_should_pass() {
-        assertThatCode(() -> BatchRollup.freeSlotAndRollUp(releasing(1), BULK, HEARING, true))
+        assertThatCode(() -> BatchRollup.freeSlotAndRollUp(releasing(1), BULK, HEARING, true, BatchRollup.UNBOUNDED))
                 .doesNotThrowAnyException();
-        assertThatCode(() -> BatchRollup.freeSlotAndRollUp(releasing(0), BULK, HEARING, false))
+        assertThatCode(() -> BatchRollup.freeSlotAndRollUp(releasing(0), BULK, HEARING, false, BatchRollup.UNBOUNDED))
                 .doesNotThrowAnyException();
     }
 
     @Test
     void a_release_that_changed_other_than_the_held_slot_should_throw_to_roll_back() {
-        assertThatThrownBy(() -> BatchRollup.freeSlotAndRollUp(releasing(0), BULK, HEARING, true))
+        assertThatThrownBy(() -> BatchRollup.freeSlotAndRollUp(releasing(0), BULK, HEARING, true, BatchRollup.UNBOUNDED))
                 .isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> BatchRollup.freeSlotAndRollUp(releasing(1), BULK, HEARING, false))
+        assertThatThrownBy(() -> BatchRollup.freeSlotAndRollUp(releasing(1), BULK, HEARING, false, BatchRollup.UNBOUNDED))
                 .isInstanceOf(IllegalStateException.class);
     }
 

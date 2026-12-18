@@ -1,6 +1,8 @@
 package uk.gov.hmcts.cp.bulkresulting.pipeline;
 
+import java.time.Duration;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 import uk.gov.hmcts.cp.bulkresulting.submit.AttendanceType;
@@ -28,6 +30,11 @@ public final class PipelineFixtures {
     public static final UUID COURT = UUID.fromString("11111111-1111-4111-8111-111111111111");
     /** The claim. */
     public static final UUID TOKEN = UUID.fromString("e0000000-0000-4000-8000-000000000001");
+
+    /** The claim's processing deadline, on the database clock: an hour from the class's loading. */
+    public static final OffsetDateTime DEADLINE = OffsetDateTime.now().plusHours(1);
+    /** The same deadline on the monotonic clock. */
+    public static final long DEADLINE_NANOS = System.nanoTime() + Duration.ofHours(1).toNanos();
 
     private PipelineFixtures() {
     }
@@ -77,7 +84,8 @@ public final class PipelineFixtures {
                                   final boolean recheckPassed) {
         return new PipelineRow(new HearingRowRef(BULK, HEARING), 3, TOKEN, step, 1, attempts, pending, confirmed,
                 commandId, null, targets(), 1, spent, recheckPassed,
-                new BatchFacts(SUBMITTER, DAY, AttendanceType.NOT_PRESENT, BULK, COURT, 2));
+                new BatchFacts(SUBMITTER, DAY, AttendanceType.NOT_PRESENT, BULK, COURT, 2),
+                DEADLINE, DEADLINE_NANOS);
     }
 
     /**

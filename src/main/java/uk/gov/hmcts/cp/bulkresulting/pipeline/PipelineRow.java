@@ -1,5 +1,6 @@
 package uk.gov.hmcts.cp.bulkresulting.pipeline;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -21,11 +22,16 @@ import java.util.UUID;
  * @param budgetSpent             true when a retry's 15-minute budget has run out (FR-035)
  * @param recheckPassed           true when the access re-check has passed ({@code recheck_passed_at} set)
  * @param batch                   the batch's facts
+ * @param claimDeadlineAt         the processing deadline D ({@code claim_deadline_at}, database clock),
+ *                                from which the store computes each statement's allowance
+ * @param deadlineNanos           the worker's own deadline on the monotonic clock: the processing
+ *                                deadline from just before the claim transaction was sent, never after D
  */
 public record PipelineRow(HearingRowRef ref, int rowVersion, UUID claimToken, Step step, int attempt, int attempts,
                           UUID pendingDefendantId, List<UUID> confirmedDefendantIds, String commandCorrelationId,
                           String repeatUsedCorrelationId, ReadTargets readTargets, Integer inflightSlot,
-                          boolean budgetSpent, boolean recheckPassed, BatchFacts batch) {
+                          boolean budgetSpent, boolean recheckPassed, BatchFacts batch,
+                          OffsetDateTime claimDeadlineAt, long deadlineNanos) {
 
     /**
      * Copies the list.
@@ -45,6 +51,8 @@ public record PipelineRow(HearingRowRef ref, int rowVersion, UUID claimToken, St
      * @param budgetSpent             whether the budget is spent
      * @param recheckPassed           whether the re-check has passed
      * @param batch                   the batch
+     * @param claimDeadlineAt         D, on the database clock
+     * @param deadlineNanos           the monotonic deadline
      */
     public PipelineRow {
         confirmedDefendantIds = List.copyOf(confirmedDefendantIds);

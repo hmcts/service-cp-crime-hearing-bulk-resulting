@@ -5,6 +5,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -16,8 +17,11 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -57,13 +61,25 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
  * TECHNICAL_FAILURE (TEMPLATE_LINK) with no claim, slot or call, and rolls the batch up, in one
  * transaction.</p>
  *
- * <p>Each transaction sets {@code idle_in_transaction_session_timeout} to the idle limit and
- * {@code lock_timeout} and {@code statement_timeout} to the write reserve. Not built in this slice:
- * the per-statement allowances computed from the processing deadline (004 plan, Transaction bounds).</p>
+ * <p>Transaction bounds (004 plan, Transaction bounds). Every transaction run under a claim (a
+ * worker's writes, the pre-send check and the permission sweep) starts by setting
+ * {@code idle_in_transaction_session_timeout} to the idle limit, and before each statement checks the
+ * worker's monotonic deadline (none left: the transaction is rolled back, nothing written, and the
+ * write answered as lost) and sets {@code lock_timeout} and {@code statement_timeout}, in one
+ * {@code set_config}, to an allowance the server computes from the claim's processing deadline D and
+ * {@code clock_timestamp()}: up to the fenced compare-and-set, D less the write reserve; after it, D
+ * plus the write reserve. The fenced compare-and-set is the first write of each such transaction. The
+ * claim transaction, which takes every lock with {@code SKIP LOCKED}, and the template pass's list,
+ * stored-template read and move, which hold no claim, are bounded once at their start: the idle limit,
+ * and the write reserve as {@code lock_timeout} and {@code statement_timeout}.</p>
  */
 public class JdbcHearingRows implements HearingRows {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(JdbcHearingRows.class);
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
+    private static final String ALLOWANCE = """
+            (SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM (CAST(:deadline AS timestamptz) - clock_timestamp())) * 1000
+                                     + :offsetMillis))::bigint || 'ms' AS allowed) allowance""";
     private static final Pattern UUID_TEXT =
             Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
     private static final String BULK_ID = "bulkId";
@@ -115,6 +131,7 @@ public class JdbcHearingRows implements HearingRows {
 
     @Override
     public List<PipelineRow> claim(final String owner, final int limit, final Set<UUID> admitted) {
+        final long deadlineNanos = System.nanoTime() + settings.processingDeadline().toNanos();
         return transactions.execute(status -> {
             bound();
             final List<HearingRowRef> due = jdbcClient.sql("""
@@ -138,7 +155,7 @@ public class JdbcHearingRows implements HearingRows {
                     .list();
             final List<PipelineRow> claimed = new ArrayList<>();
             for (final HearingRowRef ref : due) {
-                claimOne(ref, owner).ifPresent(claimed::add);
+                claimOne(ref, owner, deadlineNanos).ifPresent(claimed::add);
             }
             return claimed;
         });
@@ -146,7 +163,7 @@ public class JdbcHearingRows implements HearingRows {
 
     @Override
     public List<DueBatch> duePendingBatches(final int limit, final Set<UUID> skipped) {
-        return jdbcClient.sql("""
+        return inTransaction(() -> jdbcClient.sql("""
                         SELECT h.bulk_id, COALESCE(b.batch_ref, b.bulk_id) AS log_ref
                         FROM bulk_resulting_hearing h
                         JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
@@ -160,7 +177,7 @@ public class JdbcHearingRows implements HearingRows {
                 .param("skipped", skipped.toArray(new UUID[0]))
                 .query((rs, rowNum) -> new DueBatch(rs.getObject("bulk_id", UUID.class),
                         rs.getObject("log_ref", UUID.class)))
-                .list();
+                .list());
     }
 
     /**
@@ -170,8 +187,9 @@ public class JdbcHearingRows implements HearingRows {
     @Override
     @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
     public Optional<List<TemplateLine>> storedTemplate(final UUID bulkId) {
-        final String json = jdbcClient.sql("SELECT template::text FROM bulk_resulting WHERE bulk_id = :bulkId")
-                .param(BULK_ID, bulkId).query(String.class).single();
+        final String json = inTransaction(() -> jdbcClient.sql(
+                        "SELECT template::text FROM bulk_resulting WHERE bulk_id = :bulkId")
+                .param(BULK_ID, bulkId).query(String.class).single());
         final List<TemplateLine> lines = new ArrayList<>();
         final Iterator<JsonNode> each = MAPPER.readTree(json).iterator();
         boolean readable = true;
@@ -226,13 +244,13 @@ public class JdbcHearingRows implements HearingRows {
                         .update(), "template pass");
             }
             if (!due.isEmpty()) {
-                BatchRollup.rollUp(jdbcClient, bulkId);
+                BatchRollup.rollUp(jdbcClient, bulkId, BatchRollup.UNBOUNDED);
             }
             return due.size();
         });
     }
 
-    private Optional<PipelineRow> claimOne(final HearingRowRef ref, final String owner) {
+    private Optional<PipelineRow> claimOne(final HearingRowRef ref, final String owner, final long deadlineNanos) {
         final Optional<Integer> held = jdbcClient.sql("""
                         SELECT inflight_slot FROM bulk_resulting_hearing
                         WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND inflight_slot IS NOT NULL""")
@@ -262,7 +280,8 @@ public class JdbcHearingRows implements HearingRows {
                                    AND now() >= h.step_started_at + :budgetMillis * interval '1 millisecond')
                                   AS budget_spent, h.recheck_passed_at IS NOT NULL AS recheck_passed,
                                   b.created_by, b.hearing_date, b.attendance_type, COALESCE(b.batch_ref, b.bulk_id)
-                                  AS log_ref, b.court_centre_id, jsonb_array_length(b.template) AS template_lines""")
+                                  AS log_ref, b.court_centre_id, jsonb_array_length(b.template) AS template_lines,
+                                  h.claim_deadline_at""")
                 .param("owner", owner)
                 .param(TOKEN, UUID.randomUUID())
                 .param("claimMillis", settings.claim().toMillis())
@@ -271,7 +290,7 @@ public class JdbcHearingRows implements HearingRows {
                 .param(BULK_ID, ref.bulkId())
                 .param(HEARING_ID, ref.hearingId())
                 .param(BUDGET, settings.budget().toMillis())
-                .query((rs, rowNum) -> row(rs))
+                .query((rs, rowNum) -> row(rs, deadlineNanos))
                 .single());
     }
 
@@ -294,7 +313,7 @@ public class JdbcHearingRows implements HearingRows {
         return free;
     }
 
-    private static PipelineRow row(final ResultSet rs) throws SQLException {
+    private static PipelineRow row(final ResultSet rs, final long deadlineNanos) throws SQLException {
         final String step = rs.getString("step");
         return new PipelineRow(new HearingRowRef(rs.getObject("bulk_id", UUID.class),
                 rs.getObject(HEARING_ID_COLUMN, UUID.class)),
@@ -307,7 +326,8 @@ public class JdbcHearingRows implements HearingRows {
                 new BatchFacts(rs.getObject("created_by", UUID.class), rs.getObject("hearing_date", LocalDate.class),
                         AttendanceType.fromValue(rs.getString("attendance_type")),
                         rs.getObject("log_ref", UUID.class), rs.getObject("court_centre_id", UUID.class),
-                        rs.getInt("template_lines")));
+                        rs.getInt("template_lines")),
+                rs.getObject("claim_deadline_at", OffsetDateTime.class), deadlineNanos);
     }
 
     private static List<UUID> uuids(final Array array) throws SQLException {
@@ -342,7 +362,7 @@ public class JdbcHearingRows implements HearingRows {
     @Override
     public Optional<Integer> recordAttendanceSent(final PipelineRow row, final String correlationId,
                                                   final UUID defendantId, final Duration eventWait) {
-        return inTransaction(() -> jdbcClient.sql("""
+        return underClaim(row, Optional.empty(), bounds -> jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET step = 'ATTENDANCE_SENT', pending_defendant_id = :defendantId,
                                attempts = CASE WHEN command_correlation_id IS DISTINCT FROM :correlationId
@@ -364,7 +384,7 @@ public class JdbcHearingRows implements HearingRows {
 
     @Override
     public Optional<Integer> recordRepeatSent(final PipelineRow row, final Duration eventWait) {
-        return inTransaction(() -> jdbcClient.sql("""
+        return underClaim(row, Optional.empty(), bounds -> jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET repeat_used_correlation_id = command_correlation_id,
                                next_attempt_at = now() + :waitMillis * interval '1 millisecond',
@@ -380,7 +400,7 @@ public class JdbcHearingRows implements HearingRows {
     @Override
     public boolean mayStillSend(final PipelineRow row, final int version, final boolean retry,
                                 final Duration sendWindow) {
-        return jdbcClient.sql("""
+        return underClaim(row, false, bounds -> jdbcClient.sql("""
                         SELECT count(*) FROM bulk_resulting_hearing""" + FENCE + """
 
                            AND claim_deadline_at > clock_timestamp() + :windowMillis * interval '1 millisecond'
@@ -391,19 +411,20 @@ public class JdbcHearingRows implements HearingRows {
                 .param(BUDGET, settings.budget().toMillis())
                 .params(fenceParams(row, version))
                 .query(Integer.class)
-                .single() == 1;
+                .single() == 1);
     }
 
     @Override
     public boolean release(final PipelineRow row, final int version) {
-        return inTransaction(() -> jdbcClient.sql("UPDATE bulk_resulting_hearing SET " + RELEASE_CLAIM + FENCE)
+        return underClaim(row, false, bounds -> jdbcClient.sql(
+                        "UPDATE bulk_resulting_hearing SET " + RELEASE_CLAIM + FENCE)
                 .params(fenceParams(row, version))
                 .update() == 1);
     }
 
     @Override
     public boolean waitAgain(final PipelineRow row, final Duration delay) {
-        return inTransaction(() -> jdbcClient.sql("""
+        return underClaim(row, false, bounds -> jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET next_attempt_at = now() + :delayMillis * interval '1 millisecond',
                         """ + RELEASE_CLAIM + FENCE)
@@ -415,7 +436,7 @@ public class JdbcHearingRows implements HearingRows {
     @Override
     public boolean rollBackNotSent(final PipelineRow row, final int version, final Duration delay,
                                    final Duration budget, final String detail) {
-        return inTransaction(() -> jdbcClient.sql("""
+        return underClaim(row, false, bounds -> jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET step = :step, pending_defendant_id = :pending, repeat_used_correlation_id = :marker,
                                attempts = attempts + 1, failure_detail = :detail, updated_at = now(),
@@ -458,11 +479,12 @@ public class JdbcHearingRows implements HearingRows {
      */
     private boolean finalMove(final PipelineRow row, final int version, final String set,
                               final Map<String, Object> params, final Map<String, Object> nullableParams) {
-        return inTransaction(() -> {
+        return underClaim(row, false, bounds -> {
             final UUID bulkId = row.ref().bulkId();
             final UUID hearingId = row.ref().hearingId();
             jdbcClient.sql("SELECT bulk_id FROM bulk_resulting WHERE bulk_id = :bulkId FOR UPDATE")
                     .param(BULK_ID, bulkId).query(UUID.class).single();
+            bounds.next();
             final boolean heldSlot = jdbcClient.sql("""
                             SELECT token_id FROM bulk_inflight
                             WHERE bulk_id = :bulkId AND hearing_id = :hearingId FOR UPDATE""")
@@ -476,9 +498,11 @@ public class JdbcHearingRows implements HearingRows {
             for (final Map.Entry<String, Object> param : nullableParams.entrySet()) {
                 update = update.param(param.getKey(), param.getValue());
             }
+            bounds.next();
             final boolean moved = update.update() == 1;
             if (moved) {
-                BatchRollup.freeSlotAndRollUp(jdbcClient, bulkId, hearingId, heldSlot);
+                bounds.casMade();
+                BatchRollup.freeSlotAndRollUp(jdbcClient, bulkId, hearingId, heldSlot, bounds::next);
             }
             return moved;
         });
@@ -486,21 +510,24 @@ public class JdbcHearingRows implements HearingRows {
 
     @Override
     public int withdrawPermission(final PipelineRow row, final String detail) {
-        return inTransaction(() -> {
+        return underClaim(row, 0, bounds -> {
             final UUID bulkId = row.ref().bulkId();
             final UUID initiating = row.ref().hearingId();
             jdbcClient.sql("SELECT bulk_id FROM bulk_resulting WHERE bulk_id = :bulkId FOR UPDATE")
                     .param(BULK_ID, bulkId).query(UUID.class).single();
+            bounds.next();
             final List<UUID> candidates = new ArrayList<>(jdbcClient.sql("""
                             SELECT hearing_id FROM bulk_resulting_hearing
                             WHERE bulk_id = :bulkId AND hearing_id <> :hearingId
                               AND status IN ('PENDING', 'IN_PROGRESS') AND recheck_passed_at IS NULL""")
                     .param(BULK_ID, bulkId).param(HEARING_ID, initiating).query(UUID.class).list());
             candidates.add(initiating);
+            bounds.next();
             final List<UUID> slotHolders = jdbcClient.sql("""
                             SELECT hearing_id FROM bulk_inflight
                             WHERE bulk_id = :bulkId AND hearing_id IN (:ids) ORDER BY token_id FOR UPDATE""")
                     .param(BULK_ID, bulkId).param("ids", candidates).query(UUID.class).list();
+            bounds.next();
             final List<LockedRow> locked = jdbcClient.sql("""
                             SELECT hearing_id, row_version, status, step, recheck_passed_at IS NULL AS unpassed,
                                    claim_token, claim_deadline_at > clock_timestamp() AS live
@@ -514,19 +541,20 @@ public class JdbcHearingRows implements HearingRows {
                     .list();
             int moved = 0;
             if (locked.stream().anyMatch(candidate -> candidate.isStillClaimedAsJudged(row))
-                    && withdraw(bulkId, initiating, row.rowVersion(), detail, row.claimToken()) == 1) {
-                BatchRollup.freeSlot(jdbcClient, bulkId, initiating, slotHolders.contains(initiating));
+                    && withdraw(bounds, bulkId, initiating, row.rowVersion(), detail, row.claimToken()) == 1) {
+                bounds.casMade();
+                BatchRollup.freeSlot(jdbcClient, bulkId, initiating, slotHolders.contains(initiating), bounds::next);
                 moved = 1;
                 for (final LockedRow other : locked) {
                     if (!other.hearingId().equals(initiating) && other.notYetPastRecheck()) {
-                        BatchRollup.exactlyOne(withdraw(bulkId, other.hearingId(), other.rowVersion(), detail, null),
-                                "permission sweep");
+                        BatchRollup.exactlyOne(withdraw(bounds, bulkId, other.hearingId(), other.rowVersion(), detail,
+                                null), "permission sweep");
                         BatchRollup.freeSlot(jdbcClient, bulkId, other.hearingId(),
-                                slotHolders.contains(other.hearingId()));
+                                slotHolders.contains(other.hearingId()), bounds::next);
                         moved++;
                     }
                 }
-                BatchRollup.rollUp(jdbcClient, bulkId);
+                BatchRollup.rollUp(jdbcClient, bulkId, bounds::next);
             }
             return moved;
         });
@@ -537,8 +565,9 @@ public class JdbcHearingRows implements HearingRows {
      * the worker's claim and deadline; any other on the version read under the sweep's lock, its claim
      * cleared, so its worker's later write is lost.
      */
-    private int withdraw(final UUID bulkId, final UUID hearingId, final int version, final String detail,
-                         final UUID token) {
+    private int withdraw(final Bounds bounds, final UUID bulkId, final UUID hearingId, final int version,
+                         final String detail, final UUID token) {
+        bounds.next();
         final String where = token == null
                 ? "\n WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version"
                 : FENCE;
@@ -585,7 +614,7 @@ public class JdbcHearingRows implements HearingRows {
 
     @Override
     public boolean recordRead(final PipelineRow row, final int versionRead, final ReadTargets targets) {
-        return inTransaction(() -> jdbcClient.sql("""
+        return underClaim(row, false, bounds -> jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET step = 'READ', version_read = :versionRead, read_targets = CAST(:targets AS jsonb),
                                recheck_passed_at = COALESCE(recheck_passed_at, now()),
@@ -601,7 +630,7 @@ public class JdbcHearingRows implements HearingRows {
     @Override
     public boolean backOff(final PipelineRow row, final Duration delay, final Duration budget, final String detail,
                            final boolean recheckPassed) {
-        return inTransaction(() -> jdbcClient.sql("""
+        return underClaim(row, false, bounds -> jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET attempts = attempts + 1, failure_detail = :detail,
                                recheck_passed_at = CASE WHEN :passed THEN COALESCE(recheck_passed_at, now())
@@ -633,6 +662,23 @@ public class JdbcHearingRows implements HearingRows {
         }).toList());
     }
 
+    /**
+     * Runs work under a claim in one transaction bounded from the claim's processing deadline; when
+     * the monotonic clock leaves no time for a statement, the transaction is rolled back and the lost
+     * answer returned, as for a lost compare-and-set: nothing was written.
+     */
+    private <T> T underClaim(final PipelineRow row, final T lost, final Function<Bounds, T> work) {
+        T result;
+        try {
+            result = transactions.execute(status -> work.apply(new Bounds(row)));
+        } catch (final OutOfTimeException outOfTime) {
+            LOGGER.info("Pipeline write not made: batch={}, hearing={}, the processing deadline left no time;"
+                    + " the transaction was rolled back", row.batch().logRef(), row.ref().hearingId());
+            result = lost;
+        }
+        return result;
+    }
+
     private <T> T inTransaction(final Supplier<T> work) {
         return transactions.execute(status -> {
             bound();
@@ -654,5 +700,59 @@ public class JdbcHearingRows implements HearingRows {
     private static Map<String, Object> fenceParams(final PipelineRow row, final int version) {
         return Map.of(BULK_ID, row.ref().bulkId(), HEARING_ID, row.ref().hearingId(), VERSION, version,
                 TOKEN, row.claimToken());
+    }
+
+    /**
+     * The bounds of one transaction under a claim (004 plan, Transaction bounds): set at its start
+     * with the idle limit, then before each statement the monotonic check and the allowance from D.
+     */
+    private final class Bounds {
+
+        private final PipelineRow row;
+        private boolean afterCas;
+
+        private Bounds(final PipelineRow row) {
+            this.row = row;
+            allow(true);
+        }
+
+        /** Before each further statement. */
+        private void next() {
+            allow(false);
+        }
+
+        /** The fenced compare-and-set has been made: later statements run to D plus the write reserve. */
+        private void casMade() {
+            afterCas = true;
+        }
+
+        private void allow(final boolean start) {
+            final long reserve = settings.writeReserve().toNanos();
+            final long limit = afterCas ? row.deadlineNanos() + reserve : row.deadlineNanos() - reserve;
+            if (System.nanoTime() - limit >= 0) {
+                throw new OutOfTimeException();
+            }
+            final String idle = start ? "set_config('idle_in_transaction_session_timeout', :idle, true), " : "";
+            JdbcClient.StatementSpec statement = jdbcClient.sql("SELECT " + idle
+                    + "set_config('lock_timeout', allowed, true), set_config('statement_timeout', allowed, true)"
+                    + " FROM " + ALLOWANCE);
+            if (start) {
+                statement = statement.param("idle", settings.idleLimit().toMillis() + "ms");
+            }
+            statement.param("deadline", row.claimDeadlineAt())
+                    .param("offsetMillis", (afterCas ? 1 : -1) * settings.writeReserve().toMillis())
+                    .query((rs, rowNum) -> rowNum)
+                    .list();
+        }
+    }
+
+    /** No time left on the worker's monotonic clock for the next statement: the transaction rolls back. */
+    private static final class OutOfTimeException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        private OutOfTimeException() {
+            super("The processing deadline left no time for the statement", null, false, false);
+        }
     }
 }

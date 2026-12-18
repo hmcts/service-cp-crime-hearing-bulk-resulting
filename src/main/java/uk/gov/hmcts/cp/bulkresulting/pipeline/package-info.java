@@ -20,8 +20,10 @@
  * admitted to the claim and left out of the pass's list, and a stored template that cannot be read
  * kept to its batch (never admitted, never moved).</p>
  *
- * <p>Not built yet: the save and the share (User Story 1), the full transaction bounds (User Story
- * 5), and 007's hook ports. A row whose every defendant is confirmed waits for the
+ * <p>Each claimed row carries its processing deadline on the database clock and on the monotonic
+ * clock ({@code PipelineRow}), from which the row store bounds every transaction run under the claim.</p>
+ *
+ * <p>Not built yet: the save and the share (User Story 1), and 007's hook ports. A row whose every defendant is confirmed waits for the
  * share step, one event wait at a time, holding its slot.</p>
  *
  * <p>Depends only on {@code pipeline.port}, {@code submit} (the attendance type, the template line),
