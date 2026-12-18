@@ -18,6 +18,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -279,6 +280,47 @@ class DraftBuilderTest {
             assertThat(DraftBuilder.lines(ROW, oneOffence(), linked, definitions, ORDERED))
                     .isEqualTo(new DraftBuilder.Undraftable("failure=child-rule-missing"));
         }
+
+        @ParameterizedTest
+        @NullAndEmptySource
+        @ValueSource(strings = " ")
+        void a_child_its_parent_definition_names_with_no_rule_type_should_be_undraftable(final String ruleType) {
+            final List<TemplateLine> linked = List.of(
+                    line(FIRST_LINE, List.of(SECOND_LINE), PARENT_DEFINITION, "PARENT", List.of()),
+                    line(SECOND_LINE, List.of(), CHILD_DEFINITION, "CHILD", List.of()));
+            final Map<UUID, ResultDefinition> definitions = Map.of(
+                    PARENT_DEFINITION, definition(PARENT_DEFINITION,
+                            List.of(new ResultDefinition.Child(CHILD_DEFINITION, ruleType))),
+                    CHILD_DEFINITION, definition(CHILD_DEFINITION, List.of()));
+
+            assertThat(DraftBuilder.lines(ROW, oneOffence(), linked, definitions, ORDERED))
+                    .isEqualTo(new DraftBuilder.Undraftable("failure=child-rule-missing"));
+        }
+
+        @Test
+        void a_missing_parent_definition_after_its_child_should_be_reported_as_the_definition_missing() {
+            final List<TemplateLine> childFirst = List.of(
+                    line(SECOND_LINE, List.of(), CHILD_DEFINITION, "CHILD", List.of()),
+                    line(FIRST_LINE, List.of(SECOND_LINE), PARENT_DEFINITION, "PARENT", List.of()));
+            final Map<UUID, ResultDefinition> definitions = Map.of(
+                    CHILD_DEFINITION, definition(CHILD_DEFINITION, List.of()));
+
+            assertThat(DraftBuilder.lines(ROW, oneOffence(), childFirst, definitions, ORDERED))
+                    .isEqualTo(new DraftBuilder.Undraftable("failure=definition-missing"));
+        }
+    }
+
+    @Test
+    void a_template_line_with_no_level_should_have_no_result_level_in_the_draft() {
+        final List<TemplateLine> template = List.of(new TemplateLine(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE",
+                "Synthetic ONE", null, "F", null, null, List.of()));
+        final List<DraftLine> lines = built(DraftBuilder.lines(ROW, oneOffence(), template,
+                Map.of(PARENT_DEFINITION, definition(PARENT_DEFINITION, List.of())), ORDERED));
+
+        final JsonNode line = body(lines, 1).path("resultLines").path(lines.getFirst().resultLineId().toString());
+
+        assertThat(line.has("resultLevel")).isFalse();
+        assertThat(line.path("shortCode").asString()).isEqualTo("ONE");
     }
 
     @Nested
