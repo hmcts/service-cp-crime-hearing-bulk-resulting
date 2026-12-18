@@ -20,7 +20,7 @@ No placement is read (FR-005). No event is consumed.
 | listing | `listing.range.search.hearings` (001) | `/listing-query-api/query/api/rest/listing/hearings/range-search` | `application/vnd.listing.search.hearings+json` | `results` (unpaged total), `pageCount`, `hearings[]` (`id`, `type.description`, `hearingDays[0].hearingDate` / `courtRoomId`, `hearingDayCount`, `listedCases[]`) |
 | hearing | `hearing.get.hearings` (001) | `/hearing-query-api/query/api/rest/hearing/hearings?date&courtCentreId&roomId` | `application/vnd.hearing.get.hearings+json` | `hearingSummaries[].hasSharedResults`, `hearingDays[].hasSharedResults` for the date, `courtApplicationSummaries` |
 | hearing (new) | `hearing.get-draft-result-v2` | `/hearing-query-api/query/api/rest/hearing/hearings/{hearingId}/{hearingDay}/draft-result` | `application/vnd.hearing.get-draft-result-v2+json` | Top-level `version`; `body` and `__metadata__`; `targets` (presence only) |
-| progression | `progression.query.prosecutioncase` (001) | `/progression-query-api/query/api/rest/progression/prosecutioncases/{caseId}` | `application/vnd.progression.query.prosecutioncase+json` | `prosecutionCase.relatedUrn`; a 200 with no body means none |
+| progression | `progression.query.prosecutioncase-v2` (001) | `/progression-query-api/query/api/rest/progression/prosecutioncases/{caseId}` | `application/vnd.progression.query.prosecutioncase-v2+json` | `prosecutionCase.relatedUrn`; a 200 with no body means none |
 
 ## Rota business types (new)
 
