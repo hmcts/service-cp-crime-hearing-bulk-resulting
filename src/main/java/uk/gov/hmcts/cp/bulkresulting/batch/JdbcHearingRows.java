@@ -8,6 +8,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -172,19 +173,22 @@ public class JdbcHearingRows implements HearingRows {
         final String json = jdbcClient.sql("SELECT template::text FROM bulk_resulting WHERE bulk_id = :bulkId")
                 .param(BULK_ID, bulkId).query(String.class).single();
         final List<TemplateLine> lines = new ArrayList<>();
-        for (final JsonNode line : MAPPER.readTree(json)) {
+        final Iterator<JsonNode> each = MAPPER.readTree(json).iterator();
+        boolean readable = true;
+        while (readable && each.hasNext()) {
+            final JsonNode line = each.next();
             final List<JsonNode> links = new ArrayList<>();
             line.path("childLineIds").forEach(links::add);
             final JsonNode lineId = line.path("lineId");
             final boolean noId = lineId.isMissingNode() || lineId.isNull();
-            if (!links.stream().allMatch(JdbcHearingRows::isUuid) || !noId && !isUuid(lineId)) {
-                return Optional.empty();
+            readable = links.stream().allMatch(JdbcHearingRows::isUuid) && (noId || isUuid(lineId));
+            if (readable) {
+                lines.add(new TemplateLine(noId ? null : UUID.fromString(lineId.asString()),
+                        links.stream().map(link -> UUID.fromString(link.asString())).toList(),
+                        null, null, null, null, null, null, null, null));
             }
-            lines.add(new TemplateLine(noId ? null : UUID.fromString(lineId.asString()),
-                    links.stream().map(link -> UUID.fromString(link.asString())).toList(),
-                    null, null, null, null, null, null, null, null));
         }
-        return Optional.of(lines);
+        return readable ? Optional.of(lines) : Optional.empty();
     }
 
     private static boolean isUuid(final JsonNode node) {
