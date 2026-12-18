@@ -1,0 +1,117 @@
+--- ui-multi/AECB.json
++++ service-multi/AECB.json
+@@ -1,5 +1,5 @@
+ {
+- "version": 4,
++ "version": 1,
+  "hearingId": "HEARING",
+  "relations": [
+   {
+@@ -10,6 +10,11 @@
+    ]
+   },
+   {
++   "ruleType": "mandatory",
++   "resultLineId": "off1-nhmc",
++   "childResultLineIds": []
++  },
++  {
+    "ruleType": "standalone",
+    "resultLineId": "off2-aecb",
+    "childResultLineIds": [
+@@ -18,11 +23,6 @@
+   },
+   {
+    "ruleType": "mandatory",
+-   "resultLineId": "off1-nhmc",
+-   "childResultLineIds": []
+-  },
+-  {
+-   "ruleType": "mandatory",
+    "resultLineId": "off2-nhmc",
+    "childResultLineIds": []
+   }
+@@ -35,12 +35,12 @@
+    "caseId": "CASE",
+    "category": "I",
+    "offenceId": "OFF1",
+-   "shortCode": "aecb",
++   "shortCode": "AECB",
+    "defendantId": "DEF",
+    "orderedDate": "DAY",
+    "resultLevel": "O",
+    "unscheduled": false,
+-   "originalText": "aecb",
++   "originalText": "AECB",
+    "resultLineId": "off1-aecb",
+    "resultPrompts": [
+     {
+@@ -48,10 +48,10 @@
+      "label": "Defendant excused attendance at next hearing",
+      "value": {
+       "type": "BOOLEAN",
+-      "label": "Defendant excused attendance at next hearing",
++      "label": "Defendant to attend the next hearing",
+       "value": true,
+-      "promptId": "150a22a8-05d0-4be1-ada7-a0d512a63b5d",
+-      "promptRef": "defendantExcusedAttendanceAtNextHearing"
++      "promptId": "61f951c3-f18d-4a44-ae4a-0cad4efb4133",
++      "promptRef": "defendantToAttendTheNextHearing"
+      },
+      "promptId": "150a22a8-05d0-4be1-ada7-a0d512a63b5d",
+      "promptRef": "defendantExcusedAttendanceAtNextHearing"
+@@ -66,16 +66,16 @@
+   },
+   "off1-nhmc": {
+    "label": "Next hearing in magistrates' court",
+-   "valid": false,
++   "valid": true,
+    "caseId": "CASE",
+    "category": "A",
+    "offenceId": "OFF1",
+-   "shortCode": "nhmc",
++   "shortCode": "NHMC",
+    "defendantId": "DEF",
+    "orderedDate": "DAY",
+    "resultLevel": "O",
+    "unscheduled": false,
+-   "originalText": "nhmc",
++   "originalText": "NHMC",
+    "resultLineId": "off1-nhmc",
+    "resultPrompts": [],
+    "isDeemedServed": false,
+@@ -91,12 +91,12 @@
+    "caseId": "CASE",
+    "category": "I",
+    "offenceId": "OFF2",
+-   "shortCode": "aecb",
++   "shortCode": "AECB",
+    "defendantId": "DEF",
+    "orderedDate": "DAY",
+    "resultLevel": "O",
+    "unscheduled": false,
+-   "originalText": "aecb",
++   "originalText": "AECB",
+    "resultLineId": "off2-aecb",
+    "resultPrompts": [
+     {
+@@ -122,16 +122,16 @@
+   },
+   "off2-nhmc": {
+    "label": "Next hearing in magistrates' court",
+-   "valid": false,
++   "valid": true,
+    "caseId": "CASE",
+    "category": "A",
+    "offenceId": "OFF2",
+-   "shortCode": "nhmc",
++   "shortCode": "NHMC",
+    "defendantId": "DEF",
+    "orderedDate": "DAY",
+    "resultLevel": "O",
+    "unscheduled": false,
+-   "originalText": "nhmc",
++   "originalText": "NHMC",
+    "resultLineId": "off2-nhmc",
+    "resultPrompts": [],
+    "isDeemedServed": false,

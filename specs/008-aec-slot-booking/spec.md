@@ -22,6 +22,7 @@ Specs 002 to 007 stay as written; where they say "deferred to a later AEC slice"
 | 004 | FR-008a | The reserve step's poller is under the same readiness, dispatch and shutdown rules (FR-010) |
 | 004 | FR-014 | The roll-up also runs when the reserve step makes rows final (FR-012) |
 | 004 | FR-036 | A share that hearing rejected because the session could not be checked is sent again in a new attempt (FR-020) |
+| 004 | FR-025; contracts/consumed-apis.md (Draft line, Draft prompts, Relations, Reference data) | An AECB batch's draft takes the form of FR-019a to FR-019d |
 | 005 | FR-012, FR-019 | A share's results-validation-failed from hearing's session check becomes SLOTS_UNAVAILABLE or a new share attempt (FR-020); FR-019's code list gains this feature's codes (FR-028) |
 | 006 | FR-006, FR-008, FR-011, FR-015 | Reconcile also makes courtscheduler calls as the system user, under its run fencing: replays for recovery (FR-016) and releases (FR-024); a final row may still carry release work |
 | 007 | FR-007, FR-024, alerts A1 and A8 | Reserve-step lines carry the batch reference, not a hearing id; new alerts and counts (FR-029) |
@@ -123,6 +124,10 @@ A hearing that bulk will not result does not keep its slot: the service releases
 
 **Pipeline (US3)**
 - **FR-019**: A row's booking id MUST be written as `bookingReference` on every AECB next-hearing line of every offence, both in the saved draft (on a line that is not deleted) and in the share. Replayed booking ids MUST be treated exactly as first-time ids.
+- **FR-019a**: In the saved draft, a prompt's value MUST be typed as the hearing user interface reads a stored string (`deserializeDraftResultPromptValue`). BOOLEAN and YESBOX become a JSON boolean (`"true"` is true, anything else false). DURATION becomes a list of `{label: unit, value: number}`, read from `"n UNIT n UNIT …"`. FIXLM and FIXLOM become the list split on `###`. Every other type stays the template's string. A BOOLEAN written as a string is refused by Manage Hearing.
+- **FR-019b**: A template prompt whose definition prompt has `resultPromptRule` `oneOf` MUST be written inside one prompt `{type: "ONEOF", label, promptId, promptRef}`. These carry the label, id and reference of the definition's `oneOf` prompt with the lowest `sequence`, and its `value` is the chosen prompt, written as FR-019a says. The reference data read gains `resultPromptRule` and `sequence`. A definition with more than one `oneOf` group is refused as undraftable (TEMPLATE_LINK) until one is needed; AECB has one.
+- **FR-019c**: A child line's relation MUST take its `ruleType` from the parent definition's `resultDefinitionRules` (NHMC under AECB is `mandatory`). Relations list every parent line before any child line, as Manage Hearing writes them. A line MUST be written `valid: false` while a prompt its definition requires has no value, and `valid: true` otherwise. An unfilled NHMC written `true` lets Manage Hearing share an adjournment with no next hearing.
+- **FR-019d**: The next-hearing prompts that come from the session and the booking (FR-006, FR-019) MUST be written with the types Manage Hearing writes for them, not reference data's types: hearing date DATE, time TIME, courthouse NAMEADDRESS, courtroom HCROOM, hearing type FIXL, estimated duration DURATION, `bookingReference` HIDDEN. The plan MUST take the exact prompt form from a draft Manage Hearing saved with the next hearing filled in.
 - **FR-020**: A results-validation-failed from the share whose evaluated rules include the session check MUST make the row SLOTS_UNAVAILABLE (`SESSION_LOST_AT_SHARE`), with the draft left in place, unless hearing reports that the session could not be checked. That case is told apart by hearing's dedicated code once O61 delivers it, and until then by the message hearing sends, read when the event arrives; only the classification is kept, never the message. The row is then sent again in a new share attempt, with a new correlation id and the row back-off, within the row's retry budget. When the budget is spent, the row becomes TECHNICAL_FAILURE (`SESSION_CHECK_UNAVAILABLE`). A late event for an earlier attempt is ignored. Any other results-validation-failed stays VALIDATION_FAILED (005 FR-012).
 
 **Release (US4)**
@@ -158,6 +163,7 @@ A hearing that bulk will not result does not keep its slot: the service releases
 - **SC-004**: Every reserve-step outcome of FR-012 to FR-018, the share outcomes of FR-020, and every release case of FR-021 to FR-024 (including a stop just before and just after the release call) are exercised by an automated test, through the public interface or the courtscheduler and hearing stubs.
 - **SC-005**: In performance testing, 95% of 100-slot reservations are answered within 10 seconds (a starting value), well inside the reservation timeout.
 - **SC-006**: No courtscheduler call is made as the submitter, and no other Common Platform call is made as the system user, in any test.
+- **SC-007**: For the same hearing and the same prompt choices, an AECB draft built by the service equals the draft Manage Hearing saves, field for field, with line ids, `version` and the letter case of `shortCode` and `originalText` set aside. Manage Hearing loads it with "Save and continue" unavailable until the next hearing is complete, and its share links each AECB to its next hearing per offence.
 
 ## Assumptions
 
@@ -175,6 +181,7 @@ A hearing that bulk will not result does not keep its slot: the service releases
 - **Hearing**: a dedicated code when its session check could not reach courtscheduler (open item O61); until then, the classification of FR-020.
 - **System user**: the service's system user is in courtscheduler's `SYSTEM_USERS` in every environment (CRA-434).
 - **Reference data**: the bulk adjournment result AECB, with its next-hearing child, in every environment.
+- **Draft form evidence**: `specs/004-hearing-pipeline/draft-spike/` (second round): Manage Hearing's own AECB draft, a service-built one that loaded and shared, and the reference data read (18 Dec 2026, STE-42).
 - **Session set-up**: enforcement sessions are slot based, do not allow overbooking, and are sized by listing.
 - **Listing and progression**: next hearings are listed into the held slot by booking id (reserve-a-slot, live since 26.37 and available in every target environment).
 - **REST contract**: the `api-cp-crime-hearing-bulk-resulting` release of FR-030, released before the code (Principle I).

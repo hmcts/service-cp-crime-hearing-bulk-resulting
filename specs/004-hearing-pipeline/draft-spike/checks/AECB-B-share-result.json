@@ -1,0 +1,260 @@
+{
+    "resultLines": [
+        {
+            "orderedDate": "2026-12-18",
+            "sharedDate": "2026-12-18",
+            "resultLineId": "eddcf2a6-a2bf-447c-9476-7e3d2e4701b2",
+            "offenceId": "68b666e2-d9a8-4a31-bb4f-3e8dcf2e7a2f",
+            "defendantId": "07205081-dc1f-41de-9dc1-d83034b10d91",
+            "masterDefendantId": "07205081-dc1f-41de-9dc1-d83034b10d91",
+            "resultDefinitionId": "d5f8d3ad-4d1b-4880-9c7f-e3cc15035718",
+            "prompts": [
+                {
+                    "id": "61f951c3-f18d-4a44-ae4a-0cad4efb4133",
+                    "label": "Defendant to attend the next hearing",
+                    "promptRef": "defendantToAttendTheNextHearing",
+                    "value": "true"
+                }
+            ],
+            "level": "OFFENCE",
+            "delegatedPowers": {
+                "firstName": "Synthetic",
+                "lastName": "Clerk",
+                "userId": "c1e00000-0000-4000-8000-000000000001"
+            },
+            "resultLabel": "Adjournment (bulk enforcement case)",
+            "shadowListed": false,
+            "draftResult": "{}",
+            "caseId": "2527410d-dabd-4873-a4ba-cf7bc16364d5",
+            "shortCode": "AECB",
+            "isDeleted": false,
+            "childResultLineIds": [
+                "2bb90272-487d-4c3c-a354-afb6dca7c837"
+            ],
+            "parentResultLineIds": [],
+            "category": "I",
+            "nonStandaloneAncillaryResult": false,
+            "complete": true,
+            "modified": true
+        },
+        {
+            "orderedDate": "2026-12-18",
+            "sharedDate": "2026-12-18",
+            "resultLineId": "2bb90272-487d-4c3c-a354-afb6dca7c837",
+            "offenceId": "68b666e2-d9a8-4a31-bb4f-3e8dcf2e7a2f",
+            "defendantId": "07205081-dc1f-41de-9dc1-d83034b10d91",
+            "masterDefendantId": "07205081-dc1f-41de-9dc1-d83034b10d91",
+            "resultDefinitionId": "70c98fa6-804d-11e8-adc0-fa7ae01bbebc",
+            "prompts": [
+                {
+                    "id": "d27a5d86-d51f-4c6e-914b-cb4b0abc4283",
+                    "label": "Date of hearing",
+                    "promptRef": "HDATE",
+                    "value": "2026-12-18"
+                },
+                {
+                    "id": "4d125a5a-acbc-461d-a657-ba5643af85a6",
+                    "label": "Time of hearing",
+                    "promptRef": "timeOfHearing",
+                    "value": "14:00"
+                },
+                {
+                    "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+                    "label": "Courthouse organisation name",
+                    "promptRef": "hCHOUSEOrganisationName",
+                    "value": "Synthetic Magistrates' Court"
+                },
+                {
+                    "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+                    "label": "Courthouse address line 1",
+                    "promptRef": "hCHOUSEAddress1",
+                    "value": "1 Synthetic Street"
+                },
+                {
+                    "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+                    "label": "Courthouse address line 2",
+                    "promptRef": "hCHOUSEAddress2",
+                    "value": "London"
+                },
+                {
+                    "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+                    "label": "Courthouse post code",
+                    "promptRef": "hCHOUSEPostCode",
+                    "value": "ZZ99 9ZZ"
+                },
+                {
+                    "id": "49ec9b26-dd63-4637-b2e9-55ba9948a90f",
+                    "label": "Courtroom",
+                    "promptRef": "HCROOM",
+                    "value": "Courtroom 01"
+                },
+                {
+                    "id": "c1116d12-dd35-4171-807a-2cb845357d22",
+                    "label": "Hearing type",
+                    "promptRef": "HTYPE",
+                    "value": "First hearing"
+                },
+                {
+                    "id": "d85cc2d7-66c8-471e-b6ff-c1bc60c6cdac",
+                    "label": "Estimated duration",
+                    "promptRef": "HEST",
+                    "value": "20 MINUTES"
+                },
+                {
+                    "id": "e73e6ab8-9bfe-4135-9fe6-f526544584d6",
+                    "label": "Booking reference",
+                    "promptRef": "bookingReference",
+                    "value": "fe596063-d34e-4267-9404-bfbca2fca216"
+                }
+            ],
+            "level": "OFFENCE",
+            "delegatedPowers": {
+                "firstName": "Synthetic",
+                "lastName": "Clerk",
+                "userId": "c1e00000-0000-4000-8000-000000000001"
+            },
+            "resultLabel": "Next hearing in magistrates' court",
+            "shadowListed": false,
+            "draftResult": "{}",
+            "caseId": "2527410d-dabd-4873-a4ba-cf7bc16364d5",
+            "shortCode": "NHMC",
+            "isDeleted": false,
+            "childResultLineIds": [],
+            "parentResultLineIds": [
+                "eddcf2a6-a2bf-447c-9476-7e3d2e4701b2"
+            ],
+            "category": "A",
+            "nonStandaloneAncillaryResult": false,
+            "complete": true,
+            "modified": true
+        },
+        {
+            "orderedDate": "2026-12-18",
+            "sharedDate": "2026-12-18",
+            "resultLineId": "e349e48c-b70f-4598-b22c-3c445dd60843",
+            "offenceId": "ddbd7a8e-b5e3-40ee-a559-c805227299b5",
+            "defendantId": "07205081-dc1f-41de-9dc1-d83034b10d91",
+            "masterDefendantId": "07205081-dc1f-41de-9dc1-d83034b10d91",
+            "resultDefinitionId": "d5f8d3ad-4d1b-4880-9c7f-e3cc15035718",
+            "prompts": [
+                {
+                    "id": "61f951c3-f18d-4a44-ae4a-0cad4efb4133",
+                    "label": "Defendant to attend the next hearing",
+                    "promptRef": "defendantToAttendTheNextHearing",
+                    "value": "true"
+                }
+            ],
+            "level": "OFFENCE",
+            "delegatedPowers": {
+                "firstName": "Synthetic",
+                "lastName": "Clerk",
+                "userId": "c1e00000-0000-4000-8000-000000000001"
+            },
+            "resultLabel": "Adjournment (bulk enforcement case)",
+            "shadowListed": false,
+            "draftResult": "{}",
+            "caseId": "2527410d-dabd-4873-a4ba-cf7bc16364d5",
+            "shortCode": "AECB",
+            "isDeleted": false,
+            "childResultLineIds": [
+                "10b062be-78be-4ae5-bdcb-5c6ea892853a"
+            ],
+            "parentResultLineIds": [],
+            "category": "I",
+            "nonStandaloneAncillaryResult": false,
+            "complete": true,
+            "modified": true
+        },
+        {
+            "orderedDate": "2026-12-18",
+            "sharedDate": "2026-12-18",
+            "resultLineId": "10b062be-78be-4ae5-bdcb-5c6ea892853a",
+            "offenceId": "ddbd7a8e-b5e3-40ee-a559-c805227299b5",
+            "defendantId": "07205081-dc1f-41de-9dc1-d83034b10d91",
+            "masterDefendantId": "07205081-dc1f-41de-9dc1-d83034b10d91",
+            "resultDefinitionId": "70c98fa6-804d-11e8-adc0-fa7ae01bbebc",
+            "prompts": [
+                {
+                    "id": "d27a5d86-d51f-4c6e-914b-cb4b0abc4283",
+                    "label": "Date of hearing",
+                    "promptRef": "HDATE",
+                    "value": "2026-12-18"
+                },
+                {
+                    "id": "4d125a5a-acbc-461d-a657-ba5643af85a6",
+                    "label": "Time of hearing",
+                    "promptRef": "timeOfHearing",
+                    "value": "14:00"
+                },
+                {
+                    "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+                    "label": "Courthouse organisation name",
+                    "promptRef": "hCHOUSEOrganisationName",
+                    "value": "Synthetic Magistrates' Court"
+                },
+                {
+                    "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+                    "label": "Courthouse address line 1",
+                    "promptRef": "hCHOUSEAddress1",
+                    "value": "1 Synthetic Street"
+                },
+                {
+                    "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+                    "label": "Courthouse address line 2",
+                    "promptRef": "hCHOUSEAddress2",
+                    "value": "London"
+                },
+                {
+                    "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+                    "label": "Courthouse post code",
+                    "promptRef": "hCHOUSEPostCode",
+                    "value": "ZZ99 9ZZ"
+                },
+                {
+                    "id": "49ec9b26-dd63-4637-b2e9-55ba9948a90f",
+                    "label": "Courtroom",
+                    "promptRef": "HCROOM",
+                    "value": "Courtroom 01"
+                },
+                {
+                    "id": "c1116d12-dd35-4171-807a-2cb845357d22",
+                    "label": "Hearing type",
+                    "promptRef": "HTYPE",
+                    "value": "First hearing"
+                },
+                {
+                    "id": "d85cc2d7-66c8-471e-b6ff-c1bc60c6cdac",
+                    "label": "Estimated duration",
+                    "promptRef": "HEST",
+                    "value": "20 MINUTES"
+                },
+                {
+                    "id": "e73e6ab8-9bfe-4135-9fe6-f526544584d6",
+                    "label": "Booking reference",
+                    "promptRef": "bookingReference",
+                    "value": "378c00ae-7d25-4bd5-8771-2f478caee7b0"
+                }
+            ],
+            "level": "OFFENCE",
+            "delegatedPowers": {
+                "firstName": "Synthetic",
+                "lastName": "Clerk",
+                "userId": "c1e00000-0000-4000-8000-000000000001"
+            },
+            "resultLabel": "Next hearing in magistrates' court",
+            "shadowListed": false,
+            "draftResult": "{}",
+            "caseId": "2527410d-dabd-4873-a4ba-cf7bc16364d5",
+            "shortCode": "NHMC",
+            "isDeleted": false,
+            "childResultLineIds": [],
+            "parentResultLineIds": [
+                "e349e48c-b70f-4598-b22c-3c445dd60843"
+            ],
+            "category": "A",
+            "nonStandaloneAncillaryResult": false,
+            "complete": true,
+            "modified": true
+        }
+    ]
+}

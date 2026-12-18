@@ -1,0 +1,65 @@
+{
+    "resultLineId": "394f14c2-33da-4e2c-8ccc-edb1cd1644b0",
+    "originalText": "AECB",
+    "resultDefinitionId": "d5f8d3ad-4d1b-4880-9c7f-e3cc15035718",
+    "shortCode": "aecb",
+    "resultLevel": "O",
+    "orderedDate": "2026-12-18",
+    "parts": [
+        {
+            "value": "Adjournment (bulk enforcement case)",
+            "state": "RESOLVED",
+            "type": "RESULT"
+        }
+    ],
+    "childResultDefinitions": [
+        {
+            "code": "70c98fa6-804d-11e8-adc0-fa7ae01bbebc",
+            "shortCode": "nhmc",
+            "label": "Next hearing in magistrates' court",
+            "ruleType": "mandatory",
+            "excludedFromResults": false
+        }
+    ],
+    "label": "Adjournment (bulk enforcement case)",
+    "conditionalMandatory": false,
+    "excludedFromResults": false,
+    "resultDefinitionGroup": "Enforcement,bulkResulting",
+    "nonStandaloneAncillaryResult": false,
+    "category": "I",
+    "isDeemedServed": false,
+    "promptChoices": [
+        {
+            "code": "150a22a8-05d0-4be1-ada7-a0d512a63b5d",
+            "promptOrder": 5,
+            "promptRef": "defendantExcusedAttendanceAtNextHearing",
+            "label": "Defendant excused attendance at next hearing",
+            "type": "BOOLEAN",
+            "required": true,
+            "hidden": false,
+            "componentType": "ONEOF",
+            "children": [
+                {
+                    "label": "Defendant excused attendance at next hearing",
+                    "type": "BOOLEAN",
+                    "promptRef": "defendantExcusedAttendanceAtNextHearing",
+                    "fixedList": [],
+                    "sequence": 0,
+                    "code": "150a22a8-05d0-4be1-ada7-a0d512a63b5d"
+                },
+                {
+                    "label": "Defendant to attend the next hearing",
+                    "type": "BOOLEAN",
+                    "promptRef": "defendantToAttendTheNextHearing",
+                    "fixedList": [],
+                    "sequence": 0,
+                    "code": "61f951c3-f18d-4a44-ae4a-0cad4efb4133"
+                }
+            ],
+            "fixedList": [],
+            "nameAddressList": [],
+            "fixedListOrdering": false
+        }
+    ],
+    "unscheduled": false
+}

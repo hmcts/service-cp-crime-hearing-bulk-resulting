@@ -1,0 +1,83 @@
+{
+    "version": 2,
+    "hearingId": "bd3ef8ef-edfb-432c-8be5-b614ad1a05c4",
+    "relations": [
+        {
+            "ruleType": "standalone",
+            "resultLineId": "41637014-e6be-41dd-9fd3-5e65e0b73696",
+            "childResultLineIds": []
+        },
+        {
+            "ruleType": "standalone",
+            "resultLineId": "38290f76-73d8-46c2-8b4f-4dc72f7dbccb",
+            "childResultLineIds": []
+        }
+    ],
+    "hearingDay": "2026-12-11",
+    "resultLines": {
+        "38290f76-73d8-46c2-8b4f-4dc72f7dbccb": {
+            "label": "Enforcement warrant withdrawn",
+            "valid": true,
+            "caseId": "f5b1b846-ef66-4ed9-91b7-09ddc38e92e0",
+            "category": "F",
+            "offenceId": "a3abd17c-209d-45be-a01e-2763f903763c",
+            "shortCode": "WDN",
+            "defendantId": "a7f4b7f5-0524-4455-a146-37784d96846c",
+            "orderedDate": "2026-12-11",
+            "resultLevel": "O",
+            "unscheduled": false,
+            "originalText": "WDN",
+            "resultLineId": "38290f76-73d8-46c2-8b4f-4dc72f7dbccb",
+            "resultPrompts": [
+                {
+                    "type": "TXT",
+                    "label": "Reason for withdrawing warrant",
+                    "value": "Fine paid in full",
+                    "promptId": "3595a98f-283a-45c5-b2d0-6ce854a2dd81",
+                    "promptRef": "reasonForWithdrawingWarrant"
+                }
+            ],
+            "isDeemedServed": false,
+            "unresolvedParts": [],
+            "masterDefendantId": "a7f4b7f5-0524-4455-a146-37784d96846c",
+            "resultDefinitionId": "9cf32c02-3851-4c3b-83c3-f0861cf00a01",
+            "resultDefinitionGroup": "Enforcement,bulkResulting",
+            "nonStandaloneAncillaryResult": false
+        },
+        "41637014-e6be-41dd-9fd3-5e65e0b73696": {
+            "label": "Enforcement warrant withdrawn",
+            "valid": true,
+            "caseId": "f5b1b846-ef66-4ed9-91b7-09ddc38e92e0",
+            "category": "F",
+            "offenceId": "cefe5b40-7238-4e2b-85a0-5876e21a9a88",
+            "shortCode": "WDN",
+            "defendantId": "f10ff953-ec83-40b0-9938-421f087b116b",
+            "orderedDate": "2026-12-11",
+            "resultLevel": "O",
+            "unscheduled": false,
+            "originalText": "WDN",
+            "resultLineId": "41637014-e6be-41dd-9fd3-5e65e0b73696",
+            "resultPrompts": [
+                {
+                    "type": "TXT",
+                    "label": "Reason for withdrawing warrant",
+                    "value": "Fine paid in full",
+                    "promptId": "3595a98f-283a-45c5-b2d0-6ce854a2dd81",
+                    "promptRef": "reasonForWithdrawingWarrant"
+                }
+            ],
+            "isDeemedServed": false,
+            "unresolvedParts": [],
+            "masterDefendantId": "f10ff953-ec83-40b0-9938-421f087b116b",
+            "resultDefinitionId": "9cf32c02-3851-4c3b-83c3-f0861cf00a01",
+            "resultDefinitionGroup": "Enforcement,bulkResulting",
+            "nonStandaloneAncillaryResult": false
+        }
+    },
+    "__metadata__": {
+        "version": 1,
+        "lastSharedTime": "2026-12-18T17:35:56.379Z"
+    },
+    "delegatedPowers": true,
+    "shadowListedOffenceIds": []
+}

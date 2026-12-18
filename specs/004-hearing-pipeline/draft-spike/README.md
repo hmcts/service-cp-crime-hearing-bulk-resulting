@@ -66,9 +66,46 @@ The A drafts were made with delegated powers not in use, so a follow-up the same
 2. Opening a draft in Manage Hearing does not rewrite it (drafts only opened stayed at version 1).
 3. The share keeps bulk's `resultLineId`.
 
+## Second round: several defendants and offences, another user, AECB with its child
+
+Same day and environment. Names, user ids and the courthouse are replaced by synthetic values, as above; ids are as read.
+
+**Two defendants, shared by another user: pass.** A hearing with two defendants, one offence each.
+WDN was built by `build_service_draft.py` (one line per offence) with `"delegatedPowers": true`, saved by
+one user (`service-multi/T1-WDN.*`) and shared from Manage Hearing by a second user. The share
+(`checks/T1-WDN-2def-share-result.json`) has both of bulk's line ids, and `delegatedPowers` names the
+second user on both lines. The share adds `lastSharedTime` and raises the draft's version by one
+(`checks/T1-WDN-2def-draft-after-share.json`).
+
+**Two offences, AECB with its mandatory next-hearing child (NHMC): pass after one change.**
+- A: Manage Hearing's own draft, AECB on both offences, NHMC not filled (`ui-multi/AECB.json`).
+- B: built by `build_service_draft_v2.py` (child lines, AECB's prompt in its ONEOF form), saved over the
+  hearing; reference data as read is in `refdata/`.
+  - Round 0 (`service-multi/round0/`): it loads, and the edit form is right on both offences, but the
+    unfilled NHMC was written `valid: true`, so "Save and continue" became available. A clerk could then
+    share an adjournment with no next hearing.
+  - Round 1 (`service-multi/AECB.*`): NHMC is written `valid: false`, as Manage Hearing writes it, and
+    relations list the parents first. Apart from the version, short-code case and the template's prompt
+    choice, it equals A (`diff-ui-vs-service-AECB.txt`).
+  - NHMC was then filled in Manage Hearing by booking a session, and the draft shared
+    (`checks/AECB-B-draft-after-nhmc-filled.json`, `checks/AECB-B-share-result.json`). The share keeps
+    every bulk line id, and links each AECB and its NHMC per offence (`childResultLineIds`,
+    `parentResultLineIds`).
+
+What this means for the draft form:
+1. The children's rule types are in the definition's `resultDefinitionRules`. The by-ids answer has no
+   `childResultDefinitions` (`refdata/AECB-NHMC-by-ids.json`).
+2. A BOOLEAN prompt must hold a JSON boolean. Manage Hearing refuses the string `"true"`.
+3. A prompt of a `oneOf` group is written inside one ONEOF prompt. Its label, `promptId` and
+   `promptRef` are those of the group's lowest-sequence prompt, and its value is the chosen prompt.
+4. A line whose required prompts are missing (an unfilled NHMC) must be `valid: false`.
+5. NHMC's prompts come from booking a session. Manage Hearing types several of them differently from
+   reference data (`HCROOM`, `HIDDEN`, `DURATION`, `FIXL`).
+6. The bulk screen sends no `childLineIds` today, and 003 refuses next-hearing lines.
+
+Items 2 to 6 come with AECB (008, Draft form for AECB). Item 1 is in 004's reference data contract.
+
 ## Not covered
 
-Child lines from the bulk screen, hearings with more than one offence or defendant, prompt types
-other than TXT, DATE, FIXL and NAMEADDRESS, and a draft written by one user and opened by another
-(the B drafts were saved under the same user who opened them). `build_service_draft.py` also reads
-the hearings' `get.hearing` answers, which are not kept here.
+Prompt types YESBOX, DURATION, FIXLM and FIXLOM were not tried. `build_service_draft.py` and
+`build_service_draft_v2.py` also read the hearings' `get.hearing` answers, which are not kept here.

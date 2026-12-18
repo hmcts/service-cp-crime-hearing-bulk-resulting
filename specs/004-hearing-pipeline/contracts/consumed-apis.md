@@ -55,16 +55,19 @@ prompt's `id`) as the template holds them. A prompt whose definition type is `NA
 `ADDRESS` is a part: parts with the same `referenceDataKey` are grouped, at the first part's place,
 under one prompt `{type, label: componentLabel, value: [parts], promptId: the definition prompt id,
 promptRef: referenceDataKey}`, each part written `{type: "TXT", label, value, promptId, promptRef}`.
-Values are strings as the template holds them (DATE `yyyy-MM-dd`, FIXL the list text); the share's
-flat prompts are never copied in as they are. A template line whose definition, or a prompt whose definition
+Values are strings as the template holds them (DATE `yyyy-MM-dd`, FIXL the list text). That holds for
+the types the bulk results use (TXT, FIXL, INT, DATE, TIME and the name and address parts); the share's
+flat prompts are never copied in as they are. Typed values (BOOLEAN, YESBOX, DURATION, FIXLM, FIXLOM),
+the ONEOF wrapper and child lines come with AECB in 008, which specifies their draft form. A template line whose definition, or a prompt whose definition
 prompt, is missing on the date cannot be drafted: the row becomes TECHNICAL_FAILURE (TEMPLATE_LINK)
 before the save is sent, as for FR-026a; nothing is guessed. Reference data unreachable or answering
 a failure is a call result like any other (FR-034).
 
 **Relations**: exactly one entry per line: `resultLineId`, `childResultLineIds` (remapped to this
 hearing's line ids), `ruleType` `standalone` for a line with no parent, otherwise the `ruleType` of the
-child in its parent definition's `childResultDefinitions` (the hearing UI writes `mandatory` for
-NHMC under AECB). The bulk screen sends no child lines today (`childLineIds` `[]`).
+child in its parent definition's `resultDefinitionRules` (the hearing UI writes `mandatory` for
+NHMC under AECB). The bulk screen sends no child lines today (`childLineIds` `[]`), and 003 refuses
+every next-hearing line (`AECB_NOT_SUPPORTED`) until 008.
 
 **Draft form**: the uncompressed form only. The hearing UI can also save a compressed form (a
 string `body` holding the compressed draft, plus `__metadata__`, with no top-level `version`);
@@ -92,7 +95,7 @@ command checks the user's access to the hearing before queueing (403).
 
 | Query | Path | Accept | Fields read |
 |---|---|---|---|
-| `referencedata.query-result-definitions-by-ids` (003's call 6; the template's distinct definition ids on the hearing date) | `GET /result-definitions?on={hearingDate}&ids={id,id,…}` | `application/vnd.referencedata.query-result-definitions-by-ids+json` | `resultDefinitions[]`: `id`, `resultDefinitionGroup`, `prompts[]` (`id`, `reference`, `type`, `referenceDataKey`, `componentLabel`), `childResultDefinitions[]` (`childResultDefinitionId`, `ruleType`; a child with no id is an unreadable answer); read before the save (it may be cached per batch); a definition missing on the date → TECHNICAL_FAILURE (TEMPLATE_LINK) |
+| `referencedata.query-result-definitions-by-ids` (003's call 6; the template's distinct definition ids on the hearing date) | `GET /result-definitions?on={hearingDate}&ids={id,id,…}` | `application/vnd.referencedata.query-result-definitions-by-ids+json` | `resultDefinitions[]`: `id`, `resultDefinitionGroup`, `prompts[]` (`id`, `reference`, `type`, `referenceDataKey`, `componentLabel`), `resultDefinitionRules[]` (`childResultDefinitionId`, `ruleType`; the children's rules. The by-ids response schema does not list this field, but the query returns the stored definition as it is, and `childResultDefinitions` is absent or null there (seen on SIT and STE-42). A rule with no id, or a prompt with no `type`, is an unreadable answer); read before the save (it may be cached per batch); a definition missing on the date → TECHNICAL_FAILURE (TEMPLATE_LINK) |
 
 ## usersgroups (always: the submit is behind the permission from the start, 003 FR-036a)
 
