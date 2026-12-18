@@ -257,12 +257,25 @@ class HearingCommandClientTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"202, Accepted", "403, Refused", "503, Uncertain", "400, Rejected", "409, Rejected"})
+    @CsvSource({"202, Accepted", "401, Refused", "403, Refused", "408, Uncertain", "429, Uncertain",
+        "503, Uncertain", "504, Uncertain", "400, Rejected", "409, Rejected"})
     void each_save_status_should_be_classified(final int status, final String kind) {
         WIREMOCK.stubFor(post(urlPathEqualTo(SHARE_PATH)).willReturn(aResponse().withStatus(status)));
 
         assertThat(client(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(5)).save(SAVE, OPEN).getClass()
                 .getSimpleName()).isEqualTo(kind);
+    }
+
+    @Test
+    void a_save_reset_or_read_timeout_should_be_uncertain() {
+        WIREMOCK.stubFor(post(urlPathEqualTo(SHARE_PATH))
+                .willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+        assertThat(client(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(5)).save(SAVE, OPEN))
+                .isInstanceOf(CallResult.Uncertain.class);
+
+        WIREMOCK.stubFor(post(urlPathEqualTo(SHARE_PATH)).willReturn(aResponse().withStatus(202).withFixedDelay(1500)));
+        assertThat(client(Loopback.baseUrl(WIREMOCK), Duration.ofMillis(200)).save(SAVE, OPEN))
+                .isEqualTo(new CallResult.Uncertain("failure=timeout"));
     }
 
     @Test
