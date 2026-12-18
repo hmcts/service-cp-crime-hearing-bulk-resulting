@@ -65,7 +65,7 @@ class HearingCommandClientTest {
                     new HearingRowRef(PipelineFixtures.BULK, PipelineFixtures.HEARING),
                     PipelineFixtures.targetsWithOffences(), List.of(new TemplateLine(UUID.randomUUID(), List.of(),
                             DEFINITION, "WDN", "Synthetic", ResultLevel.OFFENCE, "F", null, null, List.of())),
-                    Map.of(DEFINITION, new ResultDefinition(DEFINITION, "Synthetic group", List.of(), List.of())),
+                    Map.of("WDN", new ResultDefinition(DEFINITION, "Synthetic group", List.of(), List.of())),
                     PipelineFixtures.DAY)).lines());
     private static final SendWindow OPEN = new SendWindow(System.nanoTime(), Duration.ofHours(1),
             System.nanoTime() + Duration.ofHours(1).toNanos());

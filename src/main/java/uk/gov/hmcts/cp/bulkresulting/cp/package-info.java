@@ -5,8 +5,8 @@
  *
  * <p>The clients implement the ports in {@code search.port}, {@code submit.port} and
  * {@code pipeline.port} and may depend on those packages and their records; the pipeline's clients
- * ({@code HearingCommandClient}, {@code HearingReadClient}, {@code ResultDefinitionsClient}, reference
- * data's result definitions for the save, and {@code UsersGroupsPermissionsClient}, which implements
+ * ({@code HearingCommandClient}, {@code HearingReadClient}, {@code NotepadDefinitionsClient}, reference
+ * data's notepad definitions for the save, held per batch, and {@code UsersGroupsPermissionsClient}, which implements
  * {@code security.SubmitterPermissions} for the access re-check) act as the batch's submitter; the
  * query clients share {@code PipelineQueryHttp}, and the commands go through
  * {@code GuardedCommandClient}, whose write guard sends no body byte once the command's send window has

@@ -36,12 +36,13 @@
  * ids, and never sent again in its attempt once it may have reached hearing (FR-017a, FR-036). A share
  * recorded as sent and past its deadline goes to the expired-wait rule; a REPEAT waits again.</p>
  *
- * <p>The save ({@code DraftBuilder}, FR-025, FR-027): once the row is read, reference data's result
- * definitions of the template's lines on the hearing date are read as the submitter through
- * {@code ResultDefinitions} (classified by FR-034's query column, a back-off starting the step's budget)
- * and the draft built in the hearing user interface's form: one copy of each template line per offence
- * read with the share's line ids, relations, the definition's group and typed prompts. A line or prompt
- * with no definition on the date makes the row TECHNICAL_FAILURE (TEMPLATE_LINK) before any command;
+ * <p>The save ({@code DraftBuilder}, FR-025, FR-027): once the row is read, reference data's notepad
+ * definitions of the template's short codes on the hearing date (the answer the hearing user interface
+ * builds its form from) are read as the submitter through {@code ResultDefinitions}, once per short code
+ * per batch (classified by FR-034's query column, a back-off starting the step's budget), and the draft
+ * built in the hearing user interface's form: one copy of each template line per offence read with the
+ * share's line ids, relations, the definition's group and typed prompts. A short code with no definition
+ * on the date or another definition, a prompt with no prompt choice or of a one-of makes the row TECHNICAL_FAILURE (TEMPLATE_LINK) before any command;
  * otherwise the save is recorded as sent at the version read plus one and sent as the submitter, never
  * again in its attempt once it may have reached hearing (FR-036); past its deadline it goes to the
  * expired-wait rule, and a REPEAT waits again. No attendance is sent before the save is confirmed.</p>

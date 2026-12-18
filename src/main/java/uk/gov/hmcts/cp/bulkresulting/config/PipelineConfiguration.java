@@ -1,5 +1,6 @@
 package uk.gov.hmcts.cp.bulkresulting.config;
 
+import com.github.benmanes.caffeine.cache.Ticker;
 import java.time.Clock;
 import java.util.concurrent.ExecutorService;
 import org.springframework.beans.factory.ObjectProvider;
@@ -14,7 +15,7 @@ import uk.gov.hmcts.cp.bulkresulting.batch.JdbcDraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingReadClient;
-import uk.gov.hmcts.cp.bulkresulting.cp.ResultDefinitionsClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.NotepadDefinitionsClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.UsersGroupsPermissionsClient;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PermissionSweep;
@@ -99,19 +100,22 @@ public class PipelineConfiguration {
     }
 
     /**
-     * Reference data's result definitions for the save, as the submitter, on their own client and the
-     * pipeline's timeouts, with no retry.
+     * Reference data's notepad definitions for the save, as the submitter, on their own client and the
+     * pipeline's timeouts, with no retry; each short code's answer is held for its batch for the back-off
+     * budget.
      *
      * @param properties the service settings
      * @param pipeline   the pipeline settings
      * @param observer   the call hook
+     * @param ticker     the time source of the hold: a bound Caffeine ticker (tests only), else the system's
      * @return the client behind the port
      */
     @Bean
     public ResultDefinitions resultDefinitions(final BulkResultingProperties properties,
-                                               final PipelineProperties pipeline, final CallObserver observer) {
-        return new ResultDefinitionsClient(properties.cp().baseUrl(), pipeline.connectTimeout(),
-                pipeline.readTimeout(), observer);
+                                               final PipelineProperties pipeline, final CallObserver observer,
+                                               final ObjectProvider<Ticker> ticker) {
+        return new NotepadDefinitionsClient(properties.cp().baseUrl(), pipeline.connectTimeout(),
+                pipeline.readTimeout(), observer, pipeline.backoffBudget(), ticker.getIfAvailable(Ticker::systemTicker));
     }
 
     /**

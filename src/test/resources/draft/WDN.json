@@ -19,21 +19,27 @@
       ]
     }
   ],
-  "definitions": [
-    {
-      "id": "9cf32c02-3851-4c3b-83c3-f0861cf00a01",
-      "shortCode": "WDN",
+  "definitions": {
+    "WDN": {
+      "originalText": "wdn",
+      "resultDefinitionId": "9cf32c02-3851-4c3b-83c3-f0861cf00a01",
+      "shortCode": "wdn",
+      "resultLevel": "O",
+      "label": "Enforcement warrant withdrawn",
       "resultDefinitionGroup": "Enforcement,bulkResulting",
-      "prompts": [
+      "category": "F",
+      "nonStandaloneAncillaryResult": false,
+      "promptChoices": [
         {
-          "id": "3595a98f-283a-45c5-b2d0-6ce854a2dd81",
-          "reference": "reasonForWithdrawingWarrant",
+          "code": "3595a98f-283a-45c5-b2d0-6ce854a2dd81",
+          "promptRef": "reasonForWithdrawingWarrant",
           "label": "Reason for withdrawing warrant",
           "type": "TXT"
         }
-      ]
+      ],
+      "unscheduled": false
     }
-  ],
+  },
   "body": {
     "version": 1,
     "hearingId": "a0000000-0000-4000-8000-000000000001",

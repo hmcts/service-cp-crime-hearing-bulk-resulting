@@ -16,7 +16,8 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
  *     <li>no {@code version}, a string {@code body} and an object {@code __metadata__}: the
  *     compressed form, a draft that is not bulk's;</li>
  *     <li>no {@code version} and a {@code targets} array (possibly empty): no draft;</li>
- *     <li>anything else: a bad response.</li>
+ *     <li>anything else, including a {@code version} below 0 or at the largest int (one the save's
+ *     L + 1 cannot follow): a bad response.</li>
  * </ul>
  */
 public final class DraftAnswerParser {
@@ -56,6 +57,10 @@ public final class DraftAnswerParser {
     private static HearingDraft versioned(final JsonNode version, final JsonNode resultLines) {
         if (!version.isIntegralNumber() || !version.canConvertToInt()) {
             throw unusable("a version that is not a whole number");
+        }
+        // A negative version is never hearing's, and at the largest int the save's L + 1 would overflow.
+        if (version.intValue() < 0 || version.intValue() == Integer.MAX_VALUE) {
+            throw unusable("a version out of range");
         }
         final boolean empty = resultLines == null || resultLines.isObject() && resultLines.isEmpty();
         return empty ? new HearingDraft.None(version.intValue()) : new HearingDraft.Versioned(version.intValue());

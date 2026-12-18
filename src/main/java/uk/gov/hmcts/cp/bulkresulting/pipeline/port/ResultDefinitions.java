@@ -8,18 +8,22 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.QueryResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ResultDefinition;
 
 /**
- * Reference data's result definitions on a date, for the save (004 contracts/consumed-apis.md,
- * Reference data), read as the submitter. The result is classified by FR-034's query column only.
+ * Reference data's notepad definitions on a date, for the save (004 contracts/consumed-apis.md,
+ * Reference data), read as the submitter: the answer the hearing user interface builds its result form
+ * from. The result is classified by FR-034's query column only.
  */
 public interface ResultDefinitions {
 
     /**
-     * The definitions of the given ids valid on the date; an id with no definition on the date is absent.
+     * The definitions of the given short codes on the date, one read per short code per batch; a short code
+     * with no definition on the date is absent. The first short code whose read fails gives the result.
      *
-     * @param ids         the template's distinct result definition ids, in template order
+     * @param bulkId      the batch, whose reads are shared by its hearings
+     * @param shortCodes  the template's distinct short codes, in template order
      * @param on          the batch's hearing date
      * @param submitterId the submitter, sent as {@code CJSCPPUID}
-     * @return the definitions by id, or why there are none
+     * @return the definitions by short code, or why there are none
      */
-    QueryResult<Map<UUID, ResultDefinition>> definitions(List<UUID> ids, LocalDate on, UUID submitterId);
+    QueryResult<Map<String, ResultDefinition>> definitions(UUID bulkId, List<String> shortCodes, LocalDate on,
+                                                           UUID submitterId);
 }

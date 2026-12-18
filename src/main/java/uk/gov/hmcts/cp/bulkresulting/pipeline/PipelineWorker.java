@@ -28,8 +28,8 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
  * submitter and records what it decided, sending nothing. A command (User Story 1's save and share,
  * User Story 2's attendance) is recorded as sent (b), checked again, sent as the submitter and its
  * result recorded by FR-034. The save is built before its (b) from the batch's stored template, the
- * targets read and reference data's result definitions on the hearing date, read as the submitter
- * ({@link DraftBuilder}), at the version read plus one; a line that cannot be drafted makes the row
+ * targets read and reference data's notepad definitions of the template's short codes on the hearing
+ * date, read as the submitter ({@link DraftBuilder}), at the version read plus one; a line that cannot be drafted makes the row
  * TECHNICAL_FAILURE (TEMPLATE_LINK) before any command. The share is built before its (b) from the
  * batch's stored template and clerk ({@link ShareLineBuilder}), at the version read plus one, with
  * today's date in Europe/London. A save or share recorded as sent is never sent again in its attempt
@@ -83,7 +83,7 @@ public class PipelineWorker {
      * @param rows            the row store
      * @param commands        hearing's commands
      * @param batches         the share's read of its batch
-     * @param definitions     reference data's result definitions, for the save
+     * @param definitions     reference data's notepad definitions, for the save
      * @param readStep        the read step
      * @param permissionSweep the permission sweep
      * @param expiredWaitRule the expired-wait rule
@@ -231,7 +231,7 @@ public class PipelineWorker {
     /**
      * The save (FR-025, FR-027): the row has been read. With a spent budget (a retry of the save, or a
      * reference data read that has backed off) the row fails with no call. Otherwise reference data's
-     * result definitions are read as the submitter, the draft is built and the save recorded as sent at
+     * notepad definitions of the template's short codes are read as the submitter (once per batch), the draft is built and the save recorded as sent at
      * the version read plus one; a retry of a save shown not sent reuses the attempt's id.
      */
     // The unreadable case names its pattern variable for the exhaustive switch; it carries nothing.
@@ -246,12 +246,13 @@ public class PipelineWorker {
                     row.ref().hearingId());
         } else {
             final List<TemplateLine> template = batches.shareBatch(row.ref().bulkId()).template();
-            final List<UUID> ids = template.stream().map(TemplateLine::resultDefinitionId).distinct().toList();
-            switch (definitions.definitions(ids, row.batch().hearingDate(), row.batch().submitterId())) {
-                case QueryResult.Ok<Map<UUID, ResultDefinition>> read -> draft(row, template, read.value());
-                case QueryResult.Refused<Map<UUID, ResultDefinition>> refused -> settle(row,
+            final List<String> shortCodes = template.stream().map(TemplateLine::shortCode).distinct().toList();
+            switch (definitions.definitions(row.ref().bulkId(), shortCodes, row.batch().hearingDate(),
+                    row.batch().submitterId())) {
+                case QueryResult.Ok<Map<String, ResultDefinition>> read -> draft(row, template, read.value());
+                case QueryResult.Refused<Map<String, ResultDefinition>> refused -> settle(row,
                         FinalOutcome.NOT_PERMITTED, REFERENCE_DATA + STATUS + refused.status());
-                case QueryResult.Unavailable<Map<UUID, ResultDefinition>> unavailable -> {
+                case QueryResult.Unavailable<Map<String, ResultDefinition>> unavailable -> {
                     if (!rows.backOff(row, settings.backoff().delay(row.attempts() + 1), settings.backoff().budget(),
                             REFERENCE_DATA + unavailable.detail(), row.recheckPassed())) {
                         lost(row, "back-off");
@@ -259,9 +260,9 @@ public class PipelineWorker {
                     LOGGER.info("Pipeline run: batch={}, hearing={}, step=save, result=back-off",
                             row.batch().logRef(), row.ref().hearingId());
                 }
-                case QueryResult.Rejected<Map<UUID, ResultDefinition>> rejected -> settle(row,
+                case QueryResult.Rejected<Map<String, ResultDefinition>> rejected -> settle(row,
                         FinalOutcome.REQUEST_REJECTED, REFERENCE_DATA + STATUS + rejected.status());
-                case QueryResult.Unreadable<Map<UUID, ResultDefinition>> unreadable -> settle(row,
+                case QueryResult.Unreadable<Map<String, ResultDefinition>> unreadable -> settle(row,
                         FinalOutcome.UNREADABLE_RESPONSE, REFERENCE_DATA + "failure=unreadable");
             }
         }
@@ -269,7 +270,7 @@ public class PipelineWorker {
 
     /** Builds the draft from the definitions read and sends it, or fails the row when it cannot be drafted. */
     private void draft(final PipelineRow row, final List<TemplateLine> template,
-                       final Map<UUID, ResultDefinition> read) {
+                       final Map<String, ResultDefinition> read) {
         switch (DraftBuilder.lines(row.ref(), row.readTargets(), template, read, row.batch().hearingDate())) {
             case DraftBuilder.Undraftable undraftable -> settle(row, FinalOutcome.TEMPLATE_LINK,
                     REFERENCE_DATA + undraftable.detail());

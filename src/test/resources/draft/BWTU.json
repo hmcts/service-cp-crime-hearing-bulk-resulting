@@ -61,112 +61,119 @@
       ]
     }
   ],
-  "definitions": [
-    {
-      "id": "c39dc548-69ef-453b-9770-22959cdc27b1",
-      "shortCode": "BWTU",
+  "definitions": {
+    "BWTU": {
+      "originalText": "bwtu",
+      "resultDefinitionId": "c39dc548-69ef-453b-9770-22959cdc27b1",
+      "shortCode": "bwtu",
+      "resultLevel": "O",
+      "label": "Enforcement warrant with bail (undated)",
       "resultDefinitionGroup": "Enforcement,bulkResulting",
-      "prompts": [
+      "category": "F",
+      "nonStandaloneAncillaryResult": false,
+      "promptChoices": [
         {
-          "id": "66868c04-72c4-46d9-a4fc-860a82107475",
-          "reference": "hCHOUSEOrganisationName",
-          "label": "Courthouse organisation name",
+          "code": "66868c04-72c4-46d9-a4fc-860a82107475",
+          "promptRef": "hCHOUSE",
+          "label": "Courthouse",
           "type": "NAMEADDRESS",
-          "referenceDataKey": "hCHOUSE",
-          "componentLabel": "Courthouse"
+          "componentLabel": "hCHOUSE",
+          "addressType": "Organisation",
+          "children": [
+            {
+              "label": "Courthouse organisation name",
+              "type": "TXT",
+              "promptRef": "hCHOUSEOrganisationName",
+              "partName": "OrganisationName",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            },
+            {
+              "label": "Courthouse address line 1",
+              "type": "TXT",
+              "promptRef": "hCHOUSEAddress1",
+              "partName": "Address1",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            },
+            {
+              "label": "Courthouse address line 2",
+              "type": "TXT",
+              "promptRef": "hCHOUSEAddress2",
+              "partName": "Address2",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            },
+            {
+              "label": "Courthouse address line 3",
+              "type": "TXT",
+              "promptRef": "hCHOUSEAddress3",
+              "partName": "Address3",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            },
+            {
+              "label": "Courthouse address line 4",
+              "type": "TXT",
+              "promptRef": "hCHOUSEAddress4",
+              "partName": "Address4",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            },
+            {
+              "label": "Courthouse address line 5",
+              "type": "TXT",
+              "promptRef": "hCHOUSEAddress5",
+              "partName": "Address5",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            },
+            {
+              "label": "Courthouse post code",
+              "type": "TXT",
+              "promptRef": "hCHOUSEPostCode",
+              "partName": "PostCode",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            },
+            {
+              "label": "Courthouse email address 1",
+              "type": "TXT",
+              "promptRef": "hCHOUSEEmailAddress1",
+              "partName": "EmailAddress1",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            },
+            {
+              "label": "Courthouse email address 2",
+              "type": "TXT",
+              "promptRef": "hCHOUSEEmailAddress2",
+              "partName": "EmailAddress2",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            }
+          ]
         },
         {
-          "id": "66868c04-72c4-46d9-a4fc-860a82107475",
-          "reference": "hCHOUSEAddress1",
-          "label": "Courthouse address line 1",
-          "type": "NAMEADDRESS",
-          "referenceDataKey": "hCHOUSE",
-          "componentLabel": "Courthouse"
-        },
-        {
-          "id": "66868c04-72c4-46d9-a4fc-860a82107475",
-          "reference": "hCHOUSEAddress2",
-          "label": "Courthouse address line 2",
-          "type": "NAMEADDRESS",
-          "referenceDataKey": "hCHOUSE",
-          "componentLabel": "Courthouse"
-        },
-        {
-          "id": "66868c04-72c4-46d9-a4fc-860a82107475",
-          "reference": "hCHOUSEAddress3",
-          "label": "Courthouse address line 3",
-          "type": "NAMEADDRESS",
-          "referenceDataKey": "hCHOUSE",
-          "componentLabel": "Courthouse"
-        },
-        {
-          "id": "66868c04-72c4-46d9-a4fc-860a82107475",
-          "reference": "hCHOUSEAddress4",
-          "label": "Courthouse address line 4",
-          "type": "NAMEADDRESS",
-          "referenceDataKey": "hCHOUSE",
-          "componentLabel": "Courthouse"
-        },
-        {
-          "id": "66868c04-72c4-46d9-a4fc-860a82107475",
-          "reference": "hCHOUSEAddress5",
-          "label": "Courthouse address line 5",
-          "type": "NAMEADDRESS",
-          "referenceDataKey": "hCHOUSE",
-          "componentLabel": "Courthouse"
-        },
-        {
-          "id": "66868c04-72c4-46d9-a4fc-860a82107475",
-          "reference": "hCHOUSEPostCode",
-          "label": "Courthouse post code",
-          "type": "NAMEADDRESS",
-          "referenceDataKey": "hCHOUSE",
-          "componentLabel": "Courthouse"
-        },
-        {
-          "id": "66868c04-72c4-46d9-a4fc-860a82107475",
-          "reference": "hCHOUSEEmailAddress1",
-          "label": "Courthouse email address 1",
-          "type": "NAMEADDRESS",
-          "referenceDataKey": "hCHOUSE",
-          "componentLabel": "Courthouse"
-        },
-        {
-          "id": "66868c04-72c4-46d9-a4fc-860a82107475",
-          "reference": "hCHOUSEEmailAddress2",
-          "label": "Courthouse email address 2",
-          "type": "NAMEADDRESS",
-          "referenceDataKey": "hCHOUSE",
-          "componentLabel": "Courthouse"
-        },
-        {
-          "id": "1cb45bf1-1560-4f7c-92b3-8463badea6b3",
-          "reference": "bailDirectionWhenTheDefendantShallBeBailedToAppearAtCourt",
+          "code": "1cb45bf1-1560-4f7c-92b3-8463badea6b3",
+          "promptRef": "bailDirectionWhenTheDefendantShallBeBailedToAppearAtCourt",
           "label": "Bail direction - when the defendant shall be bailed to appear at court",
           "type": "TXT"
         },
         {
-          "id": "49ec9b26-dd63-4637-b2e9-55ba9948a90f",
-          "reference": "HCROOM",
+          "code": "49ec9b26-dd63-4637-b2e9-55ba9948a90f",
+          "promptRef": "HCROOM",
           "label": "Courtroom",
           "type": "INT",
-          "referenceDataKey": "HCROOM"
+          "componentType": "HCROOM"
         },
         {
-          "id": "318c9eb2-cf3c-4592-a353-1b2166c15f81",
-          "reference": "reasons",
+          "code": "318c9eb2-cf3c-4592-a353-1b2166c15f81",
+          "promptRef": "reasons",
           "label": "Reasons",
           "type": "TXT"
         },
         {
-          "id": "08943860-6bc3-4a15-8774-21a76d58fc97",
-          "reference": "enforcerCode",
+          "code": "08943860-6bc3-4a15-8774-21a76d58fc97",
+          "promptRef": "enforcerCode",
           "label": "Enforcer code",
           "type": "FIXL"
         }
-      ]
+      ],
+      "unscheduled": false
     }
-  ],
+  },
   "body": {
     "version": 1,
     "hearingId": "a0000000-0000-4000-8000-000000000001",

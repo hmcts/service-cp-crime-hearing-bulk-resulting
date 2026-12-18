@@ -14,6 +14,7 @@ import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import java.time.Clock;
 import java.time.Duration;
@@ -39,6 +40,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -55,7 +57,7 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
 /**
- * 004 User Story 1 (scenarios 1 to 6), through the poller, the row store, reference data's result
+ * 004 User Story 1 (scenarios 1 to 6), through the poller, the row store, reference data's notepad
  * definitions and hearing's commands (WireMock), with dispatch {@code unguarded} and a fixed clock: the
  * save from a row the read step has recorded at READ, the share from a row seeded with every
  * defendant's attendance recorded as confirmed, as 005 records it, and the whole journey from a PENDING
@@ -63,12 +65,12 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
  */
 @Testcontainers
 @SpringBootTest(properties = {"bulkresulting.pipeline.dispatch=unguarded", "bulkresulting.pipeline.poll-interval=1h"})
+@Import(ControlledTicker.Configuration.class)
 class SaveAndShareIT {
 
     private static final String COMMANDS = "/hearing-command-api/command/api/rest/hearing/hearings";
     private static final String SHARE_TYPE = "application/vnd.hearing.shared-results+json";
     private static final String SAVE_TYPE = "application/vnd.hearing.save-draft-result-v2+json";
-    private static final String DEFINITIONS_TYPE = "application/vnd.referencedata.query-result-definitions-by-ids+json";
     private static final String QUERY = "/hearing-query-api/query/api/rest/hearing/hearings/";
     private static final String PERMISSIONS =
             "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions";
@@ -76,14 +78,18 @@ class SaveAndShareIT {
             {"groups": [], "permissions": [{"object": "Bulk resulting for Enforcement", "action": "Home page link"}]}""";
     private static final String PARENT_DEFINITION = "20000000-0000-4000-8000-000000000001";
     private static final String CHILD_DEFINITION = "20000000-0000-4000-8000-000000000002";
-    /** Reference data's definitions of the template's two lines on the hearing date: the child optional. */
-    private static final String DEFINITIONS = """
-            {"resultDefinitions": [
-              {"id": "%s", "resultDefinitionGroup": "Synthetic warrants",
-               "prompts": [{"id": "40000000-0000-4000-8000-000000000001", "reference": "dateToAttend", "type": "DATE"}],
-               "resultDefinitionRules": [{"childResultDefinitionId": "%s", "ruleType": "optional"}]},
-              {"id": "%s", "resultDefinitionGroup": "Synthetic conditions", "prompts": []}]}"""
-            .formatted(PARENT_DEFINITION, CHILD_DEFINITION, CHILD_DEFINITION);
+    /** Reference data's notepad answer for the parent's short code on the hearing date: the child optional. */
+    private static final String PARENT_ANSWER = """
+            {"originalText": "BWTD", "resultDefinitionId": "%s", "shortCode": "bwtd",
+             "resultDefinitionGroup": "Synthetic warrants",
+             "promptChoices": [{"code": "40000000-0000-4000-8000-000000000001", "promptRef": "dateToAttend",
+                                "label": "Date to attend", "type": "DATE"}],
+             "childResultDefinitions": [{"code": "%s", "shortCode": "bailc", "ruleType": "optional"}]}"""
+            .formatted(PARENT_DEFINITION, CHILD_DEFINITION);
+    /** Reference data's notepad answer for the child's short code. */
+    private static final String CHILD_ANSWER = """
+            {"originalText": "BAILC", "resultDefinitionId": "%s", "shortCode": "bailc",
+             "resultDefinitionGroup": "Synthetic conditions", "promptChoices": []}""".formatted(CHILD_DEFINITION);
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
     private static final UUID BULK = PipelineRows.BULK;
     private static final UUID USER = PipelineRows.USER;
@@ -137,6 +143,9 @@ class SaveAndShareIT {
     @Autowired
     private HearingRows rows;
 
+    @Autowired
+    private ControlledTicker ticker;
+
     /** The share's date is read from this clock, in Europe/London. */
     @TestConfiguration
     static class FixedClock {
@@ -167,8 +176,21 @@ class SaveAndShareIT {
     void reset() {
         WIREMOCK.resetAll();
         WIREMOCK.stubFor(post(urlPathMatching(COMMANDS + "(/.*)?")).willReturn(aResponse().withStatus(202)));
-        WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).willReturn(okJson(DEFINITIONS)));
+        notepad("BWTD", okJson(PARENT_ANSWER));
+        notepad("BAILC", okJson(CHILD_ANSWER));
+        // Each test's batch has the same id: the notepad answers held for the last test's batch are let go.
+        ticker.advance(Duration.ofHours(1));
         PipelineRows.clear(jdbc);
+    }
+
+    private static void notepad(final String shortCode, final ResponseDefinitionBuilder answer) {
+        WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH))
+                .withQueryParam("originalText", equalTo(shortCode)).willReturn(answer));
+    }
+
+    private static int notepadReads(final String shortCode) {
+        return WIREMOCK.findAll(getRequestedFor(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH))
+                .withQueryParam("originalText", equalTo(shortCode))).size();
     }
 
     /** A row the read step has recorded at READ, at version read L, its re-check passed. */
@@ -266,11 +288,14 @@ class SaveAndShareIT {
 
             poller.poll();
 
-            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH))
-                    .withQueryParam("on", equalTo(YESTERDAY.toString()))
-                    .withQueryParam("ids", equalTo(PARENT_DEFINITION + "," + CHILD_DEFINITION))
-                    .withHeader("Accept", equalTo(DEFINITIONS_TYPE))
-                    .withHeader("CJSCPPUID", equalTo(USER.toString())));
+            for (final String shortCode : List.of("BWTD", "BAILC")) {
+                WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH))
+                        .withQueryParam("originalText", equalTo(shortCode))
+                        .withQueryParam("orderedDate", equalTo(YESTERDAY.toString()))
+                        .withQueryParam("hearingJurisdiction", equalTo("MAGISTRATES"))
+                        .withHeader("Accept", equalTo(PipelineRows.DEFINITIONS_TYPE))
+                        .withHeader("CJSCPPUID", equalTo(USER.toString())));
+            }
             assertThat(commandsSent()).hasSize(1);
             final LoggedRequest save = commandsSent().getFirst();
             WIREMOCK.verify(postRequestedFor(urlPathEqualTo(sharePath(hearing, YESTERDAY)))
@@ -345,11 +370,9 @@ class SaveAndShareIT {
 
         @Test
         void a_template_line_with_no_definition_on_the_date_should_be_template_link_with_no_command() {
-            WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).willReturn(okJson("""
-                    {"resultDefinitions": [{"id": "%s", "prompts": [{"id": "40000000-0000-4000-8000-000000000001",
-                      "reference": "dateToAttend", "type": "DATE"}], "resultDefinitionRules": [
-                      {"childResultDefinitionId": "%s", "ruleType": "optional"}]}]}"""
-                    .formatted(PARENT_DEFINITION, CHILD_DEFINITION))));
+            notepad("BAILC", okJson("""
+                    {"originalText": "BAILC", "parts": [{"value": "BAILC", "state": "UNRESOLVED", "type": "TXT"}],
+                     "promptChoices": []}"""));
             final UUID hearing = UUID.randomUUID();
             batch(YESTERDAY);
             read(hearing, 0);
@@ -366,8 +389,7 @@ class SaveAndShareIT {
 
         @Test
         void reference_data_unavailable_should_back_off_at_read_with_no_command() {
-            WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH))
-                    .willReturn(aResponse().withStatus(503)));
+            notepad("BWTD", aResponse().withStatus(503));
             final UUID hearing = UUID.randomUUID();
             batch(YESTERDAY);
             read(hearing, 0);
@@ -384,8 +406,7 @@ class SaveAndShareIT {
 
         @Test
         void a_save_after_a_reference_data_back_off_should_keep_the_budget_that_back_off_started() {
-            WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH))
-                    .willReturn(aResponse().withStatus(503)));
+            notepad("BAILC", aResponse().withStatus(503));
             final UUID hearing = UUID.randomUUID();
             batch(YESTERDAY);
             read(hearing, 0);
@@ -396,14 +417,36 @@ class SaveAndShareIT {
                             + " WHERE hearing_id = :h")
                     .param("h", hearing).update();
             final OffsetDateTime started = stepStartedAt(hearing);
-            WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).willReturn(okJson(DEFINITIONS)));
+            notepad("BAILC", okJson(CHILD_ANSWER));
 
             poller.poll();
 
+            assertThat(notepadReads("BWTD")).as("the answer the failed run read is held for the batch").isEqualTo(1);
+            assertThat(notepadReads("BAILC")).as("a failed read is not held").isEqualTo(2);
             assertThat(commandsSent()).hasSize(1);
             assertThat(stored(hearing)).containsEntry("step", "DRAFT_SENT").containsEntry("attempts", 0);
             assertThat(stepStartedAt(hearing)).as("FR-035: one budget from the start of the step")
                     .isEqualTo(started);
+        }
+    }
+
+    @Nested
+    @DisplayName("Reference data read once per short code per batch (SC-002)")
+    class NotepadReads {
+
+        @Test
+        void the_saves_of_a_batchs_hearings_should_read_each_short_code_once() {
+            final List<UUID> hearings = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+            batch(YESTERDAY);
+            hearings.forEach(hearing -> read(hearing, 0));
+
+            poller.poll();
+            poller.poll();
+
+            assertThat(commandsSent()).hasSize(3);
+            assertThat(hearings).allSatisfy(hearing -> assertThat(stored(hearing)).containsEntry("step", "DRAFT_SENT"));
+            assertThat(notepadReads("BWTD")).isEqualTo(1);
+            assertThat(notepadReads("BAILC")).isEqualTo(1);
         }
     }
 
@@ -468,6 +511,10 @@ class SaveAndShareIT {
             assertThat(body(sent.getLast()).path("version").asInt()).as("the share at the saved version")
                     .isEqualTo(expectedVersion);
             assertThat(stored(hearing)).containsEntry("status", "IN_PROGRESS").containsEntry("step", "SHARE_SENT");
+            assertThat(WIREMOCK.findAll(getRequestedFor(urlPathMatching(QUERY + hearing + "(/.*)?"))))
+                    .as("SC-002: at most 3 reads of the hearing").hasSizeLessThanOrEqualTo(3);
+            assertThat(List.of(notepadReads("BWTD"), notepadReads("BAILC")))
+                    .as("SC-002: one notepad read per distinct short code of the batch").containsExactly(1, 1);
         }
     }
 

@@ -90,6 +90,7 @@ public final class DraftBody {
                 putIfPresent(json, "type", single.type());
                 putIfPresent(json, "label", single.label());
                 putIfPresent(json, "value", single.value());
+                putIfPresent(json, "welshValue", single.welshValue());
                 putIfPresent(json, "promptId", single.promptId());
                 putIfPresent(json, "promptRef", single.promptRef());
             }

@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -89,6 +90,21 @@ class DraftRuleTest {
         void classify_an_unusable_answer_should_fail_with_a_bad_response(final String body) {
             assertThatThrownBy(() -> classify(body)).isInstanceOfSatisfying(CpDependencyException.class,
                     failure -> assertThat(failure.getKind()).isEqualTo(CpDependencyException.Kind.BAD_RESPONSE));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"{\"version\":-1,\"resultLines\":{}}",
+            "{\"version\":-1,\"resultLines\":" + LINES + "}", "{\"version\":-2147483648}", "{\"version\":2147483647,\"resultLines\":{}}",
+            "{\"version\":2147483647,\"resultLines\":" + LINES + "}"})
+        void classify_a_version_below_0_or_at_the_largest_int_should_fail_with_a_bad_response(final String body) {
+            assertThatThrownBy(() -> classify(body)).isInstanceOfSatisfying(CpDependencyException.class,
+                    failure -> assertThat(failure.getKind()).isEqualTo(CpDependencyException.Kind.BAD_RESPONSE));
+        }
+
+        @Test
+        void classify_the_largest_usable_version_should_be_a_draft_with_that_version() {
+            assertThat(classify("{\"version\":2147483646,\"resultLines\":" + LINES + "}"))
+                    .isEqualTo(new HearingDraft.Versioned(Integer.MAX_VALUE - 1));
         }
     }
 }

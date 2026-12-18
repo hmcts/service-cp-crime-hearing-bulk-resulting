@@ -2,6 +2,7 @@ package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -28,13 +29,20 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import uk.gov.hmcts.cp.bulkresulting.config.PipelineProperties;
+import uk.gov.hmcts.cp.bulkresulting.cp.NotepadDefinitionsClient;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpCallObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ResultDefinitions;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.PipelinePoller;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
@@ -43,8 +51,12 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
  * 004 User Story 5 scenario 3 and SC-005: hearing refusing connections for 10 and for 20 minutes,
  * through the poller, the worker, the write guard and PostgreSQL with the service's own settings
  * (back-off 5, 10, 20, 40 s then every 2 min; a 15-minute budget per step). Hearing is a WireMock
- * server on a fixed loopback port, stopped for the outage (every connection refused before any byte)
- * and started again at its end.
+ * server on a fixed loopback port, stopped for the outage (every connection refused before any byte,
+ * so each command is shown not sent) and started again at its end. The outage is hearing's only:
+ * reference data's notepad parse is served by its own WireMock server (the save's
+ * {@code ResultDefinitions} bound to it), which keeps answering, so the save is built, recorded as sent,
+ * refused, rolled back and retried like the other commands. One more run has reference data down
+ * with hearing for the 10 minutes, so the save backs off from READ on its read.
  *
  * <p>The test clock: the back-off, the budget and the claim are all judged on the database's clock,
  * which a test cannot move, so the suite moves the rows instead. Advancing the test clock by a
@@ -53,9 +65,9 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
  * Between polls no claim is held. The clock reads the durations advanced plus the real time gone by.</p>
  *
  * <p>Four hearings of one batch: one sends its share, one its first attendance and one its save from
- * the start (the save's reference data read, at the same {@code CP_BASE_URL}, is refused too, and backs
- * off from READ); the fourth's share first comes due 8 minutes in, so its budget runs to 23 minutes.
- * Every fixture is synthetic.</p>
+ * the start; the fourth's share first comes due 8 minutes in, so its budget runs to 23 minutes. The
+ * notepad answer is held for the batch (on a time source the suite moves on between runs), so with
+ * reference data up it is read once. Every fixture is synthetic.</p>
  */
 @Testcontainers
 @SpringBootTest(properties = {"bulkresulting.pipeline.dispatch=unguarded", "bulkresulting.pipeline.poll-interval=1h"})
@@ -66,6 +78,8 @@ class OutageIT {
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
 
     private static final int PORT = freePort();
+    private static final int REFERENCE_DATA_PORT = freePort();
+    private static final ControlledTicker HOLD_TIME = new ControlledTicker();
     private static final String COMMANDS_PATH = "/hearing-command-api/command/api/rest/hearing/hearings";
     private static final UUID SHARES = UUID.fromString("a0000000-0000-4000-8000-0000000000a1");
     private static final UUID ATTENDS = UUID.fromString("a0000000-0000-4000-8000-0000000000a2");
@@ -83,6 +97,20 @@ class OutageIT {
     private PipelinePoller poller;
 
     private final WireMockServer hearing = new WireMockServer(Loopback.wireMockOptions().port(PORT));
+    private final WireMockServer referenceData = new WireMockServer(
+            Loopback.wireMockOptions().port(REFERENCE_DATA_PORT));
+
+    /** The save's reference data reads, on reference data's own server and a hold the suite moves on. */
+    @TestConfiguration(proxyBeanMethods = false)
+    static class ReferenceDataServer {
+
+        @Bean
+        @Primary
+        ResultDefinitions referenceDataOnItsOwnServer(final PipelineProperties pipeline) {
+            return new NotepadDefinitionsClient(Loopback.baseUrl(REFERENCE_DATA_PORT), pipeline.connectTimeout(),
+                    pipeline.readTimeout(), new NoOpCallObserver(), pipeline.backoffBudget(), HOLD_TIME);
+        }
+    }
 
     private static int freePort() {
         try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
@@ -100,6 +128,12 @@ class OutageIT {
 
     @BeforeEach
     void seed() {
+        // Each run's batch has the same id: the notepad answer held for the last run is let go.
+        HOLD_TIME.advance(Duration.ofHours(1));
+        if (referenceData.isRunning()) {
+            referenceData.stop();
+        }
+        startReferenceData();
         PipelineRows.clear(jdbc);
         PipelineRows.batch(jdbc, "NOT_PRESENT");
         final String confirmed = "recheck_passed_at = now(), confirmed_defendant_ids = ARRAY['" + PipelineRows.D1
@@ -112,16 +146,26 @@ class OutageIT {
     }
 
     @AfterEach
-    void stopHearing() {
-        if (hearing.isRunning()) {
-            hearing.stop();
+    void stopServers() {
+        for (final WireMockServer server : List.of(hearing, referenceData)) {
+            if (server.isRunning()) {
+                server.stop();
+            }
         }
     }
 
     private void startHearing() {
         hearing.start();
         hearing.stubFor(post(urlPathMatching(COMMANDS_PATH + "(/.*)?")).willReturn(aResponse().withStatus(202)));
-        hearing.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).willReturn(okJson(PipelineRows.DEFINITIONS)));
+    }
+
+    /** Starts reference data's server when it is down, keeping the journal of a server already up. */
+    private void startReferenceData() {
+        if (!referenceData.isRunning()) {
+            referenceData.start();
+            referenceData.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH))
+                    .willReturn(okJson(PipelineRows.DEFINITIONS)));
+        }
     }
 
     /** The hearings whose command reached hearing, by the hearing id in the command's correlation id. */
@@ -175,6 +219,7 @@ class OutageIT {
         private final Map<UUID, Duration> reachedAt = new HashMap<>();
         private final Map<UUID, Duration> settledAt = new HashMap<>();
         private final Map<UUID, Integer> attempts = new HashMap<>();
+        private final Map<UUID, List<String>> detailsSeen = new HashMap<>();
         private Duration recoveredAt;
 
         /**
@@ -186,6 +231,8 @@ class OutageIT {
                 final int tried = ((Number) row.get("attempts")).intValue();
                 if (tried > attempts.getOrDefault(hearingId, 0)) {
                     triesAt.computeIfAbsent(hearingId, first -> new ArrayList<>()).add(now);
+                    detailsSeen.computeIfAbsent(hearingId, first -> new ArrayList<>())
+                            .add(String.valueOf(row.get("failure_detail")));
                 }
                 attempts.put(hearingId, tried);
                 if (!List.of("PENDING", "IN_PROGRESS").contains(row.get("status"))) {
@@ -211,6 +258,11 @@ class OutageIT {
             return settledAt;
         }
 
+        /** Why each of one hearing's tries failed, in order. */
+        List<String> details(final UUID hearingId) {
+            return detailsSeen.getOrDefault(hearingId, List.of());
+        }
+
         /** The gaps between one hearing's tries. */
         List<Duration> gaps(final UUID hearingId) {
             final List<Duration> at = triesAt.get(hearingId);
@@ -233,6 +285,7 @@ class OutageIT {
         for (int poll = 0; poll < MOST_POLLS && !ended.test(timeline); poll++) {
             if (!hearing.isRunning() && clock.now().compareTo(length) >= 0) {
                 startHearing();
+                startReferenceData();
                 timeline.recoveredAt = clock.now();
             }
             poller.poll();
@@ -259,10 +312,19 @@ class OutageIT {
         }
     }
 
+    private int notepadReads() {
+        return referenceData.findAll(getRequestedFor(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH))).size();
+    }
+
     @Test
     void a_10_minute_outage_should_fail_no_hearing_and_the_batch_should_resume_within_2_minutes_of_recovery() {
         final Timeline timeline = outage(Duration.ofMinutes(10), seen -> seen.reached().size() == 4);
 
+        assertThat(timeline.details(SAVES)).as("each try built the save, sent it and found it refused, not sent")
+                .hasSizeGreaterThan(5)
+                .allSatisfy(detail -> assertThat(detail).isEqualTo("step=save;dependency=hearing;"
+                        + "failure=connection-refused"));
+        assertThat(notepadReads()).as("reference data read once for the batch, its answer held").isEqualTo(1);
         assertThat(timeline.settled()).as("no hearing failed").isEmpty();
         assertRetriedOnTheBackoff(timeline, SHARES);
         assertRetriedOnTheBackoff(timeline, ATTENDS);
@@ -296,5 +358,24 @@ class OutageIT {
         assertThat(rows.get(SHARES_LATER)).containsEntry("status", "IN_PROGRESS").containsEntry("step", "SHARE_SENT");
         assertThat(timeline.tries().get(SHARES_LATER).getFirst()).as("its step started 8 minutes in")
                 .isBetween(LATER, LATER.plusSeconds(5));
+        assertThat(timeline.details(SAVES)).as("the save failed on hearing, never on reference data")
+                .allSatisfy(detail -> assertThat(detail).doesNotContain("referencedata"));
+    }
+
+    @Test
+    void a_10_minute_outage_of_hearing_and_reference_data_should_back_the_save_off_from_read_and_fail_no_hearing() {
+        referenceData.stop();
+
+        final Timeline timeline = outage(Duration.ofMinutes(10), seen -> seen.reached().size() == 4);
+
+        assertThat(timeline.settled()).as("no hearing failed").isEmpty();
+        assertRetriedOnTheBackoff(timeline, SAVES);
+        assertThat(timeline.details(SAVES)).as("the save backed off on its reference data read")
+                .allSatisfy(detail -> assertThat(detail).isEqualTo("step=save;dependency=referencedata;"
+                        + "failure=connection-refused"));
+        assertThat(timeline.reached()).allSatisfy((hearingId, at) -> assertThat(at)
+                .as("sent within 2 minutes of the return").isBetween(timeline.recovered(),
+                        timeline.recovered().plus(RESUMES_WITHIN)));
+        assertThat(rows().get(SAVES)).containsEntry("status", "IN_PROGRESS").containsEntry("step", "DRAFT_SENT");
     }
 }

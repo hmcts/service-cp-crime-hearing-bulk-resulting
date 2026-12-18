@@ -87,10 +87,10 @@ class PipelineWorkerTest {
     private static final UUID PARENT_DEFINITION = UUID.fromString("20000000-0000-4000-8000-000000000001");
     private static final UUID CHILD_DEFINITION = UUID.fromString("20000000-0000-4000-8000-000000000002");
     /** Reference data's definitions of {@link #TEMPLATE}'s two lines: the child optional under the parent. */
-    private static final Map<UUID, ResultDefinition> DEFINITIONS = Map.of(
-            PARENT_DEFINITION, new ResultDefinition(PARENT_DEFINITION, "Synthetic group", List.of(),
+    private static final Map<String, ResultDefinition> DEFINITIONS = Map.of(
+            "PARENT", new ResultDefinition(PARENT_DEFINITION, "Synthetic group", List.of(),
                     List.of(new ResultDefinition.Child(CHILD_DEFINITION, "optional"))),
-            CHILD_DEFINITION, new ResultDefinition(CHILD_DEFINITION, "Synthetic child group", List.of(), List.of()));
+            "CHILD", new ResultDefinition(CHILD_DEFINITION, "Synthetic child group", List.of(), List.of()));
 
     @Mock
     private HearingRows rows;
@@ -123,9 +123,9 @@ class PipelineWorkerTest {
         when(rows.mayStillSend(row, 4, retry, TIME_LEFT_NEEDED)).thenReturn(true);
     }
 
-    private void definitionsRead(final QueryResult<Map<UUID, ResultDefinition>> answer) {
+    private void definitionsRead(final QueryResult<Map<String, ResultDefinition>> answer) {
         when(batches.shareBatch(PipelineFixtures.BULK)).thenReturn(new ShareBatch(TEMPLATE, CLERK));
-        when(definitions.definitions(List.of(PARENT_DEFINITION, CHILD_DEFINITION), DAY, SUBMITTER))
+        when(definitions.definitions(PipelineFixtures.BULK, List.of("PARENT", "CHILD"), DAY, SUBMITTER))
                 .thenReturn(answer);
     }
 
@@ -178,7 +178,7 @@ class PipelineWorkerTest {
             worker.run(row);
 
             final InOrder order = inOrder(definitions, rows, commands);
-            order.verify(definitions).definitions(any(), any(), any());
+            order.verify(definitions).definitions(any(), any(), any(), any());
             order.verify(rows).recordSaveSent(row, saveId(), WAIT);
             order.verify(rows).mayStillSend(row, 4, false, TIME_LEFT_NEEDED);
             final ArgumentCaptor<SendWindow> window = ArgumentCaptor.forClass(SendWindow.class);
@@ -291,7 +291,7 @@ class PipelineWorkerTest {
 
         @Test
         void a_template_line_with_no_definition_on_the_date_should_be_template_link_before_any_command() {
-            definitionsRead(new QueryResult.Ok<>(Map.of(PARENT_DEFINITION, DEFINITIONS.get(PARENT_DEFINITION))));
+            definitionsRead(new QueryResult.Ok<>(Map.of("PARENT", DEFINITIONS.get("PARENT"))));
             when(rows.finish(row, 3, FinalOutcome.TEMPLATE_LINK,
                     "step=save;dependency=referencedata;failure=definition-missing")).thenReturn(true);
 

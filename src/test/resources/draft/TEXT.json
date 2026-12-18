@@ -19,21 +19,27 @@
       ]
     }
   ],
-  "definitions": [
-    {
-      "id": "98138ec8-5dd3-11e8-9c2d-fa7ae01bbebc",
-      "shortCode": "TEXT",
+  "definitions": {
+    "TEXT": {
+      "originalText": "text",
+      "resultDefinitionId": "98138ec8-5dd3-11e8-9c2d-fa7ae01bbebc",
+      "shortCode": "text",
+      "resultLevel": "O",
+      "label": "Text",
       "resultDefinitionGroup": "bulkResulting",
-      "prompts": [
+      "category": "A",
+      "nonStandaloneAncillaryResult": false,
+      "promptChoices": [
         {
-          "id": "b4ac2e46-5dd3-11e8-9c2d-fa7ae01bbebc",
-          "reference": "text",
+          "code": "b4ac2e46-5dd3-11e8-9c2d-fa7ae01bbebc",
+          "promptRef": "text",
           "label": "Text",
           "type": "TXT"
         }
-      ]
+      ],
+      "unscheduled": false
     }
-  ],
+  },
   "body": {
     "version": 1,
     "hearingId": "a0000000-0000-4000-8000-000000000001",

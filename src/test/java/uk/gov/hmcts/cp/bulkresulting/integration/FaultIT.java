@@ -9,6 +9,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
 import static org.awaitility.Awaitility.await;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.BULK;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D1;
@@ -16,6 +17,7 @@ import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D2;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.DAY;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.USER;
 
+import com.github.benmanes.caffeine.cache.Ticker;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.http.Fault;
@@ -80,7 +82,7 @@ import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBatches;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
 import uk.gov.hmcts.cp.bulkresulting.cp.GuardedCommandClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
-import uk.gov.hmcts.cp.bulkresulting.cp.ResultDefinitionsClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.NotepadDefinitionsClient;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.AttendanceCommand;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CallResult;
@@ -266,10 +268,16 @@ class FaultIT {
 
     private PipelineWorker worker(final HearingRows rows, final HearingCommands commands, final ExpiredWaitRule rule,
                                   final Duration sendWindow) {
-        return new PipelineWorker(rows, commands, new JdbcBatches(jdbc), new ResultDefinitionsClient(
-                Loopback.baseUrl(WIREMOCK), CONNECT, READ, new NoOpCallObserver()), readStep, new PermissionSweep(rows), rule,
+        return worker(rows, commands, rule, sendWindow, BACKOFF);
+    }
+
+    private PipelineWorker worker(final HearingRows rows, final HearingCommands commands, final ExpiredWaitRule rule,
+                                  final Duration sendWindow, final Backoff backoff) {
+        return new PipelineWorker(rows, commands, new JdbcBatches(jdbc), new NotepadDefinitionsClient(
+                Loopback.baseUrl(WIREMOCK), CONNECT, READ, new NoOpCallObserver(), backoff.budget(),
+                Ticker.systemTicker()), readStep, new PermissionSweep(rows), rule,
                 new UnreachableUnconfirmedMove(), new PipelineWorker.Settings(EVENT_WAIT, sendWindow,
-                        CONNECT.plus(READ), RESERVE, BACKOFF), new NoOpPipelineObserver(), Clock.systemUTC());
+                        CONNECT.plus(READ), RESERVE, backoff), new NoOpPipelineObserver(), Clock.systemUTC());
     }
 
     /** Hearing's commands, at WireMock. */
@@ -690,6 +698,10 @@ class FaultIT {
                             Duration.ofSeconds(30)), Optional.empty()),
                     lost("recordRepeatSent", (rows, row) -> rows.recordRepeatSent(row, Duration.ofSeconds(30)),
                             Optional.empty()),
+                    lost("recordSaveSent", (rows, row) -> rows.recordSaveSent(row, "c-save",
+                            Duration.ofSeconds(30)), Optional.empty()),
+                    lost("recordShareSent", (rows, row) -> rows.recordShareSent(row, "c-share",
+                            Duration.ofSeconds(30)), Optional.empty()),
                     lost("mayStillSend", (rows, row) -> rows.mayStillSend(row, row.rowVersion(), false,
                             Duration.ofSeconds(1)), false),
                     lost("release", (rows, row) -> rows.release(row, row.rowVersion()), false),
@@ -740,6 +752,37 @@ class FaultIT {
             assertThat(rows.finish(row, row.rowVersion(), FinalOutcome.DEPENDENCY_UNAVAILABLE, null)).isTrue();
             assertThat(stored()).containsEntry("status", "TECHNICAL_FAILURE")
                     .containsEntry("failure_code", "DEPENDENCY_UNAVAILABLE").containsEntry("unclaimed", true);
+        }
+    }
+
+    @Nested
+    @DisplayName("A first back-off never runs past the step's budget (FR-035)")
+    class BackOffBudget {
+
+        @Test
+        void a_first_reference_data_back_off_at_read_should_be_due_by_the_end_of_a_budget_shorter_than_its_delay() {
+            WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).willReturn(aResponse().withStatus(503)));
+            jdbc.sql("""
+                            UPDATE bulk_resulting_hearing
+                               SET status = 'IN_PROGRESS', step = 'READ', version_read = 0, recheck_passed_at = now(),
+                                   step_started_at = NULL, attempts = 0
+                             WHERE hearing_id = :h""")
+                    .param("h", hearing).update();
+            final FaultyRows rows = instance();
+            final Backoff shortBudget = new Backoff(List.of(Duration.ofMinutes(1)), Duration.ofMinutes(2),
+                    Duration.ofSeconds(10));
+
+            worker(rows, commands(), WAIT, SEND_WINDOW, shortBudget).run(claim(rows));
+
+            assertThat(stored()).containsEntry("step", "READ").containsEntry("attempts", 1)
+                    .containsEntry("started", true).containsEntry("unclaimed", true)
+                    .containsEntry("failure_detail", "step=save;dependency=referencedata;status=503");
+            final Double dueIn = jdbc.sql("""
+                            SELECT EXTRACT(EPOCH FROM next_attempt_at - step_started_at)
+                            FROM bulk_resulting_hearing WHERE hearing_id = :h""")
+                    .param("h", hearing).query(Double.class).single();
+            assertThat(dueIn).as("due at the budget's end (10 s), not after the first step (1 min)")
+                    .isCloseTo(10.0, within(0.5));
         }
     }
 

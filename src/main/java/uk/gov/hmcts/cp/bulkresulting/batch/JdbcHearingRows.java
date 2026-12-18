@@ -772,7 +772,8 @@ public class JdbcHearingRows implements HearingRows {
                                recheck_passed_at = CASE WHEN :passed THEN COALESCE(recheck_passed_at, now())
                                                         ELSE recheck_passed_at END,
                                next_attempt_at = LEAST(now() + :delayMillis * interval '1 millisecond',
-                                                       step_started_at + :budgetMillis * interval '1 millisecond'),
+                                                       COALESCE(step_started_at, now())
+                                                           + :budgetMillis * interval '1 millisecond'),
                         """ + RELEASE_CLAIM + FENCE)
                 .param(DETAIL, detail)
                 .param("passed", recheckPassed)

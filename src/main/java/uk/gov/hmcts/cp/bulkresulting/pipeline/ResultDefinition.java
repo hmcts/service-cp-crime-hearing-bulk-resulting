@@ -1,48 +1,102 @@
 package uk.gov.hmcts.cp.bulkresulting.pipeline;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * One result definition as reference data holds it on the hearing date, as far as the draft reads it
- * (contracts/consumed-apis.md, Reference data): its group, its prompts and its child definitions.
+ * One result definition as reference data's notepad parse answers it for a short code on the hearing
+ * date ({@code referencedata.notepad.parse-result-definition}, the answer the hearing user interface
+ * builds its result form from), as far as the draft reads it (contracts/consumed-apis.md, Reference
+ * data): its id, its group, its prompt choices and its child definitions.
  *
- * @param id                    the result definition
+ * @param id                    the result definition ({@code resultDefinitionId})
  * @param resultDefinitionGroup the group, written on each draft line; null when absent
- * @param prompts               the definition's prompts
- * @param children              the definition's child rules ({@code resultDefinitionRules}): child and rule type
+ * @param promptChoices         the definition's prompt choices ({@code promptChoices})
+ * @param children              the definition's child definitions ({@code childResultDefinitions}): child and
+ *                              rule type
  */
-public record ResultDefinition(UUID id, String resultDefinitionGroup, List<Prompt> prompts, List<Child> children) {
+public record ResultDefinition(UUID id, String resultDefinitionGroup, List<PromptChoice> promptChoices,
+                               List<Child> children) {
 
     /**
      * Copies the lists.
      *
      * @param id                    the result definition
      * @param resultDefinitionGroup the group
-     * @param prompts               the prompts
+     * @param promptChoices         the prompt choices
      * @param children              the child definitions
      */
     public ResultDefinition {
-        prompts = prompts == null ? List.of() : List.copyOf(prompts);
+        promptChoices = promptChoices == null ? List.of() : List.copyOf(promptChoices);
         children = children == null ? List.of() : List.copyOf(children);
     }
 
     /**
-     * One prompt of the definition.
+     * One prompt choice of the definition.
      *
-     * @param id               the definition prompt's id
-     * @param reference        the prompt's reference, matched to a template prompt's {@code promptRef}
-     * @param type             the prompt's type ({@code TXT}, {@code DATE}, {@code NAMEADDRESS}, …)
-     * @param referenceDataKey the key that groups the parts of a name and address; null when absent
-     * @param componentLabel   the label of the group a part belongs to; null when absent
+     * @param code          the prompt choice's code (the definition prompt's id)
+     * @param promptRef     the choice's reference, matched to a template prompt's {@code promptRef}
+     * @param label         the choice's label
+     * @param type          the prompt's type ({@code TXT}, {@code DATE}, {@code NAMEADDRESS}, …)
+     * @param componentType the component the hearing user interface draws ({@code HCROOM}, {@code ONEOF}, …);
+     *                      null when absent
+     * @param childRefs     the references of the choice's {@code children} (a name and address's parts, a
+     *                      one-of's alternatives), in order
      */
-    public record Prompt(UUID id, String reference, String type, String referenceDataKey, String componentLabel) {
+    public record PromptChoice(UUID code, String promptRef, String label, String type, String componentType,
+                               List<String> childRefs) {
+
+        private static final Set<String> NAME_AND_ADDRESS = Set.of("NAMEADDRESS", "ADDRESS");
+        private static final String ONE_OF = "ONEOF";
+
+        /**
+         * Copies the list.
+         *
+         * @param code          the code
+         * @param promptRef     the reference
+         * @param label         the label
+         * @param type          the type
+         * @param componentType the component type, or null
+         * @param childRefs     the children's references
+         */
+        public PromptChoice {
+            childRefs = childRefs == null ? List.of() : List.copyOf(childRefs);
+        }
+
+        /**
+         * The type the hearing user interface gives the prompt, and so the draft: the component type when
+         * there is one, else the type.
+         *
+         * @return the draft prompt's type
+         */
+        public String draftType() {
+            return componentType == null ? type : componentType;
+        }
+
+        /**
+         * Whether the choice is a name and address whose parts arrive as their own prompts.
+         *
+         * @return true for a {@code NAMEADDRESS} or {@code ADDRESS} choice with children
+         */
+        public boolean isNameAndAddress() {
+            return NAME_AND_ADDRESS.contains(type) && !childRefs.isEmpty();
+        }
+
+        /**
+         * Whether the choice is a one-of wrapper.
+         *
+         * @return true for a {@code ONEOF} component
+         */
+        public boolean isOneOf() {
+            return ONE_OF.equals(componentType);
+        }
     }
 
     /**
      * One child definition.
      *
-     * @param childResultDefinitionId the child's result definition
+     * @param childResultDefinitionId the child's result definition ({@code code})
      * @param ruleType                the rule type a child line is related to its parent by
      */
     public record Child(UUID childResultDefinitionId, String ruleType) {

@@ -30,13 +30,16 @@ public final class PipelineRows {
             [{"lineId": "10000000-0000-4000-8000-000000000001", "childLineIds": [],
               "resultDefinitionId": "20000000-0000-4000-8000-000000000001", "shortCode": "WDN",
               "resultLabel": "Synthetic withdrawn", "level": "OFFENCE", "category": "F", "prompts": []}]""";
-    /** Reference data's result definitions query, under {@code CP_BASE_URL}. */
+    /** Reference data's notepad parse, under {@code CP_BASE_URL}. */
     public static final String DEFINITIONS_PATH =
-            "/referencedata-query-api/query/api/rest/referencedata/result-definitions";
-    /** Reference data's synthetic definition of the template's one line, on the hearing date. */
+            "/referencedata-query-api/query/api/rest/referencedata/definition";
+    /** The notepad parse's media type. */
+    public static final String DEFINITIONS_TYPE = "application/vnd.referencedata.notepad.parse-result-definition+json";
+    /** Reference data's synthetic notepad answer for the template's one short code, on the hearing date. */
     public static final String DEFINITIONS = """
-            {"resultDefinitions": [{"id": "20000000-0000-4000-8000-000000000001",
-              "resultDefinitionGroup": "Synthetic group", "prompts": [], "resultDefinitionRules": []}]}""";
+            {"originalText": "WDN", "resultDefinitionId": "20000000-0000-4000-8000-000000000001",
+             "shortCode": "wdn", "resultDefinitionGroup": "Synthetic group", "promptChoices": [],
+             "childResultDefinitions": []}""";
     /** A synthetic clerk profile, as 003 stores it. */
     public static final String CLERK = """
             {"userId": "77777777-7777-4777-8777-777777777777", "firstName": "Synthetic", "lastName": "Clerk"}""";

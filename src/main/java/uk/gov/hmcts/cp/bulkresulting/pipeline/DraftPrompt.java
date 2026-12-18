@@ -13,13 +13,15 @@ public sealed interface DraftPrompt permits DraftPrompt.Single, DraftPrompt.Grou
     /**
      * A single prompt, or one part of a group.
      *
-     * @param type      the definition prompt's type ({@code TXT} for a part)
-     * @param label     the template prompt's label
-     * @param value     the template prompt's value, as the template holds it
-     * @param promptId  the template prompt's id; null when absent
-     * @param promptRef the template prompt's reference
+     * @param type       the prompt choice's component type, else its type ({@code TXT} for a part)
+     * @param label      the template prompt's label
+     * @param value      the template prompt's value, as the template holds it
+     * @param welshValue the template prompt's Welsh value; null when absent
+     * @param promptId   the template prompt's id; null when absent
+     * @param promptRef  the template prompt's reference
      */
-    record Single(String type, String label, String value, UUID promptId, String promptRef) implements DraftPrompt {
+    record Single(String type, String label, String value, String welshValue, UUID promptId, String promptRef)
+            implements DraftPrompt {
 
         @Override
         public String toString() {
@@ -30,11 +32,11 @@ public sealed interface DraftPrompt permits DraftPrompt.Single, DraftPrompt.Grou
     /**
      * The parts of a name and address, at the first part's place.
      *
-     * @param type      the definition prompt's type ({@code NAMEADDRESS} or {@code ADDRESS})
-     * @param label     the definition prompt's component label
+     * @param type      the prompt choice's type ({@code NAMEADDRESS} or {@code ADDRESS})
+     * @param label     the prompt choice's label
      * @param parts     the parts, in template order
-     * @param promptId  the first part's definition prompt id
-     * @param promptRef the parts' reference data key
+     * @param promptId  the prompt choice's code
+     * @param promptRef the prompt choice's reference
      */
     record Group(String type, String label, List<Single> parts, UUID promptId, String promptRef)
             implements DraftPrompt {
@@ -43,10 +45,10 @@ public sealed interface DraftPrompt permits DraftPrompt.Single, DraftPrompt.Grou
          * Copies the list.
          *
          * @param type      the type
-         * @param label     the component label
+         * @param label     the label
          * @param parts     the parts
-         * @param promptId  the definition prompt id
-         * @param promptRef the reference data key
+         * @param promptId  the prompt choice's code
+         * @param promptRef the prompt choice's reference
          */
         public Group {
             parts = List.copyOf(parts);
