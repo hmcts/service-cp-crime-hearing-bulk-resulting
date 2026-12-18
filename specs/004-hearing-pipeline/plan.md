@@ -111,7 +111,8 @@ gate; the partly shared day (NOT_ELIGIBLE, PARTLY_SHARED); share ids dropped whe
   `BatchRollup.rollUp` when a recompute changes the roll-up (005 and 006 roll up through it);
   `stepRunEnded(step, duration)` after each run, outside any transaction;
   `commandUncertain(step)` when a send's result is uncertain; `attendanceRepeated()` once a
-  repeat's (b) has committed; `writeLost()` when a worker's CAS finds the row changed;
+  repeat's (b) has committed; `writeLost()` when a worker's CAS finds the row changed, or when its
+  transaction is not started for lack of time on the monotonic clock (the row store answers both alike);
   `pollEnded(duration)` after each poll; `waitEndedByDeadline(step, waited)` when the expired-wait
   rule takes the row. `CallObserver.attemptEnded` is called by the command and query clients at the
   call boundary; the port lands in the first tasks so 007 can stage its call meters on it. Default

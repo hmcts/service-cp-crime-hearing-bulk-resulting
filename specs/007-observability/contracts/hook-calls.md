@@ -70,7 +70,7 @@ one count, as any in-process count is lost when its instance stops; the deployme
 | `stepRunEnded(step, duration)` | after each worker run, outside any transaction | `bulk.step.run.duration{step}` |
 | `commandUncertain(step)` | when a send's result is uncertain | `bulk.commands.uncertain{step}` |
 | `attendanceRepeated()` | when a repeat is recorded (its (b) committed) | `bulk.attendance.resends` |
-| `writeLost()` | when a worker's CAS finds the row changed | `bulk.stale.writes{writer=worker}` |
+| `writeLost()` | when a worker's CAS finds the row changed, or its transaction is not started because the processing deadline left no time (004 plan.md, Transaction bounds); 004's row store answers both alike | `bulk.stale.writes{writer=worker}` |
 | `pollEnded(duration)` | after each poll | `bulk.poll.duration` |
 | `waitEndedByDeadline(step, waited)` | when the expired-wait rule takes the row | `bulk.step.event.wait{outcome=deadline}` |
 
