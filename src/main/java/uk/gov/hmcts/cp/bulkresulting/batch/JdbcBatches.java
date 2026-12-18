@@ -80,7 +80,7 @@ public class JdbcBatches implements Batches {
             final JsonNode ancillary = line.path("nonStandaloneAncillaryResult");
             lines.add(new TemplateLine(uuid(line.path("lineId")), children, uuid(line.path("resultDefinitionId")),
                     text(line.path("shortCode")), text(line.path("resultLabel")),
-                    level == null ? null : ResultLevel.valueOf(level), text(line.path("category")),
+                    level == null ? null : resultLevel(level), text(line.path("category")),
                     absent(ancillary) ? null : bool(ancillary), uuid(line.path("autoPopulateBooleanResult")),
                     prompts));
         }
@@ -111,7 +111,19 @@ public class JdbcBatches implements Batches {
         if (!node.isString()) {
             throw new IllegalStateException("A stored id is not a string");
         }
-        return UUID.fromString(node.asString());
+        try {
+            return UUID.fromString(node.asString());
+        } catch (final IllegalArgumentException notAUuid) {
+            throw new IllegalStateException("A stored id is not a UUID", notAUuid);
+        }
+    }
+
+    private static ResultLevel resultLevel(final String level) {
+        try {
+            return ResultLevel.valueOf(level);
+        } catch (final IllegalArgumentException unknown) {
+            throw new IllegalStateException("A stored level names no result level", unknown);
+        }
     }
 
     private static String text(final JsonNode node) {

@@ -184,6 +184,18 @@ class JdbcBatchesIT {
         }
 
         @Test
+        void a_line_id_that_is_not_a_uuid_should_be_a_store_fault() {
+            assertStoreFault("[{\"lineId\": \"not-a-uuid\", \"childLineIds\": [], \"prompts\": []}]",
+                    PipelineRows.CLERK);
+        }
+
+        @Test
+        void a_level_that_names_no_result_level_should_be_a_store_fault() {
+            assertStoreFault("[{\"lineId\": \"10000000-0000-4000-8000-000000000001\", \"level\": \"NOT_A_LEVEL\","
+                    + " \"childLineIds\": [], \"prompts\": []}]", PipelineRows.CLERK);
+        }
+
+        @Test
         void a_child_id_stored_as_a_number_should_be_a_store_fault() {
             assertStoreFault("[{\"lineId\": \"10000000-0000-4000-8000-000000000001\", \"childLineIds\": [2],"
                     + " \"prompts\": []}]", PipelineRows.CLERK);
