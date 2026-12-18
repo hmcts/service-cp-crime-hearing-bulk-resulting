@@ -4,6 +4,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.USER;
@@ -83,6 +84,10 @@ class TemplatePassIT {
     @Autowired
     private PipelinePoller poller;
 
+    /**
+     * The pass keeps each batch's answer for the context's life, so a test of a new kind of template
+     * uses a new batch.
+     */
     private final UUID first = UUID.randomUUID();
     private final UUID second = UUID.randomUUID();
     private final UUID notDue = UUID.randomUUID();
@@ -326,6 +331,20 @@ class TemplatePassIT {
             poller.poll();
 
             failedTemplateLink(second);
+            noCall();
+        }
+
+        @Test
+        void a_stored_link_that_is_not_a_line_id_should_fail_the_poll_as_a_store_fault_and_change_nothing() {
+            final UUID unread = UUID.randomUUID();
+            batch(unread, "[{\"lineId\": null, \"childLineIds\": [7]}]", "off", "now() - interval '2 hours'");
+            insert(unread, first, PENDING, "now() - interval '1 second'", "");
+            insert(unread, second, PENDING, "now() - interval '1 second'", "");
+            jdbc.sql("DELETE FROM bulk_resulting_hearing WHERE hearing_id = :h").param("h", soundRow).update();
+
+            assertThatThrownBy(poller::poll).isInstanceOf(IllegalStateException.class);
+            untouched(first, PENDING);
+            untouched(second, PENDING);
             noCall();
         }
 

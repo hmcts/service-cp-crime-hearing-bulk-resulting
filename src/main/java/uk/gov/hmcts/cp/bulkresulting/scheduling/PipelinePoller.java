@@ -16,8 +16,9 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DispatchGate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
 
 /**
- * Polls for due rows when the dispatch gate is open, claims at most one per worker and runs each
- * claimed row once. A run that fails leaves its claim to expire; the row is claimed again after it.
+ * Polls for due rows when the dispatch gate is open: first the template pass (FR-026a), which needs
+ * no slot and admits the batches whose template links hold, then the claim of at most one row per
+ * worker from those batches and the rows already under way, and runs each claimed row once. A run that fails leaves its claim to expire; the row is claimed again after it.
  * Not built in this slice: the readiness {@code PollGate} (004 plan, Readiness).
  */
 public class PipelinePoller {
@@ -53,7 +54,7 @@ public class PipelinePoller {
     }
 
     /**
-     * One poll: claims and runs due rows, waiting for every run before the next poll. A failed run
+     * One poll: the template pass, then claims and runs due rows, waiting for every run before the next poll. A failed run
      * does not stop the others; once all have finished the poll fails, naming how many failed, and
      * each failed row's claim expires so it is claimed again.
      */
@@ -61,7 +62,8 @@ public class PipelinePoller {
     @Scheduled(fixedDelayString = "${bulkresulting.pipeline.poll-interval}")
     public void poll() {
         if (gate.open()) {
-            final List<PipelineRow> claimed = rows.claim(owner, workers, Set.of());
+            final Set<UUID> admitted = templatePass.run(workers);
+            final List<PipelineRow> claimed = rows.claim(owner, workers, admitted);
             final List<Future<?>> runs = claimed.stream().<Future<?>>map(row -> executor.submit(() -> worker.run(row)))
                     .toList();
             IllegalStateException failure = null;

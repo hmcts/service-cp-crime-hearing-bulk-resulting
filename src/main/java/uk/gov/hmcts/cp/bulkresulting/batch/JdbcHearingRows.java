@@ -49,7 +49,11 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
  * not yet past their re-check in slot order, then those rows; validates the initiating claim under
  * the locks before any write; then moves the initiating row by its fenced compare-and-set first and
  * every other row still not past its re-check on the version read under the lock, each slot freed and
- * the batch rolled up, in one transaction.</p>
+ * the batch rolled up, in one transaction. A PENDING row is claimed only when the template pass has
+ * admitted its batch; the pass's move (FR-026a) locks the batch {@code FOR UPDATE}, then its due
+ * PENDING rows with no live claim and no slot ({@code SKIP LOCKED}), moves each by compare-and-set to
+ * TECHNICAL_FAILURE (TEMPLATE_LINK) with no claim, slot or call, and rolls the batch up, in one
+ * transaction.</p>
  *
  * <p>Each transaction sets {@code idle_in_transaction_session_timeout} to the idle limit and
  * {@code lock_timeout} and {@code statement_timeout} to the write reserve. Not built in this slice:
@@ -64,6 +68,7 @@ public class JdbcHearingRows implements HearingRows {
     private static final String TOKEN = "token";
     private static final String BUDGET = "budgetMillis";
     private static final String DETAIL = "detail";
+    private static final String HEARING_ID_COLUMN = "hearing_id";
     private static final String FENCE = "\n" + """
              WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version
                AND claim_token = :token AND claim_deadline_at > clock_timestamp()""";
@@ -112,7 +117,7 @@ public class JdbcHearingRows implements HearingRows {
                             SELECT h.bulk_id, h.hearing_id
                             FROM bulk_resulting_hearing h
                             JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
-                            WHERE (h.status = 'PENDING' AND h.step IS NULL
+                            WHERE (h.status = 'PENDING' AND h.step IS NULL AND h.bulk_id = ANY(:admitted)
                                    OR h.status = 'IN_PROGRESS'
                                       AND (h.step IS NULL OR h.step IN ('DRAFT_SAVED', 'ATTENDANCE_SENT')))
                               AND h.next_attempt_at <= now()
@@ -123,8 +128,9 @@ public class JdbcHearingRows implements HearingRows {
                             FOR UPDATE OF h SKIP LOCKED
                             FOR SHARE OF b SKIP LOCKED""")
                     .param("limit", limit)
+                    .param("admitted", admitted.toArray(new UUID[0]))
                     .query((rs, rowNum) -> new HearingRowRef(rs.getObject("bulk_id", UUID.class),
-                            rs.getObject("hearing_id", UUID.class)))
+                            rs.getObject(HEARING_ID_COLUMN, UUID.class)))
                     .list();
             final List<PipelineRow> claimed = new ArrayList<>();
             for (final HearingRowRef ref : due) {
@@ -136,17 +142,85 @@ public class JdbcHearingRows implements HearingRows {
 
     @Override
     public List<DueBatch> duePendingBatches(final int limit) {
-        throw new UnsupportedOperationException("The template pass is not built yet");
+        return jdbcClient.sql("""
+                        SELECT h.bulk_id, COALESCE(b.batch_ref, b.bulk_id) AS log_ref
+                        FROM bulk_resulting_hearing h
+                        JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
+                        WHERE h.status = 'PENDING' AND h.next_attempt_at <= now()
+                          AND (h.claim_token IS NULL OR h.claim_expires_at < now())
+                        GROUP BY h.bulk_id, b.batch_ref, b.bulk_id, b.created_at
+                        ORDER BY min(h.next_attempt_at), b.created_at, h.bulk_id
+                        LIMIT :limit""")
+                .param("limit", limit)
+                .query((rs, rowNum) -> new DueBatch(rs.getObject("bulk_id", UUID.class),
+                        rs.getObject("log_ref", UUID.class)))
+                .list();
     }
 
+    /**
+     * The stored template's links: each line's {@code lineId} and {@code childLineIds}, as 003 wrote
+     * them; a link that is not a UUID string is a store fault.
+     */
     @Override
+    @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
     public List<TemplateLine> storedTemplate(final UUID bulkId) {
-        throw new UnsupportedOperationException("The template pass is not built yet");
+        final String json = jdbcClient.sql("SELECT template::text FROM bulk_resulting WHERE bulk_id = :bulkId")
+                .param(BULK_ID, bulkId).query(String.class).single();
+        final List<TemplateLine> lines = new ArrayList<>();
+        for (final JsonNode line : MAPPER.readTree(json)) {
+            final List<UUID> children = new ArrayList<>();
+            for (final JsonNode child : line.path("childLineIds")) {
+                children.add(uuid(child));
+            }
+            final JsonNode lineId = line.path("lineId");
+            lines.add(new TemplateLine(lineId.isMissingNode() || lineId.isNull() ? null : uuid(lineId), children,
+                    null, null, null, null, null, null, null, null));
+        }
+        return lines;
+    }
+
+    private static UUID uuid(final JsonNode node) {
+        if (!node.isString()) {
+            throw new IllegalStateException("A stored template link is not a line id");
+        }
+        return UUID.fromString(node.asString());
     }
 
     @Override
     public int failTemplateLink(final UUID bulkId) {
-        throw new UnsupportedOperationException("The template pass is not built yet");
+        return inTransaction(() -> {
+            jdbcClient.sql("SELECT bulk_id FROM bulk_resulting WHERE bulk_id = :bulkId FOR UPDATE")
+                    .param(BULK_ID, bulkId).query(UUID.class).single();
+            final List<Map.Entry<UUID, Integer>> due = jdbcClient.sql("""
+                            SELECT hearing_id, row_version FROM bulk_resulting_hearing
+                            WHERE bulk_id = :bulkId AND status = 'PENDING' AND inflight_slot IS NULL
+                              AND next_attempt_at <= now()
+                              AND (claim_token IS NULL OR claim_expires_at < clock_timestamp())
+                            ORDER BY hearing_id
+                            FOR UPDATE SKIP LOCKED""")
+                    .param(BULK_ID, bulkId)
+                    .query((rs, rowNum) -> Map.entry(rs.getObject(HEARING_ID_COLUMN, UUID.class), rs.getInt("row_version")))
+                    .list();
+            for (final Map.Entry<UUID, Integer> row : due) {
+                BatchRollup.exactlyOne(jdbcClient.sql("""
+                                UPDATE bulk_resulting_hearing
+                                   SET status = 'TECHNICAL_FAILURE', failure_code = 'TEMPLATE_LINK',
+                                       next_attempt_at = NULL, updated_at = now(),
+                                """ + RELEASE_CLAIM + """
+
+                                 WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version
+                                   AND status = 'PENDING' AND inflight_slot IS NULL
+                                   AND (claim_token IS NULL OR claim_expires_at < clock_timestamp())""")
+                        .param(BULK_ID, bulkId)
+                        .param(HEARING_ID, row.getKey())
+                        .param(VERSION, row.getValue())
+                        .update(), "template pass");
+            }
+            if (!due.isEmpty()) {
+                BatchRollup.rollUp(jdbcClient, bulkId);
+            }
+            return due.size();
+        });
     }
 
     private Optional<PipelineRow> claimOne(final HearingRowRef ref, final String owner) {
@@ -214,7 +288,7 @@ public class JdbcHearingRows implements HearingRows {
     private static PipelineRow row(final ResultSet rs) throws SQLException {
         final String step = rs.getString("step");
         return new PipelineRow(new HearingRowRef(rs.getObject("bulk_id", UUID.class),
-                rs.getObject("hearing_id", UUID.class)),
+                rs.getObject(HEARING_ID_COLUMN, UUID.class)),
                 rs.getInt("row_version"), rs.getObject("claim_token", UUID.class),
                 step == null ? null : Step.valueOf(step), rs.getInt("attempt"), rs.getInt("attempts"),
                 rs.getObject("pending_defendant_id", UUID.class), uuids(rs.getArray("confirmed_defendant_ids")),
@@ -424,7 +498,7 @@ public class JdbcHearingRows implements HearingRows {
                             FROM bulk_resulting_hearing
                             WHERE bulk_id = :bulkId AND hearing_id IN (:ids) ORDER BY hearing_id FOR UPDATE""")
                     .param(BULK_ID, bulkId).param("ids", candidates)
-                    .query((rs, rowNum) -> new LockedRow(rs.getObject("hearing_id", UUID.class),
+                    .query((rs, rowNum) -> new LockedRow(rs.getObject(HEARING_ID_COLUMN, UUID.class),
                             rs.getInt("row_version"), rs.getString("status"), rs.getString("step"),
                             rs.getBoolean("unpassed"), rs.getObject("claim_token", UUID.class),
                             rs.getBoolean("live")))

@@ -21,7 +21,7 @@ class TemplatePassTest {
 
     private static final UUID SOUND = UUID.fromString("b0000000-0000-4000-8000-000000000001");
     private static final UUID BROKEN = UUID.fromString("b0000000-0000-4000-8000-000000000002");
-    private static final UUID LINE = UUID.fromString("aaaaaaaa-aaaa-4aaa-8aaa-000000000001");
+    private static final UUID LINE_ID = UUID.fromString("aaaaaaaa-aaaa-4aaa-8aaa-000000000001");
     private static final UUID UNKNOWN = UUID.fromString("aaaaaaaa-aaaa-4aaa-8aaa-000000000009");
 
     @Mock
@@ -39,7 +39,7 @@ class TemplatePassTest {
     @Test
     void run_should_admit_a_batch_whose_links_hold_and_move_none_of_its_rows() {
         listed(SOUND);
-        when(rows.storedTemplate(SOUND)).thenReturn(List.of(line(LINE)));
+        when(rows.storedTemplate(SOUND)).thenReturn(List.of(line(LINE_ID)));
 
         assertThat(new TemplatePass(rows).run(10)).containsExactly(SOUND);
         verify(rows, never()).failTemplateLink(any());
@@ -49,7 +49,7 @@ class TemplatePassTest {
     void run_should_move_the_due_rows_of_a_batch_whose_links_are_broken_and_not_admit_it() {
         listed(SOUND, BROKEN);
         when(rows.storedTemplate(SOUND)).thenReturn(List.of());
-        when(rows.storedTemplate(BROKEN)).thenReturn(List.of(line(LINE, UNKNOWN)));
+        when(rows.storedTemplate(BROKEN)).thenReturn(List.of(line(LINE_ID, UNKNOWN)));
         when(rows.failTemplateLink(BROKEN)).thenReturn(2);
 
         assertThat(new TemplatePass(rows).run(10)).containsExactly(SOUND);
@@ -60,7 +60,7 @@ class TemplatePassTest {
     void run_should_judge_each_batch_once_for_the_instance_life_and_move_a_broken_batchs_rows_each_time() {
         listed(SOUND, BROKEN);
         when(rows.storedTemplate(SOUND)).thenReturn(List.of());
-        when(rows.storedTemplate(BROKEN)).thenReturn(List.of(line(LINE, LINE)));
+        when(rows.storedTemplate(BROKEN)).thenReturn(List.of(line(LINE_ID, LINE_ID)));
         when(rows.failTemplateLink(BROKEN)).thenReturn(1, 0);
         final TemplatePass pass = new TemplatePass(rows);
 
