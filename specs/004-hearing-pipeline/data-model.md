@@ -120,8 +120,8 @@ same statement (003's `updatedAt`); 005 and 006 do the same.
 `failure_detail`: `step=<step>;dependency=<name>;status=<http status>` or
 `;failure=<timeout|connection-refused|reset|send-window|unreadable|shared-flag-without-lines|permission-withdrawn>`
 (`send-window`: the write guard's own exception, a command not sent). `<name>` is `hearing`,
-`usersgroups` or, for the save's result definitions read, `referencedata`. The save also writes
-`step=save;dependency=referencedata;failure=<definition-missing|definition-prompt-missing|child-rule-missing>`
+`usersgroups` or, for the save's notepad definitions read, `referencedata`. The save also writes
+`step=save;dependency=referencedata;failure=<definition-missing|definition-mismatch|definition-prompt-missing|one-of-prompt|child-rule-missing>`
 with TECHNICAL_FAILURE (TEMPLATE_LINK), before any command is sent, and a command not sent because the
 pre-send check found too little time left writes `step=<step>;failure=pre-send-check` (no dependency).
 `permission-withdrawn` is written only with `step=read;dependency=usersgroups` (FR-018, FR-018b): the

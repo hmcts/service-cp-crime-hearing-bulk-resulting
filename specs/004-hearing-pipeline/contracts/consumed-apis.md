@@ -4,8 +4,11 @@ Under `CP_BASE_URL`. Every call carries `CJSCPPUID` = the submitter's id stored 
 Commands also carry `CPPCLIENTCORRELATIONID` = `bulkId:hearingId:hearingDay:attempt:step[:defendantId]`
 (`hearingDay` `yyyy-MM-dd`; `step` `save`, `att` or `share`; defendant on `att` only). Hearing's
 framework maps that header to the command's client correlation id, which its events carry.
-Queries send no correlation id. Connect 2 s, read 15 s, each request also bounded by the run's
-processing deadline; no in-process retry. Commands are sent over HTTP/1.1 with the body serialised
+Queries send no correlation id. Connect 2 s, read 15 s; no in-process retry. A command's request is
+also bounded by the time its run has left (`min(read timeout, time left)`). A query is bounded by the
+fixed timeouts only: start-up refuses settings unless 3 × (connect + read) + the write reserve is less
+than the processing deadline (data-model.md, Settings), and a write refused for lack of time leaves the
+row for its claim to expire, to run again. Commands are sent over HTTP/1.1 with the body serialised
 before the call and an exact `Content-Length`.
 
 ## Hearing commands (`/hearing-command-api/command/api/rest/hearing`), all answer 202
@@ -28,7 +31,7 @@ template line: in the hearing UI's lines it is a result definition id (a UUID st
 contract 0.4.0, the release 003 pins, types as such (003's contract point).
 
 **Draft body** (FR-025, settled by the draft spike, STE-42, 18 Dec 2026; golden files
-`src/test/resources/draft/{WDN,NBWT,BWTD,BWTU,TEXT,ACNOTE}.json`): `version` (L + 1), `hearingId`,
+`src/test/resources/draft/{WDN,NBWT,BWTD,BWTU,TEXT,ACNOTE,BWTD-HCROOM}.json`): `version` (L + 1), `hearingId`,
 `hearingDay`, `delegatedPowers` `true` (the hearing UI keeps the "Delegated powers activity" choice as
 this top-level boolean and, when a clerk shares the draft, adds `delegatedPowers` = the clerk to each
 line only when it is true; bulk always shares with delegated powers, FR-023. Confirmed on STE-42: the UI writes only this
@@ -48,25 +51,34 @@ read as false), `autoPopulateBooleanResult` only when the template line has it. 
 `delegatedPowers` on a line, `conditionalMandatory`, `promptChoices`, `childResultDefinitions`,
 `excludedFromResults`, `bailStatusCode`.
 
-**Draft prompts**: in template order, each template prompt matched by `promptRef` to the result
-definition's prompt `reference` (reference data, below) and written `{type, label, value, promptId,
-promptRef}`: `type` the definition prompt's type, `label`, `value` and `promptId` (= the template
-prompt's `id`) as the template holds them. A prompt whose definition type is `NAMEADDRESS` or
-`ADDRESS` is a part: parts with the same `referenceDataKey` are grouped, at the first part's place,
-under one prompt `{type, label: componentLabel, value: [parts], promptId: the definition prompt id,
-promptRef: referenceDataKey}`, each part written `{type: "TXT", label, value, promptId, promptRef}`.
+**Draft prompts**: in template order, each template prompt matched by `promptRef` to a prompt
+choice's `promptRef` in reference data's notepad answer for the line's short code (below), the answer
+Manage Hearing builds its form from, and written `{type, label, value, welshValue, promptId,
+promptRef}`: `type` the choice's `componentType` when it has one, else its `type` (as Manage Hearing
+types its form: a courtroom is `HCROOM`, not `INT`), `label`, `value`, `welshValue` (only when the
+template prompt has one) and `promptId` (= the template prompt's `id`) as the template holds them. A
+name and address choice (`type` `NAMEADDRESS` or `ADDRESS`, with `children`) arrives as its parts:
+template prompts matching its `children[].promptRef` are grouped, at the first part's place, under one
+prompt `{type: the choice's type, label: the choice's label, value: [parts], promptId: the choice's
+code, promptRef: the choice's promptRef}`, each part written `{type: "TXT", label, value, welshValue,
+promptId, promptRef}`; nothing is inferred from `referenceDataKey`.
 Values are strings as the template holds them (DATE `yyyy-MM-dd`, FIXL the list text). That holds for
 the types the bulk results use (TXT, FIXL, INT, DATE, TIME and the name and address parts); the share's
 flat prompts are never copied in as they are. Typed values (BOOLEAN, YESBOX, DURATION, FIXLM, FIXLOM),
-the ONEOF wrapper and child lines come with AECB in 008, which specifies their draft form. A template line whose definition, or a prompt whose definition
-prompt, is missing on the date cannot be drafted: the row becomes TECHNICAL_FAILURE (TEMPLATE_LINK)
-before the save is sent, as for FR-026a; nothing is guessed. Reference data unreachable or answering
+the ONEOF wrapper and child lines come with AECB in 008, which specifies their draft form from the same
+notepad answer; until then a template prompt of a one-of choice (`componentType` `ONEOF`, matched by
+its own or a child's `promptRef`) makes the line undraftable (`failure=one-of-prompt`). A template line
+whose short code has no definition on the date (`failure=definition-missing`) or whose answer names
+another definition than the line's `resultDefinitionId` (`failure=definition-mismatch`), or a prompt
+with no prompt choice (`failure=definition-prompt-missing`), cannot be drafted: the row becomes
+TECHNICAL_FAILURE (TEMPLATE_LINK) before the save is sent, as for FR-026a; nothing is guessed. Reference data unreachable or answering
 a failure is a call result like any other (FR-034).
 
 **Relations**: exactly one entry per line: `resultLineId`, `childResultLineIds` (remapped to this
 hearing's line ids), `ruleType` `standalone` for a line with no parent, otherwise the `ruleType` of the
-child in its parent definition's `resultDefinitionRules` (the hearing UI writes `mandatory` for
-NHMC under AECB). The bulk screen sends no child lines today (`childLineIds` `[]`), and 003 refuses
+child (its `code` = the child line's `resultDefinitionId`) in the parent's notepad
+`childResultDefinitions` (the hearing UI writes `mandatory` for NHMC under AECB, as AECB's notepad
+answer gives it). The bulk screen sends no child lines today (`childLineIds` `[]`), and 003 refuses
 every next-hearing line (`AECB_NOT_SUPPORTED`) until 008.
 
 **Draft form**: the uncompressed form only. The hearing UI can also save a compressed form (a
@@ -93,9 +105,17 @@ command checks the user's access to the hearing before queueing (403).
 
 ## Reference data (`/referencedata-query-api/query/api/rest/referencedata`), for the save only
 
+The notepad parse is the answer the hearing user interface builds its result form from, so the draft's
+prompt types, name and address grouping and child rule types are the form's. It is read as the
+submitter before the save, one call per distinct short code of the template per batch: a usable answer
+(a definition or none) is held in memory by batch, short code and date for the back-off budget (15 min)
+and shared by the batch's hearings, including those asking at once; a failed read is not held, and the
+first short code whose read fails gives the save's call result (FR-034). An answer whose
+`resultDefinitionId` is not the template line's, or no definition, → TECHNICAL_FAILURE (TEMPLATE_LINK).
+
 | Query | Path | Accept | Fields read |
 |---|---|---|---|
-| `referencedata.query-result-definitions-by-ids` (003's call 6; the template's distinct definition ids on the hearing date) | `GET /result-definitions?on={hearingDate}&ids={id,id,…}` | `application/vnd.referencedata.query-result-definitions-by-ids+json` | `resultDefinitions[]`: `id`, `resultDefinitionGroup`, `prompts[]` (`id`, `reference`, `type`, `referenceDataKey`, `componentLabel`), `resultDefinitionRules[]` (`childResultDefinitionId`, `ruleType`; the children's rules. The by-ids response schema does not list this field, but the query returns the stored definition as it is, and `childResultDefinitions` is absent or null there (seen on SIT and STE-42). A rule with no id, or a prompt with no `type`, is an unreadable answer); read before the save (it may be cached per batch); a definition missing on the date → TECHNICAL_FAILURE (TEMPLATE_LINK) |
+| `referencedata.notepad.parse-result-definition` (003's call 7; once per distinct short code of the template per batch) | `GET /definition?originalText={shortCode}&orderedDate={hearingDate}&hearingJurisdiction=MAGISTRATES` | `application/vnd.referencedata.notepad.parse-result-definition+json` | `resultDefinitionId` (absent: no definition for the short code on the date), `resultDefinitionGroup`, `promptChoices[]` (`code`, `promptRef`, `label`, `type`, `componentType`, `children[].promptRef`), `childResultDefinitions[]` (`code`, `ruleType`). Not an object, a malformed `resultDefinitionId`, a list that is not an array of objects, a prompt choice with no `code` or `type`, or a child definition with no `code` is an unreadable answer |
 
 ## usersgroups (always: the submit is behind the permission from the start, 003 FR-036a)
 
