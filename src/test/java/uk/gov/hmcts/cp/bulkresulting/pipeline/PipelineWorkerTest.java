@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -14,6 +15,7 @@ import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.D1;
 import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.D2;
 import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.DAY;
 import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.HEARING;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.STEP_AGE;
 import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.SUBMITTER;
 import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.attendanceId;
 import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.row;
@@ -32,10 +34,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.InactiveOutcomeSource;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.UnreachableUnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.WaitAgainExpiredWaitRule;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitDecision;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingCommands;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.StatusChange;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.submit.AttendanceType;
 
@@ -57,13 +62,15 @@ class PipelineWorkerTest {
     private UnconfirmedMove move;
     @Mock
     private ReadStep readStep;
+    @Mock
+    private PipelineObserver observer;
 
     private PipelineWorker worker;
 
     @BeforeEach
     void setUp() {
         worker = new PipelineWorker(rows, commands, readStep, new PermissionSweep(rows), rule, move,
-                new PipelineWorker.Settings(WAIT, WINDOW, BACKOFF));
+                new PipelineWorker.Settings(WAIT, WINDOW, BACKOFF), observer);
     }
 
     private void sendable(final PipelineRow row, final String id, final java.util.UUID defendant) {
@@ -469,5 +476,102 @@ class PipelineWorkerTest {
         assertThat(new InactiveOutcomeSource().active()).isFalse();
         assertThatThrownBy(() -> new UnreachableUnconfirmedMove().moveToUnconfirmed(row(Step.ATTENDANCE_SENT, D1,
                 List.of(), null, 0, false).ref(), 1, PipelineFixtures.TOKEN)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Nested
+    @DisplayName("The pipeline's hook (007 seam; plan.md, Seams with 007)")
+    class Hooks {
+
+        private final PipelineRow awaiting = row(Step.ATTENDANCE_SENT, D1, List.of(), attendanceId(D1), 0, false);
+
+        @Test
+        void each_run_should_end_by_reporting_its_step_and_duration() {
+            final PipelineRow unread = row(null, null, List.of(), null, 0, false);
+            when(readStep.read(unread)).thenReturn(new ReadDecision.Recorded(0, PipelineFixtures.targets()));
+            when(rows.recordRead(unread, 0, PipelineFixtures.targets())).thenReturn(true);
+            final PipelineRow attending = row(Step.DRAFT_SAVED, null, List.of(), null, 0, false);
+            sendable(attending, attendanceId(D1), D1);
+            when(commands.attendance(any(), any())).thenReturn(new CallResult.Accepted());
+            when(rows.release(attending, 4)).thenReturn(true);
+            final PipelineRow sharing = row(Step.ATTENDANCE_SENT, null, List.of(D1, D2), attendanceId(D2), 0, false);
+            when(rows.waitAgain(sharing, WAIT)).thenReturn(true);
+
+            worker.run(unread);
+            worker.run(attending);
+            worker.run(sharing);
+
+            verify(observer).stepRunEnded(eq("read"), any(Duration.class));
+            verify(observer).stepRunEnded(eq("att"), any(Duration.class));
+            verify(observer).stepRunEnded(eq("share"), any(Duration.class));
+        }
+
+        @Test
+        void an_uncertain_send_should_be_reported_and_an_accepted_one_not() {
+            final PipelineRow first = row(Step.DRAFT_SAVED, null, List.of(), null, 0, false);
+            sendable(first, attendanceId(D1), D1);
+            when(commands.attendance(any(), any())).thenReturn(new CallResult.Uncertain("status=503"),
+                    new CallResult.Accepted());
+            when(rows.release(first, 4)).thenReturn(true);
+
+            worker.run(first);
+            verify(observer).commandUncertain("att");
+            worker.run(first);
+
+            verify(observer).commandUncertain("att");
+        }
+
+        @Test
+        void a_lost_write_should_be_reported() {
+            final PipelineRow first = row(Step.DRAFT_SAVED, null, List.of(), null, 0, false);
+            when(rows.recordAttendanceSent(first, attendanceId(D1), D1, WAIT)).thenReturn(Optional.empty());
+
+            worker.run(first);
+
+            verify(observer).writeLost();
+        }
+
+        @Test
+        void a_repeat_should_be_reported_once_its_b_has_committed_and_the_wait_as_ended_by_the_deadline() {
+            when(rule.decide(Step.ATTENDANCE_SENT, attendanceId(D1), null)).thenReturn(ExpiredWaitDecision.REPEAT);
+            when(rows.recordRepeatSent(awaiting, WAIT)).thenReturn(Optional.of(4)).thenReturn(Optional.empty());
+            when(rows.mayStillSend(awaiting, 4, true, WINDOW)).thenReturn(true);
+            when(commands.attendance(any(), any())).thenReturn(new CallResult.Accepted());
+            when(rows.release(awaiting, 4)).thenReturn(true);
+
+            worker.run(awaiting);
+            verify(observer).attendanceRepeated();
+            worker.run(awaiting);
+
+            verify(observer).attendanceRepeated();
+            verify(observer).writeLost();
+            verify(observer, times(2)).waitEndedByDeadline("att", STEP_AGE);
+        }
+
+        @Test
+        void a_committed_move_to_unconfirmed_should_be_reported_and_a_lost_one_not() {
+            when(rule.decide(Step.ATTENDANCE_SENT, attendanceId(D1), null)).thenReturn(ExpiredWaitDecision.UNCONFIRM);
+            when(move.moveToUnconfirmed(awaiting.ref(), 3, PipelineFixtures.TOKEN)).thenReturn(true, false);
+
+            worker.run(awaiting);
+            verify(observer).movedToUnconfirmed(new StatusChange(StatusChange.WORKER,
+                    new BulkRef(PipelineFixtures.BULK, PipelineFixtures.BULK), HEARING, "IN_PROGRESS", "UNCONFIRMED",
+                    Step.ATTENDANCE_SENT, 1, null, null, null));
+            worker.run(awaiting);
+
+            verify(observer).movedToUnconfirmed(any());
+            verify(observer).writeLost();
+            verify(observer, times(2)).waitEndedByDeadline("att", STEP_AGE);
+        }
+
+        @Test
+        void a_wait_again_should_not_end_the_wait() {
+            when(rule.decide(Step.ATTENDANCE_SENT, attendanceId(D1), null)).thenReturn(ExpiredWaitDecision.WAIT);
+            when(rows.waitAgain(awaiting, WAIT)).thenReturn(true);
+
+            worker.run(awaiting);
+
+            verify(observer, never()).waitEndedByDeadline(any(), any());
+            verify(observer, never()).writeLost();
+        }
     }
 }

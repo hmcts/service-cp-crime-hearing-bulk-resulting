@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CallResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.SendWindow;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 
 /**
  * The transport of hearing's commands (004 plan.md, Write guard; FR-005a, FR-034, FR-034a): the JDK
@@ -40,25 +41,31 @@ public class GuardedCommandClient {
 
     private final HttpClient httpClient;
     private final Duration readTimeout;
+    private final CallObserver observer;
 
     /**
      * Creates the transport.
      *
      * @param connectTimeout the connect timeout
      * @param readTimeout    the read timeout, the request's timeout
+     * @param observer       the call hook, told of each attempt
      */
-    public GuardedCommandClient(final Duration connectTimeout, final Duration readTimeout) {
+    public GuardedCommandClient(final Duration connectTimeout, final Duration readTimeout,
+                                final CallObserver observer) {
         this.httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .connectTimeout(connectTimeout)
                 .build();
         this.readTimeout = readTimeout;
+        this.observer = observer;
     }
 
     /**
      * Posts one command and classifies its result (FR-034).
      *
+     * @param operation   the CP action name, for the call hook
+     * @param step        the command's step, for the call hook
      * @param uri         the command's URI
      * @param contentType the command's media type
      * @param headers     the other headers ({@code CJSCPPUID}, {@code CPPCLIENTCORRELATIONID})
@@ -66,7 +73,7 @@ public class GuardedCommandClient {
      * @param window      the send window
      * @return the call's result
      */
-    public CallResult post(final URI uri, final String contentType, final Map<String, String> headers,
+    public CallResult post(final String operation, final String step, final URI uri, final String contentType, final Map<String, String> headers,
                            final byte[] body, final SendWindow window) {
         final HttpRequest.Builder request = HttpRequest.newBuilder(uri)
                 .timeout(readTimeout)
@@ -74,9 +81,11 @@ public class GuardedCommandClient {
                 .POST(new GuardedBody(body, window));
         headers.forEach(request::header);
         final long started = System.nanoTime();
+        Integer status = null;
         CallResult result;
         try {
-            result = classify(httpClient.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode());
+            status = httpClient.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+            result = classify(status);
         } catch (final IOException transportFailure) {
             result = transport(transportFailure);
         } catch (final InterruptedException interrupted) {
@@ -84,10 +93,13 @@ public class GuardedCommandClient {
             Thread.currentThread().interrupt();
             result = new CallResult.Uncertain("failure=reset");
         }
+        final Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
         if (!(result instanceof CallResult.Accepted)) {
             LOGGER.warn("Dependency {} command failed: {} after {} ms", HearingCommandClient.DEPENDENCY,
-                    describe(result), Duration.ofNanos(System.nanoTime() - started).toMillis());
+                    describe(result), elapsed.toMillis());
         }
+        observer.attemptEnded(CallAttempts.attempt(HearingCommandClient.DEPENDENCY, operation, step, status, false,
+                detail(result), elapsed));
         return result;
     }
 
@@ -124,6 +136,18 @@ public class GuardedCommandClient {
             result = new CallResult.Uncertain("failure=reset");
         }
         return result;
+    }
+
+    private static String detail(final CallResult result) {
+        final String detail;
+        if (result instanceof CallResult.NotSent notSent) {
+            detail = notSent.detail();
+        } else if (result instanceof CallResult.Uncertain uncertain) {
+            detail = uncertain.detail();
+        } else {
+            detail = null;
+        }
+        return detail;
     }
 
     /** The guard's own exception, wherever the client put it in the cause chain. */

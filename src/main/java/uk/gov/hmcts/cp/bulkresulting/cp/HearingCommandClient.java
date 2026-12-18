@@ -9,6 +9,8 @@ import tools.jackson.databind.json.JsonMapper;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.AttendanceCommand;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CallResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.SendWindow;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpCallObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingCommands;
 
 /**
@@ -37,7 +39,20 @@ public class HearingCommandClient implements HearingCommands {
      * @param readTimeout    the read timeout
      */
     public HearingCommandClient(final String baseUrl, final Duration connectTimeout, final Duration readTimeout) {
-        this.transport = new GuardedCommandClient(connectTimeout, readTimeout);
+        this(baseUrl, connectTimeout, readTimeout, new NoOpCallObserver());
+    }
+
+    /**
+     * Creates the client, telling the call hook of each attempt.
+     *
+     * @param baseUrl        {@code CP_BASE_URL}
+     * @param connectTimeout the connect timeout
+     * @param readTimeout    the read timeout
+     * @param observer       the call hook
+     */
+    public HearingCommandClient(final String baseUrl, final Duration connectTimeout, final Duration readTimeout,
+                                final CallObserver observer) {
+        this.transport = new GuardedCommandClient(connectTimeout, readTimeout, observer);
         this.baseUrl = baseUrl;
     }
 
@@ -51,7 +66,7 @@ public class HearingCommandClient implements HearingCommands {
         body.put("defendantId", command.defendantId().toString());
         body.put("attendanceDay", attendanceDay);
         final byte[] bytes = MAPPER.writeValueAsString(body).getBytes(StandardCharsets.UTF_8);
-        return transport.post(URI.create(baseUrl + ATTENDANCE_PATH), ATTENDANCE_TYPE,
+        return transport.post("hearing.update-defendant-attendance-on-hearing-day", "att", URI.create(baseUrl + ATTENDANCE_PATH), ATTENDANCE_TYPE,
                 Map.of("CJSCPPUID", command.submitterId().toString(),
                         "CPPCLIENTCORRELATIONID", command.correlationId()), bytes, window);
     }

@@ -1,5 +1,6 @@
 package uk.gov.hmcts.cp.bulkresulting.pipeline;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -26,12 +27,14 @@ import java.util.UUID;
  *                                from which the store computes each statement's allowance
  * @param deadlineNanos           the worker's own deadline on the monotonic clock: the processing
  *                                deadline from just before the claim transaction was sent, never after D
+ * @param stepAge                 the time since the step started ({@code step_started_at}), on the
+ *                                database clock at the claim, or null when no step has started
  */
 public record PipelineRow(HearingRowRef ref, int rowVersion, UUID claimToken, Step step, int attempt, int attempts,
                           UUID pendingDefendantId, List<UUID> confirmedDefendantIds, String commandCorrelationId,
                           String repeatUsedCorrelationId, ReadTargets readTargets, Integer inflightSlot,
                           boolean budgetSpent, boolean recheckPassed, BatchFacts batch,
-                          OffsetDateTime claimDeadlineAt, long deadlineNanos) {
+                          OffsetDateTime claimDeadlineAt, long deadlineNanos, Duration stepAge) {
 
     /**
      * Copies the list.
@@ -53,6 +56,7 @@ public record PipelineRow(HearingRowRef ref, int rowVersion, UUID claimToken, St
      * @param batch                   the batch
      * @param claimDeadlineAt         D, on the database clock
      * @param deadlineNanos           the monotonic deadline
+     * @param stepAge                 the time since the step started, or null
      */
     public PipelineRow {
         confirmedDefendantIds = List.copyOf(confirmedDefendantIds);

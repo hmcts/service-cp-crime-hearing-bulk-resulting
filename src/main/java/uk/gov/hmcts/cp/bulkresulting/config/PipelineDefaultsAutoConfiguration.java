@@ -4,16 +4,22 @@ import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.InactiveOutcomeSource;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpCallObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpPipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.UnreachableUnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.WaitAgainExpiredWaitRule;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DispatchGate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.OutcomeSource;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PollGate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.ConfiguredDispatchGate;
+import uk.gov.hmcts.cp.bulkresulting.scheduling.ReadinessPollGate;
 
 /**
- * 004's default beans for the ports 005 and 006 replace. An auto-configuration, so that
+ * 004's default beans for the ports 005, 006 and 007 replace. An auto-configuration, so that
  * {@code @ConditionalOnMissingBean} is decided after every bean of the service is registered and a
  * replacement always wins.
  */
@@ -51,6 +57,39 @@ public class PipelineDefaultsAutoConfiguration {
     @ConditionalOnMissingBean
     public OutcomeSource outcomeSource() {
         return new InactiveOutcomeSource();
+    }
+
+    /**
+     * 004's poll gate: open while the application accepts traffic, until 007 supplies its own.
+     *
+     * @return the gate
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public PollGate pollGate() {
+        return new ReadinessPollGate();
+    }
+
+    /**
+     * 004's pipeline observer: records nothing, until 007 supplies its own.
+     *
+     * @return the observer
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public PipelineObserver pipelineObserver() {
+        return new NoOpPipelineObserver();
+    }
+
+    /**
+     * 004's CP call observer: records nothing, until 007 supplies its own.
+     *
+     * @return the observer
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public CallObserver callObserver() {
+        return new NoOpCallObserver();
     }
 
     /**

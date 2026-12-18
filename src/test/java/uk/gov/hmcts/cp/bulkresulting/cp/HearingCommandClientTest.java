@@ -4,6 +4,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.http.Fault;
@@ -16,10 +18,13 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.AttendanceCommand;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CallResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.SendWindow;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallAttempt;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.submit.AttendanceType;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
@@ -77,5 +82,55 @@ class HearingCommandClientTest {
         assertThat(client(Loopback.baseUrl(closedPort), Duration.ofSeconds(5)).attendance(COMMAND, OPEN))
                 .isEqualTo(new CallResult.NotSent("failure=connection-refused"));
         assertThat(UUID.fromString(PipelineFixtures.SUBMITTER.toString())).isNotNull();
+    }
+
+    private static CallAttempt attempt(final CallObserver observer) {
+        final ArgumentCaptor<CallAttempt> attempt = ArgumentCaptor.forClass(CallAttempt.class);
+        verify(observer).attemptEnded(attempt.capture());
+        return attempt.getValue();
+    }
+
+    private static CallAttempt expected(final CallAttempt.Outcome outcome, final Integer status, final String kind) {
+        return new CallAttempt("hearing", "hearing.update-defendant-attendance-on-hearing-day", "pipeline", "att",
+                outcome, status, kind, Duration.ZERO, 1, true);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"202, SUCCESS", "403, REFUSED", "400, FAILED", "503, FAILED"})
+    void each_answered_attempt_should_be_told_to_the_call_hook(final int status, final CallAttempt.Outcome outcome) {
+        final CallObserver observer = mock(CallObserver.class);
+        WIREMOCK.stubFor(post(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(status)));
+
+        new HearingCommandClient(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(2), Duration.ofSeconds(5), observer)
+                .attendance(COMMAND, OPEN);
+
+        assertThat(attempt(observer)).usingRecursiveComparison().ignoringFields("elapsed")
+                .isEqualTo(expected(outcome, status, null));
+    }
+
+    @Test
+    void an_attempt_with_no_answer_should_be_told_to_the_call_hook_with_its_kind() throws IOException {
+        final int closedPort;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            closedPort = socket.getLocalPort();
+        }
+        final CallObserver refused = mock(CallObserver.class);
+        new HearingCommandClient(Loopback.baseUrl(closedPort), Duration.ofSeconds(2), Duration.ofSeconds(5), refused)
+                .attendance(COMMAND, OPEN);
+        final CallObserver reset = mock(CallObserver.class);
+        WIREMOCK.stubFor(post(urlPathEqualTo(PATH)).willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+        new HearingCommandClient(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(2), Duration.ofSeconds(5), reset)
+                .attendance(COMMAND, OPEN);
+        final CallObserver guarded = mock(CallObserver.class);
+        new HearingCommandClient(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(2), Duration.ofSeconds(5), guarded)
+                .attendance(COMMAND, new SendWindow(System.nanoTime() - Duration.ofSeconds(1).toNanos(),
+                        Duration.ofMillis(1)));
+
+        assertThat(attempt(refused)).usingRecursiveComparison().ignoringFields("elapsed")
+                .isEqualTo(expected(CallAttempt.Outcome.NO_ANSWER, null, "connect_failure"));
+        assertThat(attempt(reset)).usingRecursiveComparison().ignoringFields("elapsed")
+                .isEqualTo(expected(CallAttempt.Outcome.NO_ANSWER, null, "reset"));
+        assertThat(attempt(guarded)).usingRecursiveComparison().ignoringFields("elapsed")
+                .isEqualTo(expected(CallAttempt.Outcome.NO_ANSWER, null, "send_window"));
     }
 }

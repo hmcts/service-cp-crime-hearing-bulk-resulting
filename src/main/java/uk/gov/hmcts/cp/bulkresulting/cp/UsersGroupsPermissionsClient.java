@@ -7,6 +7,8 @@ import java.util.Objects;
 import java.util.UUID;
 import tools.jackson.databind.JsonNode;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.QueryResult;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpCallObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.security.SubmitterPermissions;
 import uk.gov.hmcts.cp.bulkresulting.security.UserPermissions;
 
@@ -37,12 +39,25 @@ public class UsersGroupsPermissionsClient implements SubmitterPermissions {
      */
     public UsersGroupsPermissionsClient(final String baseUrl, final Duration connectTimeout,
                                         final Duration readTimeout) {
-        this.http = new PipelineQueryHttp(baseUrl, connectTimeout, readTimeout, DEPENDENCY);
+        this(baseUrl, connectTimeout, readTimeout, new NoOpCallObserver());
+    }
+
+    /**
+     * Creates the client, telling the call hook of each attempt.
+     *
+     * @param baseUrl        {@code CP_BASE_URL}
+     * @param connectTimeout the connect timeout
+     * @param readTimeout    the read timeout
+     * @param observer       the call hook
+     */
+    public UsersGroupsPermissionsClient(final String baseUrl, final Duration connectTimeout,
+                                        final Duration readTimeout, final CallObserver observer) {
+        this.http = new PipelineQueryHttp(baseUrl, connectTimeout, readTimeout, DEPENDENCY, "read", observer);
     }
 
     @Override
     public QueryResult<UserPermissions> permissions(final UUID submitterId) {
-        return http.get(http.uri(PATH), ACCEPT, submitterId, UsersGroupsPermissionsClient::read);
+        return http.get("usersgroups.get-logged-in-user-permissions", http.uri(PATH), ACCEPT, submitterId, UsersGroupsPermissionsClient::read);
     }
 
     private static UserPermissions read(final JsonNode body) {

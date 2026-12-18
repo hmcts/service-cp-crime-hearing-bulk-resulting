@@ -8,6 +8,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.C1;
 import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.COURT;
 import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.D1;
@@ -32,10 +34,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRead;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.QueryResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareLine;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallAttempt;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.search.HearingDraft;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
@@ -297,6 +302,54 @@ class HearingReadClientTest {
 
             assertThat(new HearingReadClient(Loopback.baseUrl(closedPort), Duration.ofSeconds(2), Duration.ofSeconds(5))
                     .hearing(HEARING, SUBMITTER)).isEqualTo(new QueryResult.Unavailable<>("failure=connection-refused"));
+        }
+    }
+
+    @Nested
+    @DisplayName("The call hook")
+    class CallHook {
+
+        private final CallObserver observer = mock(CallObserver.class);
+        private final HearingReadClient observed = new HearingReadClient(Loopback.baseUrl(WIREMOCK),
+                Duration.ofSeconds(2), Duration.ofSeconds(5), observer);
+
+        private CallAttempt attempt() {
+            final ArgumentCaptor<CallAttempt> attempt = ArgumentCaptor.forClass(CallAttempt.class);
+            verify(observer).attemptEnded(attempt.capture());
+            return attempt.getValue();
+        }
+
+        @Test
+        void a_used_answer_should_be_told_with_the_operation_and_the_read_step() {
+            answer(HEARING_PATH, HEARING_BODY);
+
+            observed.hearing(HEARING, SUBMITTER);
+
+            assertThat(attempt()).usingRecursiveComparison().ignoringFields("elapsed").isEqualTo(new CallAttempt(
+                    "hearing", "hearing.get.hearing", "pipeline", "read", CallAttempt.Outcome.SUCCESS, 200, null,
+                    Duration.ZERO, 1, true));
+        }
+
+        @Test
+        void an_unreadable_answer_should_be_told_as_failed_unreadable() {
+            answer(DRAFT_PATH, "[]");
+
+            observed.draft(HEARING, DAY, SUBMITTER);
+
+            assertThat(attempt()).usingRecursiveComparison().ignoringFields("elapsed").isEqualTo(new CallAttempt(
+                    "hearing", "hearing.get-draft-result-v2", "pipeline", "read", CallAttempt.Outcome.FAILED, 200,
+                    "unreadable", Duration.ZERO, 1, true));
+        }
+
+        @Test
+        void an_unavailable_answer_should_be_told_with_its_status() {
+            WIREMOCK.stubFor(get(urlPathEqualTo(SHARE_PATH)).willReturn(aResponse().withStatus(503)));
+
+            observed.shareResult(HEARING, DAY, SUBMITTER);
+
+            assertThat(attempt()).usingRecursiveComparison().ignoringFields("elapsed").isEqualTo(new CallAttempt(
+                    "hearing", "hearing.get-share-result-v2", "pipeline", "read", CallAttempt.Outcome.FAILED, 503,
+                    null, Duration.ZERO, 1, true));
         }
     }
 }

@@ -22,23 +22,22 @@ class BatchRollupTest {
         final JdbcClient jdbc = mock(JdbcClient.class, RETURNS_DEEP_STUBS);
         when(jdbc.sql(contains("UPDATE bulk_inflight")).param(anyString(), any()).param(anyString(), any()).update())
                 .thenReturn(released);
-        when(jdbc.sql(contains("UPDATE bulk_resulting b")).param(anyString(), any()).update()).thenReturn(1);
         return jdbc;
     }
 
     @Test
     void a_release_that_matches_the_held_slot_should_pass() {
-        assertThatCode(() -> BatchRollup.freeSlotAndRollUp(releasing(1), BULK, HEARING, true, BatchRollup.UNBOUNDED))
+        assertThatCode(() -> BatchRollup.freeSlot(releasing(1), BULK, HEARING, true, BatchRollup.UNBOUNDED))
                 .doesNotThrowAnyException();
-        assertThatCode(() -> BatchRollup.freeSlotAndRollUp(releasing(0), BULK, HEARING, false, BatchRollup.UNBOUNDED))
+        assertThatCode(() -> BatchRollup.freeSlot(releasing(0), BULK, HEARING, false, BatchRollup.UNBOUNDED))
                 .doesNotThrowAnyException();
     }
 
     @Test
     void a_release_that_changed_other_than_the_held_slot_should_throw_to_roll_back() {
-        assertThatThrownBy(() -> BatchRollup.freeSlotAndRollUp(releasing(0), BULK, HEARING, true, BatchRollup.UNBOUNDED))
+        assertThatThrownBy(() -> BatchRollup.freeSlot(releasing(0), BULK, HEARING, true, BatchRollup.UNBOUNDED))
                 .isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> BatchRollup.freeSlotAndRollUp(releasing(1), BULK, HEARING, false, BatchRollup.UNBOUNDED))
+        assertThatThrownBy(() -> BatchRollup.freeSlot(releasing(1), BULK, HEARING, false, BatchRollup.UNBOUNDED))
                 .isInstanceOf(IllegalStateException.class);
     }
 

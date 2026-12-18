@@ -8,16 +8,20 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
@@ -31,10 +35,14 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.TemplatePass;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DispatchGate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PollGate;
 
 @ExtendWith(MockitoExtension.class)
 class PipelinePollerTest {
 
+    @Mock
+    private PollGate pollGate;
     @Mock
     private DispatchGate gate;
     @Mock
@@ -43,19 +51,53 @@ class PipelinePollerTest {
     private TemplatePass templatePass;
     @Mock
     private PipelineWorker worker;
+    @Mock
+    private PipelineObserver observer;
 
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+
+    @BeforeEach
+    void ready() {
+        lenient().when(pollGate.open()).thenReturn(true);
+    }
 
     @AfterEach
     void close() {
         executor.close();
     }
 
+    private PipelinePoller poller() {
+        return new PipelinePoller(pollGate, gate, rows, templatePass, worker, executor, 10, observer);
+    }
+
+    @Test
+    void a_shut_poll_gate_should_check_no_dispatch_gate_and_claim_nothing() {
+        when(pollGate.open()).thenReturn(false);
+
+        poller().poll();
+
+        verifyNoInteractions(gate, rows, templatePass, worker, observer);
+    }
+
+    @Test
+    void a_poll_past_both_gates_should_report_its_duration_and_one_shut_by_the_dispatch_gate_none() {
+        when(gate.open()).thenReturn(true, false);
+        when(rows.claim(anyString(), anyInt(), any())).thenReturn(List.of());
+
+        poller().poll();
+        verify(observer).pollEnded(any(Duration.class));
+        poller().poll();
+
+        verify(observer).pollEnded(any(Duration.class));
+        verify(observer, never()).writeLost();
+    }
+
     @Test
     void a_closed_gate_should_claim_nothing() {
-        new PipelinePoller(gate, rows, templatePass, worker, executor, 10).poll();
+        poller().poll();
 
         verifyNoInteractions(rows, templatePass, worker);
+        verify(pollGate).open();
     }
 
     @Test
@@ -66,7 +108,7 @@ class PipelinePollerTest {
         when(rows.claim(anyString(), anyInt(), any())).thenReturn(List.of(first, second));
         doThrow(new IllegalStateException("boom")).when(worker).run(first);
 
-        assertThatThrownBy(() -> new PipelinePoller(gate, rows, templatePass, worker, executor, 10).poll())
+        assertThatThrownBy(() -> poller().poll())
                 .isInstanceOf(PipelinePoller.PipelineRunException.class);
         verify(worker).run(second);
     }
@@ -78,7 +120,7 @@ class PipelinePollerTest {
         when(templatePass.run(10)).thenReturn(admitted);
         when(rows.claim(anyString(), eq(10), eq(admitted))).thenReturn(List.of());
 
-        new PipelinePoller(gate, rows, templatePass, worker, executor, 10).poll();
+        poller().poll();
 
         final InOrder order = inOrder(templatePass, rows);
         order.verify(templatePass).run(10);

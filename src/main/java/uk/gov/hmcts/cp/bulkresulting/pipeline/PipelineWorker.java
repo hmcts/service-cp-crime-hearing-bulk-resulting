@@ -5,10 +5,13 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitDecision;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingCommands;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.StatusChange;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 
 /**
@@ -16,12 +19,16 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
  * submitter and records what it decided, sending nothing. A command (User Story 2's attendance)
  * is recorded as sent (b), checked again, sent as the submitter and its result recorded by FR-034. Never moves a row
  * past a sent step on a 2xx: only 005's recorded outcome does (FR-038). Logs identifiers and bounded
- * values only: the batch's log reference, the hearing id, the step and the result.
+ * values only: the batch's log reference, the hearing id, the step and the result. Tells the pipeline's
+ * hook of each run's end (outside any transaction), an uncertain send, a repeat once its (b) has
+ * committed, a lost write, a committed move to UNCONFIRMED and a wait ended by its deadline.
  */
 public class PipelineWorker {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PipelineWorker.class);
     private static final String STEP = "step=att";
+    private static final String ATT = "att";
+    private static final String IN_PROGRESS = "IN_PROGRESS";
 
     private final HearingRows rows;
     private final HearingCommands commands;
@@ -30,6 +37,7 @@ public class PipelineWorker {
     private final ExpiredWaitRule expiredWaitRule;
     private final UnconfirmedMove unconfirmedMove;
     private final Settings settings;
+    private final PipelineObserver observer;
 
     /**
      * The worker's timings.
@@ -51,10 +59,12 @@ public class PipelineWorker {
      * @param expiredWaitRule the expired-wait rule
      * @param unconfirmedMove the move to UNCONFIRMED
      * @param settings        the timings
+     * @param observer        the pipeline's hook
      */
     public PipelineWorker(final HearingRows rows, final HearingCommands commands, final ReadStep readStep,
                           final PermissionSweep permissionSweep, final ExpiredWaitRule expiredWaitRule,
-                          final UnconfirmedMove unconfirmedMove, final Settings settings) {
+                          final UnconfirmedMove unconfirmedMove, final Settings settings,
+                          final PipelineObserver observer) {
         this.rows = rows;
         this.commands = commands;
         this.readStep = readStep;
@@ -62,6 +72,7 @@ public class PipelineWorker {
         this.expiredWaitRule = expiredWaitRule;
         this.unconfirmedMove = unconfirmedMove;
         this.settings = settings;
+        this.observer = observer;
     }
 
     /**
@@ -70,7 +81,31 @@ public class PipelineWorker {
      * @param row the row, as claimed
      */
     public void run(final PipelineRow row) {
+        final long started = System.nanoTime();
         final NextAction action = StepPlanner.plan(row);
+        try {
+            advance(row, action);
+        } finally {
+            observer.stepRunEnded(stepOf(row, action), Duration.ofNanos(System.nanoTime() - started));
+        }
+    }
+
+    /** The step a run serves, as the hook names it: {@code read}, {@code save}, {@code att} or {@code share}. */
+    private static String stepOf(final PipelineRow row, final NextAction action) {
+        final String step;
+        if (action instanceof NextAction.Read) {
+            step = "read";
+        } else if (action instanceof NextAction.SendAttendance || action instanceof NextAction.AwaitOutcome) {
+            step = ATT;
+        } else if (action instanceof NextAction.Share || row.step() == Step.SHARE_SENT) {
+            step = "share";
+        } else {
+            step = "save";
+        }
+        return step;
+    }
+
+    private void advance(final PipelineRow row, final NextAction action) {
         if (action instanceof NextAction.Read) {
             read(row);
         } else if (action instanceof NextAction.SendAttendance send) {
@@ -147,9 +182,15 @@ public class PipelineWorker {
         final ExpiredWaitDecision decision = expiredWaitRule.decide(row.step(), row.commandCorrelationId(),
                 row.repeatUsedCorrelationId());
         if (decision == ExpiredWaitDecision.REPEAT) {
+            observer.waitEndedByDeadline(ATT, row.stepAge());
             repeat(row);
         } else if (decision == ExpiredWaitDecision.UNCONFIRM) {
-            if (!unconfirmedMove.moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken())) {
+            observer.waitEndedByDeadline(ATT, row.stepAge());
+            if (unconfirmedMove.moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken())) {
+                observer.movedToUnconfirmed(new StatusChange(StatusChange.WORKER,
+                        new BulkRef(row.ref().bulkId(), row.batch().logRef()), row.ref().hearingId(), IN_PROGRESS,
+                        "UNCONFIRMED", row.step(), row.attempt(), null, null, null));
+            } else {
                 lost(row, "unconfirm");
             }
         } else {
@@ -163,8 +204,10 @@ public class PipelineWorker {
         } else {
             final long prepared = System.nanoTime();
             final Optional<Integer> version = rows.recordRepeatSent(row, settings.eventWait());
-            version.ifPresentOrElse(
-                    written -> send(row, written, true, row.commandCorrelationId(), row.pendingDefendantId(), prepared),
+            version.ifPresentOrElse(written -> {
+                observer.attendanceRepeated();
+                send(row, written, true, row.commandCorrelationId(), row.pendingDefendantId(), prepared);
+            },
                     () -> lost(row, "repeat"));
         }
     }
@@ -190,7 +233,10 @@ public class PipelineWorker {
     private void record(final PipelineRow row, final int version, final CallResult result) {
         final String outcome = switch (result) {
             case CallResult.Accepted accepted -> released(row, version, accepted);
-            case CallResult.Uncertain uncertain -> released(row, version, uncertain);
+            case CallResult.Uncertain uncertain -> {
+                observer.commandUncertain(ATT);
+                yield released(row, version, uncertain);
+            }
             case CallResult.NotSent notSent -> {
                 rollBack(row, version, detail(notSent.detail()));
                 yield "not-sent";
@@ -235,6 +281,7 @@ public class PipelineWorker {
     }
 
     private void lost(final PipelineRow row, final String write) {
+        observer.writeLost();
         LOGGER.info("Pipeline run: batch={}, hearing={}, write={} lost its compare-and-set; the row moved on",
                 row.batch().logRef(), row.ref().hearingId(), write);
     }

@@ -8,6 +8,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.http.Fault;
@@ -25,7 +27,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.QueryResult;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallAttempt;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.security.UserPermissions;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
@@ -200,5 +205,20 @@ class UsersGroupsPermissionsClientIT {
                     Duration.ofSeconds(5)).permissions(SUBMITTER))
                     .isEqualTo(new QueryResult.Unavailable<>("failure=connection-refused"));
         }
+    }
+
+    @Test
+    void each_attempt_should_be_told_to_the_call_hook() {
+        final CallObserver observer = mock(CallObserver.class);
+        answer(BODY);
+
+        new UsersGroupsPermissionsClient(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(2), Duration.ofSeconds(5),
+                observer).permissions(SUBMITTER);
+
+        final ArgumentCaptor<CallAttempt> attempt = ArgumentCaptor.forClass(CallAttempt.class);
+        verify(observer).attemptEnded(attempt.capture());
+        assertThat(attempt.getValue()).usingRecursiveComparison().ignoringFields("elapsed").isEqualTo(new CallAttempt(
+                "usersgroups", "usersgroups.get-logged-in-user-permissions", "pipeline", "read",
+                CallAttempt.Outcome.SUCCESS, 200, null, Duration.ZERO, 1, true));
     }
 }

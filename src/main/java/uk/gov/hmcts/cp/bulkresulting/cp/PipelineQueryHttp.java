@@ -6,6 +6,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
 import org.slf4j.Logger;
@@ -18,6 +20,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.QueryResult;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 
 /**
@@ -44,6 +47,8 @@ final class PipelineQueryHttp {
     private final RestClient restClient;
     private final String baseUrl;
     private final String dependency;
+    private final String step;
+    private final CallObserver observer;
 
     /**
      * Creates the caller, on its own JDK client that never follows a redirect.
@@ -52,11 +57,13 @@ final class PipelineQueryHttp {
      * @param connectTimeout the connect timeout
      * @param readTimeout    the read timeout
      * @param dependency     the dependency's short name, for the log
+     * @param step           the pipeline step the queries serve, for the call hook
+     * @param observer       the call hook, told of each attempt
      */
     // The HttpClient is held by the RestClient for the caller's whole lifetime.
     /* default */ @SuppressWarnings("PMD.CloseResource")
     PipelineQueryHttp(final String baseUrl, final Duration connectTimeout, final Duration readTimeout,
-                                    final String dependency) {
+                                    final String dependency, final String step, final CallObserver observer) {
         final HttpClient httpClient = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .connectTimeout(connectTimeout)
@@ -66,6 +73,8 @@ final class PipelineQueryHttp {
         this.restClient = RestClient.builder().requestFactory(factory).build();
         this.baseUrl = baseUrl;
         this.dependency = dependency;
+        this.step = step;
+        this.observer = observer;
     }
 
     /**
@@ -83,6 +92,7 @@ final class PipelineQueryHttp {
     /**
      * One GET as the submitter, classified by FR-034's query column.
      *
+     * @param operation   the CP action name, for the call hook
      * @param uri         the URI
      * @param accept      the exact media type
      * @param submitterId the submitter
@@ -90,23 +100,30 @@ final class PipelineQueryHttp {
      * @param <T>         what a usable answer holds
      * @return the result
      */
-    /* default */ <T> QueryResult<T> get(final URI uri, final String accept, final UUID submitterId,
-                                         final Function<JsonNode, T> read) {
+    /* default */ <T> QueryResult<T> get(final String operation, final URI uri, final String accept,
+                                         final UUID submitterId, final Function<JsonNode, T> read) {
         final long started = System.nanoTime();
+        final List<Integer> answered = new ArrayList<>(1);
         QueryResult<T> result;
         try {
             result = restClient.get().uri(uri)
                     .header("Accept", accept)
                     .header("CJSCPPUID", submitterId.toString())
-                    .exchange((request, response) -> classify(response.getStatusCode().value(),
-                            response.getBody().readAllBytes(), read), true);
+                    .exchange((request, response) -> {
+                        answered.add(response.getStatusCode().value());
+                        return classify(answered.getFirst(), response.getBody().readAllBytes(), read);
+                    }, true);
         } catch (final ResourceAccessException transportFailure) {
             result = new QueryResult.Unavailable<>(transport(transportFailure));
         }
+        final Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
         if (!(result instanceof QueryResult.Ok)) {
-            LOGGER.warn("Dependency {} query failed: {} after {} ms", dependency, result,
-                    Duration.ofNanos(System.nanoTime() - started).toMillis());
+            LOGGER.warn("Dependency {} query failed: {} after {} ms", dependency, result, elapsed.toMillis());
         }
+        final Integer status = answered.isEmpty() ? null : answered.getFirst();
+        observer.attemptEnded(CallAttempts.attempt(dependency, operation, step, status,
+                result instanceof QueryResult.Unreadable, result instanceof QueryResult.Unavailable<T> unavailable
+                        ? unavailable.detail() : null, elapsed));
         return result;
     }
 

@@ -23,7 +23,11 @@
  * <p>Each claimed row carries its processing deadline on the database clock and on the monotonic
  * clock ({@code PipelineRow}), from which the row store bounds every transaction run under the claim.</p>
  *
- * <p>Not built yet: the save and the share (User Story 1), and 007's hook ports. A row whose every defendant is confirmed waits for the
+ * <p>The worker tells 007's hook ({@code PipelineObserver}) of each run's end, an uncertain send, a
+ * repeat once its (b) has committed, a lost write, a committed move to UNCONFIRMED and a wait ended
+ * by its deadline; the hook's arguments carry identifiers, statuses and bounded codes only.</p>
+ *
+ * <p>Not built yet: the save and the share (User Story 1), and 007's beans for the hook ports. A row whose every defendant is confirmed waits for the
  * share step, one event wait at a time, holding its slot.</p>
  *
  * <p>Depends only on {@code pipeline.port}, {@code submit} (the attendance type, the template line),

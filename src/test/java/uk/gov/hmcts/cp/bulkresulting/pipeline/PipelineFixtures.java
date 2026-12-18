@@ -36,6 +36,9 @@ public final class PipelineFixtures {
     /** The same deadline on the monotonic clock. */
     public static final long DEADLINE_NANOS = System.nanoTime() + Duration.ofHours(1).toNanos();
 
+    /** The time since the row's step started, at the claim. */
+    public static final Duration STEP_AGE = Duration.ofSeconds(75);
+
     private PipelineFixtures() {
     }
 
@@ -85,7 +88,7 @@ public final class PipelineFixtures {
         return new PipelineRow(new HearingRowRef(BULK, HEARING), 3, TOKEN, step, 1, attempts, pending, confirmed,
                 commandId, null, targets(), 1, spent, recheckPassed,
                 new BatchFacts(SUBMITTER, DAY, AttendanceType.NOT_PRESENT, BULK, COURT, 2),
-                DEADLINE, DEADLINE_NANOS);
+                DEADLINE, DEADLINE_NANOS, STEP_AGE);
     }
 
     /**

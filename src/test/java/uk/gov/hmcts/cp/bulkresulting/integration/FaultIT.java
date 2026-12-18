@@ -32,6 +32,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.FinalOutcome;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpPipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
 /**
@@ -78,7 +79,8 @@ class FaultIT {
      */
     private JdbcHearingRows store(final Duration deadline, final Duration writeReserve, final Duration idleLimit) {
         return new JdbcHearingRows(jdbc, new TransactionTemplate(transactionManager), new JdbcHearingRows.Settings(
-                Duration.ofMinutes(2), deadline, Duration.ofMinutes(15), writeReserve, idleLimit, 10));
+                Duration.ofMinutes(2), deadline, Duration.ofMinutes(15), writeReserve, idleLimit, 10),
+                new NoOpPipelineObserver());
     }
 
     private PipelineRow claim(final JdbcHearingRows rows) {

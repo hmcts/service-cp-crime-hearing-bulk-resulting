@@ -9,6 +9,8 @@
  * which implements {@code security.SubmitterPermissions} for the access re-check) act as the batch's
  * submitter; the query clients share {@code PipelineQueryHttp}, and the commands go through
  * {@code GuardedCommandClient}, whose write guard sends no body byte once the command's send window has
- * passed. The core never depends on this package.
+ * passed. The pipeline's clients tell the call hook ({@code pipeline.port.CallObserver}) of every
+ * attempt, and default it to {@code pipeline.defaults}' no-op where it is not given. The core never
+ * depends on this package.
  */
 package uk.gov.hmcts.cp.bulkresulting.cp;

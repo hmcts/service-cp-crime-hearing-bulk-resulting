@@ -12,6 +12,8 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRead;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.QueryResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareLine;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpCallObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
 import uk.gov.hmcts.cp.bulkresulting.search.HearingDraft;
 
@@ -33,6 +35,7 @@ public class HearingReadClient implements HearingQueries {
     private static final String SHARE_TYPE = "application/vnd.hearing.get-share-result-v2+json";
     private static final String ID = "id";
     private static final int DATE_LENGTH = 10;
+    private static final String STEP = "read";
 
     private final PipelineQueryHttp http;
 
@@ -44,24 +47,37 @@ public class HearingReadClient implements HearingQueries {
      * @param readTimeout    the read timeout
      */
     public HearingReadClient(final String baseUrl, final Duration connectTimeout, final Duration readTimeout) {
-        this.http = new PipelineQueryHttp(baseUrl, connectTimeout, readTimeout, DEPENDENCY);
+        this(baseUrl, connectTimeout, readTimeout, new NoOpCallObserver());
+    }
+
+    /**
+     * Creates the client, telling the call hook of each attempt.
+     *
+     * @param baseUrl        {@code CP_BASE_URL}
+     * @param connectTimeout the connect timeout
+     * @param readTimeout    the read timeout
+     * @param observer       the call hook
+     */
+    public HearingReadClient(final String baseUrl, final Duration connectTimeout, final Duration readTimeout,
+                             final CallObserver observer) {
+        this.http = new PipelineQueryHttp(baseUrl, connectTimeout, readTimeout, DEPENDENCY, STEP, observer);
     }
 
     @Override
     public QueryResult<HearingRead> hearing(final UUID hearingId, final UUID submitterId) {
-        return http.get(http.uri(QUERY, hearingId), HEARING_TYPE, submitterId, HearingReadClient::hearingRead);
+        return http.get("hearing.get.hearing", http.uri(QUERY, hearingId), HEARING_TYPE, submitterId, HearingReadClient::hearingRead);
     }
 
     @Override
     public QueryResult<HearingDraft> draft(final UUID hearingId, final LocalDate day, final UUID submitterId) {
-        return http.get(http.uri(QUERY + "/{hearingDay}/draft-result", hearingId, day), DRAFT_TYPE, submitterId,
+        return http.get("hearing.get-draft-result-v2", http.uri(QUERY + "/{hearingDay}/draft-result", hearingId, day), DRAFT_TYPE, submitterId,
                 HearingReadClient::draftAnswer);
     }
 
     @Override
     public QueryResult<List<ShareLine>> shareResult(final UUID hearingId, final LocalDate day,
                                                     final UUID submitterId) {
-        return http.get(http.uri(QUERY + "/{hearingDay}/share-results", hearingId, day), SHARE_TYPE, submitterId,
+        return http.get("hearing.get-share-result-v2", http.uri(QUERY + "/{hearingDay}/share-results", hearingId, day), SHARE_TYPE, submitterId,
                 HearingReadClient::shareLines);
     }
 

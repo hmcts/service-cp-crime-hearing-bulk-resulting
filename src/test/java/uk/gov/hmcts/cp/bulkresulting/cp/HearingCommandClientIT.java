@@ -30,6 +30,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CallResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.SendWindow;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpCallObserver;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 /**
@@ -42,6 +43,7 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 @DisplayName("Write guard (FR-005a)")
 class HearingCommandClientIT {
 
+    private static final String OPERATION = "hearing.update-defendant-attendance-on-hearing-day";
     private static final String TYPE = "application/vnd.hearing.update-defendant-attendance-on-hearing-day+json";
     private static final Map<String, String> HEADERS = Map.of("CJSCPPUID", "77777777-7777-4777-8777-777777777777",
             "CPPCLIENTCORRELATIONID", "corr");
@@ -51,7 +53,7 @@ class HearingCommandClientIT {
     private static final CallResult GUARDED = new CallResult.NotSent("failure=send-window");
 
     private static GuardedCommandClient client(final Duration connect, final Duration read) {
-        return new GuardedCommandClient(connect, read);
+        return new GuardedCommandClient(connect, read, new NoOpCallObserver());
     }
 
     private static URI uri(final RawServer server) {
@@ -63,8 +65,8 @@ class HearingCommandClientIT {
         try (RawServer server = new RawServer(true)) {
             server.acceptAll();
 
-            final CallResult result = client(Duration.ofSeconds(2), Duration.ofSeconds(5))
-                    .post(uri(server), TYPE, HEADERS, BODY, new SendWindow(System.nanoTime(), Duration.ofSeconds(5)));
+            final CallResult result = client(Duration.ofSeconds(2), Duration.ofSeconds(5)).post(OPERATION, "att",
+                    uri(server), TYPE, HEADERS, BODY, new SendWindow(System.nanoTime(), Duration.ofSeconds(5)));
 
             assertThat(result).isEqualTo(new CallResult.Accepted());
             final Received received = server.requests().getFirst();
@@ -80,8 +82,8 @@ class HearingCommandClientIT {
         try (RawServer server = new RawServer(true)) {
             server.acceptAll();
 
-            final CallResult result = client(Duration.ofSeconds(2), Duration.ofSeconds(5)).post(uri(server), TYPE,
-                    HEADERS, BODY, new SendWindow(System.nanoTime() - Duration.ofSeconds(1).toNanos(),
+            final CallResult result = client(Duration.ofSeconds(2), Duration.ofSeconds(5)).post(OPERATION, "att",
+                    uri(server), TYPE, HEADERS, BODY, new SendWindow(System.nanoTime() - Duration.ofSeconds(1).toNanos(),
                             Duration.ofMillis(100)));
 
             assertThat(result).isEqualTo(GUARDED);
@@ -97,8 +99,8 @@ class HearingCommandClientIT {
         try (RawServer server = new RawServer(true)) {
             final List<Socket> fillers = server.fillAcceptQueue();
             final CompletableFuture<CallResult> call = CompletableFuture.supplyAsync(() ->
-                    client(Duration.ofSeconds(8), Duration.ofSeconds(5)).post(uri(server), TYPE, HEADERS, BODY,
-                            new SendWindow(System.nanoTime(), Duration.ofMillis(300))));
+                    client(Duration.ofSeconds(8), Duration.ofSeconds(5)).post(OPERATION, "att", uri(server), TYPE,
+                            HEADERS, BODY, new SendWindow(System.nanoTime(), Duration.ofMillis(300))));
 
             TimeUnit.MILLISECONDS.sleep(800);
             assertThat(call).as("still connecting while the accept queue is full").isNotDone();
@@ -119,8 +121,8 @@ class HearingCommandClientIT {
             server.acceptAll();
             final byte[] large = new byte[64 * 1024 * 1024];
 
-            final CallResult result = client(Duration.ofSeconds(2), Duration.ofSeconds(1))
-                    .post(uri(server), TYPE, HEADERS, large, new SendWindow(System.nanoTime(), Duration.ofSeconds(5)));
+            final CallResult result = client(Duration.ofSeconds(2), Duration.ofSeconds(1)).post(OPERATION, "att",
+                    uri(server), TYPE, HEADERS, large, new SendWindow(System.nanoTime(), Duration.ofSeconds(5)));
 
             assertThat(result).isEqualTo(new CallResult.Uncertain("failure=timeout"));
         }

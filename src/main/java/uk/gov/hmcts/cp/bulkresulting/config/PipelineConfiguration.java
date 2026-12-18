@@ -19,12 +19,15 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadStep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.TemplatePass;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.AccessRecheck;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DispatchGate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingCommands;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PollGate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.PipelinePoller;
 import uk.gov.hmcts.cp.bulkresulting.security.DroolsAccessRecheck;
@@ -47,14 +50,16 @@ public class PipelineConfiguration {
      * @param transactionManager the transaction manager
      * @param pipeline           the pipeline settings
      * @param inflight           the in-flight cap
+     * @param observer           the pipeline's hook
      * @return the store behind the rows port
      */
     @Bean
     public HearingRows hearingRows(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager,
-                                   final PipelineProperties pipeline, final InflightProperties inflight) {
+                                   final PipelineProperties pipeline, final InflightProperties inflight,
+                                   final PipelineObserver observer) {
         return new JdbcHearingRows(jdbcClient, new TransactionTemplate(transactionManager),
                 new JdbcHearingRows.Settings(pipeline.claim(), pipeline.processingDeadline(), pipeline.backoffBudget(),
-                        pipeline.writeReserve(), pipeline.idleLimit(), inflight.maxHearings()));
+                        pipeline.writeReserve(), pipeline.idleLimit(), inflight.maxHearings()), observer);
     }
 
     /**
@@ -62,11 +67,14 @@ public class PipelineConfiguration {
      *
      * @param properties the service settings
      * @param pipeline   the pipeline settings
+     * @param observer   the call hook
      * @return the client behind the commands port
      */
     @Bean
-    public HearingCommands hearingCommands(final BulkResultingProperties properties, final PipelineProperties pipeline) {
-        return new HearingCommandClient(properties.cp().baseUrl(), pipeline.connectTimeout(), pipeline.readTimeout());
+    public HearingCommands hearingCommands(final BulkResultingProperties properties, final PipelineProperties pipeline,
+                                           final CallObserver observer) {
+        return new HearingCommandClient(properties.cp().baseUrl(), pipeline.connectTimeout(), pipeline.readTimeout(),
+                observer);
     }
 
     /**
@@ -75,11 +83,14 @@ public class PipelineConfiguration {
      *
      * @param properties the service settings
      * @param pipeline   the pipeline settings
+     * @param observer   the call hook
      * @return the client behind the queries port
      */
     @Bean
-    public HearingQueries hearingQueries(final BulkResultingProperties properties, final PipelineProperties pipeline) {
-        return new HearingReadClient(properties.cp().baseUrl(), pipeline.connectTimeout(), pipeline.readTimeout());
+    public HearingQueries hearingQueries(final BulkResultingProperties properties, final PipelineProperties pipeline,
+                                         final CallObserver observer) {
+        return new HearingReadClient(properties.cp().baseUrl(), pipeline.connectTimeout(), pipeline.readTimeout(),
+                observer);
     }
 
     /**
@@ -99,13 +110,14 @@ public class PipelineConfiguration {
      *
      * @param properties the service settings
      * @param pipeline   the pipeline settings
+     * @param observer   the call hook
      * @return the client
      */
     @Bean
     public SubmitterPermissions submitterPermissions(final BulkResultingProperties properties,
-                                                     final PipelineProperties pipeline) {
+                                                     final PipelineProperties pipeline, final CallObserver observer) {
         return new UsersGroupsPermissionsClient(properties.cp().baseUrl(), pipeline.connectTimeout(),
-                pipeline.readTimeout());
+                pipeline.readTimeout(), observer);
     }
 
     /**
@@ -152,30 +164,38 @@ public class PipelineConfiguration {
      * @param rule     the expired-wait rule
      * @param move     the move to UNCONFIRMED
      * @param pipeline the settings
+     * @param observer the pipeline's hook
      * @return the worker
      */
     @Bean
     public PipelineWorker pipelineWorker(final HearingRows rows, final HearingCommands commands,
                                          final ReadStep readStep, final ExpiredWaitRule rule,
-                                         final UnconfirmedMove move, final PipelineProperties pipeline) {
+                                         final UnconfirmedMove move, final PipelineProperties pipeline,
+                                         final PipelineObserver observer) {
         return new PipelineWorker(rows, commands, readStep, new PermissionSweep(rows), rule, move,
                 new PipelineWorker.Settings(pipeline.eventWait(), pipeline.sendWindow(),
-                        new Backoff(pipeline.backoffSteps(), pipeline.backoffRepeat(), pipeline.backoffBudget())));
+                        new Backoff(pipeline.backoffSteps(), pipeline.backoffRepeat(), pipeline.backoffBudget())),
+                observer);
     }
 
     /**
      * The poller.
      *
+     * @param pollGate the readiness gate
      * @param gate     the dispatch gate
      * @param rows     the row store
      * @param worker   the worker
      * @param executor the executor runs go on
      * @param pipeline the settings
+     * @param observer the pipeline's hook
      * @return the poller
      */
     @Bean
-    public PipelinePoller pipelinePoller(final DispatchGate gate, final HearingRows rows, final PipelineWorker worker,
-                                         final ExecutorService executor, final PipelineProperties pipeline) {
-        return new PipelinePoller(gate, rows, new TemplatePass(rows), worker, executor, pipeline.workers());
+    @SuppressWarnings("checkstyle:ParameterNumber")
+    public PipelinePoller pipelinePoller(final PollGate pollGate, final DispatchGate gate, final HearingRows rows,
+                                         final PipelineWorker worker, final ExecutorService executor,
+                                         final PipelineProperties pipeline, final PipelineObserver observer) {
+        return new PipelinePoller(pollGate, gate, rows, new TemplatePass(rows), worker, executor, pipeline.workers(),
+                observer);
     }
 }
