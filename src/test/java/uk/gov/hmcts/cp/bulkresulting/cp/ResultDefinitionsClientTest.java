@@ -176,6 +176,18 @@ class ResultDefinitionsClientTest {
     }
 
     @Test
+    void a_read_timeout_should_be_unavailable_and_told_to_the_call_hook_as_the_reference_data_read() {
+        answer(okJson(BODY).withFixedDelay(1500));
+
+        assertThat(new ResultDefinitionsClient(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(2),
+                Duration.ofMillis(200), observer).definitions(List.of(PARENT), ON, SUBMITTER))
+                .isEqualTo(new QueryResult.Unavailable<>("failure=timeout"));
+        assertThat(attempt()).usingRecursiveComparison().ignoringFields("elapsed").isEqualTo(new CallAttempt(
+                "referencedata", "referencedata.query-result-definitions-by-ids", "pipeline", "save",
+                CallAttempt.Outcome.NO_ANSWER, null, "timeout", Duration.ZERO, 1, true));
+    }
+
+    @Test
     void a_refused_connection_should_be_unavailable() throws IOException {
         final int closedPort;
         try (ServerSocket socket = new ServerSocket(0)) {
