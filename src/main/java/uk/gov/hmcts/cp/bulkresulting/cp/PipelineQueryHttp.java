@@ -110,8 +110,10 @@ final class PipelineQueryHttp {
                     .header("Accept", accept)
                     .header("CJSCPPUID", submitterId.toString())
                     .exchange((request, response) -> {
-                        answered.add(response.getStatusCode().value());
-                        return classify(answered.getFirst(), response.getBody().readAllBytes(), read);
+                        final int status = response.getStatusCode().value();
+                        final byte[] body = response.getBody().readAllBytes();
+                        answered.add(status);
+                        return classify(status, body, read);
                     }, true);
         } catch (final ResourceAccessException transportFailure) {
             result = new QueryResult.Unavailable<>(transport(transportFailure));

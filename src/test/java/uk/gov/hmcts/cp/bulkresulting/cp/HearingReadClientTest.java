@@ -21,10 +21,16 @@ import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.SUBMITTER;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.http.Fault;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -313,6 +319,30 @@ class HearingReadClientTest {
         private final HearingReadClient observed = new HearingReadClient(Loopback.baseUrl(WIREMOCK),
                 Duration.ofSeconds(2), Duration.ofSeconds(5), observer);
 
+        /** Sends a 200's headers and part of its body, then resets the connection. */
+        private static void answerHeadersThenReset(final ServerSocket stub) {
+            try (Socket connection = stub.accept()) {
+                final InputStream request = connection.getInputStream();
+                final byte[] buffer = new byte[8192];
+                final StringBuilder head = new StringBuilder();
+                while (head.indexOf("\r\n\r\n") < 0) {
+                    final int read = request.read(buffer);
+                    if (read < 0) {
+                        return;
+                    }
+                    head.append(new String(buffer, 0, read, StandardCharsets.ISO_8859_1));
+                }
+                final OutputStream response = connection.getOutputStream();
+                response.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n"
+                        + "{\"hearing\": {").getBytes(StandardCharsets.ISO_8859_1));
+                response.flush();
+                TimeUnit.MILLISECONDS.sleep(200);
+                connection.setSoLinger(true, 0);
+            } catch (final IOException | InterruptedException stubFailure) {
+                throw new IllegalStateException(stubFailure);
+            }
+        }
+
         private CallAttempt attempt() {
             final ArgumentCaptor<CallAttempt> attempt = ArgumentCaptor.forClass(CallAttempt.class);
             verify(observer).attemptEnded(attempt.capture());
@@ -350,6 +380,73 @@ class HearingReadClientTest {
             assertThat(attempt()).usingRecursiveComparison().ignoringFields("elapsed").isEqualTo(new CallAttempt(
                     "hearing", "hearing.get-share-result-v2", "pipeline", "read", CallAttempt.Outcome.FAILED, 503,
                     null, Duration.ZERO, 1, true));
+        }
+
+        @Test
+        void a_refusal_should_be_told_as_refused_with_its_status() {
+            WIREMOCK.stubFor(get(urlPathEqualTo(HEARING_PATH)).willReturn(aResponse().withStatus(403)));
+
+            observed.hearing(HEARING, SUBMITTER);
+
+            assertThat(attempt()).usingRecursiveComparison().ignoringFields("elapsed").isEqualTo(new CallAttempt(
+                    "hearing", "hearing.get.hearing", "pipeline", "read", CallAttempt.Outcome.REFUSED, 403, null,
+                    Duration.ZERO, 1, true));
+        }
+
+        @Test
+        void a_refused_connection_should_be_told_as_no_answer_connect_failure() throws IOException {
+            final int closedPort;
+            try (ServerSocket socket = new ServerSocket(0)) {
+                closedPort = socket.getLocalPort();
+            }
+
+            new HearingReadClient(Loopback.baseUrl(closedPort), Duration.ofSeconds(2), Duration.ofSeconds(5), observer)
+                    .hearing(HEARING, SUBMITTER);
+
+            assertThat(attempt()).usingRecursiveComparison().ignoringFields("elapsed").isEqualTo(new CallAttempt(
+                    "hearing", "hearing.get.hearing", "pipeline", "read", CallAttempt.Outcome.NO_ANSWER, null,
+                    "connect_failure", Duration.ZERO, 1, true));
+        }
+
+        @Test
+        void a_read_timeout_should_be_told_as_no_answer_timeout() {
+            WIREMOCK.stubFor(get(urlPathEqualTo(HEARING_PATH)).willReturn(okJson(HEARING_BODY).withFixedDelay(1500)));
+
+            new HearingReadClient(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(2), Duration.ofMillis(200), observer)
+                    .hearing(HEARING, SUBMITTER);
+
+            assertThat(attempt()).usingRecursiveComparison().ignoringFields("elapsed").isEqualTo(new CallAttempt(
+                    "hearing", "hearing.get.hearing", "pipeline", "read", CallAttempt.Outcome.NO_ANSWER, null,
+                    "timeout", Duration.ZERO, 1, true));
+        }
+
+        @Test
+        void a_reset_should_be_told_as_no_answer_reset() {
+            WIREMOCK.stubFor(get(urlPathEqualTo(HEARING_PATH))
+                    .willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+
+            observed.hearing(HEARING, SUBMITTER);
+
+            assertThat(attempt()).usingRecursiveComparison().ignoringFields("elapsed").isEqualTo(new CallAttempt(
+                    "hearing", "hearing.get.hearing", "pipeline", "read", CallAttempt.Outcome.NO_ANSWER, null,
+                    "reset", Duration.ZERO, 1, true));
+        }
+
+        @Test
+        void a_body_broken_after_a_2xx_status_should_be_told_as_no_answer_reset_not_success() throws Exception {
+            final QueryResult<?> result;
+            try (ServerSocket stub = new ServerSocket(0, 1, InetAddress.getByName(Loopback.ADDRESS))) {
+                final Thread server = Thread.ofVirtual().start(() -> answerHeadersThenReset(stub));
+                result = new HearingReadClient(Loopback.baseUrl(stub.getLocalPort()), Duration.ofSeconds(2),
+                        Duration.ofSeconds(5), observer).hearing(HEARING, SUBMITTER);
+                server.join(Duration.ofSeconds(5));
+            }
+
+            assertThat(result).isEqualTo(new QueryResult.Unavailable<>("failure=reset"));
+
+            assertThat(attempt()).usingRecursiveComparison().ignoringFields("elapsed").isEqualTo(new CallAttempt(
+                    "hearing", "hearing.get.hearing", "pipeline", "read", CallAttempt.Outcome.NO_ANSWER, null,
+                    "reset", Duration.ZERO, 1, true));
         }
     }
 }
