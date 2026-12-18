@@ -67,6 +67,8 @@ class HearingReadClientTest {
     private static final UUID L2 = UUID.fromString("10000000-0000-4000-8000-000000000002");
     private static final UUID CLERK = UUID.fromString("99999999-9999-4999-8999-999999999991");
     private static final WireMockServer WIREMOCK = new WireMockServer(Loopback.wireMockOptions());
+    /** The blank line that ends a request head: CR LF CR LF, as the last four bytes read. */
+    private static final int HEAD_END = 0x0D0A0D0A;
     private static final String HEARING_BODY = """
             {"hearing": {"id": "%s", "courtCentre": {"id": "%s"}, "hasSharedResults": false,
               "hearingDays": [{"sittingDay": "2026-12-01T10:00:00.000Z", "hasSharedResults": true}],
@@ -319,18 +321,19 @@ class HearingReadClientTest {
         private final HearingReadClient observed = new HearingReadClient(Loopback.baseUrl(WIREMOCK),
                 Duration.ofSeconds(2), Duration.ofSeconds(5), observer);
 
-        /** Sends a 200's headers and part of its body, then resets the connection. */
+        /**
+         * Sends a 200's headers and part of its body, then resets the connection. The socket's streams
+         * close with the socket: closing one sooner would close the socket before the reset.
+         */
+        @SuppressWarnings("PMD.CloseResource")
         private static void answerHeadersThenReset(final ServerSocket stub) {
             try (Socket connection = stub.accept()) {
                 final InputStream request = connection.getInputStream();
-                final byte[] buffer = new byte[8192];
-                final StringBuilder head = new StringBuilder();
-                while (head.indexOf("\r\n\r\n") < 0) {
-                    final int read = request.read(buffer);
-                    if (read < 0) {
-                        return;
-                    }
-                    head.append(new String(buffer, 0, read, StandardCharsets.ISO_8859_1));
+                int last4 = 0;
+                int next = request.read();
+                while (next >= 0 && last4 != HEAD_END) {
+                    last4 = last4 << 8 | next;
+                    next = last4 == HEAD_END ? next : request.read();
                 }
                 final OutputStream response = connection.getOutputStream();
                 response.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n"
