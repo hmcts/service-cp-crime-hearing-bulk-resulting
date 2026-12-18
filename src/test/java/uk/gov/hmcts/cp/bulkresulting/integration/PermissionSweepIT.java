@@ -315,6 +315,67 @@ class PermissionSweepIT {
         }
 
         @Test
+        void a_recheck_pass_recorded_while_the_sweep_waits_for_a_slot_should_carry_on() throws Exception {
+            makeDue(backingOff);
+            final PipelineRow theirs = claimFirst("other-instance");
+            assertThat(theirs.ref().hearingId()).isEqualTo(backingOff);
+
+            sweepAfterItSelects(backingOff, held -> assertThat(rows.recordRead(theirs, 0, new ReadTargets(List.of())))
+                    .as("their pass lands after the sweep chose its candidates").isTrue());
+
+            assertThat(row(backingOff)).as("re-filtered under the lock: left")
+                    .containsEntry("status", "IN_PROGRESS").containsEntry("step", "READ")
+                    .containsEntry("inflight_slot", 2).containsEntry("failure_code", null);
+            assertThat(slotHolders()).containsExactly(backingOff, read, passedBackingOff);
+        }
+
+        @Test
+        void a_row_parked_while_the_sweep_waits_for_a_slot_should_be_left() throws Exception {
+            sweepAfterItSelects(backingOff, held -> {
+                try (PreparedStatement park = held.prepareStatement("""
+                        UPDATE bulk_resulting_hearing SET status = 'UNCONFIRMED', inflight_slot = NULL,
+                               row_version = row_version + 1 WHERE hearing_id = ?""")) {
+                    park.setObject(1, backingOff);
+                    park.executeUpdate();
+                }
+            });
+
+            assertThat(row(backingOff)).as("re-filtered under the lock: left")
+                    .containsEntry("status", "UNCONFIRMED").containsEntry("failure_code", null);
+            assertThat(slotHolders()).containsExactly(backingOff, read, passedBackingOff);
+        }
+
+        /**
+         * Claims the initiating row and runs its sweep while another connection holds {@code holder}'s
+         * slot, so that the sweep waits after choosing its candidates; runs {@code meanwhile}, commits and
+         * lets the sweep finish. The initiating row and the PENDING row not due are withdrawn either way.
+         */
+        private void sweepAfterItSelects(final UUID holder, final Meanwhile meanwhile) throws Exception {
+            final PipelineRow mine = claimFirst("this-instance");
+            assertThat(mine.ref().hearingId()).isEqualTo(initiating);
+            final CompletableFuture<Integer> swept;
+            try (Connection held = dataSource.getConnection()) {
+                held.setAutoCommit(false);
+                try (PreparedStatement lock = held.prepareStatement(
+                        "SELECT token_id FROM bulk_inflight WHERE hearing_id = ? FOR UPDATE")) {
+                    lock.setObject(1, holder);
+                    lock.executeQuery().close();
+                }
+                swept = CompletableFuture.supplyAsync(() -> rows.withdrawPermission(mine, WITHDRAWN_DETAIL));
+                TimeUnit.MILLISECONDS.sleep(500);
+                assertThat(swept).as("the sweep waits for the slot").isNotDone();
+                meanwhile.run(held);
+                held.commit();
+            }
+
+            assertThat(swept.get(10, TimeUnit.SECONDS)).as("the initiating row and the PENDING row only").isEqualTo(2);
+            withdrawn(initiating);
+            withdrawn(pendingNotDue);
+            carriedOn();
+            assertThat(batch(BULK)).as("rolled up, still open").isEqualTo("IN_PROGRESS:6:1:2:0");
+        }
+
+        @Test
         void a_claim_while_the_sweep_holds_the_batch_should_skip_its_rows() throws SQLException {
             makeDue(backingOff);
             try (Connection sweep = dataSource.getConnection()) {
@@ -366,5 +427,11 @@ class PermissionSweepIT {
                 lock.executeQuery().close();
             }
         }
+    }
+
+    /** What happens while the sweep waits, on the connection holding the slot. */
+    @FunctionalInterface
+    private interface Meanwhile {
+        void run(Connection held) throws SQLException;
     }
 }
