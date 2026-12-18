@@ -4,10 +4,13 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.DueBatch;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.FinalOutcome;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
+import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
 
 /**
  * The hearing rows, under the row contract. Every write after the claim is a compare-and-set on the
@@ -18,13 +21,45 @@ public interface HearingRows {
 
     /**
      * Claims due rows this slice can advance, each with an in-flight slot (taken in the same
-     * transaction when the row holds none), skipping locked rows, batches and slots.
+     * transaction when the row holds none), skipping locked rows, batches and slots. A PENDING row is
+     * claimed only when its batch is admitted: the template pass has judged its template's links
+     * intact (FR-026a), so a row of a batch judged broken, or not yet judged, is never claimed.
      *
-     * @param owner the worker instance
-     * @param limit the most rows to claim
+     * @param owner    the worker instance
+     * @param limit    the most rows to claim
+     * @param admitted the batches whose PENDING rows may be claimed
      * @return the claimed rows
      */
-    List<PipelineRow> claim(String owner, int limit);
+    List<PipelineRow> claim(String owner, int limit, Set<UUID> admitted);
+
+    /**
+     * The template pass's list: the distinct batches with due PENDING rows that no live claim holds,
+     * in the claim's order (oldest due first, then the earlier batch, then the bulkId).
+     *
+     * @param limit the most batches
+     * @return the batches
+     */
+    List<DueBatch> duePendingBatches(int limit);
+
+    /**
+     * The batch's stored template, as far as its links are read: each line's id and child line ids,
+     * in order.
+     *
+     * @param bulkId the batch
+     * @return the lines
+     */
+    List<TemplateLine> storedTemplate(UUID bulkId);
+
+    /**
+     * The template pass's move (FR-026a; row contract, Template pass): in one transaction, the batch
+     * locked {@code FOR UPDATE}, then its due PENDING rows with no live claim and no slot
+     * ({@code FOR UPDATE SKIP LOCKED}), each moved by compare-and-set to TECHNICAL_FAILURE
+     * (TEMPLATE_LINK) with no claim, no slot and no call, then the batch rolled up.
+     *
+     * @param bulkId the batch whose template's links are broken
+     * @return the rows moved; a locked row, or one under a live claim, is left to the next pass
+     */
+    int failTemplateLink(UUID bulkId);
 
     /**
      * (b): records an attendance as sent before the call. When the id is new, {@code attempts} is 0

@@ -24,6 +24,7 @@ import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -324,7 +325,7 @@ class AttendanceIT {
             final UUID hearing = UUID.randomUUID();
             PipelineRows.batch(jdbc, "NOT_PRESENT");
             PipelineRows.row(jdbc, hearing, "IN_PROGRESS", "DRAFT_SAVED", "");
-            final PipelineRow claimed = rows.claim("test", 1).getFirst();
+            final PipelineRow claimed = rows.claim("test", 1, Set.of()).getFirst();
             final int version = rows.recordAttendanceSent(claimed, attendanceId(hearing, D1), D1, Duration.ofSeconds(60))
                     .orElseThrow();
 

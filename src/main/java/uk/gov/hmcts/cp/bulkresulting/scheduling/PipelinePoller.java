@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.scheduling;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -10,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.TemplatePass;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DispatchGate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
 
@@ -24,6 +26,7 @@ public class PipelinePoller {
 
     private final DispatchGate gate;
     private final HearingRows rows;
+    private final TemplatePass templatePass;
     private final PipelineWorker worker;
     private final ExecutorService executor;
     private final int workers;
@@ -32,16 +35,18 @@ public class PipelinePoller {
     /**
      * Creates the poller.
      *
-     * @param gate     the dispatch gate
-     * @param rows     the row store
-     * @param worker   the worker
-     * @param executor runs each claimed row
-     * @param workers  the most rows claimed per poll
+     * @param gate         the dispatch gate
+     * @param rows         the row store
+     * @param templatePass the template pass, first in each poll
+     * @param worker       the worker
+     * @param executor     runs each claimed row
+     * @param workers      the most rows claimed per poll
      */
-    public PipelinePoller(final DispatchGate gate, final HearingRows rows, final PipelineWorker worker,
-                          final ExecutorService executor, final int workers) {
+    public PipelinePoller(final DispatchGate gate, final HearingRows rows, final TemplatePass templatePass,
+                          final PipelineWorker worker, final ExecutorService executor, final int workers) {
         this.gate = gate;
         this.rows = rows;
+        this.templatePass = templatePass;
         this.worker = worker;
         this.executor = executor;
         this.workers = workers;
@@ -56,7 +61,7 @@ public class PipelinePoller {
     @Scheduled(fixedDelayString = "${bulkresulting.pipeline.poll-interval}")
     public void poll() {
         if (gate.open()) {
-            final List<PipelineRow> claimed = rows.claim(owner, workers);
+            final List<PipelineRow> claimed = rows.claim(owner, workers, Set.of());
             final List<Future<?>> runs = claimed.stream().<Future<?>>map(row -> executor.submit(() -> worker.run(row)))
                     .toList();
             IllegalStateException failure = null;

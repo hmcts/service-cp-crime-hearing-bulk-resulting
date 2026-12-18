@@ -21,6 +21,7 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -206,7 +207,7 @@ class PermissionSweepIT {
     }
 
     private PipelineRow claimFirst(final String owner) {
-        final List<PipelineRow> claimed = rows.claim(owner, 1);
+        final List<PipelineRow> claimed = rows.claim(owner, 1, Set.of(BULK));
         assertThat(claimed).hasSize(1);
         return claimed.getFirst();
     }
@@ -382,7 +383,7 @@ class PermissionSweepIT {
                 sweep.setAutoCommit(false);
                 lockBatch(sweep);
 
-                assertThat(rows.claim("other-instance", 10)).as("the batch is locked: no claim, no slot").isEmpty();
+                assertThat(rows.claim("other-instance", 10, Set.of(BULK, OTHER_BATCH))).as("the batch is locked: no claim, no slot").isEmpty();
                 sweep.rollback();
             }
         }

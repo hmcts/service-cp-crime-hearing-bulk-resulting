@@ -17,6 +17,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PermissionSweep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadStep;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.TemplatePass;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.AccessRecheck;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DispatchGate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DraftOwners;
@@ -175,6 +176,6 @@ public class PipelineConfiguration {
     @Bean
     public PipelinePoller pipelinePoller(final DispatchGate gate, final HearingRows rows, final PipelineWorker worker,
                                          final ExecutorService executor, final PipelineProperties pipeline) {
-        return new PipelinePoller(gate, rows, worker, executor, pipeline.workers());
+        return new PipelinePoller(gate, rows, new TemplatePass(rows), worker, executor, pipeline.workers());
     }
 }

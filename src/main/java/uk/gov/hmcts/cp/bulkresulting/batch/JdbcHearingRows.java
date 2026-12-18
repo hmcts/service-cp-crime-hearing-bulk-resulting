@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -21,6 +22,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.BatchFacts;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.DueBatch;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.FinalOutcome;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRowRef;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
@@ -28,6 +30,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
 import uk.gov.hmcts.cp.bulkresulting.submit.AttendanceType;
+import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
 
 /**
  * The pipeline's row store over {@code bulk_resulting_hearing} and {@code bulk_inflight}, under the
@@ -102,7 +105,7 @@ public class JdbcHearingRows implements HearingRows {
     }
 
     @Override
-    public List<PipelineRow> claim(final String owner, final int limit) {
+    public List<PipelineRow> claim(final String owner, final int limit, final Set<UUID> admitted) {
         return transactions.execute(status -> {
             bound();
             final List<HearingRowRef> due = jdbcClient.sql("""
@@ -129,6 +132,21 @@ public class JdbcHearingRows implements HearingRows {
             }
             return claimed;
         });
+    }
+
+    @Override
+    public List<DueBatch> duePendingBatches(final int limit) {
+        throw new UnsupportedOperationException("The template pass is not built yet");
+    }
+
+    @Override
+    public List<TemplateLine> storedTemplate(final UUID bulkId) {
+        throw new UnsupportedOperationException("The template pass is not built yet");
+    }
+
+    @Override
+    public int failTemplateLink(final UUID bulkId) {
+        throw new UnsupportedOperationException("The template pass is not built yet");
     }
 
     private Optional<PipelineRow> claimOne(final HearingRowRef ref, final String owner) {
