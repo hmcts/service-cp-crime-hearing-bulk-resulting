@@ -1,0 +1,104 @@
+{
+    "version": 1,
+    "hearingId": "b3fd7c1e-4275-4f57-817e-1f82eb27b905",
+    "relations": [
+        {
+            "ruleType": "standalone",
+            "resultLineId": "0db2d4f8-64af-499f-ab94-0c9b4578f5f6",
+            "childResultLineIds": []
+        }
+    ],
+    "hearingDay": "2026-12-11",
+    "resultLines": {
+        "0db2d4f8-64af-499f-ab94-0c9b4578f5f6": {
+            "label": "Enforcement warrant with bail (undated)",
+            "valid": true,
+            "caseId": "07361c80-80ff-457c-8835-5faa22730478",
+            "category": "F",
+            "offenceId": "575b645c-d566-41d8-9505-a17a1e7a86a8",
+            "shortCode": "BWTU",
+            "defendantId": "c8af4e47-eb19-435b-bf18-351cc2dfc970",
+            "orderedDate": "2026-12-11",
+            "resultLevel": "O",
+            "unscheduled": false,
+            "originalText": "BWTU",
+            "resultLineId": "0db2d4f8-64af-499f-ab94-0c9b4578f5f6",
+            "resultPrompts": [
+                {
+                    "type": "TXT",
+                    "label": "Bail direction - when the defendant shall be bailed to appear at court",
+                    "value": "Next available enforcement court at Lavender Hill",
+                    "promptId": "1cb45bf1-1560-4f7c-92b3-8463badea6b3",
+                    "promptRef": "bailDirectionWhenTheDefendantShallBeBailedToAppearAtCourt"
+                },
+                {
+                    "type": "NAMEADDRESS",
+                    "label": "Courthouse",
+                    "value": [
+                        {
+                            "type": "TXT",
+                            "label": "Courthouse organisation name",
+                            "value": "Lavender Hill Magistrates' Court",
+                            "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
+                            "promptRef": "hCHOUSEOrganisationName"
+                        },
+                        {
+                            "type": "TXT",
+                            "label": "Courthouse address line 1",
+                            "value": "176A Lavender Hill",
+                            "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
+                            "promptRef": "hCHOUSEAddress1"
+                        },
+                        {
+                            "type": "TXT",
+                            "label": "Courthouse address line 2",
+                            "value": "London",
+                            "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
+                            "promptRef": "hCHOUSEAddress2"
+                        },
+                        {
+                            "type": "TXT",
+                            "label": "Courthouse post code",
+                            "value": "SW11 1JU",
+                            "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
+                            "promptRef": "hCHOUSEPostCode"
+                        },
+                        {
+                            "type": "TXT",
+                            "label": "Courthouse email address 1",
+                            "value": "London.magistrates@cps.gov.uk",
+                            "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
+                            "promptRef": "hCHOUSEEmailAddress1"
+                        },
+                        {
+                            "type": "TXT",
+                            "label": "Courthouse email address 2",
+                            "value": "periodicwarrants@geoamey.co.uk",
+                            "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
+                            "promptRef": "hCHOUSEEmailAddress2"
+                        }
+                    ],
+                    "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
+                    "promptRef": "hCHOUSE"
+                },
+                {
+                    "type": "FIXL",
+                    "label": "Enforcer code",
+                    "value": "Bail Warrant \u2013 Undated",
+                    "promptId": "08943860-6bc3-4a15-8774-21a76d58fc97",
+                    "promptRef": "enforcerCode"
+                }
+            ],
+            "isDeemedServed": false,
+            "unresolvedParts": [],
+            "masterDefendantId": "c8af4e47-eb19-435b-bf18-351cc2dfc970",
+            "resultDefinitionId": "c39dc548-69ef-453b-9770-22959cdc27b1",
+            "resultDefinitionGroup": "Enforcement,bulkResulting",
+            "nonStandaloneAncillaryResult": false
+        }
+    },
+    "__metadata__": {
+        "version": 1
+    },
+    "shadowListedOffenceIds": []
+}

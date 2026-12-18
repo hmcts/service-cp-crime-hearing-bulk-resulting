@@ -1,0 +1,47 @@
+{
+    "version": 2,
+    "hearingId": "640d516f-2cdd-4ae6-b7db-74959cf55abf",
+    "relations": [
+        {
+            "ruleType": "standalone",
+            "resultLineId": "60c1931b-e64c-46b9-a08f-5c904b8fc46e",
+            "childResultLineIds": []
+        }
+    ],
+    "hearingDay": "2026-12-11",
+    "resultLines": {
+        "60c1931b-e64c-46b9-a08f-5c904b8fc46e": {
+            "label": "Account note",
+            "valid": true,
+            "caseId": "dac24429-18c0-40a4-bd53-d4fb8ed78732",
+            "category": "A",
+            "offenceId": "257cbc96-a5b2-41e6-8fcd-3c579a1171f3",
+            "shortCode": "acnote",
+            "defendantId": "a97a4352-9e7d-4d7e-94de-d11a3f8d7938",
+            "orderedDate": "2026-12-11",
+            "resultLevel": "O",
+            "unscheduled": false,
+            "originalText": "acnote",
+            "resultLineId": "60c1931b-e64c-46b9-a08f-5c904b8fc46e",
+            "resultPrompts": [
+                {
+                    "type": "TXT",
+                    "label": "Account note line1",
+                    "value": "Payment plan agreed at court",
+                    "promptId": "4234cbf6-ab25-44c3-a7ba-5c84840e488b",
+                    "promptRef": "accountNoteLine1"
+                }
+            ],
+            "isDeemedServed": false,
+            "unresolvedParts": [],
+            "masterDefendantId": "a97a4352-9e7d-4d7e-94de-d11a3f8d7938",
+            "resultDefinitionId": "4a2a7a63-c5cb-4285-947e-5e7ec35d44c5",
+            "resultDefinitionGroup": "bulkResulting",
+            "nonStandaloneAncillaryResult": false
+        }
+    },
+    "__metadata__": {
+        "version": 1
+    },
+    "shadowListedOffenceIds": []
+}

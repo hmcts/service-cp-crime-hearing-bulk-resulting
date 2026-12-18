@@ -27,17 +27,44 @@ on a line, never at the top level. `autoPopulateBooleanResult` is carried unchan
 template line: in the hearing UI's lines it is a result definition id (a UUID string), which
 contract 0.4.0, the release 003 pins, types as such (003's contract point).
 
-**Draft line** (FR-025; built only after the draft spike and its golden fixtures): `resultLineId`,
-`orderedDate`, `originalText`, `resultDefinitionId`, `shortCode`, `label`, `resultLevel` (C, D, O),
-`category`, `nonStandaloneAncillaryResult`, `autoPopulateBooleanResult`, `resultPrompts`,
-`unresolvedParts` `[]`, `valid`, `caseId`, `defendantId`, `masterDefendantId`, `offenceId`. No
-`delegatedPowers` flag. `resultPrompts` hold each prompt in the draft's typed form (`promptId`,
-type, typed value, address and one-of prompts nested) as the spike maps it; the share's flattened
-prompts are never copied in.
+**Draft body** (FR-025, settled by the draft spike, STE-42, 18 Dec 2026; golden files
+`src/test/resources/draft/{WDN,NBWT,BWTD,BWTU,TEXT,ACNOTE}.json`): `version` (L + 1), `hearingId`,
+`hearingDay`, `delegatedPowers` `true` (the hearing UI keeps the "Delegated powers activity" choice as
+this top-level boolean and, when a clerk shares the draft, adds `delegatedPowers` = the clerk to each
+line only when it is true; bulk always shares with delegated powers, FR-023. Confirmed on STE-42: the UI writes only this
+field for it, and a bulk-written draft carrying it loads as "Delegated powers in use" and shares with
+`delegatedPowers` on the line; `draft-spike/README.md`), `relations[]`, `resultLines` (an object keyed by `resultLineId`),
+`shadowListedOffenceIds` `[]`, `__metadata__` `{"version": 1}`. No `isResetResults`.
+
+**Draft line** (one per template line per offence read, as for the share): `resultLineId` (the same
+id as the share line, `ResultLineIds`), `label` (the template's `resultLabel`), `valid` `true`,
+`caseId`, `defendantId`, `masterDefendantId`, `offenceId`, `category`, `shortCode` and
+`originalText` (both the template line's `shortCode` as stored; the hearing UI writes what the clerk
+typed, lower case, and the spike showed upper case loads and shares unchanged), `orderedDate` (batch
+hearing date), `resultLevel` (C, D, O from CASE, DEFENDANT, OFFENCE), `unscheduled` `false`,
+`isDeemedServed` `false`, `unresolvedParts` `[]`, `resultPrompts`, `resultDefinitionId`,
+`resultDefinitionGroup` (the definition's, reference data), `nonStandaloneAncillaryResult` (absent
+read as false), `autoPopulateBooleanResult` only when the template line has it. Never written:
+`delegatedPowers` on a line, `conditionalMandatory`, `promptChoices`, `childResultDefinitions`,
+`excludedFromResults`, `bailStatusCode`.
+
+**Draft prompts**: in template order, each template prompt matched by `promptRef` to the result
+definition's prompt `reference` (reference data, below) and written `{type, label, value, promptId,
+promptRef}`: `type` the definition prompt's type, `label`, `value` and `promptId` (= the template
+prompt's `id`) as the template holds them. A prompt whose definition type is `NAMEADDRESS` or
+`ADDRESS` is a part: parts with the same `referenceDataKey` are grouped, at the first part's place,
+under one prompt `{type, label: componentLabel, value: [parts], promptId: the definition prompt id,
+promptRef: referenceDataKey}`, each part written `{type: "TXT", label, value, promptId, promptRef}`.
+Values are strings as the template holds them (DATE `yyyy-MM-dd`, FIXL the list text); the share's
+flat prompts are never copied in as they are. A template line whose definition, or a prompt whose definition
+prompt, is missing on the date cannot be drafted: the row becomes TECHNICAL_FAILURE (TEMPLATE_LINK)
+before the save is sent, as for FR-026a; nothing is guessed. Reference data unreachable or answering
+a failure is a call result like any other (FR-034).
 
 **Relations**: exactly one entry per line: `resultLineId`, `childResultLineIds` (remapped to this
-hearing's line ids), `ruleType` = `standalone` for a line with no parent, otherwise the child's rule
-type as the spike settles it.
+hearing's line ids), `ruleType` `standalone` for a line with no parent, otherwise the `ruleType` of the
+child in its parent definition's `childResultDefinitions` (the hearing UI writes `mandatory` for
+NHMC under AECB). The bulk screen sends no child lines today (`childLineIds` `[]`).
 
 **Draft form**: the uncompressed form only. The hearing UI can also save a compressed form (a
 string `body` holding the compressed draft, plus `__metadata__`, with no top-level `version`);
@@ -61,6 +88,12 @@ command checks the user's access to the hearing before queueing (403).
 | `hearing.get-draft-result-v2` | `GET /hearings/{hearingId}/{hearingDay}/draft-result` | `application/vnd.hearing.get-draft-result-v2+json` | Hearing returns the stored payload as saved. Top-level `version` (integer → a draft). A string `body` with `__metadata__` and no `version` → the UI's compressed draft (a draft, never bulk's; not decoded). With no draft hearing returns its targets shape (`targets`, no `version`) → L = 0 |
 | `hearing.get-share-result-v2` | `GET /hearings/{hearingId}/{hearingDay}/share-results` | `application/vnd.hearing.get-share-result-v2+json` | `resultLines[]` (`resultLineId`, `offenceId`, `sharedDate`, `delegatedPowers.userId`). No day-level flag: a line with a `sharedDate` is a shared line; the day is shared only when every target offence has one, partly shared when some have ([row-contract.md](row-contract.md), Shared-day rule); none, or an empty list, means not shared |
 
+## Reference data (`/referencedata-query-api/query/api/rest/referencedata`), for the save only
+
+| Query | Path | Accept | Fields read |
+|---|---|---|---|
+| `referencedata.query-result-definitions-by-ids` (003's call 6; the template's distinct definition ids on the hearing date) | `GET /result-definitions?on={hearingDate}&ids={id,id,…}` | `application/vnd.referencedata.query-result-definitions-by-ids+json` | `resultDefinitions[]`: `id`, `resultDefinitionGroup`, `prompts[]` (`id`, `reference`, `type`, `referenceDataKey`, `componentLabel`); read before the save (it may be cached per batch); a definition missing on the date → TECHNICAL_FAILURE (TEMPLATE_LINK) |
+
 ## usersgroups (always: the submit is behind the permission from the start, 003 FR-036a)
 
 `GET /usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions`,
@@ -70,7 +103,7 @@ Read: `groups[]`, `permissions[]` (`object`, `action`), given to the service's D
 
 ## Not called
 
-Reference data, the results validator (hearing's share calls it), listing, progression,
+The results validator (hearing's share calls it), listing, progression,
 courtscheduler.
 
 ## Call results (FR-034)

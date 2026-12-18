@@ -1,0 +1,24 @@
+== WDN: 3 difference(s)
+.resultLines[0].originalText: A="wdn" B="WDN"
+.resultLines[0].shortCode: A="wdn" B="WDN"
+.version: A=2 B=1
+== NBWT: 3 difference(s)
+.resultLines[0].originalText: A="nbwt" B="NBWT"
+.resultLines[0].shortCode: A="nbwt" B="NBWT"
+.version: A=2 B=1
+== BWTD: 3 difference(s)
+.resultLines[0].originalText: A="bwtd" B="BWTD"
+.resultLines[0].shortCode: A="bwtd" B="BWTD"
+.version: A=2 B=1
+== BWTU: 3 difference(s)
+.resultLines[0].originalText: A="bwtu" B="BWTU"
+.resultLines[0].shortCode: A="bwtu" B="BWTU"
+.version: A=2 B=1
+== TEXT: 3 difference(s)
+.resultLines[0].originalText: A="text" B="TEXT"
+.resultLines[0].shortCode: A="text" B="TEXT"
+.version: A=2 B=1
+== ACNOTE: 3 difference(s)
+.resultLines[0].originalText: A="acnote" B="ACNOTE"
+.resultLines[0].shortCode: A="acnote" B="ACNOTE"
+.version: A=2 B=1
