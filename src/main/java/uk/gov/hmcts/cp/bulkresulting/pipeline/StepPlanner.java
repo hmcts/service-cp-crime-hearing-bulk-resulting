@@ -30,21 +30,17 @@ public final class StepPlanner {
      * @return the action
      */
     public static NextAction plan(final PipelineRow row) {
-        final NextAction action;
-        if (row.step() == null) {
-            action = new NextAction.Read();
-        } else if (row.step() == Step.READ) {
-            action = new NextAction.Save();
-        } else if (row.step() == Step.DRAFT_SAVED || row.step() == Step.ATTENDANCE_SENT && row.pendingDefendantId() == null) {
-            action = nextDefendant(row.readTargets().distinctDefendantIds(), row.confirmedDefendantIds());
-        } else {
-            action = new NextAction.AwaitOutcome();
-        }
-        return action;
+        return row.step() == null ? new NextAction.Read() : switch (row.step()) {
+            case READ -> new NextAction.Save();
+            case DRAFT_SAVED -> nextDefendant(row);
+            case ATTENDANCE_SENT -> row.pendingDefendantId() == null ? nextDefendant(row) : new NextAction.AwaitOutcome();
+            case DRAFT_SENT, SHARE_SENT -> new NextAction.AwaitOutcome();
+        };
     }
 
-    private static NextAction nextDefendant(final List<UUID> defendants, final List<UUID> confirmed) {
-        return defendants.stream()
+    private static NextAction nextDefendant(final PipelineRow row) {
+        final List<UUID> confirmed = row.confirmedDefendantIds();
+        return row.readTargets().distinctDefendantIds().stream()
                 .filter(defendant -> !confirmed.contains(defendant))
                 .findFirst()
                 .<NextAction>map(NextAction.SendAttendance::new)
