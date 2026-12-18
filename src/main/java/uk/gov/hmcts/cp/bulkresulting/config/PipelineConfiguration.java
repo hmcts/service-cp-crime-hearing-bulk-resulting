@@ -14,6 +14,7 @@ import uk.gov.hmcts.cp.bulkresulting.batch.JdbcDraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingReadClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.ResultDefinitionsClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.UsersGroupsPermissionsClient;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PermissionSweep;
@@ -31,6 +32,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PollGate;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ResultDefinitions;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.PipelinePoller;
 import uk.gov.hmcts.cp.bulkresulting.security.DroolsAccessRecheck;
@@ -94,6 +96,22 @@ public class PipelineConfiguration {
                                          final CallObserver observer) {
         return new HearingReadClient(properties.cp().baseUrl(), pipeline.connectTimeout(), pipeline.readTimeout(),
                 observer);
+    }
+
+    /**
+     * Reference data's result definitions for the save, as the submitter, on their own client and the
+     * pipeline's timeouts, with no retry.
+     *
+     * @param properties the service settings
+     * @param pipeline   the pipeline settings
+     * @param observer   the call hook
+     * @return the client behind the port
+     */
+    @Bean
+    public ResultDefinitions resultDefinitions(final BulkResultingProperties properties,
+                                               final PipelineProperties pipeline, final CallObserver observer) {
+        return new ResultDefinitionsClient(properties.cp().baseUrl(), pipeline.connectTimeout(),
+                pipeline.readTimeout(), observer);
     }
 
     /**
@@ -175,6 +193,7 @@ public class PipelineConfiguration {
      * @param rows     the row store
      * @param commands hearing's commands
      * @param batches  the share's read of its batch
+     * @param definitions reference data's result definitions, for the save
      * @param readStep the read step
      * @param rule     the expired-wait rule
      * @param move     the move to UNCONFIRMED
@@ -186,10 +205,10 @@ public class PipelineConfiguration {
     @Bean
     @SuppressWarnings("checkstyle:ParameterNumber") // one bean wiring every port the worker needs
     public PipelineWorker pipelineWorker(final HearingRows rows, final HearingCommands commands, final Batches batches,
-                                         final ReadStep readStep, final ExpiredWaitRule rule,
+                                         final ResultDefinitions definitions, final ReadStep readStep, final ExpiredWaitRule rule,
                                          final UnconfirmedMove move, final PipelineProperties pipeline,
                                          final PipelineObserver observer, final ObjectProvider<Clock> clock) {
-        return new PipelineWorker(rows, commands, batches, readStep, new PermissionSweep(rows), rule, move,
+        return new PipelineWorker(rows, commands, batches, definitions, readStep, new PermissionSweep(rows), rule, move,
                 new PipelineWorker.Settings(pipeline.eventWait(), pipeline.sendWindow(),
                         pipeline.connectTimeout().plus(pipeline.readTimeout()), pipeline.writeReserve(),
                         new Backoff(pipeline.backoffSteps(), pipeline.backoffRepeat(), pipeline.backoffBudget())),

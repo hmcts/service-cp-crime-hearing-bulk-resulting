@@ -1,8 +1,11 @@
 package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -77,6 +80,7 @@ import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBatches;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
 import uk.gov.hmcts.cp.bulkresulting.cp.GuardedCommandClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.ResultDefinitionsClient;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.AttendanceCommand;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CallResult;
@@ -86,6 +90,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadStep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.SaveCommand;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.SendWindow;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareCommand;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpCallObserver;
@@ -113,8 +118,8 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
  * results, the budget ending between (b) and the pre-send check, a rolling deploy over three instances
  * and a request held between the write guard and its first body byte. Each "instance" is a row store
  * and worker of its own over the one database. Outcomes are written as 005 and 006 would (row
- * contract). The save is not built (FR-025): every scenario is run for the attendance and the share,
- * and the save's halves are left to Phase 7. Every fixture is synthetic.
+ * contract). Every scenario is run for the save, the attendance and the share; reference data's result
+ * definitions, read before the save, are stubbed at the same WireMock. Every fixture is synthetic.
  */
 @Testcontainers
 @SpringBootTest(properties = "bulkresulting.pipeline.poll-interval=1h")
@@ -179,6 +184,7 @@ class FaultIT {
     void reset() {
         WIREMOCK.resetAll();
         WIREMOCK.stubFor(post(urlPathMatching(COMMANDS_PATH + "(/.*)?")).willReturn(aResponse().withStatus(202)));
+        WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).willReturn(okJson(PipelineRows.DEFINITIONS)));
         PipelineRows.clear(jdbc);
         PipelineRows.batch(jdbc, "NOT_PRESENT");
         PipelineRows.row(jdbc, hearing, "PENDING", null, "");
@@ -260,7 +266,8 @@ class FaultIT {
 
     private PipelineWorker worker(final HearingRows rows, final HearingCommands commands, final ExpiredWaitRule rule,
                                   final Duration sendWindow) {
-        return new PipelineWorker(rows, commands, new JdbcBatches(jdbc), readStep, new PermissionSweep(rows), rule,
+        return new PipelineWorker(rows, commands, new JdbcBatches(jdbc), new ResultDefinitionsClient(
+                Loopback.baseUrl(WIREMOCK), CONNECT, READ, new NoOpCallObserver()), readStep, new PermissionSweep(rows), rule,
                 new UnreachableUnconfirmedMove(), new PipelineWorker.Settings(EVENT_WAIT, sendWindow,
                         CONNECT.plus(READ), RESERVE, BACKOFF), new NoOpPipelineObserver(), Clock.systemUTC());
     }
@@ -345,6 +352,8 @@ class FaultIT {
 
     /** The command a row sends next, seeded at the step it starts from. */
     enum Command {
+        /** The save, from a row the read step recorded at READ (L = 0). */
+        SAVE("READ", "DRAFT_SENT", "save"),
         /** D1's attendance, from DRAFT_SAVED. */
         ATTENDANCE("DRAFT_SAVED", "ATTENDANCE_SENT", "att"),
         /** The share, every attendance confirmed. */
@@ -361,17 +370,21 @@ class FaultIT {
         }
 
         String id(final UUID hearingId) {
-            return this == ATTENDANCE ? PipelineRows.attendanceId(hearingId, D1) : PipelineRows.shareId(hearingId);
+            return switch (this) {
+                case SAVE -> PipelineRows.saveId(hearingId);
+                case ATTENDANCE -> PipelineRows.attendanceId(hearingId, D1);
+                case SHARE -> PipelineRows.shareId(hearingId);
+            };
         }
 
         String extra(final UUID hearingId) {
-            return this == ATTENDANCE ? "" : confirmedBoth() + ", command_correlation_id = '"
-                    + PipelineRows.attendanceId(hearingId, D2) + "'";
+            return this == SHARE ? confirmedBoth() + ", command_correlation_id = '"
+                    + PipelineRows.attendanceId(hearingId, D2) + "'" : "";
         }
 
         /** The seed of a retry: this command's id current. */
         String retryExtra(final UUID hearingId) {
-            return (this == ATTENDANCE ? "" : confirmedBoth() + ", ") + "command_correlation_id = '" + id(hearingId)
+            return (this == SHARE ? confirmedBoth() + ", " : "") + "command_correlation_id = '" + id(hearingId)
                     + "'";
         }
 
@@ -485,6 +498,13 @@ class FaultIT {
         public CallResult share(final ShareCommand command, final SendWindow window) {
             before.run();
             final CallResult result = delegate.share(command, window);
+            return after == null ? result : after.get();
+        }
+
+        @Override
+        public CallResult save(final SaveCommand command, final SendWindow window) {
+            before.run();
+            final CallResult result = delegate.save(command, window);
             return after == null ? result : after.get();
         }
     }
@@ -846,6 +866,12 @@ class FaultIT {
 
                 assertThat(idsSent()).as("the confirmed row's next step, by another instance")
                         .containsExactly(command.id(hearing), PipelineRows.attendanceId(hearing, D2));
+            } else if (command == Command.SAVE) {
+                PipelineRows.saved(jdbc, hearing);
+                worker(other, commands(), WAIT).run(claim(other, "instance-b"));
+
+                assertThat(idsSent()).as("the confirmed save's next step, by another instance")
+                        .containsExactly(command.id(hearing), PipelineRows.attendanceId(hearing, D1));
             } else {
                 settledAs("SUCCESS");
 
@@ -978,8 +1004,8 @@ class FaultIT {
             expireClaimAndMakeDue();
             worker(rows, commands(), ONE_REPEAT).run(claim(rows));
 
-            if (command == Command.SHARE) {
-                assertThat(idsSent()).as("a share is never sent again in its attempt").hasSize(1);
+            if (command != Command.ATTENDANCE) {
+                assertThat(idsSent()).as("a save or share is never sent again in its attempt").hasSize(1);
             } else {
                 assertThat(idsSent()).as("an attendance only as its one repeat, with the same id")
                         .containsExactly(command.id(hearing), command.id(hearing));
@@ -1203,6 +1229,43 @@ class FaultIT {
     }
 
     @Nested
+    @DisplayName("A rolling deploy through the save (scenario 6; SC-004)")
+    class RollingDeployThroughTheSave {
+
+        @Test
+        void rows_at_read_held_by_a_stopped_instance_should_be_saved_once_each_by_the_others() {
+            final List<UUID> hearings = List.of(hearing, UUID.randomUUID(), UUID.randomUUID());
+            seed(Command.SAVE);
+            for (final UUID other : hearings.subList(1, 3)) {
+                PipelineRows.row(jdbc, other, "IN_PROGRESS", "READ", "recheck_passed_at = now()");
+            }
+            final Duration claim = Duration.ofSeconds(3);
+            final FaultyRows stopping = store(claim, Duration.ofSeconds(2), Duration.ofMillis(500), Duration.ofMillis(200));
+            final FaultyRows second = instance();
+            final FaultyRows third = instance();
+
+            final long stopped = System.nanoTime();
+            assertThat(stopping.claim("instance-a", 10, Set.of(BULK))).as("claimed, then the instance stops")
+                    .hasSize(3);
+            assertThat(second.claim("instance-b", 10, Set.of(BULK))).as("never two claims on a row").isEmpty();
+
+            await().atMost(claim.plusSeconds(5)).pollInterval(Duration.ofMillis(100)).until(() -> {
+                second.claim("instance-b", 1, Set.of(BULK)).forEach(row -> worker(second, commands(), WAIT).run(row));
+                third.claim("instance-c", 1, Set.of(BULK)).forEach(row -> worker(third, commands(), WAIT).run(row));
+                return commandsSent().size() >= 3;
+            });
+
+            assertThat(Duration.ofNanos(System.nanoTime() - stopped)).as("run again once the claim (3 s) expired")
+                    .isBetween(claim, claim.plusSeconds(5));
+            assertThat(idsSent()).as("each hearing saved once").containsExactlyInAnyOrderElementsOf(
+                    hearings.stream().map(PipelineRows::saveId).toList());
+            for (final UUID each : hearings) {
+                assertThat(stored(each)).containsEntry("step", "DRAFT_SENT").containsEntry("unclaimed", true);
+            }
+        }
+    }
+
+    @Nested
     @DisplayName("The attendance overwrite race (plan.md, FaultIT; FR-037)")
     class AttendanceOverwrite {
 
@@ -1274,6 +1337,35 @@ class FaultIT {
                     .as("at the version read plus one").isEqualTo(1);
             assertThat(stored()).as("a request reaching hearing after its row was settled changes nothing")
                     .isEqualTo(settled);
+        }
+
+        @Test
+        void a_save_reaching_hearing_after_the_version_moved_on_should_be_the_request_recorded_and_change_nothing()
+                throws Exception {
+            seed(Command.SAVE);
+            final FaultyRows rows = instance();
+            final CompletableFuture<Void> run = shareHeld(rows);
+            final String recorded = (String) stored().get("command_correlation_id");
+            parkedAsFiveRecordsAConflict();
+            final Map<String, Object> parked = stored();
+
+            transport.release();
+            run.get(30, TimeUnit.SECONDS);
+
+            assertThat(idsSent()).as("the save recorded as sent, past its send window, unchanged")
+                    .containsExactly(recorded);
+            assertThat(MAPPER.readTree(commandsSent().getFirst().getBodyAsString()).path("version").asInt())
+                    .as("at the version read plus one, which hearing refuses once a clerk's save moved it on")
+                    .isEqualTo(1);
+            assertThat(stored()).as("a save reaching hearing after the row was parked changes nothing")
+                    .isEqualTo(parked);
+        }
+
+        /** 005's park after a clerk's save took the version (row contract, Park): UNCONFIRMED, slot released. */
+        private void parkedAsFiveRecordsAConflict() {
+            settledAs("UNCONFIRMED");
+            jdbc.sql("UPDATE bulk_resulting_hearing SET failure_code = 'CONFLICT_PENDING' WHERE hearing_id = :h")
+                    .param("h", hearing).update();
         }
 
         @Test

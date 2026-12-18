@@ -30,6 +30,13 @@ public final class PipelineRows {
             [{"lineId": "10000000-0000-4000-8000-000000000001", "childLineIds": [],
               "resultDefinitionId": "20000000-0000-4000-8000-000000000001", "shortCode": "WDN",
               "resultLabel": "Synthetic withdrawn", "level": "OFFENCE", "category": "F", "prompts": []}]""";
+    /** Reference data's result definitions query, under {@code CP_BASE_URL}. */
+    public static final String DEFINITIONS_PATH =
+            "/referencedata-query-api/query/api/rest/referencedata/result-definitions";
+    /** Reference data's synthetic definition of the template's one line, on the hearing date. */
+    public static final String DEFINITIONS = """
+            {"resultDefinitions": [{"id": "20000000-0000-4000-8000-000000000001",
+              "resultDefinitionGroup": "Synthetic group", "prompts": [], "childResultDefinitions": []}]}""";
     /** A synthetic clerk profile, as 003 stores it. */
     public static final String CLERK = """
             {"userId": "77777777-7777-4777-8777-777777777777", "firstName": "Synthetic", "lastName": "Clerk"}""";
@@ -127,6 +134,34 @@ public final class PipelineRows {
                                next_attempt_at = now() - interval '1 second', row_version = row_version + 1
                          WHERE hearing_id = :h""")
                 .param("d", defendant).param("h", hearingId).update();
+    }
+
+    /**
+     * The save correlation id in attempt 1.
+     *
+     * @param hearingId the hearing
+     * @return the id
+     */
+    public static String saveId(final UUID hearingId) {
+        return BULK + ":" + hearingId + ":" + DAY + ":1:save";
+    }
+
+    /**
+     * Records the save as confirmed, as 005 does (004's row contract): DRAFT_SAVED, due now, the
+     * claim cleared.
+     *
+     * @param jdbc      the JDBC client
+     * @param hearingId the hearing
+     */
+    public static void saved(final JdbcClient jdbc, final UUID hearingId) {
+        jdbc.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET step = 'DRAFT_SAVED', attempts = 0, step_started_at = NULL, failure_code = NULL,
+                               failure_detail = NULL, next_attempt_at = now() - interval '1 second',
+                               claim_owner = NULL, claim_token = NULL, claim_expires_at = NULL,
+                               claim_deadline_at = NULL, row_version = row_version + 1, updated_at = now()
+                         WHERE hearing_id = :h""")
+                .param("h", hearingId).update();
     }
 
     /**

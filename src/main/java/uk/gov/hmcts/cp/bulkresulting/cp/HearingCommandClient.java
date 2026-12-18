@@ -8,6 +8,7 @@ import java.util.Map;
 import tools.jackson.databind.json.JsonMapper;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.AttendanceCommand;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CallResult;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.SaveCommand;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.SendWindow;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareCommand;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpCallObserver;
@@ -94,5 +95,10 @@ public class HearingCommandClient implements HearingCommands {
                 SHARE_TYPE, Map.of("CJSCPPUID", command.submitterId().toString(),
                         "CPPCLIENTCORRELATIONID", command.correlationId()),
                 ShareBody.json(command).getBytes(StandardCharsets.UTF_8), window);
+    }
+
+    @Override
+    public CallResult save(final SaveCommand command, final SendWindow window) {
+        return new CallResult.NotSent("failure=not-built");
     }
 }

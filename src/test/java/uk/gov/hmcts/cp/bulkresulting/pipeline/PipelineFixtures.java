@@ -128,6 +128,31 @@ public final class PipelineFixtures {
     }
 
     /**
+     * A claimed row the read step has recorded at READ (L = {@link #VERSION_READ}, re-check passed):
+     * the save is next.
+     *
+     * @param commandId the current id
+     * @param attempts  tries so far
+     * @param spent     whether the budget is spent
+     * @return the row
+     */
+    public static PipelineRow saveRow(final String commandId, final int attempts, final boolean spent) {
+        return new PipelineRow(new HearingRowRef(BULK, HEARING), 3, TOKEN, Step.READ, 1, attempts, null, List.of(),
+                commandId, null, targetsWithOffences(), 1, spent, true,
+                new BatchFacts(SUBMITTER, DAY, AttendanceType.NOT_PRESENT, BULK, COURT, 2),
+                DEADLINE, DEADLINE_NANOS, STEP_AGE, VERSION_READ);
+    }
+
+    /**
+     * The save id in attempt 1.
+     *
+     * @return the id
+     */
+    public static String saveId() {
+        return CorrelationId.save(new HearingRowRef(BULK, HEARING), DAY, 1).value();
+    }
+
+    /**
      * The share id in attempt 1.
      *
      * @return the id

@@ -91,6 +91,18 @@ public record CorrelationId(UUID bulkId, UUID hearingId, LocalDate hearingDay, i
     }
 
     /**
+     * The save id of an attempt.
+     *
+     * @param row        the row
+     * @param hearingDay the hearing day
+     * @param attempt    the attempt
+     * @return the id
+     */
+    public static CorrelationId save(final HearingRowRef row, final LocalDate hearingDay, final int attempt) {
+        return new CorrelationId(row.bulkId(), row.hearingId(), hearingDay, attempt, CommandStep.SAVE, null);
+    }
+
+    /**
      * The share id of an attempt.
      *
      * @param row        the row

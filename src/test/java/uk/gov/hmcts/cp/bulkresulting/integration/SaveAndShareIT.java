@@ -2,6 +2,9 @@ package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
@@ -28,6 +31,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -49,11 +54,11 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
 /**
- * 004 User Story 1, the share half (scenarios 2 to 6), through the poller, the row store and hearing's
- * share command (WireMock), with dispatch {@code unguarded}, a fixed clock and each row seeded at the
- * step the share starts from: every defendant's attendance recorded as confirmed, as 005 records it,
- * and the version read recorded by the read step. The save is not built (FR-025), so no row reaches
- * this step end to end yet. Every fixture is synthetic.
+ * 004 User Story 1 (scenarios 1 to 6), through the poller, the row store, reference data's result
+ * definitions and hearing's commands (WireMock), with dispatch {@code unguarded} and a fixed clock: the
+ * save from a row the read step has recorded at READ, the share from a row seeded with every
+ * defendant's attendance recorded as confirmed, as 005 records it, and the whole journey from a PENDING
+ * row, each outcome recorded on the row as 005 would. Every fixture is synthetic.
  */
 @Testcontainers
 @SpringBootTest(properties = {"bulkresulting.pipeline.dispatch=unguarded", "bulkresulting.pipeline.poll-interval=1h"})
@@ -61,6 +66,23 @@ class SaveAndShareIT {
 
     private static final String COMMANDS = "/hearing-command-api/command/api/rest/hearing/hearings";
     private static final String SHARE_TYPE = "application/vnd.hearing.shared-results+json";
+    private static final String SAVE_TYPE = "application/vnd.hearing.save-draft-result-v2+json";
+    private static final String DEFINITIONS_TYPE = "application/vnd.referencedata.query-result-definitions-by-ids+json";
+    private static final String QUERY = "/hearing-query-api/query/api/rest/hearing/hearings/";
+    private static final String PERMISSIONS =
+            "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions";
+    private static final String BULK_PERMISSION = """
+            {"groups": [], "permissions": [{"object": "Bulk resulting for Enforcement", "action": "Home page link"}]}""";
+    private static final String PARENT_DEFINITION = "20000000-0000-4000-8000-000000000001";
+    private static final String CHILD_DEFINITION = "20000000-0000-4000-8000-000000000002";
+    /** Reference data's definitions of the template's two lines on the hearing date: the child optional. */
+    private static final String DEFINITIONS = """
+            {"resultDefinitions": [
+              {"id": "%s", "resultDefinitionGroup": "Synthetic warrants",
+               "prompts": [{"id": "40000000-0000-4000-8000-000000000001", "reference": "dateToAttend", "type": "DATE"}],
+               "childResultDefinitions": [{"childResultDefinitionId": "%s", "ruleType": "optional"}]},
+              {"id": "%s", "resultDefinitionGroup": "Synthetic conditions", "prompts": []}]}"""
+            .formatted(PARENT_DEFINITION, CHILD_DEFINITION, CHILD_DEFINITION);
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
     private static final UUID BULK = PipelineRows.BULK;
     private static final UUID USER = PipelineRows.USER;
@@ -144,7 +166,22 @@ class SaveAndShareIT {
     void reset() {
         WIREMOCK.resetAll();
         WIREMOCK.stubFor(post(urlPathMatching(COMMANDS + "/.*")).willReturn(aResponse().withStatus(202)));
+        WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).willReturn(okJson(DEFINITIONS)));
         PipelineRows.clear(jdbc);
+    }
+
+    /** A row the read step has recorded at READ, at version read L, its re-check passed. */
+    private void read(final UUID hearingId, final int versionRead) {
+        jdbc.sql("""
+                        INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, step, attempt, read_targets,
+                                                            version_read, recheck_passed_at, next_attempt_at)
+                        VALUES (:b, :h, 'IN_PROGRESS', 'READ', 1, CAST(:t AS jsonb), :v, now(),
+                                now() - interval '1 second')""")
+                .param("b", BULK).param("h", hearingId).param("t", TARGETS).param("v", versionRead).update();
+    }
+
+    private static String saveId(final UUID hearingId, final LocalDate hearingDate) {
+        return BULK + ":" + hearingId + ":" + hearingDate + ":1:save";
     }
 
     private void batch(final LocalDate hearingDate) {
@@ -209,6 +246,199 @@ class SaveAndShareIT {
             ids.add(ResultLineIds.lineId(BULK, hearingId, offence, 1));
         }
         return ids;
+    }
+
+    @Nested
+    @DisplayName("The save once the row is read (scenarios 1, 3, 4 and 6; FR-025, FR-027)")
+    class Saved {
+
+        @Test
+        void the_save_should_be_sent_once_as_the_submitter_at_l_plus_1_with_six_lines_and_then_wait() {
+            final UUID hearing = UUID.randomUUID();
+            batch(YESTERDAY);
+            read(hearing, 0);
+
+            poller.poll();
+
+            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH))
+                    .withQueryParam("on", equalTo(YESTERDAY.toString()))
+                    .withQueryParam("ids", equalTo(PARENT_DEFINITION + "," + CHILD_DEFINITION))
+                    .withHeader("Accept", equalTo(DEFINITIONS_TYPE))
+                    .withHeader("CJSCPPUID", equalTo(USER.toString())));
+            assertThat(commandsSent()).hasSize(1);
+            final LoggedRequest save = commandsSent().getFirst();
+            WIREMOCK.verify(postRequestedFor(urlPathEqualTo(sharePath(hearing, YESTERDAY)))
+                    .withHeader("Content-Type", equalTo(SAVE_TYPE))
+                    .withHeader("CJSCPPUID", equalTo(USER.toString()))
+                    .withHeader("CPPCLIENTCORRELATIONID", equalTo(saveId(hearing, YESTERDAY)))
+                    .withHeader("Content-Length", equalTo(String.valueOf(save.getBody().length))));
+            final JsonNode body = body(save);
+            assertThat(body.path("version").asInt()).as("L + 1").isEqualTo(1);
+            assertThat(body.path("hearingId").asString()).isEqualTo(hearing.toString());
+            assertThat(body.path("hearingDay").asString()).isEqualTo(YESTERDAY.toString());
+            assertThat(body.path("delegatedPowers").asBoolean()).isTrue();
+            final List<UUID> lineIds = new ArrayList<>();
+            body.path("resultLines").properties().forEach(entry -> lineIds.add(UUID.fromString(entry.getKey())));
+            assertThat(lineIds).as("the share's line ids, the same on every replay")
+                    .containsExactlyInAnyOrderElementsOf(expectedLineIds(hearing));
+            body.path("resultLines").forEach(line -> {
+                assertThat(line.path("orderedDate").asString()).isEqualTo(YESTERDAY.toString());
+                assertThat(line.has("delegatedPowers")).as("never on a draft line").isFalse();
+            });
+            final JsonNode parent = body.path("resultLines").path(ResultLineIds.lineId(BULK, hearing, O1, 0).toString());
+            assertThat(parent.path("resultDefinitionGroup").asString()).isEqualTo("Synthetic warrants");
+            assertThat(parent.path("resultPrompts").get(0).path("type").asString()).isEqualTo("DATE");
+            final List<String> ruleTypes = new ArrayList<>();
+            body.path("relations").forEach(relation -> ruleTypes.add(relation.path("ruleType").asString()));
+            assertThat(ruleTypes).as("one relation per line: each parent standalone, each child its rule")
+                    .hasSize(6).containsOnly("standalone", "optional").filteredOn("optional"::equals).hasSize(3);
+
+            final Map<String, Object> sent = stored(hearing);
+            assertThat(sent).containsEntry("status", "IN_PROGRESS").containsEntry("step", "DRAFT_SENT")
+                    .containsEntry("command_correlation_id", saveId(hearing, YESTERDAY)).containsEntry("attempts", 0)
+                    .containsEntry("started", true).containsEntry("unclaimed", true).containsEntry("due", false)
+                    .containsEntry("share_ids", "");
+            assertThat(sent.get("inflight_slot")).as("the slot is kept while the save waits").isNotNull();
+            assertThat(secondsUntilDue(hearing)).as("due at the save's deadline").isBetween(55.0, 60.5);
+
+            poller.poll();
+            assertThat(commandsSent()).as("nothing more is sent before the save's outcome").hasSize(1);
+        }
+
+        @Test
+        void the_save_should_be_sent_at_the_version_after_the_version_read() {
+            final UUID hearing = UUID.randomUUID();
+            batch(YESTERDAY);
+            read(hearing, 3);
+
+            poller.poll();
+
+            assertThat(commandsSent()).hasSize(1);
+            assertThat(body(commandsSent().getFirst()).path("version").asInt()).isEqualTo(4);
+        }
+
+        @Test
+        void a_save_recorded_as_sent_and_past_its_deadline_should_wait_again_with_no_call_under_004s_rule() {
+            final UUID hearing = UUID.randomUUID();
+            batch(YESTERDAY);
+            read(hearing, 0);
+            jdbc.sql("""
+                            UPDATE bulk_resulting_hearing SET step = 'DRAFT_SENT', command_correlation_id = :id,
+                                   step_started_at = now() - interval '61 seconds' WHERE hearing_id = :h""")
+                    .param("id", saveId(hearing, YESTERDAY)).param("h", hearing).update();
+
+            poller.poll();
+
+            assertThat(commandsSent()).isEmpty();
+            final Map<String, Object> waiting = stored(hearing);
+            assertThat(waiting).containsEntry("status", "IN_PROGRESS").containsEntry("step", "DRAFT_SENT")
+                    .containsEntry("unclaimed", true).containsEntry("due", false);
+            assertThat(waiting.get("inflight_slot")).as("claimed with a slot, and keeps it").isNotNull();
+            assertThat(secondsUntilDue(hearing)).isBetween(55.0, 60.5);
+        }
+
+        @Test
+        void a_template_line_with_no_definition_on_the_date_should_be_template_link_with_no_command() {
+            WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).willReturn(okJson("""
+                    {"resultDefinitions": [{"id": "%s", "prompts": [{"id": "40000000-0000-4000-8000-000000000001",
+                      "reference": "dateToAttend", "type": "DATE"}], "childResultDefinitions": [
+                      {"childResultDefinitionId": "%s", "ruleType": "optional"}]}]}"""
+                    .formatted(PARENT_DEFINITION, CHILD_DEFINITION))));
+            final UUID hearing = UUID.randomUUID();
+            batch(YESTERDAY);
+            read(hearing, 0);
+
+            poller.poll();
+
+            assertThat(commandsSent()).isEmpty();
+            final Map<String, Object> failed = stored(hearing);
+            assertThat(failed).containsEntry("status", "TECHNICAL_FAILURE").containsEntry("failure_code", "TEMPLATE_LINK")
+                    .containsEntry("failure_detail", "step=save;dependency=referencedata;failure=definition-missing")
+                    .containsEntry("unclaimed", true).containsEntry("not_due", true);
+            assertThat(failed.get("inflight_slot")).isNull();
+        }
+
+        @Test
+        void reference_data_unavailable_should_back_off_at_read_with_no_command() {
+            WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH))
+                    .willReturn(aResponse().withStatus(503)));
+            final UUID hearing = UUID.randomUUID();
+            batch(YESTERDAY);
+            read(hearing, 0);
+
+            poller.poll();
+
+            assertThat(commandsSent()).isEmpty();
+            assertThat(stored(hearing)).containsEntry("status", "IN_PROGRESS").containsEntry("step", "READ")
+                    .containsEntry("attempts", 1).containsEntry("started", true)
+                    .containsEntry("failure_detail", "step=save;dependency=referencedata;status=503")
+                    .containsEntry("unclaimed", true).containsEntry("due", false);
+            assertThat(secondsUntilDue(hearing)).as("the first back-off").isBetween(3.0, 5.5);
+        }
+    }
+
+    @Nested
+    @DisplayName("The whole journey from a PENDING row: read, save, attendance, share (scenarios 1 and 2)")
+    class Journey {
+
+        private void eligibleHearing(final String draft) {
+            WIREMOCK.stubFor(get(urlPathEqualTo(PERMISSIONS)).willReturn(okJson(BULK_PERMISSION)));
+            WIREMOCK.stubFor(get(urlPathMatching(QUERY + "[0-9a-f-]{36}")).willReturn(okJson("""
+                    {"hearing": {"id": "%s", "courtCentre": {"id": "11111111-1111-4111-8111-111111111111"},
+                      "hasSharedResults": false,
+                      "hearingDays": [{"sittingDay": "%sT10:00:00.000Z", "hasSharedResults": false}],
+                      "courtApplications": [], "prosecutionCases": [
+                        {"id": "%s", "defendants": [{"id": "%s", "offences": [{"id": "%s"}, {"id": "%s"}]}]},
+                        {"id": "%s", "defendants": [{"id": "%s", "masterDefendantId": "%s", "offences": [{"id": "%s"}]}]}]}}"""
+                    .formatted(UUID.randomUUID(), YESTERDAY, C1, D1, O1, O2, C2, D2, M2, O3))));
+            WIREMOCK.stubFor(get(urlPathMatching(QUERY + "[0-9a-f-]{36}/" + YESTERDAY + "/draft-result"))
+                    .willReturn(okJson(draft)));
+        }
+
+        private void pending(final UUID hearingId) {
+            jdbc.sql("""
+                            INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, next_attempt_at)
+                            VALUES (:b, :h, 'PENDING', now() - interval '1 second')""")
+                    .param("b", BULK).param("h", hearingId).update();
+        }
+
+        @ParameterizedTest
+        @CsvSource(delimiter = '|', value = {
+            "{\"targets\": []}|1",
+            "{\"version\": 4, \"resultLines\": {}}|5",
+            "{\"version\": 4}|5"})
+        void a_pending_row_should_be_read_saved_attended_and_shared_as_the_submitter_in_that_order(
+                final String draft, final int expectedVersion) {
+            final UUID hearing = UUID.randomUUID();
+            batch(YESTERDAY);
+            eligibleHearing(draft);
+            pending(hearing);
+
+            poller.poll();
+            assertThat(stored(hearing)).as("read").containsEntry("step", "READ");
+            assertThat(commandsSent()).isEmpty();
+
+            poller.poll();
+            assertThat(stored(hearing)).as("saved, waiting for its outcome").containsEntry("step", "DRAFT_SENT");
+            PipelineRows.saved(jdbc, hearing);
+            poller.poll();
+            PipelineRows.confirm(jdbc, hearing, D1);
+            poller.poll();
+            PipelineRows.confirm(jdbc, hearing, D2);
+            poller.poll();
+
+            final List<LoggedRequest> sent = commandsSent();
+            assertThat(sent).extracting(request -> request.getHeader("CPPCLIENTCORRELATIONID")).containsExactly(
+                    saveId(hearing, YESTERDAY), BULK + ":" + hearing + ":" + YESTERDAY + ":1:att:" + D1,
+                    BULK + ":" + hearing + ":" + YESTERDAY + ":1:att:" + D2, shareId(hearing, YESTERDAY));
+            assertThat(sent).allSatisfy(request -> assertThat(request.getHeader("CJSCPPUID")).as("as the submitter")
+                    .isEqualTo(USER.toString()));
+            assertThat(body(sent.getFirst()).path("version").asInt()).as("the save at L + 1")
+                    .isEqualTo(expectedVersion);
+            assertThat(body(sent.getLast()).path("version").asInt()).as("the share at the saved version")
+                    .isEqualTo(expectedVersion);
+            assertThat(stored(hearing)).containsEntry("status", "IN_PROGRESS").containsEntry("step", "SHARE_SENT");
+        }
     }
 
     @Nested

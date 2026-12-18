@@ -1,8 +1,11 @@
 package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
@@ -49,9 +52,10 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
  * past, which the claim, the budget and the back-off read exactly as that much more database time.
  * Between polls no claim is held. The clock reads the durations advanced plus the real time gone by.</p>
  *
- * <p>Three hearings of one batch: one sends its share and one its first attendance from the start; the
- * third's share first comes due 8 minutes in, so its budget runs to 23 minutes. Every fixture is
- * synthetic.</p>
+ * <p>Four hearings of one batch: one sends its share, one its first attendance and one its save from
+ * the start (the save's reference data read, at the same {@code CP_BASE_URL}, is refused too, and backs
+ * off from READ); the fourth's share first comes due 8 minutes in, so its budget runs to 23 minutes.
+ * Every fixture is synthetic.</p>
  */
 @Testcontainers
 @SpringBootTest(properties = {"bulkresulting.pipeline.dispatch=unguarded", "bulkresulting.pipeline.poll-interval=1h"})
@@ -66,6 +70,7 @@ class OutageIT {
     private static final UUID SHARES = UUID.fromString("a0000000-0000-4000-8000-0000000000a1");
     private static final UUID ATTENDS = UUID.fromString("a0000000-0000-4000-8000-0000000000a2");
     private static final UUID SHARES_LATER = UUID.fromString("a0000000-0000-4000-8000-0000000000a3");
+    private static final UUID SAVES = UUID.fromString("a0000000-0000-4000-8000-0000000000a4");
     private static final Duration LATER = Duration.ofMinutes(8);
     private static final Duration STEP_OVER = Duration.ofMillis(50);
     private static final Duration RESUMES_WITHIN = Duration.ofMinutes(2);
@@ -101,6 +106,7 @@ class OutageIT {
                 + "', '" + PipelineRows.D2 + "']::uuid[]";
         PipelineRows.row(jdbc, SHARES, "IN_PROGRESS", "ATTENDANCE_SENT", confirmed);
         PipelineRows.row(jdbc, ATTENDS, "IN_PROGRESS", "DRAFT_SAVED", "recheck_passed_at = now()");
+        PipelineRows.row(jdbc, SAVES, "IN_PROGRESS", "READ", "recheck_passed_at = now()");
         PipelineRows.row(jdbc, SHARES_LATER, "IN_PROGRESS", "ATTENDANCE_SENT", confirmed
                 + ", next_attempt_at = now() + interval '" + LATER.toSeconds() + " seconds'");
     }
@@ -115,6 +121,7 @@ class OutageIT {
     private void startHearing() {
         hearing.start();
         hearing.stubFor(post(urlPathMatching(COMMANDS_PATH + "(/.*)?")).willReturn(aResponse().withStatus(202)));
+        hearing.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).willReturn(okJson(PipelineRows.DEFINITIONS)));
     }
 
     /** The hearings whose command reached hearing, by the hearing id in the command's correlation id. */
@@ -126,7 +133,7 @@ class OutageIT {
 
     private Map<UUID, Map<String, Object>> rows() {
         final Map<UUID, Map<String, Object>> rows = new HashMap<>();
-        for (final UUID each : List.of(SHARES, ATTENDS, SHARES_LATER)) {
+        for (final UUID each : List.of(SHARES, ATTENDS, SAVES, SHARES_LATER)) {
             rows.put(each, PipelineRows.read(jdbc, each));
         }
         return rows;
@@ -254,27 +261,29 @@ class OutageIT {
 
     @Test
     void a_10_minute_outage_should_fail_no_hearing_and_the_batch_should_resume_within_2_minutes_of_recovery() {
-        final Timeline timeline = outage(Duration.ofMinutes(10), seen -> seen.reached().size() == 3);
+        final Timeline timeline = outage(Duration.ofMinutes(10), seen -> seen.reached().size() == 4);
 
         assertThat(timeline.settled()).as("no hearing failed").isEmpty();
         assertRetriedOnTheBackoff(timeline, SHARES);
         assertRetriedOnTheBackoff(timeline, ATTENDS);
+        assertRetriedOnTheBackoff(timeline, SAVES);
         assertThat(timeline.reached()).allSatisfy((hearingId, at) -> assertThat(at)
                 .as("sent within 2 minutes of hearing's return").isBetween(timeline.recovered(),
                         timeline.recovered().plus(RESUMES_WITHIN)));
         final Map<UUID, Map<String, Object>> rows = rows();
         assertThat(rows.get(SHARES)).containsEntry("status", "IN_PROGRESS").containsEntry("step", "SHARE_SENT");
         assertThat(rows.get(ATTENDS)).containsEntry("status", "IN_PROGRESS").containsEntry("step", "ATTENDANCE_SENT");
+        assertThat(rows.get(SAVES)).containsEntry("status", "IN_PROGRESS").containsEntry("step", "DRAFT_SENT");
         assertThat(rows.get(SHARES_LATER)).containsEntry("status", "IN_PROGRESS").containsEntry("step", "SHARE_SENT");
     }
 
     @Test
     void a_20_minute_outage_should_fail_each_slot_holder_15_to_17_minutes_after_its_step_started_and_the_rest_continue() {
-        final Timeline timeline = outage(Duration.ofMinutes(20), seen -> seen.settled().size() == 2
+        final Timeline timeline = outage(Duration.ofMinutes(20), seen -> seen.settled().size() == 3
                 && seen.reached().containsKey(SHARES_LATER));
 
         final Map<UUID, Map<String, Object>> rows = rows();
-        for (final UUID failed : List.of(SHARES, ATTENDS)) {
+        for (final UUID failed : List.of(SHARES, ATTENDS, SAVES)) {
             assertThat(rows.get(failed)).containsEntry("status", "TECHNICAL_FAILURE")
                     .containsEntry("failure_code", "DEPENDENCY_UNAVAILABLE").containsEntry("inflight_slot", null);
             final Duration stepStarted = timeline.tries().get(failed).getFirst();

@@ -20,6 +20,8 @@ import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.STEP_AGE;
 import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.SUBMITTER;
 import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.attendanceId;
 import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.row;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.saveId;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.saveRow;
 import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.shareId;
 import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.shareRow;
 
@@ -29,6 +31,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,6 +53,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingCommands;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ResultDefinitions;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.StatusChange;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.submit.AttendanceType;
@@ -94,12 +98,14 @@ class PipelineWorkerTest {
     private PipelineObserver observer;
     @Mock
     private Batches batches;
+    @Mock
+    private ResultDefinitions definitions;
 
     private PipelineWorker worker;
 
     @BeforeEach
     void setUp() {
-        worker = new PipelineWorker(rows, commands, batches, readStep, new PermissionSweep(rows), rule, move,
+        worker = new PipelineWorker(rows, commands, batches, definitions, readStep, new PermissionSweep(rows), rule, move,
                 new PipelineWorker.Settings(WAIT, WINDOW, CALL_TIME, RESERVE, BACKOFF), observer, CLOCK);
     }
 
@@ -107,6 +113,274 @@ class PipelineWorkerTest {
         when(batches.shareBatch(PipelineFixtures.BULK)).thenReturn(new ShareBatch(TEMPLATE, CLERK));
         when(rows.recordShareSent(row, shareId(), WAIT)).thenReturn(Optional.of(4));
         when(rows.mayStillSend(row, 4, retry, TIME_LEFT_NEEDED)).thenReturn(true);
+    }
+
+    private static final UUID PARENT_DEFINITION = UUID.fromString("20000000-0000-4000-8000-000000000001");
+    private static final UUID CHILD_DEFINITION = UUID.fromString("20000000-0000-4000-8000-000000000002");
+    /** Reference data's definitions of {@link #TEMPLATE}'s two lines: the child optional under the parent. */
+    private static final Map<UUID, ResultDefinition> DEFINITIONS = Map.of(
+            PARENT_DEFINITION, new ResultDefinition(PARENT_DEFINITION, "Synthetic group", List.of(),
+                    List.of(new ResultDefinition.Child(CHILD_DEFINITION, "optional"))),
+            CHILD_DEFINITION, new ResultDefinition(CHILD_DEFINITION, "Synthetic child group", List.of(), List.of()));
+
+    private void definitionsRead(final QueryResult<Map<UUID, ResultDefinition>> answer) {
+        when(batches.shareBatch(PipelineFixtures.BULK)).thenReturn(new ShareBatch(TEMPLATE, CLERK));
+        when(definitions.definitions(List.of(PARENT_DEFINITION, CHILD_DEFINITION), DAY, SUBMITTER))
+                .thenReturn(answer);
+    }
+
+    private void savable(final PipelineRow row, final boolean retry) {
+        definitionsRead(new QueryResult.Ok<>(DEFINITIONS));
+        when(rows.recordSaveSent(row, saveId(), WAIT)).thenReturn(Optional.of(4));
+        when(rows.mayStillSend(row, 4, retry, TIME_LEFT_NEEDED)).thenReturn(true);
+    }
+
+    @Nested
+    @DisplayName("The save, once the row is read (FR-025, FR-027; User Story 1 scenarios 1, 3, 4 and 6)")
+    class Save {
+
+        private final PipelineRow row = saveRow(null, 0, false);
+
+        @Test
+        void run_at_read_should_read_the_definitions_then_record_and_send_the_save_as_the_submitter_at_l_plus_1() {
+            savable(row, false);
+            when(commands.save(any(), any())).thenReturn(new CallResult.Accepted());
+            when(rows.release(row, 4)).thenReturn(true);
+
+            worker.run(row);
+
+            final ArgumentCaptor<SaveCommand> sent = ArgumentCaptor.forClass(SaveCommand.class);
+            verify(commands).save(sent.capture(), any());
+            assertThat(sent.getValue()).isEqualTo(new SaveCommand(SUBMITTER, saveId(), HEARING, DAY,
+                    PipelineFixtures.VERSION_READ + 1, ((DraftBuilder.Built) DraftBuilder.lines(row.ref(),
+                    row.readTargets(), TEMPLATE, DEFINITIONS, DAY)).lines()));
+            assertThat(sent.getValue().resultLines()).as("two offences, two template lines").hasSize(4)
+                    .allSatisfy(line -> assertThat(line.orderedDate()).isEqualTo(DAY));
+            verify(rows).mayStillSend(row, 4, false, TIME_LEFT_NEEDED);
+            verify(rows).release(row, 4);
+            verify(observer).stepRunEnded(eq("save"), any());
+            verify(commands, never()).share(any(), any());
+            verify(commands, never()).attendance(any(), any());
+        }
+
+        @Test
+        void the_save_should_be_recorded_as_sent_before_it_is_sent_and_its_window_start_before_that() {
+            final long[] recordedAt = new long[1];
+            definitionsRead(new QueryResult.Ok<>(DEFINITIONS));
+            when(rows.recordSaveSent(row, saveId(), WAIT)).thenAnswer(invocation -> {
+                recordedAt[0] = System.nanoTime();
+                return Optional.of(4);
+            });
+            when(rows.mayStillSend(row, 4, false, TIME_LEFT_NEEDED)).thenReturn(true);
+            when(commands.save(any(), any())).thenReturn(new CallResult.Accepted());
+            when(rows.release(row, 4)).thenReturn(true);
+
+            worker.run(row);
+
+            final InOrder order = inOrder(definitions, rows, commands);
+            order.verify(definitions).definitions(any(), any(), any());
+            order.verify(rows).recordSaveSent(row, saveId(), WAIT);
+            order.verify(rows).mayStillSend(row, 4, false, TIME_LEFT_NEEDED);
+            final ArgumentCaptor<SendWindow> window = ArgumentCaptor.forClass(SendWindow.class);
+            order.verify(commands).save(any(), window.capture());
+            assertThat(window.getValue().length()).isEqualTo(WINDOW);
+            assertThat(window.getValue().preparedNanos()).isLessThanOrEqualTo(recordedAt[0]);
+            assertThat(window.getValue().answerByNanos())
+                    .isEqualTo(PipelineFixtures.DEADLINE_NANOS - RESERVE.toNanos());
+        }
+
+        @Test
+        void a_lost_record_should_send_nothing() {
+            definitionsRead(new QueryResult.Ok<>(DEFINITIONS));
+            when(rows.recordSaveSent(row, saveId(), WAIT)).thenReturn(Optional.empty());
+
+            worker.run(row);
+
+            verify(rows).recordSaveSent(row, saveId(), WAIT);
+            verifyNoInteractions(commands);
+            verify(rows, never()).mayStillSend(any(), anyInt(), anyBoolean(), any());
+            verify(observer).writeLost();
+        }
+
+        @Test
+        void a_failed_pre_send_check_should_roll_back_without_sending() {
+            definitionsRead(new QueryResult.Ok<>(DEFINITIONS));
+            when(rows.recordSaveSent(row, saveId(), WAIT)).thenReturn(Optional.of(4));
+            when(rows.mayStillSend(row, 4, false, TIME_LEFT_NEEDED)).thenReturn(false);
+            when(rows.rollBackNotSent(any(), anyInt(), any(), any(), any())).thenReturn(true);
+
+            worker.run(row);
+
+            verifyNoInteractions(commands);
+            verify(rows).rollBackNotSent(row, 4, Duration.ofSeconds(5), Duration.ofMinutes(15),
+                    "step=save;failure=pre-send-check");
+        }
+
+        @Test
+        void refused_should_be_not_eligible_not_permitted() {
+            savable(row, false);
+            when(commands.save(any(), any())).thenReturn(new CallResult.Refused(403));
+            when(rows.finish(row, 4, FinalOutcome.NOT_PERMITTED, "step=save;dependency=hearing;status=403"))
+                    .thenReturn(true);
+
+            worker.run(row);
+
+            verify(rows).finish(row, 4, FinalOutcome.NOT_PERMITTED, "step=save;dependency=hearing;status=403");
+        }
+
+        @Test
+        void rejected_should_be_technical_failure_request_rejected_and_never_sent_again() {
+            savable(row, false);
+            when(commands.save(any(), any())).thenReturn(new CallResult.Rejected(400));
+            when(rows.finish(row, 4, FinalOutcome.REQUEST_REJECTED, "step=save;dependency=hearing;status=400"))
+                    .thenReturn(true);
+
+            worker.run(row);
+
+            verify(commands, times(1)).save(any(), any());
+            verify(rows).finish(row, 4, FinalOutcome.REQUEST_REJECTED, "step=save;dependency=hearing;status=400");
+        }
+
+        @Test
+        void not_sent_should_roll_back_and_back_off() {
+            savable(row, false);
+            when(commands.save(any(), any())).thenReturn(new CallResult.NotSent("failure=connection-refused"));
+            when(rows.rollBackNotSent(any(), anyInt(), any(), any(), any())).thenReturn(true);
+
+            worker.run(row);
+
+            verify(rows).rollBackNotSent(row, 4, Duration.ofSeconds(5), Duration.ofMinutes(15),
+                    "step=save;dependency=hearing;failure=connection-refused");
+        }
+
+        @Test
+        void uncertain_should_wait_as_if_accepted_and_be_reported() {
+            savable(row, false);
+            when(commands.save(any(), any())).thenReturn(new CallResult.Uncertain("failure=reset"));
+            when(rows.release(row, 4)).thenReturn(true);
+
+            worker.run(row);
+
+            verify(rows).release(row, 4);
+            verify(observer).commandUncertain("save");
+            verify(rows, never()).rollBackNotSent(any(), anyInt(), any(), any(), any());
+        }
+
+        @Test
+        void a_retry_of_the_same_id_should_be_sent_as_a_retry() {
+            final PipelineRow retried = saveRow(saveId(), 1, false);
+            savable(retried, true);
+            when(commands.save(any(), any())).thenReturn(new CallResult.Accepted());
+            when(rows.release(retried, 4)).thenReturn(true);
+
+            worker.run(retried);
+
+            verify(rows).mayStillSend(retried, 4, true, TIME_LEFT_NEEDED);
+        }
+
+        @Test
+        void a_retry_with_the_budget_spent_should_fail_with_no_read_and_no_call() {
+            final PipelineRow spent = saveRow(saveId(), 1, true);
+            when(rows.finish(spent, 3, FinalOutcome.DEPENDENCY_UNAVAILABLE, null)).thenReturn(true);
+
+            worker.run(spent);
+
+            verifyNoInteractions(commands, definitions);
+            verify(rows).finish(spent, 3, FinalOutcome.DEPENDENCY_UNAVAILABLE, null);
+        }
+
+        @Test
+        void a_template_line_with_no_definition_on_the_date_should_be_template_link_before_any_command() {
+            definitionsRead(new QueryResult.Ok<>(Map.of(PARENT_DEFINITION, DEFINITIONS.get(PARENT_DEFINITION))));
+            when(rows.finish(row, 3, FinalOutcome.TEMPLATE_LINK,
+                    "step=save;dependency=referencedata;failure=definition-missing")).thenReturn(true);
+
+            worker.run(row);
+
+            verifyNoInteractions(commands);
+            verify(rows, never()).recordSaveSent(any(), any(), any());
+            verify(rows).finish(row, 3, FinalOutcome.TEMPLATE_LINK,
+                    "step=save;dependency=referencedata;failure=definition-missing");
+            assertThat(FinalOutcome.TEMPLATE_LINK).isEqualTo(new FinalOutcome("TECHNICAL_FAILURE", "TEMPLATE_LINK"));
+        }
+
+        @Test
+        void reference_data_refusing_the_submitter_should_be_not_permitted_with_no_command() {
+            definitionsRead(new QueryResult.Refused<>(403));
+            when(rows.finish(row, 3, FinalOutcome.NOT_PERMITTED, "step=save;dependency=referencedata;status=403"))
+                    .thenReturn(true);
+
+            worker.run(row);
+
+            verifyNoInteractions(commands);
+            verify(rows).finish(row, 3, FinalOutcome.NOT_PERMITTED, "step=save;dependency=referencedata;status=403");
+        }
+
+        @Test
+        void reference_data_unavailable_should_back_off_with_no_command() {
+            definitionsRead(new QueryResult.Unavailable<>("status=503"));
+            when(rows.backOff(any(), any(), any(), any(), anyBoolean())).thenReturn(true);
+
+            worker.run(row);
+
+            verifyNoInteractions(commands);
+            verify(rows, never()).recordSaveSent(any(), any(), any());
+            verify(rows).backOff(row, Duration.ofSeconds(5), Duration.ofMinutes(15),
+                    "step=save;dependency=referencedata;status=503", true);
+        }
+
+        @Test
+        void reference_data_rejecting_the_read_should_be_request_rejected() {
+            definitionsRead(new QueryResult.Rejected<>(400));
+            when(rows.finish(row, 3, FinalOutcome.REQUEST_REJECTED, "step=save;dependency=referencedata;status=400"))
+                    .thenReturn(true);
+
+            worker.run(row);
+
+            verifyNoInteractions(commands);
+            verify(rows).finish(row, 3, FinalOutcome.REQUEST_REJECTED,
+                    "step=save;dependency=referencedata;status=400");
+        }
+
+        @Test
+        void an_unreadable_reference_data_answer_should_be_unreadable_response() {
+            definitionsRead(new QueryResult.Unreadable<>());
+            when(rows.finish(row, 3, FinalOutcome.UNREADABLE_RESPONSE,
+                    "step=save;dependency=referencedata;failure=unreadable")).thenReturn(true);
+
+            worker.run(row);
+
+            verifyNoInteractions(commands);
+            verify(rows).finish(row, 3, FinalOutcome.UNREADABLE_RESPONSE,
+                    "step=save;dependency=referencedata;failure=unreadable");
+        }
+
+        @Test
+        void a_save_recorded_as_sent_and_past_its_deadline_should_never_be_sent_again_even_on_a_repeat() {
+            final PipelineRow sent = row(Step.DRAFT_SENT, null, List.of(), saveId(), 0, false);
+            when(rule.decide(Step.DRAFT_SENT, saveId(), null)).thenReturn(ExpiredWaitDecision.REPEAT);
+            when(rows.waitAgain(sent, WAIT)).thenReturn(true);
+
+            worker.run(sent);
+
+            verify(rule).decide(Step.DRAFT_SENT, saveId(), null);
+            verifyNoInteractions(commands, definitions);
+            verify(rows).waitAgain(sent, WAIT);
+            verify(rows, never()).recordRepeatSent(any(), any());
+            verify(observer).stepRunEnded(eq("save"), any());
+        }
+
+        @Test
+        void a_save_whose_wait_the_rule_ends_should_be_told_as_the_saves() {
+            final PipelineRow sent = row(Step.DRAFT_SENT, null, List.of(), saveId(), 0, false);
+            when(rule.decide(Step.DRAFT_SENT, saveId(), null)).thenReturn(ExpiredWaitDecision.UNCONFIRM);
+            when(move.moveToUnconfirmed(sent.ref(), sent.rowVersion(), sent.claimToken())).thenReturn(true);
+
+            worker.run(sent);
+
+            verifyNoInteractions(commands);
+            verify(observer).waitEndedByDeadline("save", STEP_AGE);
+        }
     }
 
     private void sendable(final PipelineRow row, final String id, final UUID defendant) {

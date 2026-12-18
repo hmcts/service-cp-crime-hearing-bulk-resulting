@@ -29,6 +29,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.Batches;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingCommands;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ResultDefinitions;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 
 /**
@@ -53,6 +54,8 @@ class PipelineConfigurationTest {
     @Mock
     private Batches batches;
     @Mock
+    private ResultDefinitions definitions;
+    @Mock
     private ReadStep readStep;
     @Mock
     private ExpiredWaitRule rule;
@@ -64,7 +67,8 @@ class PipelineConfigurationTest {
     @Test
     void the_worker_should_ask_for_connect_plus_read_timeout_plus_the_write_reserve_and_send_in_the_set_window() {
         when(clock.getIfAvailable(any())).thenReturn(Clock.systemUTC());
-        final PipelineWorker worker = new PipelineConfiguration().pipelineWorker(rows, commands, batches, readStep, rule,
+        final PipelineWorker worker = new PipelineConfiguration().pipelineWorker(rows, commands, batches, definitions, readStep,
+                rule,
                 move, SETTINGS, new NoOpPipelineObserver(), clock);
         final PipelineRow row = PipelineFixtures.row(Step.DRAFT_SAVED, null, List.of(), null, 0, false);
         when(rows.recordAttendanceSent(eq(row), anyString(), eq(PipelineFixtures.D1), eq(Duration.ofSeconds(60))))

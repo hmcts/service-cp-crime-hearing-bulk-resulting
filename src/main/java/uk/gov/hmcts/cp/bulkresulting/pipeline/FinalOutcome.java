@@ -38,4 +38,6 @@ public record FinalOutcome(String status, String failureCode) {
     public static final FinalOutcome PERMISSION_WITHDRAWN = new FinalOutcome(NOT_ELIGIBLE, "PERMISSION_WITHDRAWN");
     /** The hearing has no offence. */
     public static final FinalOutcome NO_OFFENCES = new FinalOutcome(NOT_ELIGIBLE, "NO_OFFENCES");
+    /** A template line or prompt with no result definition on the hearing date: it cannot be drafted (FR-025). */
+    public static final FinalOutcome TEMPLATE_LINK = new FinalOutcome(TECHNICAL_FAILURE, "TEMPLATE_LINK");
 }

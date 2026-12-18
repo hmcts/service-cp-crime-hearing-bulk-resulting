@@ -435,6 +435,12 @@ public class JdbcHearingRows implements HearingRows {
                 .optional());
     }
 
+    @Override
+    public Optional<Integer> recordSaveSent(final PipelineRow row, final String correlationId,
+                                            final Duration eventWait) {
+        return Optional.empty();
+    }
+
     /**
      * The share's (b): its id is added to {@code share_correlation_ids} unless already there (FR-017a),
      * as the share may reach hearing from this commit on.

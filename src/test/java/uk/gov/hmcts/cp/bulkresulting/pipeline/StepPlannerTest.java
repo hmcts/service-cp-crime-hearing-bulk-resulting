@@ -42,11 +42,14 @@ class StepPlannerTest {
     }
 
     @Test
-    @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
-    void plan_before_the_save_is_confirmed_should_never_send_attendance() {
-        for (final Step step : new Step[] {Step.READ, Step.DRAFT_SENT}) {
-            assertThat(StepPlanner.plan(row(step, null, List.of(), null, 0, false))).isEqualTo(new NextAction.NotBuilt());
-        }
+    void plan_of_a_row_read_should_be_the_save() {
+        assertThat(StepPlanner.plan(row(Step.READ, null, List.of(), null, 0, false))).isEqualTo(new NextAction.Save());
+    }
+
+    @Test
+    void plan_with_the_save_recorded_as_sent_should_wait_for_its_outcome_and_never_send_attendance() {
+        assertThat(StepPlanner.plan(row(Step.DRAFT_SENT, null, List.of(), "id", 0, false)))
+                .isEqualTo(new NextAction.AwaitOutcome());
     }
 
     @Test

@@ -17,6 +17,7 @@ import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -27,8 +28,11 @@ import org.mockito.ArgumentCaptor;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.AttendanceCommand;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CallResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CourtClerk;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.DraftBuilder;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRowRef;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ResultDefinition;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.SaveCommand;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.SendWindow;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareCommand;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareLineBuilder;
@@ -54,6 +58,15 @@ class HearingCommandClientTest {
                     PipelineFixtures.targetsWithOffences(), List.of(new TemplateLine(UUID.randomUUID(), List.of(),
                             UUID.randomUUID(), "WDN", "Synthetic", ResultLevel.OFFENCE, "F", null, null, List.of())),
                     PipelineFixtures.DAY, PipelineFixtures.DAY.plusDays(1), CLERK));
+    private static final String SAVE_TYPE = "application/vnd.hearing.save-draft-result-v2+json";
+    private static final UUID DEFINITION = UUID.fromString("20000000-0000-4000-8000-000000000001");
+    private static final SaveCommand SAVE = new SaveCommand(PipelineFixtures.SUBMITTER, "save-corr",
+            PipelineFixtures.HEARING, PipelineFixtures.DAY, 3, ((DraftBuilder.Built) DraftBuilder.lines(
+                    new HearingRowRef(PipelineFixtures.BULK, PipelineFixtures.HEARING),
+                    PipelineFixtures.targetsWithOffences(), List.of(new TemplateLine(UUID.randomUUID(), List.of(),
+                            DEFINITION, "WDN", "Synthetic", ResultLevel.OFFENCE, "F", null, null, List.of())),
+                    Map.of(DEFINITION, new ResultDefinition(DEFINITION, "Synthetic group", List.of(), List.of())),
+                    PipelineFixtures.DAY)).lines());
     private static final SendWindow OPEN = new SendWindow(System.nanoTime(), Duration.ofHours(1),
             System.nanoTime() + Duration.ofHours(1).toNanos());
 
@@ -225,5 +238,43 @@ class HearingCommandClientTest {
         assertThat(attempt(observer)).usingRecursiveComparison().ignoringFields("elapsed")
                 .isEqualTo(new CallAttempt("hearing", "hearing.share-days-results", "pipeline", "share",
                         CallAttempt.Outcome.NO_ANSWER, null, "send_window", Duration.ZERO, 1, true));
+    }
+
+    @Test
+    void the_save_should_be_posted_to_the_hearing_day_as_the_submitter_with_its_exact_body() {
+        WIREMOCK.stubFor(post(urlPathEqualTo(SHARE_PATH)).willReturn(aResponse().withStatus(202)));
+
+        final CallResult result = client(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(5)).save(SAVE, OPEN);
+
+        assertThat(result).isEqualTo(new CallResult.Accepted());
+        WIREMOCK.verify(postRequestedFor(urlPathEqualTo(SHARE_PATH))
+                .withHeader("Content-Type", equalTo(SAVE_TYPE))
+                .withHeader("CJSCPPUID", equalTo(PipelineFixtures.SUBMITTER.toString()))
+                .withHeader("CPPCLIENTCORRELATIONID", equalTo("save-corr"))
+                .withHeader("Content-Length", equalTo(String.valueOf(DraftBody.json(SAVE)
+                        .getBytes(StandardCharsets.UTF_8).length)))
+                .withRequestBody(equalToJson(DraftBody.json(SAVE))));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"202, Accepted", "403, Refused", "503, Uncertain", "400, Rejected", "409, Rejected"})
+    void each_save_status_should_be_classified(final int status, final String kind) {
+        WIREMOCK.stubFor(post(urlPathEqualTo(SHARE_PATH)).willReturn(aResponse().withStatus(status)));
+
+        assertThat(client(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(5)).save(SAVE, OPEN).getClass()
+                .getSimpleName()).isEqualTo(kind);
+    }
+
+    @Test
+    void each_save_attempt_should_be_told_to_the_call_hook_as_the_save() {
+        final CallObserver observer = mock(CallObserver.class);
+        WIREMOCK.stubFor(post(urlPathEqualTo(SHARE_PATH)).willReturn(aResponse().withStatus(202)));
+
+        new HearingCommandClient(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(2), Duration.ofSeconds(5), observer)
+                .save(SAVE, OPEN);
+
+        assertThat(attempt(observer)).usingRecursiveComparison().ignoringFields("elapsed")
+                .isEqualTo(new CallAttempt("hearing", "hearing.save-draft-result-v2", "pipeline", "save",
+                        CallAttempt.Outcome.SUCCESS, 202, null, Duration.ZERO, 1, true));
     }
 }

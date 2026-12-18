@@ -3,11 +3,15 @@ package uk.gov.hmcts.cp.bulkresulting.pipeline;
 import java.util.UUID;
 
 /** What a run does next for a row, decided from its recorded state alone (FR-038). */
-public sealed interface NextAction permits NextAction.Read, NextAction.SendAttendance, NextAction.Share, NextAction.AwaitOutcome,
-        NextAction.NotBuilt {
+public sealed interface NextAction permits NextAction.Read, NextAction.Save, NextAction.SendAttendance,
+        NextAction.Share, NextAction.AwaitOutcome, NextAction.NotBuilt {
 
     /** The row has not been read: the read step (FR-022). */
     record Read() implements NextAction {
+    }
+
+    /** The row has been read: the save at the version read plus one (FR-025, FR-027). */
+    record Save() implements NextAction {
     }
 
     /**

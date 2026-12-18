@@ -16,6 +16,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingCommands;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ResultDefinitions;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.StatusChange;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 
@@ -43,6 +44,7 @@ public class PipelineWorker {
     private final HearingRows rows;
     private final HearingCommands commands;
     private final Batches batches;
+    private final ResultDefinitions definitions;
     private final ReadStep readStep;
     private final PermissionSweep permissionSweep;
     private final ExpiredWaitRule expiredWaitRule;
@@ -71,6 +73,7 @@ public class PipelineWorker {
      * @param rows            the row store
      * @param commands        hearing's commands
      * @param batches         the share's read of its batch
+     * @param definitions     reference data's result definitions, for the save
      * @param readStep        the read step
      * @param permissionSweep the permission sweep
      * @param expiredWaitRule the expired-wait rule
@@ -80,12 +83,13 @@ public class PipelineWorker {
      * @param clock           the clock the share's date is read from, in Europe/London
      */
     public PipelineWorker(final HearingRows rows, final HearingCommands commands, final Batches batches,
-                          final ReadStep readStep, final PermissionSweep permissionSweep,
+                          final ResultDefinitions definitions, final ReadStep readStep, final PermissionSweep permissionSweep,
                           final ExpiredWaitRule expiredWaitRule, final UnconfirmedMove unconfirmedMove,
                           final Settings settings, final PipelineObserver observer, final Clock clock) {
         this.rows = rows;
         this.commands = commands;
         this.batches = batches;
+        this.definitions = definitions;
         this.clock = clock;
         this.readStep = readStep;
         this.permissionSweep = permissionSweep;
