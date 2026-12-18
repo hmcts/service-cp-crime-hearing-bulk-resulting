@@ -26,6 +26,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CallResult;
@@ -98,11 +99,17 @@ class HearingCommandClientIT {
             throws Exception {
         try (RawServer server = new RawServer(true)) {
             final List<Socket> fillers = server.fillAcceptQueue();
-            final CompletableFuture<CallResult> call = CompletableFuture.supplyAsync(() ->
-                    client(Duration.ofSeconds(8), Duration.ofSeconds(5)).post(OPERATION, "att", uri(server), TYPE,
-                            HEADERS, BODY, new SendWindow(System.nanoTime(), Duration.ofMillis(300))));
+            final Duration length = Duration.ofMillis(300);
+            final AtomicLong windowStarted = new AtomicLong();
+            final CompletableFuture<CallResult> call = CompletableFuture.supplyAsync(() -> {
+                final SendWindow window = new SendWindow(System.nanoTime(), length);
+                windowStarted.set(window.preparedNanos());
+                return client(Duration.ofSeconds(8), Duration.ofSeconds(5)).post(OPERATION, "att", uri(server), TYPE,
+                        HEADERS, BODY, window);
+            });
 
-            TimeUnit.MILLISECONDS.sleep(800);
+            await().atMost(PATIENCE).until(() -> windowStarted.get() != 0
+                    && System.nanoTime() - windowStarted.get() > length.multipliedBy(2).toNanos());
             assertThat(call).as("still connecting while the accept queue is full").isNotDone();
             for (final Socket filler : fillers) {
                 filler.close();
