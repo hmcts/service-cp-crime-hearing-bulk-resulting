@@ -44,8 +44,9 @@ public class TemplatePass {
      */
     public Set<UUID> run(final int limit) {
         final Set<UUID> admitted = new LinkedHashSet<>();
-        for (final DueBatch batch : rows.duePendingBatches(limit)) {
-            if (judged.computeIfAbsent(batch.bulkId(), bulkId -> TemplateLinkCheck.intact(rows.storedTemplate(bulkId)))) {
+        for (final DueBatch batch : rows.duePendingBatches(limit, Set.of())) {
+            if (judged.computeIfAbsent(batch.bulkId(),
+                    bulkId -> rows.storedTemplate(bulkId).map(TemplateLinkCheck::intact).orElse(true))) {
                 admitted.add(batch.bulkId());
             } else {
                 final int moved = rows.failTemplateLink(batch.bulkId());

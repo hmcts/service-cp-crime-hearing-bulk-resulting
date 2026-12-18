@@ -141,7 +141,7 @@ public class JdbcHearingRows implements HearingRows {
     }
 
     @Override
-    public List<DueBatch> duePendingBatches(final int limit) {
+    public List<DueBatch> duePendingBatches(final int limit, final Set<UUID> skipped) {
         return jdbcClient.sql("""
                         SELECT h.bulk_id, COALESCE(b.batch_ref, b.bulk_id) AS log_ref
                         FROM bulk_resulting_hearing h
@@ -163,7 +163,7 @@ public class JdbcHearingRows implements HearingRows {
      */
     @Override
     @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
-    public List<TemplateLine> storedTemplate(final UUID bulkId) {
+    public Optional<List<TemplateLine>> storedTemplate(final UUID bulkId) {
         final String json = jdbcClient.sql("SELECT template::text FROM bulk_resulting WHERE bulk_id = :bulkId")
                 .param(BULK_ID, bulkId).query(String.class).single();
         final List<TemplateLine> lines = new ArrayList<>();
@@ -176,7 +176,7 @@ public class JdbcHearingRows implements HearingRows {
             lines.add(new TemplateLine(lineId.isMissingNode() || lineId.isNull() ? null : uuid(lineId), children,
                     null, null, null, null, null, null, null, null));
         }
-        return lines;
+        return Optional.of(lines);
     }
 
     private static UUID uuid(final JsonNode node) {

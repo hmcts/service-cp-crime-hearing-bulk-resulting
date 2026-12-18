@@ -4,7 +4,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.USER;
@@ -13,8 +13,10 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
@@ -26,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -34,6 +37,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.DueBatch;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.PipelinePoller;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
@@ -52,7 +57,6 @@ class TemplatePassIT {
 
     private static final String PERMISSIONS =
             "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions";
-    private static final UUID BROKEN = UUID.fromString("b0000000-0000-4000-8000-0000000000b1");
     private static final UUID SOUND = UUID.fromString("b0000000-0000-4000-8000-0000000000a1");
     private static final UUID HOLDERS = UUID.fromString("b0000000-0000-4000-8000-0000000000c1");
     private static final String A = "aaaaaaaa-aaaa-4aaa-8aaa-000000000001";
@@ -84,10 +88,17 @@ class TemplatePassIT {
     @Autowired
     private PipelinePoller poller;
 
+    @Autowired
+    private HearingRows hearingRows;
+
+    @Value("${bulkresulting.pipeline.workers}")
+    private int workers;
+
     /**
-     * The pass keeps each batch's answer for the context's life, so a test of a new kind of template
-     * uses a new batch.
+     * The pass keeps each batch's answer for the context's life, so every test, and every case of a
+     * parameterised one, seeds its broken batch under a new bulkId.
      */
+    private final UUID broken = UUID.randomUUID();
     private final UUID first = UUID.randomUUID();
     private final UUID second = UUID.randomUUID();
     private final UUID notDue = UUID.randomUUID();
@@ -121,11 +132,11 @@ class TemplatePassIT {
     }
 
     private void brokenBatch(final String template, final String mode) {
-        batch(BROKEN, template, mode, "now() - interval '2 hours'");
-        insert(BROKEN, first, PENDING, "now() - interval '1 second'", "");
-        insert(BROKEN, second, PENDING, "now() - interval '1 second'", "");
-        insert(BROKEN, notDue, PENDING, "now() + interval '1 hour'", "");
-        insert(BROKEN, notTaken, "NOT_TAKEN", "NULL", "");
+        batch(broken, template, mode, "now() - interval '2 hours'");
+        insert(broken, first, PENDING, "now() - interval '1 second'", "");
+        insert(broken, second, PENDING, "now() - interval '1 second'", "");
+        insert(broken, notDue, PENDING, "now() + interval '1 hour'", "");
+        insert(broken, notTaken, "NOT_TAKEN", "NULL", "");
     }
 
     private void batch(final UUID bulkId, final String template, final String mode, final String createdAt) {
@@ -226,7 +237,7 @@ class TemplatePassIT {
             untouched(notDue, PENDING);
             untouched(notTaken, "NOT_TAKEN");
             untouched(soundRow, PENDING);
-            assertThat(batchCounts(BROKEN)).as("rolled up, a row still open").isEqualTo("IN_PROGRESS:4:0:2:1");
+            assertThat(batchCounts(broken)).as("rolled up, a row still open").isEqualTo("IN_PROGRESS:4:0:2:1");
             assertThat(slots()).as("every slot still held by the other batch").isEqualTo(slotsBefore);
             noCall();
         }
@@ -247,6 +258,28 @@ class TemplatePassIT {
         }
 
         @Test
+        void a_broken_batch_behind_more_than_workers_batches_judged_intact_and_waiting_should_still_fail_TEMPLATE_LINK() {
+            holdEverySlot();
+            final List<UUID> waiting = new ArrayList<>();
+            for (int i = 0; i <= workers; i++) {
+                final UUID intact = UUID.randomUUID();
+                batch(intact, SOUND_TEMPLATE, "enforce", "now() - interval '150 minutes'");
+                final UUID row = UUID.randomUUID();
+                insert(intact, row, PENDING, "now() - interval '1 minute'", "");
+                waiting.add(row);
+            }
+            poller.poll();
+            brokenBatch(UNKNOWN_CHILD, "log-only");
+
+            poller.poll();
+
+            failedTemplateLink(first);
+            failedTemplateLink(second);
+            waiting.forEach(row -> untouched(row, PENDING));
+            noCall();
+        }
+
+        @Test
         void the_last_open_rows_failing_should_settle_the_batch_failed() {
             holdEverySlot();
             brokenBatch(UNKNOWN_CHILD, "off");
@@ -254,7 +287,7 @@ class TemplatePassIT {
 
             poller.poll();
 
-            assertThat(batchCounts(BROKEN)).isEqualTo("FAILED:3:0:2:1");
+            assertThat(batchCounts(broken)).isEqualTo("FAILED:3:0:2:1");
             noCall();
         }
 
@@ -334,18 +367,24 @@ class TemplatePassIT {
             noCall();
         }
 
-        @Test
-        void a_stored_link_that_is_not_a_line_id_should_fail_the_poll_as_a_store_fault_and_change_nothing() {
-            final UUID unread = UUID.randomUUID();
-            batch(unread, "[{\"lineId\": null, \"childLineIds\": [7]}]", "off", "now() - interval '2 hours'");
-            insert(unread, first, PENDING, "now() - interval '1 second'", "");
-            insert(unread, second, PENDING, "now() - interval '1 second'", "");
-            jdbc.sql("DELETE FROM bulk_resulting_hearing WHERE hearing_id = :h").param("h", soundRow).update();
+        @ParameterizedTest(name = "{0}")
+        @CsvSource(delimiter = '|', value = {
+            "a link that is a number    | [{\"lineId\": null, \"childLineIds\": [7]}]",
+            "a line id that is a number | [{\"lineId\": 7, \"childLineIds\": []}]"
+        })
+        void a_stored_template_that_cannot_be_read_should_leave_its_batch_unclaimed_and_unchanged_and_others_claimed(
+                final String fault, final String template) {
+            batch(broken, template, "off", "now() - interval '2 hours'");
+            insert(broken, first, PENDING, "now() - interval '1 minute'", "");
+            insert(broken, second, PENDING, "now() - interval '1 minute'", "");
 
-            assertThatThrownBy(poller::poll).isInstanceOf(IllegalStateException.class);
+            assertThatCode(poller::poll).as("a store fault kept to its batch").doesNotThrowAnyException();
+            assertThatCode(poller::poll).as("and on the next poll").doesNotThrowAnyException();
+
             untouched(first, PENDING);
             untouched(second, PENDING);
-            noCall();
+            assertThat(row(soundRow)).as("the sound batch's row still claimed")
+                    .containsEntry(STATUS, "IN_PROGRESS").doesNotContainEntry("inflight_slot", null);
         }
 
         @Test
@@ -355,6 +394,46 @@ class TemplatePassIT {
             assertThat(row(soundRow)).as("claimed and read: usersgroups unavailable, so it backs off")
                     .containsEntry(STATUS, "IN_PROGRESS").containsEntry("attempt", 1).containsEntry(FAILURE_CODE, null)
                     .doesNotContainEntry("inflight_slot", null);
+        }
+    }
+
+    @Nested
+    @DisplayName("The template pass's list (HearingRows.duePendingBatches)")
+    class DueBatchList {
+
+        @Test
+        void the_list_should_be_oldest_due_then_earlier_batch_up_to_the_limit_leaving_out_the_skipped_batches() {
+            jdbc.sql("DELETE FROM bulk_resulting_hearing WHERE hearing_id = :h").param("h", soundRow).update();
+            final UUID older = UUID.randomUUID();
+            final UUID newer = UUID.randomUUID();
+            final UUID later = UUID.randomUUID();
+            final UUID skipped = UUID.randomUUID();
+            final UUID claimed = UUID.randomUUID();
+            final UUID notYetDue = UUID.randomUUID();
+            final UUID ref = UUID.randomUUID();
+            batch(older, "[]", "enforce", "now() - interval '3 hours'");
+            batch(newer, "[]", "enforce", "now() - interval '2 hours'");
+            batch(later, "[]", "enforce", "now() - interval '4 hours'");
+            batch(skipped, "[]", "enforce", "now() - interval '5 hours'");
+            batch(claimed, "[]", "enforce", "now() - interval '5 hours'");
+            batch(notYetDue, "[]", "enforce", "now() - interval '5 hours'");
+            jdbc.sql("UPDATE bulk_resulting SET batch_ref = :r WHERE bulk_id = :b").param("r", ref).param("b", newer)
+                    .update();
+            insert(older, UUID.randomUUID(), PENDING, "now() - interval '5 minutes'", "");
+            insert(newer, UUID.randomUUID(), PENDING, "now() - interval '5 minutes'", "");
+            insert(newer, UUID.randomUUID(), PENDING, "now() - interval '1 minute'", "");
+            insert(later, UUID.randomUUID(), PENDING, "now() - interval '3 minutes'", "");
+            insert(skipped, UUID.randomUUID(), PENDING, "now() - interval '10 minutes'", "");
+            insert(claimed, UUID.randomUUID(), PENDING, "now() - interval '10 minutes'",
+                    "claim_owner = 'another-instance', claim_token = gen_random_uuid(), "
+                            + "claim_expires_at = now() + interval '1 minute', "
+                            + "claim_deadline_at = now() + interval '30 seconds'");
+            insert(notYetDue, UUID.randomUUID(), PENDING, "now() + interval '1 hour'", "");
+
+            assertThat(hearingRows.duePendingBatches(10, Set.of(skipped))).containsExactly(
+                    new DueBatch(older, older), new DueBatch(newer, ref), new DueBatch(later, later));
+            assertThat(hearingRows.duePendingBatches(2, Set.of(skipped))).containsExactly(
+                    new DueBatch(older, older), new DueBatch(newer, ref));
         }
     }
 }

@@ -34,21 +34,25 @@ public interface HearingRows {
 
     /**
      * The template pass's list: the distinct batches with due PENDING rows that no live claim holds,
-     * in the claim's order (oldest due first, then the earlier batch, then the bulkId).
+     * other than the batches the pass leaves out (those it has judged intact or found unreadable), in
+     * the claim's order (oldest due first, then the earlier batch, then the bulkId). A batch judged
+     * broken is listed again while it has such rows, so they are moved.
      *
-     * @param limit the most batches
+     * @param limit   the most batches
+     * @param skipped the batches left out
      * @return the batches
      */
-    List<DueBatch> duePendingBatches(int limit);
+    List<DueBatch> duePendingBatches(int limit, Set<UUID> skipped);
 
     /**
      * The batch's stored template, as far as its links are read: each line's id and child line ids,
      * in order.
      *
      * @param bulkId the batch
-     * @return the lines
+     * @return the lines, or empty when a stored line id or link is not a UUID string (a store fault:
+     *         nothing is guessed)
      */
-    List<TemplateLine> storedTemplate(UUID bulkId);
+    Optional<List<TemplateLine>> storedTemplate(UUID bulkId);
 
     /**
      * The template pass's move (FR-026a; row contract, Template pass): in one transaction, the batch
