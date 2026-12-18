@@ -29,12 +29,15 @@ import java.util.UUID;
  *                                deadline from just before the claim transaction was sent, never after D
  * @param stepAge                 the time since the step started ({@code step_started_at}), on the
  *                                database clock at the claim, or null when no step has started
+ * @param versionRead             the draft version the read step found, L ({@code version_read}), or null
+ *                                when the row has not been read; the share is sent at L + 1
  */
 public record PipelineRow(HearingRowRef ref, int rowVersion, UUID claimToken, Step step, int attempt, int attempts,
                           UUID pendingDefendantId, List<UUID> confirmedDefendantIds, String commandCorrelationId,
                           String repeatUsedCorrelationId, ReadTargets readTargets, Integer inflightSlot,
                           boolean budgetSpent, boolean recheckPassed, BatchFacts batch,
-                          OffsetDateTime claimDeadlineAt, long deadlineNanos, Duration stepAge) {
+                          OffsetDateTime claimDeadlineAt, long deadlineNanos, Duration stepAge,
+                          Integer versionRead) {
 
     /**
      * Copies the list.
@@ -57,6 +60,7 @@ public record PipelineRow(HearingRowRef ref, int rowVersion, UUID claimToken, St
      * @param claimDeadlineAt         D, on the database clock
      * @param deadlineNanos           the monotonic deadline
      * @param stepAge                 the time since the step started, or null
+     * @param versionRead             L, or null when not read
      */
     public PipelineRow {
         confirmedDefendantIds = List.copyOf(confirmedDefendantIds);

@@ -358,7 +358,7 @@ class FaultIT {
                     row.attempt(), row.attempts(), row.pendingDefendantId(), row.confirmedDefendantIds(),
                     row.commandCorrelationId(), row.repeatUsedCorrelationId(), row.readTargets(), row.inflightSlot(),
                     row.budgetSpent(), row.recheckPassed(), row.batch(), row.claimDeadlineAt(), row.deadlineNanos(),
-                    row.stepAge());
+                    row.stepAge(), row.versionRead());
 
             assertThat(rows.recordRepeatSent(other, Duration.ofSeconds(30))).isEmpty();
             assertThat(stored()).isEqualTo(before);

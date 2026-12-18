@@ -44,8 +44,14 @@ class StepPlannerTest {
     @Test
     @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
     void plan_before_the_save_is_confirmed_should_never_send_attendance() {
-        for (final Step step : new Step[] {Step.READ, Step.DRAFT_SENT, Step.SHARE_SENT}) {
+        for (final Step step : new Step[] {Step.READ, Step.DRAFT_SENT}) {
             assertThat(StepPlanner.plan(row(step, null, List.of(), null, 0, false))).isEqualTo(new NextAction.NotBuilt());
         }
+    }
+
+    @Test
+    void plan_with_the_share_recorded_as_sent_should_wait_for_its_outcome() {
+        assertThat(StepPlanner.plan(row(Step.SHARE_SENT, null, List.of(D1, D2), "id", 0, false)))
+                .isEqualTo(new NextAction.AwaitOutcome());
     }
 }

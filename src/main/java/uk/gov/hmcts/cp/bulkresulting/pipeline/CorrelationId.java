@@ -91,6 +91,18 @@ public record CorrelationId(UUID bulkId, UUID hearingId, LocalDate hearingDay, i
     }
 
     /**
+     * The share id of an attempt.
+     *
+     * @param row        the row
+     * @param hearingDay the hearing day
+     * @param attempt    the attempt
+     * @return the id
+     */
+    public static CorrelationId share(final HearingRowRef row, final LocalDate hearingDay, final int attempt) {
+        return new CorrelationId(row.bulkId(), row.hearingId(), hearingDay, attempt, CommandStep.SHARE, null);
+    }
+
+    /**
      * Parses an id from an event; anything else is empty, never an exception.
      *
      * @param value the header value

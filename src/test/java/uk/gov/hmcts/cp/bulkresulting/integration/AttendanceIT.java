@@ -10,6 +10,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
@@ -18,6 +19,7 @@ import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D1;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D2;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.USER;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.attendanceId;
+import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.shareId;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
@@ -59,6 +61,7 @@ class AttendanceIT {
     private static final String COMMAND = "/hearing-command-api/command/api/rest/hearing/hearings";
     private static final String CONTENT_TYPE = "application/vnd.hearing.update-defendant-attendance-on-hearing-day+json";
     private static final String HEARING_QUERY = "/hearing-query-api/query/api/rest/hearing/hearings/";
+    private static final String SHARE_COMMAND = COMMAND + "/[0-9a-f-]+/2026-12-01";
 
     @Container
     @ServiceConnection
@@ -96,6 +99,7 @@ class AttendanceIT {
     void reset() {
         WIREMOCK.resetAll();
         WIREMOCK.stubFor(post(urlPathEqualTo(COMMAND)).willReturn(aResponse().withStatus(202)));
+        WIREMOCK.stubFor(post(urlPathMatching(SHARE_COMMAND)).willReturn(aResponse().withStatus(202)));
         PipelineRows.clear(jdbc);
     }
 
@@ -114,7 +118,7 @@ class AttendanceIT {
     class OneAtATime {
 
         @Test
-        void each_defendant_once_in_order_then_wait_for_the_share() {
+        void each_defendant_once_in_order_then_the_share() {
             final UUID hearing = UUID.randomUUID();
             PipelineRows.batch(jdbc, "NOT_PRESENT");
             PipelineRows.row(jdbc, hearing, "IN_PROGRESS", "DRAFT_SAVED", "");
@@ -148,7 +152,10 @@ class AttendanceIT {
             PipelineRows.confirm(jdbc, hearing, D2);
             poller.poll();
             assertThat(attendanceCalls()).as("D1 under the second case is not sent again").hasSize(2);
+            assertThat(WIREMOCK.findAll(postRequestedFor(urlPathMatching(SHARE_COMMAND)))).as("then the share")
+                    .hasSize(1);
             assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "IN_PROGRESS")
+                    .containsEntry("step", "SHARE_SENT").containsEntry("command_correlation_id", shareId(hearing))
                     .containsEntry("confirmed", D1 + "," + D2).containsEntry("due", false)
                     .containsEntry("unclaimed", true);
             assertThat(PipelineRows.read(jdbc, hearing).get("inflight_slot")).as("slot held for the share").isNotNull();
@@ -216,8 +223,9 @@ class AttendanceIT {
                     WIREMOCK.verify(1, postRequestedFor(urlPathEqualTo(COMMAND))
                             .withRequestBody(equalToJson(body(hearing, defendant, "BY_VIDEO"))));
                 }
-                assertThat(PipelineRows.read(jdbc, hearing)).as("both wait for the share alike")
-                        .containsEntry("status", "IN_PROGRESS").containsEntry("confirmed", D1 + "," + D2);
+                assertThat(PipelineRows.read(jdbc, hearing)).as("both shared alike")
+                        .containsEntry("status", "IN_PROGRESS").containsEntry("confirmed", D1 + "," + D2)
+                        .containsEntry("step", "SHARE_SENT").containsEntry("share_ids", shareId(hearing));
                 assertNoHearingRecordRead(hearing);
             }
         }

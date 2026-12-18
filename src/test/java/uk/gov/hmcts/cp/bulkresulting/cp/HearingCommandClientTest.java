@@ -1,7 +1,10 @@
 package uk.gov.hmcts.cp.bulkresulting.cp;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -11,7 +14,9 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.http.Fault;
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -21,11 +26,17 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.AttendanceCommand;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CallResult;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.CourtClerk;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRowRef;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.SendWindow;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareCommand;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareLineBuilder;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallAttempt;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.submit.AttendanceType;
+import uk.gov.hmcts.cp.bulkresulting.submit.ResultLevel;
+import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 class HearingCommandClientTest {
@@ -34,6 +45,15 @@ class HearingCommandClientTest {
     private static final WireMockServer WIREMOCK = new WireMockServer(Loopback.wireMockOptions());
     private static final AttendanceCommand COMMAND = new AttendanceCommand(PipelineFixtures.SUBMITTER, "corr",
             PipelineFixtures.HEARING, PipelineFixtures.D1, PipelineFixtures.DAY, AttendanceType.IN_PERSON);
+    private static final String SHARE_PATH = PATH + "/" + PipelineFixtures.HEARING + "/" + PipelineFixtures.DAY;
+    private static final String SHARE_TYPE = "application/vnd.hearing.shared-results+json";
+    private static final CourtClerk CLERK = new CourtClerk(PipelineFixtures.SUBMITTER, "Synthetic", "Clerk");
+    private static final ShareCommand SHARE = new ShareCommand(PipelineFixtures.SUBMITTER, "share-corr",
+            PipelineFixtures.HEARING, PipelineFixtures.DAY, 3, CLERK, ShareLineBuilder.lines(
+                    new HearingRowRef(PipelineFixtures.BULK, PipelineFixtures.HEARING),
+                    PipelineFixtures.targetsWithOffences(), List.of(new TemplateLine(UUID.randomUUID(), List.of(),
+                            UUID.randomUUID(), "WDN", "Synthetic", ResultLevel.OFFENCE, "F", null, null, List.of())),
+                    PipelineFixtures.DAY, PipelineFixtures.DAY.plusDays(1), CLERK));
     private static final SendWindow OPEN = new SendWindow(System.nanoTime(), Duration.ofHours(1),
             System.nanoTime() + Duration.ofHours(1).toNanos());
 
@@ -165,5 +185,45 @@ class HearingCommandClientTest {
                 .isEqualTo(expected(CallAttempt.Outcome.NO_ANSWER, null, "reset"));
         assertThat(attempt(guarded)).usingRecursiveComparison().ignoringFields("elapsed")
                 .isEqualTo(expected(CallAttempt.Outcome.NO_ANSWER, null, "send_window"));
+    }
+
+    @Test
+    void the_share_should_be_posted_to_the_hearing_day_as_the_submitter_with_its_exact_body() {
+        WIREMOCK.stubFor(post(urlPathEqualTo(SHARE_PATH)).willReturn(aResponse().withStatus(202)));
+
+        final CallResult result = client(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(5)).share(SHARE, OPEN);
+
+        assertThat(result).isEqualTo(new CallResult.Accepted());
+        WIREMOCK.verify(postRequestedFor(urlPathEqualTo(SHARE_PATH))
+                .withHeader("Content-Type", equalTo(SHARE_TYPE))
+                .withHeader("CJSCPPUID", equalTo(PipelineFixtures.SUBMITTER.toString()))
+                .withHeader("CPPCLIENTCORRELATIONID", equalTo("share-corr"))
+                .withHeader("Content-Length", equalTo(String.valueOf(ShareBody.json(SHARE)
+                        .getBytes(StandardCharsets.UTF_8).length)))
+                .withRequestBody(equalToJson(ShareBody.json(SHARE))));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"202, Accepted", "403, Refused", "503, Uncertain", "409, Rejected"})
+    void each_share_status_should_be_classified(final int status, final String kind) {
+        WIREMOCK.stubFor(post(urlPathEqualTo(SHARE_PATH)).willReturn(aResponse().withStatus(status)));
+
+        assertThat(client(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(5)).share(SHARE, OPEN).getClass()
+                .getSimpleName()).isEqualTo(kind);
+    }
+
+    @Test
+    void a_share_past_its_send_window_should_be_not_sent_and_told_to_the_call_hook_as_the_share() {
+        final CallObserver observer = mock(CallObserver.class);
+        WIREMOCK.stubFor(post(urlPathEqualTo(SHARE_PATH)).willReturn(aResponse().withStatus(202)));
+
+        final CallResult result = new HearingCommandClient(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(2),
+                Duration.ofSeconds(5), observer).share(SHARE, new SendWindow(System.nanoTime()
+                - Duration.ofSeconds(1).toNanos(), Duration.ofMillis(1), System.nanoTime() + Duration.ofHours(1).toNanos()));
+
+        assertThat(result).isEqualTo(new CallResult.NotSent("failure=send-window"));
+        assertThat(attempt(observer)).usingRecursiveComparison().ignoringFields("elapsed")
+                .isEqualTo(new CallAttempt("hearing", "hearing.share-days-results", "pipeline", "share",
+                        CallAttempt.Outcome.NO_ANSWER, null, "send_window", Duration.ZERO, 1, true));
     }
 }

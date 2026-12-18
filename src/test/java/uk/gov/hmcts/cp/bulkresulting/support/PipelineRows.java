@@ -25,6 +25,15 @@ public final class PipelineRows {
               "defendants": [{"defendantId": "%2$s", "masterDefendantId": "%2$s", "offenceIds": []},
                              {"defendantId": "%1$s", "offenceIds": []}]}]""".formatted(D1, D2);
 
+    /** A synthetic stored template of one line, in 003's stored form. */
+    public static final String TEMPLATE = """
+            [{"lineId": "10000000-0000-4000-8000-000000000001", "childLineIds": [],
+              "resultDefinitionId": "20000000-0000-4000-8000-000000000001", "shortCode": "WDN",
+              "resultLabel": "Synthetic withdrawn", "level": "OFFENCE", "category": "F", "prompts": []}]""";
+    /** A synthetic clerk profile, as 003 stores it. */
+    public static final String CLERK = """
+            {"userId": "77777777-7777-4777-8777-777777777777", "firstName": "Synthetic", "lastName": "Clerk"}""";
+
     private PipelineRows() {
     }
 
@@ -42,7 +51,7 @@ public final class PipelineRows {
     }
 
     /**
-     * Seeds a batch.
+     * Seeds a batch with a one-line template and a clerk profile, both synthetic.
      *
      * @param jdbc       the JDBC client
      * @param attendance the batch's attendance
@@ -50,11 +59,13 @@ public final class PipelineRows {
     public static void batch(final JdbcClient jdbc, final String attendance) {
         jdbc.sql("""
                         INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
-                                                    hearing_date, template, attendance_type, status, hearing_count,
-                                                    template_validation_mode)
+                                                    hearing_date, template, attendance_type, court_clerk, status,
+                                                    hearing_count, template_validation_mode)
                         VALUES (:b, :u, 'hash', '11111111-1111-4111-8111-111111111111', DATE '2026-12-01',
-                                DATE '2026-12-01', '[]'::jsonb, :a, 'IN_PROGRESS', 1, 'enforce')""")
-                .param("b", BULK).param("u", USER).param("a", attendance).update();
+                                DATE '2026-12-01', CAST(:t AS jsonb), :a, CAST(:c AS jsonb), 'IN_PROGRESS', 1,
+                                'enforce')""")
+                .param("b", BULK).param("u", USER).param("a", attendance).param("t", TEMPLATE).param("c", CLERK)
+                .update();
     }
 
     /**
@@ -93,7 +104,8 @@ public final class PipelineRows {
                                array_to_string(confirmed_defendant_ids, ',') AS confirmed, command_correlation_id,
                                row_version, claim_token IS NULL AS unclaimed, inflight_slot, attempts,
                                step_started_at IS NOT NULL AS started, next_attempt_at <= now() AS due,
-                               next_attempt_at IS NULL AS not_due
+                               next_attempt_at IS NULL AS not_due,
+                               array_to_string(share_correlation_ids, ',') AS share_ids
                         FROM bulk_resulting_hearing WHERE hearing_id = :h""")
                 .param("h", hearingId).query().singleRow();
     }
@@ -113,6 +125,16 @@ public final class PipelineRows {
                                next_attempt_at = now() - interval '1 second', row_version = row_version + 1
                          WHERE hearing_id = :h""")
                 .param("d", defendant).param("h", hearingId).update();
+    }
+
+    /**
+     * The share correlation id in attempt 1.
+     *
+     * @param hearingId the hearing
+     * @return the id
+     */
+    public static String shareId(final UUID hearingId) {
+        return BULK + ":" + hearingId + ":" + DAY + ":1:share";
     }
 
     /**

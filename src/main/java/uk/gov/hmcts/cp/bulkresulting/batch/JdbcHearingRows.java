@@ -379,7 +379,8 @@ public class JdbcHearingRows implements HearingRows {
                         rs.getObject("log_ref", UUID.class), rs.getObject("court_centre_id", UUID.class),
                         rs.getInt("template_lines")),
                 rs.getObject("claim_deadline_at", OffsetDateTime.class), deadlineNanos,
-                rs.getObject("step_age_millis") == null ? null : Duration.ofMillis(rs.getLong("step_age_millis")));
+                rs.getObject("step_age_millis") == null ? null : Duration.ofMillis(rs.getLong("step_age_millis")),
+                null);
     }
 
     private static List<UUID> uuids(final Array array) throws SQLException {
@@ -432,6 +433,12 @@ public class JdbcHearingRows implements HearingRows {
                 .params(fenceParams(row, row.rowVersion()))
                 .query(Integer.class)
                 .optional());
+    }
+
+    @Override
+    public Optional<Integer> recordShareSent(final PipelineRow row, final String correlationId,
+                                             final Duration eventWait) {
+        return Optional.empty();
     }
 
     @Override

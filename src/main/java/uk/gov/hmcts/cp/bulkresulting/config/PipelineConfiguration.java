@@ -1,5 +1,6 @@
 package uk.gov.hmcts.cp.bulkresulting.config;
 
+import java.time.Clock;
 import java.util.concurrent.ExecutorService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
@@ -8,6 +9,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBatches;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcDraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
@@ -19,6 +21,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadStep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.TemplatePass;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.AccessRecheck;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.Batches;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DispatchGate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DraftOwners;
@@ -105,6 +108,17 @@ public class PipelineConfiguration {
     }
 
     /**
+     * The share's read of its batch.
+     *
+     * @param jdbcClient the JDBC client
+     * @return the reader behind the port
+     */
+    @Bean
+    public Batches batches(final JdbcClient jdbcClient) {
+        return new JdbcBatches(jdbcClient);
+    }
+
+    /**
      * usersgroups' logged-in-user permissions for the access re-check, as the submitter, on their own
      * client and the pipeline's timeouts, with no retry.
      *
@@ -160,23 +174,26 @@ public class PipelineConfiguration {
      *
      * @param rows     the row store
      * @param commands hearing's commands
+     * @param batches  the share's read of its batch
      * @param readStep the read step
      * @param rule     the expired-wait rule
      * @param move     the move to UNCONFIRMED
      * @param pipeline the settings
      * @param observer the pipeline's hook
+     * @param clock    a clock bean when one is given (a test's fixed clock), otherwise the system clock
      * @return the worker
      */
     @Bean
-    public PipelineWorker pipelineWorker(final HearingRows rows, final HearingCommands commands,
+    @SuppressWarnings("checkstyle:ParameterNumber")
+    public PipelineWorker pipelineWorker(final HearingRows rows, final HearingCommands commands, final Batches batches,
                                          final ReadStep readStep, final ExpiredWaitRule rule,
                                          final UnconfirmedMove move, final PipelineProperties pipeline,
-                                         final PipelineObserver observer) {
-        return new PipelineWorker(rows, commands, readStep, new PermissionSweep(rows), rule, move,
+                                         final PipelineObserver observer, final ObjectProvider<Clock> clock) {
+        return new PipelineWorker(rows, commands, batches, readStep, new PermissionSweep(rows), rule, move,
                 new PipelineWorker.Settings(pipeline.eventWait(), pipeline.sendWindow(),
                         pipeline.connectTimeout().plus(pipeline.readTimeout()), pipeline.writeReserve(),
                         new Backoff(pipeline.backoffSteps(), pipeline.backoffRepeat(), pipeline.backoffBudget())),
-                observer);
+                observer, clock.getIfAvailable(Clock::systemUTC));
     }
 
     /**

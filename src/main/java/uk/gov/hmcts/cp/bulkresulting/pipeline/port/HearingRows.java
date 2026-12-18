@@ -79,6 +79,18 @@ public interface HearingRows {
                                            Duration eventWait);
 
     /**
+     * (b): records the share as sent before the call: step SHARE_SENT, the id current and added to
+     * {@code share_correlation_ids} if absent; when the id is new, {@code attempts} is 0 and
+     * {@code step_started_at} now.
+     *
+     * @param row           the claimed row
+     * @param correlationId the share's id
+     * @param eventWait     the deadline from now
+     * @return the new version, or empty when the compare-and-set was lost
+     */
+    Optional<Integer> recordShareSent(PipelineRow row, String correlationId, Duration eventWait);
+
+    /**
      * (b) for 006's REPEAT: sets the repeat marker to the current id and a new deadline.
      *
      * @param row       the claimed row

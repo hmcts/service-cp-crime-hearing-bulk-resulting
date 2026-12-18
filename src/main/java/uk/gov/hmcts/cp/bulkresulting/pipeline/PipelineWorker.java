@@ -1,10 +1,12 @@
 package uk.gov.hmcts.cp.bulkresulting.pipeline;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.Batches;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitDecision;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
@@ -32,12 +34,14 @@ public class PipelineWorker {
 
     private final HearingRows rows;
     private final HearingCommands commands;
+    private final Batches batches;
     private final ReadStep readStep;
     private final PermissionSweep permissionSweep;
     private final ExpiredWaitRule expiredWaitRule;
     private final UnconfirmedMove unconfirmedMove;
     private final Settings settings;
     private final PipelineObserver observer;
+    private final Clock clock;
 
     /**
      * The worker's timings.
@@ -58,19 +62,23 @@ public class PipelineWorker {
      *
      * @param rows            the row store
      * @param commands        hearing's commands
+     * @param batches         the share's read of its batch
      * @param readStep        the read step
      * @param permissionSweep the permission sweep
      * @param expiredWaitRule the expired-wait rule
      * @param unconfirmedMove the move to UNCONFIRMED
      * @param settings        the timings
      * @param observer        the pipeline's hook
+     * @param clock           the clock the share's date is read from, in Europe/London
      */
-    public PipelineWorker(final HearingRows rows, final HearingCommands commands, final ReadStep readStep,
-                          final PermissionSweep permissionSweep, final ExpiredWaitRule expiredWaitRule,
-                          final UnconfirmedMove unconfirmedMove, final Settings settings,
-                          final PipelineObserver observer) {
+    public PipelineWorker(final HearingRows rows, final HearingCommands commands, final Batches batches,
+                          final ReadStep readStep, final PermissionSweep permissionSweep,
+                          final ExpiredWaitRule expiredWaitRule, final UnconfirmedMove unconfirmedMove,
+                          final Settings settings, final PipelineObserver observer, final Clock clock) {
         this.rows = rows;
         this.commands = commands;
+        this.batches = batches;
+        this.clock = clock;
         this.readStep = readStep;
         this.permissionSweep = permissionSweep;
         this.expiredWaitRule = expiredWaitRule;
