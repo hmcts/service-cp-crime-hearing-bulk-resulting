@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -204,6 +205,19 @@ class SearchDraftIT {
             assertThat(ids(search(USER_A, SEARCH_PATH))).contains(hearing(1));
         }
 
+        @ParameterizedTest
+        @ValueSource(strings = {"{\"version\":4,\"hearingId\":\"x\",\"resultLines\":{}}",
+            "{\"version\":4,\"hearingId\":\"x\",\"targets\":[{\"targetId\":\"t\"}]}"})
+        void search_after_a_clerk_empties_the_draft_should_list_the_hearing_again(final String emptied)
+                throws Exception {
+            draft(hearing(1), versioned(3));
+            assertThat(ids(search(USER_A, SEARCH_PATH))).doesNotContain(hearing(1));
+
+            draft(hearing(1), emptied);
+
+            assertThat(ids(search(USER_A, SEARCH_PATH))).contains(hearing(1));
+        }
+
         @Test
         void search_after_a_draft_is_saved_within_the_candidate_cache_window_should_hide_the_hearing()
                 throws Exception {
@@ -331,7 +345,8 @@ class SearchDraftIT {
     }
 
     private static String versioned(final int version) {
-        return "{\"version\":" + version + ",\"hearingId\":\"x\",\"targets\":[{\"targetId\":\"t\"}]}";
+        return "{\"version\":" + version + ",\"hearingId\":\"x\",\"targets\":[{\"targetId\":\"t\"}],"
+                + "\"resultLines\":{\"99999999-9999-4999-8999-000000000001\":{}}}";
     }
 
     private static void draft(final UUID hearingId, final String body) {

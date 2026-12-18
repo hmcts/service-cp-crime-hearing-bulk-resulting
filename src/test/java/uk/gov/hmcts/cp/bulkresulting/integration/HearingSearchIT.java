@@ -184,8 +184,8 @@ class HearingSearchIT {
         insertHearing(batch, hearing(8), "IN_PROGRESS");
         // Hearing 8 is in flight and drafted: counted once, as in flight. Hearing 9 is drafted only, and
         // the committed stub of hearing 11 answers a draft.
-        stubDraft(hearing(8), "{\"version\":1,\"note\":\"DRAFT-CONTENT-MARKER\"}");
-        stubDraft(hearing(9), "{\"version\":2,\"note\":\"DRAFT-CONTENT-MARKER\"}");
+        stubDraft(hearing(8), "{\"version\":1,\"resultLines\":{\"l\":{}},\"note\":\"DRAFT-CONTENT-MARKER\"}");
+        stubDraft(hearing(9), "{\"version\":2,\"resultLines\":{\"l\":{}},\"note\":\"DRAFT-CONTENT-MARKER\"}");
         final ListAppender<ILoggingEvent> logs = new ListAppender<>();
         final Logger logger = (Logger) LoggerFactory.getLogger("uk.gov.hmcts.cp.bulkresulting");
         logs.start();

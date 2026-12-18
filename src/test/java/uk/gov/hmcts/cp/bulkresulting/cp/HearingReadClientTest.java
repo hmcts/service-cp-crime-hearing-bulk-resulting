@@ -181,7 +181,7 @@ class HearingReadClientTest {
         void draft_should_be_read_for_the_day_with_the_exact_media_type() {
             answer(DRAFT_PATH, "{\"targets\": []}");
 
-            assertThat(client.draft(HEARING, DAY, SUBMITTER)).isEqualTo(new QueryResult.Ok<>(new HearingDraft.None()));
+            assertThat(client.draft(HEARING, DAY, SUBMITTER)).isEqualTo(new QueryResult.Ok<>(new HearingDraft.None(0)));
             WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(DRAFT_PATH))
                     .withHeader("Accept", equalTo(DRAFT_TYPE))
                     .withHeader("CJSCPPUID", equalTo(SUBMITTER.toString()))
@@ -190,9 +190,12 @@ class HearingReadClientTest {
 
         @Test
         void draft_should_be_classified_by_the_shared_parser() {
-            answer(DRAFT_PATH, "{\"version\": 3, \"resultLines\": {}}");
+            answer(DRAFT_PATH, "{\"version\": 3, \"resultLines\": {\"99999999-9999-4999-8999-000000000001\": {}}}");
             assertThat(client.draft(HEARING, DAY, SUBMITTER))
                     .isEqualTo(new QueryResult.Ok<>(new HearingDraft.Versioned(3)));
+
+            answer(DRAFT_PATH, "{\"version\": 3, \"resultLines\": {}}");
+            assertThat(client.draft(HEARING, DAY, SUBMITTER)).isEqualTo(new QueryResult.Ok<>(new HearingDraft.None(3)));
 
             answer(DRAFT_PATH, "{\"body\": \"compressed\", \"__metadata__\": {}}");
             assertThat(client.draft(HEARING, DAY, SUBMITTER)).isEqualTo(new QueryResult.Ok<>(new HearingDraft.NotBulks()));

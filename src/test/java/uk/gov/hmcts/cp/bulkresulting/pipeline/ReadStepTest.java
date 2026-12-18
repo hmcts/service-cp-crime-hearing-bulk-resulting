@@ -239,10 +239,20 @@ class ReadStepTest {
         @Test
         void read_with_no_draft_should_record_read_at_version_0_with_the_ids_read() {
             hearingIs(eligible());
-            draftIs(new HearingDraft.None());
+            draftIs(new HearingDraft.None(0));
 
             assertThat(step.read(row())).isEqualTo(new ReadDecision.Recorded(0, TARGETS));
             verify(queries, never()).shareResult(any(), any(), any());
+        }
+
+        @Test
+        void read_with_an_empty_draft_should_record_read_at_its_version_without_reading_the_record() {
+            // A clerk deleted bulk's results: no draft, but a save must follow the day's last version.
+            hearingIs(eligible());
+            draftIs(new HearingDraft.None(4));
+
+            assertThat(step.read(row())).isEqualTo(new ReadDecision.Recorded(4, TARGETS));
+            verifyNoInteractions(owners);
         }
 
         @Test
@@ -337,7 +347,7 @@ class ReadStepTest {
     @Test
     void read_should_ask_hearing_as_the_submitter_for_the_batchs_day() {
         hearingIs(eligible());
-        draftIs(new HearingDraft.None());
+        draftIs(new HearingDraft.None(0));
 
         step.read(row());
 
@@ -352,7 +362,7 @@ class ReadStepTest {
         @Test
         void read_should_recheck_the_submitter_before_any_hearing_query() {
             hearingIs(eligible());
-            draftIs(new HearingDraft.None());
+            draftIs(new HearingDraft.None(0));
 
             assertThat(step.read(row())).isEqualTo(new ReadDecision.Recorded(0, TARGETS));
 

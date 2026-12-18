@@ -229,12 +229,26 @@ class ReadStepIT {
             jdbc.sql("INSERT INTO bulk_draft_owner VALUES (:h, DATE '2026-12-01', 3, :b)")
                     .param("h", hearing).param("b", UUID.randomUUID()).update();
             hearingAnswers(eligible());
-            draftAnswers("{\"version\": 3, \"resultLines\": {}}");
+            draftAnswers("{\"version\": 3, \"resultLines\": {\"99999999-9999-4999-8999-000000000001\": {}}}");
 
             poller.poll();
 
             assertThat(row(hearing)).containsEntry("status", "IN_PROGRESS").containsEntry("step", "READ")
                     .containsEntry("version_read", 3);
+        }
+
+        @Test
+        void an_empty_draft_should_be_read_as_no_draft_at_its_version() {
+            // A clerk deleted bulk's results in Manage Hearing: hearing keeps the draft, empty, at version 4.
+            final UUID hearing = UUID.randomUUID();
+            pending(hearing);
+            hearingAnswers(eligible());
+            draftAnswers("{\"version\": 4, \"resultLines\": {}}");
+
+            poller.poll();
+
+            assertThat(row(hearing)).containsEntry("status", "IN_PROGRESS").containsEntry("step", "READ")
+                    .containsEntry("version_read", 4);
         }
     }
 
@@ -247,7 +261,7 @@ class ReadStepIT {
             final UUID hearing = UUID.randomUUID();
             pending(hearing);
             hearingAnswers(eligible());
-            draftAnswers("{\"version\": 1}");
+            draftAnswers("{\"version\": 1, \"resultLines\": {\"99999999-9999-4999-8999-000000000001\": {}}}");
 
             poller.poll();
 

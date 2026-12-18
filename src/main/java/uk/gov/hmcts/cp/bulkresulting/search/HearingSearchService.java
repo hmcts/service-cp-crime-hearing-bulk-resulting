@@ -352,7 +352,7 @@ public class HearingSearchService {
                                              final BatchSnapshot snapshot) {
             final Integer written = snapshot.versionsWritten().get(hearingId);
             return switch (hearingDraft) {
-                case HearingDraft.None() -> true;
+                case HearingDraft.None none -> true;
                 case HearingDraft.Versioned(int version) -> Integer.valueOf(version).equals(written);
                 case HearingDraft.NotBulks() -> false;
             };

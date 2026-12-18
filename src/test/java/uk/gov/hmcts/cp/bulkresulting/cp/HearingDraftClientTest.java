@@ -39,6 +39,8 @@ class HearingDraftClientTest {
     private static final String USER = "77777777-7777-4777-8777-777777777777";
     private static final CallerContext CALLER = new CallerContext(USER, Optional.of("correlation-1"));
     private static final int ATTEMPTS = 2;
+    private static final String LINES = "\"resultLines\":{\"99999999-9999-4999-8999-000000000001\":"
+            + "{\"resultLineId\":\"99999999-9999-4999-8999-000000000001\"}}";
 
     private final WireMockServer wireMock = new WireMockServer(wireMockOptions());
     private HearingDraftClient client;
@@ -79,7 +81,8 @@ class HearingDraftClientTest {
 
         @Test
         void draft_with_a_whole_number_version_should_be_a_draft_with_that_version() {
-            answer("{\"version\":3,\"targets\":[{\"targetId\":\"t\"}],\"hearingId\":\"" + HEARING + "\"}");
+            answer("{\"version\":3,\"targets\":[{\"targetId\":\"t\"}]," + LINES + ",\"hearingId\":\"" + HEARING
+                    + "\"}");
 
             assertThat(client.draft(HEARING, DAY, CALLER)).isEqualTo(new HearingDraft.Versioned(3));
         }
@@ -87,7 +90,8 @@ class HearingDraftClientTest {
         @Test
         void draft_saved_with_no_day_and_read_for_the_searched_day_should_be_a_draft_with_its_version() {
             // A legacy draft stored with no day matches every day; hearing answers it with a null day.
-            answer("{\"version\":4,\"hearingDay\":null,\"targets\":[],\"hearingId\":\"" + HEARING + "\"}");
+            answer("{\"version\":4,\"hearingDay\":null,\"targets\":[]," + LINES + ",\"hearingId\":\"" + HEARING
+                    + "\"}");
 
             assertThat(client.draft(HEARING, DAY, CALLER)).isEqualTo(new HearingDraft.Versioned(4));
         }
@@ -104,7 +108,17 @@ class HearingDraftClientTest {
         void draft_with_a_targets_array_and_no_version_should_be_no_draft(final String body) {
             answer(body);
 
-            assertThat(client.draft(HEARING, DAY, CALLER)).isEqualTo(new HearingDraft.None());
+            assertThat(client.draft(HEARING, DAY, CALLER)).isEqualTo(new HearingDraft.None(0));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"{\"version\":5,\"resultLines\":{}}", "{\"version\":5,\"hearingId\":\"x\"}"})
+        void draft_with_a_whole_number_version_and_no_result_lines_should_be_no_draft_with_that_version(
+                final String body) {
+            // A clerk deleted bulk's results: hearing keeps the draft, empty, at a higher version.
+            answer(body);
+
+            assertThat(client.draft(HEARING, DAY, CALLER)).isEqualTo(new HearingDraft.None(5));
         }
 
         @ParameterizedTest

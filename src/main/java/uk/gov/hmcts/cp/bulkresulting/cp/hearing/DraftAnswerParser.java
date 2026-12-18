@@ -41,7 +41,7 @@ public final class DraftAnswerParser {
         } else if (body.path("body").isString() && body.path("__metadata__").isObject()) {
             draft = new HearingDraft.NotBulks();
         } else if (body.path("targets").isArray()) {
-            draft = new HearingDraft.None();
+            draft = new HearingDraft.None(0);
         } else {
             throw unusable("a body of no known shape");
         }
