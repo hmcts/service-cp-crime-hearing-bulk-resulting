@@ -33,6 +33,16 @@ class ReadinessPollGateTest {
     }
 
     @Test
+    void accepting_traffic_before_start_should_open_the_gate_only_once_started() {
+        publish(ReadinessState.ACCEPTING_TRAFFIC);
+        assertThat(gate.open()).as("not started yet").isFalse();
+
+        gate.start();
+
+        assertThat(gate.open()).isTrue();
+    }
+
+    @Test
     void the_gate_should_shut_when_the_context_stops_before_the_web_server() {
         gate.start();
         publish(ReadinessState.ACCEPTING_TRAFFIC);

@@ -506,6 +506,17 @@ class PipelineWorkerTest {
         }
 
         @Test
+        void a_run_that_throws_should_still_report_its_step() {
+            final PipelineRow first = row(Step.DRAFT_SAVED, null, List.of(), null, 0, false);
+            final IllegalStateException storeFault = new IllegalStateException("store fault");
+            when(rows.recordAttendanceSent(first, attendanceId(D1), D1, WAIT)).thenThrow(storeFault);
+
+            assertThatThrownBy(() -> worker.run(first)).isSameAs(storeFault);
+
+            verify(observer).stepRunEnded(eq("att"), any(Duration.class));
+        }
+
+        @Test
         void an_uncertain_send_should_be_reported_and_an_accepted_one_not() {
             final PipelineRow first = row(Step.DRAFT_SAVED, null, List.of(), null, 0, false);
             sendable(first, attendanceId(D1), D1);

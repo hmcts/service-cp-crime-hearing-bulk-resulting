@@ -202,6 +202,22 @@ class PipelineHooksIT {
         }
 
         @Test
+        void a_roll_up_that_changes_nothing_should_not_be_reported() {
+            PipelineRows.row(jdbc, first, "PENDING", null, "");
+            PipelineRows.row(jdbc, resumed, "PENDING", null, "next_attempt_at = now() + interval '1 hour'");
+            jdbc.sql("UPDATE bulk_resulting SET hearing_count = 2, failed_count = 1 WHERE bulk_id = :b")
+                    .param("b", BULK).update();
+            final PipelineRow row = claimOnly(first);
+            final Rollup before = rollup();
+
+            assertThat(rows.finish(row, row.rowVersion(), FinalOutcome.DEPENDENCY_UNAVAILABLE, null)).isTrue();
+
+            assertThat(rollup()).as("one row failed, one still open: the batch already said so").isEqualTo(before);
+            assertThat(recording.named("finalMove")).hasSize(1);
+            assertThat(recording.named("batchRolledUp")).isEmpty();
+        }
+
+        @Test
         void a_move_to_shared_elsewhere_should_be_reported() {
             PipelineRows.row(jdbc, first, "PENDING", null, "");
             final PipelineRow row = claimOnly(first);
