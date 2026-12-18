@@ -44,8 +44,8 @@ public class PipelineWorker {
      *
      * @param eventWait    how long a sent command waits for its outcome
      * @param sendWindow   the send window, checked by the write guard
-     * @param callTime     the time a call may take (connect + read timeout), needed before the
-     *                     processing deadline at the pre-send check
+     * @param callTime     the time a call may take (connect + read timeout); the pre-send check needs
+     *                     it plus the write reserve left before the processing deadline
      * @param writeReserve the write reserve: the answer must arrive by the monotonic deadline less it
      * @param backoff      back-off and budget
      */

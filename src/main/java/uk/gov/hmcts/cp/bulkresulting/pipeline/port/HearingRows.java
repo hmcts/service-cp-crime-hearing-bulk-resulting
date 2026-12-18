@@ -89,15 +89,15 @@ public interface HearingRows {
 
     /**
      * The pre-send check: the claim, version and deadline still hold, with a whole call's time (connect
-     * + read timeout) left before the deadline, and a retry's budget is not spent.
+     * + read timeout) plus the write reserve left before the deadline, and a retry's budget is not spent.
      *
      * @param row        the claimed row
      * @param version    the version (b) wrote
      * @param retry      whether this send is a retry
-     * @param callTime   the time that must be left before the deadline: a whole call plus the write reserve
+     * @param timeLeftNeeded the time that must be left before the deadline: a whole call plus the write reserve
      * @return whether the command may be sent
      */
-    boolean mayStillSend(PipelineRow row, int version, boolean retry, Duration callTime);
+    boolean mayStillSend(PipelineRow row, int version, boolean retry, Duration timeLeftNeeded);
 
     /**
      * Releases the claim after an accepted or uncertain call, the row unchanged otherwise.
