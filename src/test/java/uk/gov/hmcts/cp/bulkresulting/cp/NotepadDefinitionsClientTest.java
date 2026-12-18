@@ -8,6 +8,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
@@ -26,6 +28,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -58,6 +61,7 @@ class NotepadDefinitionsClientTest {
     private static final UUID OTHER_BULK = UUID.fromString("b0000000-0000-4000-8000-000000000002");
     private static final LocalDate ON = LocalDate.of(2026, 12, 1);
     private static final Duration HOLD = Duration.ofMinutes(15);
+    private static final int PARALLELISM = 10;
     private static final UUID PARENT = UUID.fromString("20000000-0000-4000-8000-000000000001");
     private static final UUID CHILD = UUID.fromString("20000000-0000-4000-8000-000000000002");
     private static final UUID DATE_PROMPT = UUID.fromString("40000000-0000-4000-8000-000000000001");
@@ -86,9 +90,9 @@ class NotepadDefinitionsClientTest {
              "unscheduled": false}""".formatted(PARENT, CHILD, DATE_PROMPT, ROOM_PROMPT, ADDRESS_PROMPT,
             ADDRESS_PROMPT, ADDRESS_PROMPT);
     private static final ResultDefinition DEFINITION = new ResultDefinition(PARENT, "Enforcement,bulkResulting",
-            List.of(new ResultDefinition.PromptChoice(DATE_PROMPT, "HDATE", "Date of hearing", "DATE", null, List.of()),
-                    new ResultDefinition.PromptChoice(ROOM_PROMPT, "HCROOM", "Courtroom", "INT", "HCROOM", List.of()),
-                    new ResultDefinition.PromptChoice(ADDRESS_PROMPT, "hCHOUSE", "Courthouse", "NAMEADDRESS", null,
+            List.of(new ResultDefinition.PromptChoice(DATE_PROMPT, "HDATE", "Date of hearing", "DATE", null, false, List.of()),
+                    new ResultDefinition.PromptChoice(ROOM_PROMPT, "HCROOM", "Courtroom", "INT", "HCROOM", false, List.of()),
+                    new ResultDefinition.PromptChoice(ADDRESS_PROMPT, "hCHOUSE", "Courthouse", "NAMEADDRESS", null, false,
                             List.of("hCHOUSEOrganisationName", "hCHOUSEPostCode"))),
             List.of(new ResultDefinition.Child(CHILD, "mandatory")));
     /** Reference data's answer for a short code it cannot resolve on the date: no definition. */
@@ -120,7 +124,12 @@ class NotepadDefinitionsClientTest {
     }
 
     private NotepadDefinitionsClient client(final String baseUrl, final Duration readTimeout) {
-        return new NotepadDefinitionsClient(baseUrl, Duration.ofSeconds(2), readTimeout, observer, HOLD, ticker);
+        return client(baseUrl, readTimeout, PARALLELISM);
+    }
+
+    private NotepadDefinitionsClient client(final String baseUrl, final Duration readTimeout, final int parallelism) {
+        return new NotepadDefinitionsClient(baseUrl, Duration.ofSeconds(2), readTimeout, observer, HOLD, ticker,
+                parallelism);
     }
 
     private static void answer(final String shortCode, final ResponseDefinitionBuilder answer) {
@@ -204,6 +213,25 @@ class NotepadDefinitionsClientTest {
         }
 
         @ParameterizedTest
+        @ValueSource(strings = {"{\"originalText\": \"zzzz\"}", "{\"resultDefinitionId\": null}"})
+        void a_definition_id_absent_or_null_should_be_no_definition(final String body) {
+            answer(okJson(body));
+
+            assertThat(read()).isEqualTo(new QueryResult.Ok<>(Optional.empty()));
+        }
+
+        @Test
+        void a_hidden_choice_should_be_read_as_hidden() {
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
+                    + DATE_PROMPT + "\", \"promptRef\": \"secret\", \"label\": \"Secret\", \"type\": \"TXT\","
+                    + " \"hidden\": true}]}"));
+
+            assertThat(read()).isEqualTo(new QueryResult.Ok<>(Optional.of(new ResultDefinition(PARENT, null,
+                    List.of(new ResultDefinition.PromptChoice(DATE_PROMPT, "secret", "Secret", "TXT", null, true,
+                            List.of())), List.of()))));
+        }
+
+        @ParameterizedTest
         @CsvSource({"401, Refused", "403, Refused", "408, Unavailable", "429, Unavailable", "500, Unavailable",
             "503, Unavailable", "400, Rejected", "404, Rejected"})
         void each_status_should_be_classified(final int status, final String kind) {
@@ -214,7 +242,12 @@ class NotepadDefinitionsClientTest {
 
         @ParameterizedTest
         @ValueSource(strings = {"[]", "\"text\"",
-            "{\"resultDefinitionId\": \"not-a-uuid\"}",
+            "{\"resultDefinitionId\": \"not-a-uuid\"}", "{\"resultDefinitionId\": \"\"}",
+            "{\"resultDefinitionId\": \" \"}", "{\"resultDefinitionId\": 7}",
+            "{\"resultDefinitionId\": \"20000000-0000-4000-8000-000000000001\", \"promptChoices\": [{\"code\":"
+                + " \"30000000-0000-4000-8000-000000000001\", \"type\": \"NAMEADDRESS\", \"children\": [{}]}]}",
+            "{\"resultDefinitionId\": \"20000000-0000-4000-8000-000000000001\","
+                + " \"childResultDefinitions\": [{\"code\": \"20000000-0000-4000-8000-000000000002\"}]}",
             "{\"resultDefinitionId\": \"20000000-0000-4000-8000-000000000001\", \"promptChoices\": {}}",
             "{\"resultDefinitionId\": \"20000000-0000-4000-8000-000000000001\", \"promptChoices\": [1]}",
             "{\"resultDefinitionId\": \"20000000-0000-4000-8000-000000000001\", \"promptChoices\": [{}]}",
@@ -284,6 +317,60 @@ class NotepadDefinitionsClientTest {
     }
 
     @Nested
+    class UnexpectedFailure {
+
+        /** A client whose first read ends in an exception the transport does not classify. */
+        private NotepadDefinitionsClient failingOnce(final AtomicInteger reads) {
+            return new NotepadDefinitionsClient(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(2),
+                    Duration.ofSeconds(5), observer, HOLD, ticker, PARALLELISM) {
+                @Override
+                public QueryResult<Optional<ResultDefinition>> definition(final String shortCode,
+                                                                          final LocalDate orderedDate,
+                                                                          final UUID submitterId) {
+                    if (reads.getAndIncrement() == 0) {
+                        sleep();
+                        throw new IllegalStateException("unexpected");
+                    }
+                    return new QueryResult.Ok<>(Optional.empty());
+                }
+            };
+        }
+
+        private static void sleep() {
+            try {
+                Thread.sleep(300);
+            } catch (final InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        @Test
+        void an_unexpected_exception_should_never_leave_a_caller_waiting_and_should_not_be_held() {
+            final AtomicInteger reads = new AtomicInteger();
+            final NotepadDefinitionsClient failing = failingOnce(reads);
+
+            assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+                try (ExecutorService pool = Executors.newFixedThreadPool(3)) {
+                    final List<CompletableFuture<QueryResult<Map<String, ResultDefinition>>>> asked = List.of(
+                            CompletableFuture.supplyAsync(() -> failing.definitions(BULK, List.of("BWTD"), ON,
+                                    SUBMITTER), pool),
+                            CompletableFuture.supplyAsync(() -> failing.definitions(BULK, List.of("BWTD"), ON,
+                                    SUBMITTER), pool),
+                            CompletableFuture.supplyAsync(() -> failing.definitions(BULK, List.of("BWTD"), ON,
+                                    SUBMITTER), pool));
+                    assertThat(asked).allSatisfy(each -> assertThat(each.get())
+                            .isEqualTo(new QueryResult.Unreadable<>()));
+                }
+                assertThat(failing.definitions(BULK, List.of("BWTD"), ON, SUBMITTER)).as("read again, not held")
+                        .isEqualTo(new QueryResult.Ok<>(Map.of()));
+                assertThat(failing.definitions(BULK, List.of("BWTD"), ON, SUBMITTER)).as("the usable answer held")
+                        .isEqualTo(new QueryResult.Ok<>(Map.of()));
+            });
+            assertThat(reads.get()).isEqualTo(2);
+        }
+    }
+
+    @Nested
     class HeldPerBatch {
 
         private QueryResult<Map<String, ResultDefinition>> definitions(final UUID bulkId,
@@ -333,14 +420,13 @@ class NotepadDefinitionsClientTest {
         }
 
         @Test
-        void the_first_failed_read_should_be_the_result_and_never_held() {
+        void the_first_failed_read_in_template_order_should_be_the_result_and_never_held() {
             answer(okJson(BODY));
             answer("ZZZZ", aResponse().withStatus(503));
-            answer("NEVER", okJson(UNRESOLVED));
+            answer("LATER", aResponse().withStatus(403));
 
-            assertThat(definitions(BULK, List.of("BWTD", "ZZZZ", "NEVER")))
+            assertThat(definitions(BULK, List.of("BWTD", "ZZZZ", "LATER")))
                     .isEqualTo(new QueryResult.Unavailable<>("status=503"));
-            assertThat(reads("NEVER")).as("no read after the first failure").isZero();
 
             answer("ZZZZ", okJson(UNRESOLVED));
 
@@ -363,6 +449,61 @@ class NotepadDefinitionsClientTest {
             answer(okJson("[]"));
 
             assertThat(definitions(BULK, List.of("BWTD"))).isEqualTo(new QueryResult.Unreadable<>());
+        }
+
+        @Test
+        void a_malformed_answer_asked_for_at_once_should_be_unreadable_for_every_caller_and_not_held() {
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
+                    + ADDRESS_PROMPT + "\", \"type\": \"NAMEADDRESS\", \"children\": [{}]}]}").withFixedDelay(300));
+
+            assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+                try (ExecutorService pool = Executors.newFixedThreadPool(4)) {
+                    final List<CompletableFuture<QueryResult<Map<String, ResultDefinition>>>> asked = List.of(
+                            CompletableFuture.supplyAsync(() -> definitions(BULK, List.of("BWTD")), pool),
+                            CompletableFuture.supplyAsync(() -> definitions(BULK, List.of("BWTD")), pool),
+                            CompletableFuture.supplyAsync(() -> definitions(BULK, List.of("BWTD")), pool));
+
+                    assertThat(asked).allSatisfy(each -> assertThat(each.get())
+                            .isEqualTo(new QueryResult.Unreadable<>()));
+                }
+            });
+            answer(okJson(BODY));
+
+            assertThat(definitions(BULK, List.of("BWTD"))).isEqualTo(new QueryResult.Ok<>(Map.of("BWTD", DEFINITION)));
+            assertThat(definitions(BULK, List.of("BWTD"))).isEqualTo(new QueryResult.Ok<>(Map.of("BWTD", DEFINITION)));
+            assertThat(reads("BWTD")).as("the malformed answer not held, the good one held").isEqualTo(2);
+        }
+
+        @Test
+        void the_short_codes_not_yet_held_should_be_read_in_parallel() {
+            final List<String> shortCodes = List.of("AAAA", "BBBB", "CCCC", "DDDD");
+            shortCodes.forEach(shortCode -> answer(shortCode, okJson(UNRESOLVED).withFixedDelay(1000)));
+
+            final long started = System.nanoTime();
+            assertThat(definitions(BULK, shortCodes)).isEqualTo(new QueryResult.Ok<>(Map.of()));
+
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).as("about one read's time, not four")
+                    .isLessThan(Duration.ofMillis(3000));
+            assertThat(shortCodes).allSatisfy(shortCode -> assertThat(reads(shortCode)).isEqualTo(1));
+        }
+
+        @Test
+        void at_most_the_parallelism_should_be_read_at_once() {
+            notepad = client(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(5), 2);
+            final List<String> shortCodes = List.of("AAAA", "BBBB", "CCCC", "DDDD");
+            shortCodes.forEach(shortCode -> answer(shortCode, okJson(UNRESOLVED).withFixedDelay(500)));
+
+            final long started = System.nanoTime();
+            assertThat(definitions(BULK, shortCodes)).isEqualTo(new QueryResult.Ok<>(Map.of()));
+
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).as("two rounds of two")
+                    .isGreaterThanOrEqualTo(Duration.ofMillis(950));
+        }
+
+        @Test
+        void a_parallelism_below_1_should_be_refused() {
+            assertThatThrownBy(() -> client(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(5), 0))
+                    .isInstanceOf(IllegalArgumentException.class);
         }
 
         @Test

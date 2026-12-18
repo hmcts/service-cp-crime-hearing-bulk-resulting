@@ -108,7 +108,7 @@ class OutageIT {
         @Primary
         ResultDefinitions referenceDataOnItsOwnServer(final PipelineProperties pipeline) {
             return new NotepadDefinitionsClient(Loopback.baseUrl(REFERENCE_DATA_PORT), pipeline.connectTimeout(),
-                    pipeline.readTimeout(), new NoOpCallObserver(), pipeline.backoffBudget(), HOLD_TIME);
+                    pipeline.readTimeout(), new NoOpCallObserver(), pipeline.backoffBudget(), HOLD_TIME, 10);
         }
     }
 

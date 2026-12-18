@@ -41,14 +41,17 @@ public record ResultDefinition(UUID id, String resultDefinitionGroup, List<Promp
      * @param type          the prompt's type ({@code TXT}, {@code DATE}, {@code NAMEADDRESS}, …)
      * @param componentType the component the hearing user interface draws ({@code HCROOM}, {@code ONEOF}, …);
      *                      null when absent
+     * @param hidden        whether the choice is {@code hidden}, which the hearing user interface types
+     *                      {@code HIDDEN}
      * @param childRefs     the references of the choice's {@code children} (a name and address's parts, a
      *                      one-of's alternatives), in order
      */
     public record PromptChoice(UUID code, String promptRef, String label, String type, String componentType,
-                               List<String> childRefs) {
+                               boolean hidden, List<String> childRefs) {
 
         private static final Set<String> NAME_AND_ADDRESS = Set.of("NAMEADDRESS", "ADDRESS");
         private static final String ONE_OF = "ONEOF";
+        private static final String HIDDEN = "HIDDEN";
 
         /**
          * Copies the list.
@@ -58,6 +61,7 @@ public record ResultDefinition(UUID id, String resultDefinitionGroup, List<Promp
          * @param label         the label
          * @param type          the type
          * @param componentType the component type, or null
+         * @param hidden        whether the choice is hidden
          * @param childRefs     the children's references
          */
         public PromptChoice {
@@ -65,13 +69,31 @@ public record ResultDefinition(UUID id, String resultDefinitionGroup, List<Promp
         }
 
         /**
-         * The type the hearing user interface gives the prompt, and so the draft: the component type when
-         * there is one, else the type.
+         * The type the hearing user interface gives the prompt, and so the draft, as its prompt choice patch
+         * does: {@code HIDDEN} for a hidden choice, else the component type when there is one, else the type.
          *
          * @return the draft prompt's type
          */
         public String draftType() {
-            return componentType == null ? type : componentType;
+            final String draftType;
+            if (hidden) {
+                draftType = HIDDEN;
+            } else if (componentType == null) {
+                draftType = type;
+            } else {
+                draftType = componentType;
+            }
+            return draftType;
+        }
+
+        /**
+         * The type of a name and address group in the draft: {@code HIDDEN} for a hidden choice, else the
+         * choice's type.
+         *
+         * @return the group's type
+         */
+        public String groupType() {
+            return hidden ? HIDDEN : type;
         }
 
         /**

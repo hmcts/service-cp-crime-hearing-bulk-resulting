@@ -54,12 +54,13 @@ read as false), `autoPopulateBooleanResult` only when the template line has it. 
 **Draft prompts**: in template order, each template prompt matched by `promptRef` to a prompt
 choice's `promptRef` in reference data's notepad answer for the line's short code (below), the answer
 Manage Hearing builds its form from, and written `{type, label, value, welshValue, promptId,
-promptRef}`: `type` the choice's `componentType` when it has one, else its `type` (as Manage Hearing
-types its form: a courtroom is `HCROOM`, not `INT`), `label`, `value`, `welshValue` (only when the
+promptRef}`: `type` `HIDDEN` when the choice is `hidden`, else its `componentType` when it has one,
+else its `type` (as Manage Hearing's prompt choice patch types its form: a courtroom is `HCROOM`, not
+`INT`, and `hidden` is applied after the component type, so it wins), `label`, `value`, `welshValue` (only when the
 template prompt has one) and `promptId` (= the template prompt's `id`) as the template holds them. A
 name and address choice (`type` `NAMEADDRESS` or `ADDRESS`, with `children`) arrives as its parts:
 template prompts matching its `children[].promptRef` are grouped, at the first part's place, under one
-prompt `{type: the choice's type, label: the choice's label, value: [parts], promptId: the choice's
+prompt `{type: the choice's type (`HIDDEN` when the choice is hidden), label: the choice's label, value: [parts], promptId: the choice's
 code, promptRef: the choice's promptRef}`, each part written `{type: "TXT", label, value, welshValue,
 promptId, promptRef}`; nothing is inferred from `referenceDataKey`.
 Values are strings as the template holds them (DATE `yyyy-MM-dd`, FIXL the list text). That holds for
@@ -107,15 +108,20 @@ command checks the user's access to the hearing before queueing (403).
 
 The notepad parse is the answer the hearing user interface builds its result form from, so the draft's
 prompt types, name and address grouping and child rule types are the form's. It is read as the
-submitter before the save, one call per distinct short code of the template per batch: a usable answer
-(a definition or none) is held in memory by batch, short code and date for the back-off budget (15 min)
-and shared by the batch's hearings, including those asking at once; a failed read is not held, and the
-first short code whose read fails gives the save's call result (FR-034). An answer whose
+submitter before the save, one call per distinct short code of the template per batch on each instance
+while the answer is held: a usable answer (a definition or none) is held in memory by batch, short code
+and date for the back-off budget (15 min) and shared by the batch's hearings, including those asking at
+once; after the budget, a restart, an eviction (at most 10,000 answers are held) or on another instance
+it is read again. A failed read is not held, nor is a read that ends in an unexpected error, which is
+unreadable for every caller sharing it. The short codes not yet held are read in parallel, at most
+`CP_PARALLELISM` at once, so the save spends about one query's time on reference data and the start-up
+rule on query timeouts (above) still holds; the first short code, in template order, whose read fails
+gives the save's call result (FR-034). An answer whose
 `resultDefinitionId` is not the template line's, or no definition, → TECHNICAL_FAILURE (TEMPLATE_LINK).
 
 | Query | Path | Accept | Fields read |
 |---|---|---|---|
-| `referencedata.notepad.parse-result-definition` (003's call 7; once per distinct short code of the template per batch) | `GET /definition?originalText={shortCode}&orderedDate={hearingDate}&hearingJurisdiction=MAGISTRATES` | `application/vnd.referencedata.notepad.parse-result-definition+json` | `resultDefinitionId` (absent: no definition for the short code on the date), `resultDefinitionGroup`, `promptChoices[]` (`code`, `promptRef`, `label`, `type`, `componentType`, `children[].promptRef`), `childResultDefinitions[]` (`code`, `ruleType`). Not an object, a malformed `resultDefinitionId`, a list that is not an array of objects, a prompt choice with no `code` or `type`, or a child definition with no `code` is an unreadable answer |
+| `referencedata.notepad.parse-result-definition` (003's call 7; once per distinct short code of the template per batch on each instance while held) | `GET /definition?originalText={shortCode}&orderedDate={hearingDate}&hearingJurisdiction=MAGISTRATES` | `application/vnd.referencedata.notepad.parse-result-definition+json` | `resultDefinitionId` (absent or null: no definition for the short code on the date), `resultDefinitionGroup`, `promptChoices[]` (`code`, `promptRef`, `label`, `type`, `componentType`, `hidden`, `children[].promptRef`), `childResultDefinitions[]` (`code`, `ruleType`). Not an object, a `resultDefinitionId` that is blank or not a UUID, a list that is not an array of objects, a prompt choice with no `code` or `type`, a choice's child with no `promptRef`, or a child definition with no `code` or `ruleType` is an unreadable answer |
 
 ## usersgroups (always: the submit is behind the permission from the start, 003 FR-036a)
 

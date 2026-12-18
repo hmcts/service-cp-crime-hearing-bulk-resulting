@@ -102,7 +102,7 @@ public class PipelineConfiguration {
     /**
      * Reference data's notepad definitions for the save, as the submitter, on their own client and the
      * pipeline's timeouts, with no retry; each short code's answer is held for its batch for the back-off
-     * budget.
+     * budget, and the short codes not yet held are read at most the Common Platform parallelism at once.
      *
      * @param properties the service settings
      * @param pipeline   the pipeline settings
@@ -115,7 +115,8 @@ public class PipelineConfiguration {
                                                final PipelineProperties pipeline, final CallObserver observer,
                                                final ObjectProvider<Ticker> ticker) {
         return new NotepadDefinitionsClient(properties.cp().baseUrl(), pipeline.connectTimeout(),
-                pipeline.readTimeout(), observer, pipeline.backoffBudget(), ticker.getIfAvailable(Ticker::systemTicker));
+                pipeline.readTimeout(), observer, pipeline.backoffBudget(), ticker.getIfAvailable(Ticker::systemTicker),
+                properties.cp().parallelism());
     }
 
     /**

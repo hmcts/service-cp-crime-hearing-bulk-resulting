@@ -111,7 +111,7 @@ class DraftBuilderTest {
 
     private static ResultDefinition.PromptChoice choice(final String ref, final String type,
                                                         final String componentType) {
-        return new ResultDefinition.PromptChoice(PROMPT_ID, ref, "Choice " + ref, type, componentType, List.of());
+        return new ResultDefinition.PromptChoice(PROMPT_ID, ref, "Choice " + ref, type, componentType, false, List.of());
     }
 
     @ParameterizedTest(name = "{0}")
@@ -274,7 +274,7 @@ class DraftBuilderTest {
             final List<TemplateLine> template = List.of(line(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE",
                     List.of(prompt(PROMPT_ID, "payeeAddress9", "1 Synthetic Street"))));
             final Map<String, ResultDefinition> definitions = Map.of("ONE", definition(PARENT_DEFINITION, List.of(),
-                    new ResultDefinition.PromptChoice(PROMPT_ID, "payee", "Payee", "ADDRESS", null,
+                    new ResultDefinition.PromptChoice(PROMPT_ID, "payee", "Payee", "ADDRESS", null, false,
                             List.of("payeeAddress1"))));
 
             assertThat(DraftBuilder.lines(ROW, oneOffence(), template, definitions, ORDERED))
@@ -286,7 +286,7 @@ class DraftBuilderTest {
             final List<TemplateLine> template = List.of(line(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE",
                     List.of(prompt(PROMPT_ID, "payee", "Synthetic payee"))));
             final Map<String, ResultDefinition> definitions = Map.of("ONE", definition(PARENT_DEFINITION, List.of(),
-                    new ResultDefinition.PromptChoice(PROMPT_ID, "payee", "Payee", "NAMEADDRESS", null,
+                    new ResultDefinition.PromptChoice(PROMPT_ID, "payee", "Payee", "NAMEADDRESS", null, false,
                             List.of("payeeOrganisationName"))));
 
             assertThat(DraftBuilder.lines(ROW, oneOffence(), template, definitions, ORDERED))
@@ -300,7 +300,7 @@ class DraftBuilderTest {
                     List.of(prompt(PROMPT_ID, promptRef, "true"))));
             final Map<String, ResultDefinition> definitions = Map.of("ONE", definition(PARENT_DEFINITION, List.of(),
                     new ResultDefinition.PromptChoice(PROMPT_ID, "defendantExcusedAttendanceAtNextHearing",
-                            "Defendant excused attendance at next hearing", "BOOLEAN", "ONEOF",
+                            "Defendant excused attendance at next hearing", "BOOLEAN", "ONEOF", false,
                             List.of("defendantExcusedAttendanceAtNextHearing", "defendantToAttendTheNextHearing"))));
 
             assertThat(DraftBuilder.lines(ROW, oneOffence(), template, definitions, ORDERED))
@@ -386,8 +386,8 @@ class DraftBuilderTest {
                             prompt(addressPrompt, "payeePostCode", "ZZ99 9ZZ"))));
             final Map<String, ResultDefinition> definitions = Map.of("ONE", definition(PARENT_DEFINITION,
                     List.of(),
-                    new ResultDefinition.PromptChoice(PROMPT_ID, "amount", "Amount", "CURR", null, List.of()),
-                    new ResultDefinition.PromptChoice(addressPrompt, "payee", "Payee", "ADDRESS", null,
+                    new ResultDefinition.PromptChoice(PROMPT_ID, "amount", "Amount", "CURR", null, false, List.of()),
+                    new ResultDefinition.PromptChoice(addressPrompt, "payee", "Payee", "ADDRESS", null, false,
                             List.of("payeeAddress1", "payeeAddress2", "payeePostCode"))));
 
             final List<DraftLine> lines = built(DraftBuilder.lines(ROW, oneOffence(), template, definitions,
@@ -414,7 +414,7 @@ class DraftBuilderTest {
             final List<TemplateLine> template = List.of(line(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE",
                     List.of(prompt(room, "HCROOM", "Courtroom 02"), prompt(PROMPT_ID, "reasons", "Synthetic"))));
             final Map<String, ResultDefinition> definitions = Map.of("ONE", definition(PARENT_DEFINITION, List.of(),
-                    new ResultDefinition.PromptChoice(room, "HCROOM", "Courtroom", "INT", "HCROOM", List.of()),
+                    new ResultDefinition.PromptChoice(room, "HCROOM", "Courtroom", "INT", "HCROOM", false, List.of()),
                     choice("reasons", "TXT", null)));
 
             final List<DraftLine> lines = built(DraftBuilder.lines(ROW, oneOffence(), template, definitions,
@@ -422,6 +422,30 @@ class DraftBuilderTest {
 
             assertThat(lines.getFirst().prompts()).extracting(prompt -> ((DraftPrompt.Single) prompt).type())
                     .containsExactly("HCROOM", "TXT");
+        }
+
+        @Test
+        void a_hidden_choice_should_be_typed_hidden_as_manage_hearing_types_it_whatever_its_component_type() {
+            final UUID room = UUID.fromString("30000000-0000-4000-8000-000000000003");
+            final UUID addressPrompt = UUID.fromString("30000000-0000-4000-8000-000000000002");
+            final List<TemplateLine> template = List.of(line(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE",
+                    List.of(prompt(room, "HCROOM", "Courtroom 02"), prompt(PROMPT_ID, "secret", "Synthetic"),
+                            prompt(addressPrompt, "payeeAddress1", "1 Synthetic Street"))));
+            final Map<String, ResultDefinition> definitions = Map.of("ONE", definition(PARENT_DEFINITION, List.of(),
+                    new ResultDefinition.PromptChoice(room, "HCROOM", "Courtroom", "INT", "HCROOM", true, List.of()),
+                    new ResultDefinition.PromptChoice(PROMPT_ID, "secret", "Secret", "TXT", null, true, List.of()),
+                    new ResultDefinition.PromptChoice(addressPrompt, "payee", "Payee", "ADDRESS", null, true,
+                            List.of("payeeAddress1"))));
+
+            final List<DraftLine> lines = built(DraftBuilder.lines(ROW, oneOffence(), template, definitions,
+                    ORDERED));
+
+            final JsonNode prompts = body(lines, 1).path("resultLines").path(lines.getFirst().resultLineId().toString())
+                    .path("resultPrompts");
+            assertThat(prompts.valueStream().map(prompt -> prompt.path("type").asString()).toList())
+                    .containsExactly("HIDDEN", "HIDDEN", "HIDDEN");
+            assertThat(prompts.get(2).path("value").get(0).path("type").asString()).as("a part stays TXT")
+                    .isEqualTo("TXT");
         }
 
         @Test
@@ -434,7 +458,7 @@ class DraftBuilderTest {
                             prompt(PROMPT_ID, "other", "No Welsh"))));
             final Map<String, ResultDefinition> definitions = Map.of("ONE", definition(PARENT_DEFINITION, List.of(),
                     choice("reasons", "TXT", null), choice("other", "TXT", null),
-                    new ResultDefinition.PromptChoice(addressPrompt, "payee", "Payee", "ADDRESS", null,
+                    new ResultDefinition.PromptChoice(addressPrompt, "payee", "Payee", "ADDRESS", null, false,
                             List.of("payeeAddress1"))));
 
             final List<DraftLine> lines = built(DraftBuilder.lines(ROW, oneOffence(), template, definitions,

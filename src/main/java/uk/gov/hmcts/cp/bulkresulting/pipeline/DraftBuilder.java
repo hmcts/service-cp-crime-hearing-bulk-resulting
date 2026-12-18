@@ -19,7 +19,8 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplatePrompt;
  * definition), the definition's group and its prompts in the draft's typed form. Each line's definition
  * is reference data's notepad answer for its short code, the answer the hearing user interface builds
  * its form from. Each template prompt is matched by {@code promptRef} to a prompt choice's
- * {@code promptRef} and typed with the choice's component type, else its type; the parts of a name and
+ * {@code promptRef} and typed as the form types it ({@code HIDDEN} for a hidden choice, else the
+ * choice's component type, else its type); the parts of a name and
  * address ({@code NAMEADDRESS}, {@code ADDRESS}) match the choice's children and are grouped under the
  * choice at the first part's place. A short code with no definition on the date, or one whose
  * definition is not the template line's, a prompt with no prompt choice, a prompt of a one-of
@@ -186,7 +187,7 @@ public final class DraftBuilder {
                                         final List<Integer> indexes) {
         final ResultDefinition.PromptChoice choice = matched.get(indexes.getFirst()).choice();
         return choice.isNameAndAddress()
-                ? new DraftPrompt.Group(choice.type(), choice.label(),
+                ? new DraftPrompt.Group(choice.groupType(), choice.label(),
                         indexes.stream().map(index -> single(PART_TYPE, prompts.get(index))).toList(), choice.code(),
                         choice.promptRef())
                 : single(choice.draftType(), prompts.get(indexes.getFirst()));

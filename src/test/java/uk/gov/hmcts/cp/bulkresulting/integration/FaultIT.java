@@ -275,7 +275,7 @@ class FaultIT {
                                   final Duration sendWindow, final Backoff backoff) {
         return new PipelineWorker(rows, commands, new JdbcBatches(jdbc), new NotepadDefinitionsClient(
                 Loopback.baseUrl(WIREMOCK), CONNECT, READ, new NoOpCallObserver(), backoff.budget(),
-                Ticker.systemTicker()), readStep, new PermissionSweep(rows), rule,
+                Ticker.systemTicker(), 10), readStep, new PermissionSweep(rows), rule,
                 new UnreachableUnconfirmedMove(), new PipelineWorker.Settings(EVENT_WAIT, sendWindow,
                         CONNECT.plus(READ), RESERVE, backoff), new NoOpPipelineObserver(), Clock.systemUTC());
     }

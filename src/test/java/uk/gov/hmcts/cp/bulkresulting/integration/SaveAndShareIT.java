@@ -431,11 +431,11 @@ class SaveAndShareIT {
     }
 
     @Nested
-    @DisplayName("Reference data read once per short code per batch (SC-002)")
+    @DisplayName("Reference data read once per short code per batch on an instance while held (SC-002)")
     class NotepadReads {
 
         @Test
-        void the_saves_of_a_batchs_hearings_should_read_each_short_code_once() {
+        void the_saves_of_a_batchs_hearings_should_read_each_short_code_once_until_the_hold_ends() {
             final List<UUID> hearings = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
             batch(YESTERDAY);
             hearings.forEach(hearing -> read(hearing, 0));
@@ -447,6 +447,15 @@ class SaveAndShareIT {
             assertThat(hearings).allSatisfy(hearing -> assertThat(stored(hearing)).containsEntry("step", "DRAFT_SENT"));
             assertThat(notepadReads("BWTD")).isEqualTo(1);
             assertThat(notepadReads("BAILC")).isEqualTo(1);
+
+            final UUID later = UUID.randomUUID();
+            ticker.advance(Duration.ofMinutes(15).plusSeconds(1));
+            read(later, 0);
+            poller.poll();
+
+            assertThat(stored(later)).containsEntry("step", "DRAFT_SENT");
+            assertThat(List.of(notepadReads("BWTD"), notepadReads("BAILC"))).as("read again once the hold has ended")
+                    .containsExactly(2, 2);
         }
     }
 
