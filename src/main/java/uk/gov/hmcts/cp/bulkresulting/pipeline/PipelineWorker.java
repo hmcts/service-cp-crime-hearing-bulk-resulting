@@ -109,14 +109,14 @@ public class PipelineWorker {
                 }
                 case ReadDecision.BackOff backOff -> {
                     if (!rows.backOff(row, settings.backoff().delay(row.attempts() + 1), settings.backoff().budget(),
-                            backOff.detail(), false)) {
+                            backOff.detail(), backOff.recheckPassed())) {
                         lost(row, "back-off");
                     }
                     yield "back-off";
                 }
                 case ReadDecision.PermissionWithdrawn withdrawn -> {
-                    waitAgain(row);
-                    yield "permission-withdrawn, not built";
+                    finish(row, row.rowVersion(), FinalOutcome.PERMISSION_WITHDRAWN, withdrawn.detail());
+                    yield "NOT_ELIGIBLE;code=PERMISSION_WITHDRAWN";
                 }
             };
             LOGGER.info("Pipeline run: batch={}, hearing={}, step=read, result={}", row.batch().logRef(),

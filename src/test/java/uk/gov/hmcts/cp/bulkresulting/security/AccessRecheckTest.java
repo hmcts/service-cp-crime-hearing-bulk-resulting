@@ -59,7 +59,7 @@ class AccessRecheckTest {
 
     @Nested
     @DisplayName("The permission rule for bulkresulting.submit-batch (FR-018a)")
-    class Rule {
+    class PermissionRule {
 
         @Test
         void recheck_with_the_bulk_permission_should_pass() {
@@ -128,14 +128,14 @@ class AccessRecheckTest {
 
         static Stream<Arguments> failures() {
             return Stream.of(
-                    Arguments.of(new QueryResult.Refused<UserPermissions>(403), new QueryResult.Refused<>(403)),
-                    Arguments.of(new QueryResult.Refused<UserPermissions>(401), new QueryResult.Refused<>(401)),
-                    Arguments.of(new QueryResult.Unavailable<UserPermissions>("status=503"),
+                    Arguments.of(new QueryResult.Refused<>(403), new QueryResult.Refused<>(403)),
+                    Arguments.of(new QueryResult.Refused<>(401), new QueryResult.Refused<>(401)),
+                    Arguments.of(new QueryResult.Unavailable<>("status=503"),
                             new QueryResult.Unavailable<>("status=503")),
-                    Arguments.of(new QueryResult.Unavailable<UserPermissions>("failure=timeout"),
+                    Arguments.of(new QueryResult.Unavailable<>("failure=timeout"),
                             new QueryResult.Unavailable<>("failure=timeout")),
-                    Arguments.of(new QueryResult.Rejected<UserPermissions>(404), new QueryResult.Rejected<>(404)),
-                    Arguments.of(new QueryResult.Unreadable<UserPermissions>(), new QueryResult.Unreadable<>()));
+                    Arguments.of(new QueryResult.Rejected<>(404), new QueryResult.Rejected<>(404)),
+                    Arguments.of(new QueryResult.Unreadable<>(), new QueryResult.Unreadable<>()));
         }
 
         @ParameterizedTest

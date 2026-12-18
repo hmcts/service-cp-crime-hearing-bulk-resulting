@@ -390,6 +390,7 @@ public class JdbcHearingRows implements HearingRows {
         return inTransaction(() -> jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET step = 'READ', version_read = :versionRead, read_targets = CAST(:targets AS jsonb),
+                               recheck_passed_at = COALESCE(recheck_passed_at, now()),
                                attempts = 0, step_started_at = NULL, failure_detail = NULL,
                                next_attempt_at = now(), updated_at = now(),
                         """ + RELEASE_CLAIM + FENCE)
@@ -405,10 +406,13 @@ public class JdbcHearingRows implements HearingRows {
         return inTransaction(() -> jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET attempts = attempts + 1, failure_detail = :detail,
+                               recheck_passed_at = CASE WHEN :passed THEN COALESCE(recheck_passed_at, now())
+                                                        ELSE recheck_passed_at END,
                                next_attempt_at = LEAST(now() + :delayMillis * interval '1 millisecond',
                                                        step_started_at + :budgetMillis * interval '1 millisecond'),
                         """ + RELEASE_CLAIM + FENCE)
                 .param("detail", detail)
+                .param("passed", recheckPassed)
                 .param("delayMillis", delay.toMillis())
                 .param(BUDGET, budget.toMillis())
                 .params(fenceParams(row, row.rowVersion()))

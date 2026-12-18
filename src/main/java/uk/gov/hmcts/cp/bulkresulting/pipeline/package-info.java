@@ -2,7 +2,8 @@
  * The per-hearing pipeline's application core (004-hearing-pipeline), as far as it is built: User
  * Story 3's read step and User Story 2, attendance for every defendant before the share.
  *
- * <p>Built: the read step ({@code ReadStep}: the hearing read as the submitter, a shared day judged
+ * <p>Built: the read step ({@code ReadStep}: the access re-check first, through
+ * {@code AccessRecheck}, unless passed, its pass recorded with the run's result (FR-018, FR-018a); the hearing read as the submitter, a shared day judged
  * by {@code SharedDayRule} with {@code ResultLineIds}, the eligibility checks and the draft rule; the
  * row settled, backed off or left at READ with the version and ids read, nothing written to hearing);
  * the claim of a due row that 005 has recorded at DRAFT_SAVED (or at ATTENDANCE_SENT with
@@ -13,7 +14,7 @@
  * defaults (FR-033), final moves that release the slot and roll the batch up (FR-012, FR-014), and the
  * dispatch gate (FR-008a).</p>
  *
- * <p>Not built yet: the access re-check (User Story 3), the save and the share (User Story 1), the template pass, the permission sweep, the write guard and the full transaction
+ * <p>Not built yet: the save and the share (User Story 1), the template pass, the permission sweep, the write guard and the full transaction
  * bounds (User Story 5), and 007's hook ports. A row whose every defendant is confirmed waits for the
  * share step, one event wait at a time, holding its slot.</p>
  *

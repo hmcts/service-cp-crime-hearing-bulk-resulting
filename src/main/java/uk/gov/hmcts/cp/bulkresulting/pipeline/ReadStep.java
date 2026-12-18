@@ -18,6 +18,11 @@ import uk.gov.hmcts.cp.bulkresulting.search.HearingDraft;
  * whether it is settled or saved at L + 1. Writes nothing; the worker records the decision.
  *
  * <ol>
+ *     <li>The access re-check (FR-018, FR-018a), unless the row has passed it: the submitter's
+ *     permissions read and the rule for {@code POST /batches} evaluated. Permission gone is
+ *     PERMISSION_WITHDRAWN for the batch's rows not yet past it (FR-018b); a read that fails is
+ *     classified by FR-034's query column with {@code dependency=usersgroups}, and a back-off from it
+ *     records no pass. Once passed, the run's result records the pass.</li>
  *     <li>{@code get.hearing}. When the batch's day is flagged shared (the day's flag, or the
  *     hearing-level flag on a hearing whose one day is the batch's date), {@code get-share-result-v2} and the
  *     shared-day rule settle it (FR-020): SUCCESS, SHARED_ELSEWHERE, NOT_ELIGIBLE (PARTLY_SHARED),
@@ -36,6 +41,7 @@ public class ReadStep {
 
     private static final String STEP_READ = "step=read";
     private static final String HEARING = STEP_READ + ";dependency=hearing;";
+    private static final String USERSGROUPS = STEP_READ + ";dependency=usersgroups;";
     /** Not a failure, so no failure detail (FR-042). */
     private static final ReadDecision SETTLED_SUCCESS = new ReadDecision.Settled(FinalOutcome.SUCCESS, null);
     /** Not a failure, so no failure detail (FR-042). */
@@ -66,6 +72,24 @@ public class ReadStep {
      * @return the decision
      */
     public ReadDecision read(final PipelineRow row) {
+        final ReadDecision decision;
+        if (row.recheckPassed()) {
+            decision = readHearing(row);
+        } else {
+            decision = use(accessRecheck.recheck(row.batch().submitterId()), USERSGROUPS, false,
+                    verdict -> afterRecheck(row, verdict));
+        }
+        return decision;
+    }
+
+    private ReadDecision afterRecheck(final PipelineRow row, final AccessRecheck.Verdict verdict) {
+        return verdict == AccessRecheck.Verdict.PASSED
+                ? readHearing(row)
+                : new ReadDecision.PermissionWithdrawn(USERSGROUPS + "failure=permission-withdrawn");
+    }
+
+    /** The read proper, once the re-check has passed: a back-off from here records the pass. */
+    private ReadDecision readHearing(final PipelineRow row) {
         final UUID hearingId = row.ref().hearingId();
         final UUID submitter = row.batch().submitterId();
         return use(queries.hearing(hearingId, submitter), hearing -> dayFlaggedShared(hearing, row.batch().hearingDate())
@@ -96,7 +120,7 @@ public class ReadStep {
         } else if (answer instanceof SharedDayRule.PartlyShared) {
             decision = new ReadDecision.Settled(FinalOutcome.PARTLY_SHARED, STEP_READ);
         } else {
-            decision = new ReadDecision.BackOff(HEARING + "failure=shared-flag-without-lines", false);
+            decision = new ReadDecision.BackOff(HEARING + "failure=shared-flag-without-lines", true);
         }
         return decision;
     }
@@ -131,19 +155,36 @@ public class ReadStep {
                 .filter(written -> written == version).isPresent();
     }
 
-    private static ReadDecision settled(final FinalOutcome outcome, final String cause) {
-        return new ReadDecision.Settled(outcome, HEARING + cause);
+    /** A hearing query, after the re-check has passed. */
+    private static <T> ReadDecision use(final QueryResult<T> result, final Function<T, ReadDecision> onAnswer) {
+        return use(result, HEARING, true, onAnswer);
     }
 
+    /**
+     * A query's result by FR-034's query column.
+     *
+     * @param result        the result
+     * @param detail        the detail's step and dependency
+     * @param recheckPassed whether a back-off records the re-check pass
+     * @param onAnswer      what a usable answer decides
+     */
     // Every variant is named so a new one fails to compile; Unreadable carries nothing to use.
     @SuppressWarnings("PMD.UnusedLocalVariable")
-    private static <T> ReadDecision use(final QueryResult<T> result, final Function<T, ReadDecision> onAnswer) {
+    private static <T> ReadDecision use(final QueryResult<T> result, final String detail, final boolean recheckPassed,
+                                        final Function<T, ReadDecision> onAnswer) {
         return switch (result) {
             case QueryResult.Ok<T> ok -> onAnswer.apply(ok.value());
-            case QueryResult.Refused<T> refused -> settled(FinalOutcome.NOT_PERMITTED, "status=" + refused.status());
-            case QueryResult.Unavailable<T> unavailable -> new ReadDecision.BackOff(HEARING + unavailable.detail(), false);
-            case QueryResult.Rejected<T> rejected -> settled(FinalOutcome.REQUEST_REJECTED, "status=" + rejected.status());
-            case QueryResult.Unreadable<T> unreadable -> settled(FinalOutcome.UNREADABLE_RESPONSE, "failure=unreadable");
+            case QueryResult.Refused<T> refused -> settled(FinalOutcome.NOT_PERMITTED, detail, "status=" + refused.status());
+            case QueryResult.Unavailable<T> unavailable -> new ReadDecision.BackOff(detail + unavailable.detail(),
+                    recheckPassed);
+            case QueryResult.Rejected<T> rejected -> settled(FinalOutcome.REQUEST_REJECTED, detail,
+                    "status=" + rejected.status());
+            case QueryResult.Unreadable<T> unreadable -> settled(FinalOutcome.UNREADABLE_RESPONSE, detail,
+                    "failure=unreadable");
         };
+    }
+
+    private static ReadDecision settled(final FinalOutcome outcome, final String detail, final String cause) {
+        return new ReadDecision.Settled(outcome, detail + cause);
     }
 }

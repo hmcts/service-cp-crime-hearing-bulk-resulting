@@ -5,7 +5,8 @@
  *
  * <p>The clients implement the ports in {@code search.port}, {@code submit.port} and
  * {@code pipeline.port} and may depend on those packages and their records; the pipeline's clients
- * ({@code HearingCommandClient}, {@code HearingReadClient}) act as the batch's submitter. The core
- * never depends on this package.
+ * ({@code HearingCommandClient}, {@code HearingReadClient}, and {@code UsersGroupsPermissionsClient},
+ * which implements {@code security.SubmitterPermissions} for the access re-check) act as the batch's
+ * submitter; the query clients share {@code PipelineQueryHttp}. The core never depends on this package.
  */
 package uk.gov.hmcts.cp.bulkresulting.cp;
