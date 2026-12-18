@@ -1,5 +1,6 @@
 package uk.gov.hmcts.cp.bulkresulting.scheduling;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.scheduling.annotation.Scheduled;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
@@ -82,5 +84,13 @@ class PipelinePollerTest {
         order.verify(templatePass).run(10);
         order.verify(rows).claim(anyString(), eq(10), eq(admitted));
         verifyNoInteractions(worker);
+    }
+
+    @Test
+    void the_first_scheduled_poll_should_come_one_poll_interval_after_start_not_during_it() throws NoSuchMethodException {
+        final Scheduled schedule = PipelinePoller.class.getMethod("poll").getAnnotation(Scheduled.class);
+
+        assertThat(schedule.initialDelayString()).isEqualTo(schedule.fixedDelayString())
+                .isEqualTo("${bulkresulting.pipeline.poll-interval}");
     }
 }

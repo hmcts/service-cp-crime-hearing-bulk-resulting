@@ -56,10 +56,12 @@ public class PipelinePoller {
     /**
      * One poll: the template pass, then claims and runs due rows, waiting for every run before the next poll. A failed run
      * does not stop the others; once all have finished the poll fails, naming how many failed, and
-     * each failed row's claim expires so it is claimed again.
+     * each failed row's claim expires so it is claimed again. The first poll comes one poll interval
+     * after start, not while the context is still starting.
      */
     @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
-    @Scheduled(fixedDelayString = "${bulkresulting.pipeline.poll-interval}")
+    @Scheduled(initialDelayString = "${bulkresulting.pipeline.poll-interval}",
+            fixedDelayString = "${bulkresulting.pipeline.poll-interval}")
     public void poll() {
         if (gate.open()) {
             final Set<UUID> admitted = templatePass.run(workers);
