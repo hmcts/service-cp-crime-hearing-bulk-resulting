@@ -1004,11 +1004,11 @@ class FaultIT {
             expireClaimAndMakeDue();
             worker(rows, commands(), ONE_REPEAT).run(claim(rows));
 
-            if (command != Command.ATTENDANCE) {
-                assertThat(idsSent()).as("a save or share is never sent again in its attempt").hasSize(1);
-            } else {
+            if (command == Command.ATTENDANCE) {
                 assertThat(idsSent()).as("an attendance only as its one repeat, with the same id")
                         .containsExactly(command.id(hearing), command.id(hearing));
+            } else {
+                assertThat(idsSent()).as("a save or share is never sent again in its attempt").hasSize(1);
             }
             assertThat(stored()).containsEntry("status", "IN_PROGRESS").containsEntry("step", command.sentStep);
         }

@@ -4,7 +4,7 @@ import java.util.UUID;
 
 /** What a run does next for a row, decided from its recorded state alone (FR-038). */
 public sealed interface NextAction permits NextAction.Read, NextAction.Save, NextAction.SendAttendance,
-        NextAction.Share, NextAction.AwaitOutcome, NextAction.NotBuilt {
+        NextAction.Share, NextAction.AwaitOutcome {
 
     /** The row has not been read: the read step (FR-022). */
     record Read() implements NextAction {
@@ -28,9 +28,5 @@ public sealed interface NextAction permits NextAction.Read, NextAction.Save, Nex
 
     /** A command is recorded as sent and its deadline has passed with no outcome (FR-033). */
     record AwaitOutcome() implements NextAction {
-    }
-
-    /** The row's step needs a step not built yet (the save, FR-025). */
-    record NotBuilt() implements NextAction {
     }
 }

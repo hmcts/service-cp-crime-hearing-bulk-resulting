@@ -8,6 +8,7 @@ import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
 import org.slf4j.Logger;
@@ -87,6 +88,20 @@ final class PipelineQueryHttp {
     /* default */ URI uri(final String path, final Object... variables) {
         return UriComponentsBuilder.fromUriString(baseUrl).path(path).encode()
                 .buildAndExpand(variables).toUri();
+    }
+
+    /**
+     * The URI of a path under {@code CP_BASE_URL} with query parameters, each value encoded where the
+     * query needs it (a comma between ids is kept).
+     *
+     * @param path  the path, with no variables
+     * @param query the parameters, in order
+     * @return the URI, encoded
+     */
+    /* default */ URI uri(final String path, final Map<String, String> query) {
+        final UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(baseUrl).path(path);
+        query.forEach(builder::queryParam);
+        return builder.build().encode().toUri();
     }
 
     /**

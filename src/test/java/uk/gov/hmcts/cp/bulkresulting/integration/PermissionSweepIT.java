@@ -306,6 +306,9 @@ class PermissionSweepIT {
             makeDue(backingOff);
             final PipelineRow theirs = claimFirst("other-instance");
             assertThat(rows.recordRead(theirs, 0, new ReadTargets(List.of()))).isTrue();
+            // A row at READ is claimed for its save (Phase 7); kept from this poll, which is the sweep's.
+            jdbc.sql("UPDATE bulk_resulting_hearing SET next_attempt_at = now() + interval '1 hour' WHERE hearing_id = :h")
+                    .param("h", backingOff).update();
 
             poller.poll();
 

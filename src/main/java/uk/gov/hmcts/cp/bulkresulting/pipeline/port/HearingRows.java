@@ -182,7 +182,9 @@ public interface HearingRows {
     /**
      * Backs off a query that may pass later (row-contract.md, "Back-off"): {@code attempts} + 1, the
      * cause recorded, due after the delay capped at the step's budget end, claim released, slot kept;
-     * the re-check pass recorded in {@code recheck_passed_at} when it has passed.
+     * the re-check pass recorded in {@code recheck_passed_at} when it has passed. A back-off from a row
+     * with no budget running (the save's reference data read at READ, whose read ended the read's
+     * budget) starts one: {@code step_started_at} is set when NULL.
      *
      * @param row           the claimed row
      * @param delay         the back-off

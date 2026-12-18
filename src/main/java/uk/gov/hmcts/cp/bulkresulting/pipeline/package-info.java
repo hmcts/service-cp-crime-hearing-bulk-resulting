@@ -1,14 +1,14 @@
 /**
  * The per-hearing pipeline's application core (004-hearing-pipeline), as far as it is built: User
- * Story 3's read step, User Story 2, attendance for every defendant before the share, and User Story
- * 1's share.
+ * Story 3's read step, User Story 1's save and share, and User Story 2, attendance for every defendant
+ * before the share.
  *
  * <p>Built: the read step ({@code ReadStep}: the access re-check first, through
  * {@code AccessRecheck}, unless passed, its pass recorded with the run's result (FR-018, FR-018a),
  * and the permission gone sweeping the batch's rows not yet past it ({@code PermissionSweep}, FR-018b); the hearing read as the submitter, a shared day judged
  * by {@code SharedDayRule} with {@code ResultLineIds}, the eligibility checks and the draft rule; the
  * row settled, backed off or left at READ with the version and ids read, nothing written to hearing);
- * the claim of a due row that 005 has recorded at DRAFT_SAVED (or at ATTENDANCE_SENT with
+ * the claim of a due row at READ, or that 005 has recorded at DRAFT_SAVED (or at ATTENDANCE_SENT with
  * the last defendant confirmed), or a sent command's row past its deadline, an in-flight slot taken in the claim, the step planner's attendance
  * order (FR-029, FR-038), the correlation id (FR-017), commit-before-send with a fenced
  * compare-and-set and a pre-send check (FR-005, FR-005a), the call-result table for a command
@@ -36,7 +36,17 @@
  * ids, and never sent again in its attempt once it may have reached hearing (FR-017a, FR-036). A share
  * recorded as sent and past its deadline goes to the expired-wait rule; a REPEAT waits again.</p>
  *
- * <p>Not built yet: the save (User Story 1, gated on FR-025), and 007's beans for the hook ports.</p>
+ * <p>The save ({@code DraftBuilder}, FR-025, FR-027): once the row is read, reference data's result
+ * definitions of the template's lines on the hearing date are read as the submitter through
+ * {@code ResultDefinitions} (classified by FR-034's query column, a back-off starting the step's budget)
+ * and the draft built in the hearing user interface's form: one copy of each template line per offence
+ * read with the share's line ids, relations, the definition's group and typed prompts. A line or prompt
+ * with no definition on the date makes the row TECHNICAL_FAILURE (TEMPLATE_LINK) before any command;
+ * otherwise the save is recorded as sent at the version read plus one and sent as the submitter, never
+ * again in its attempt once it may have reached hearing (FR-036); past its deadline it goes to the
+ * expired-wait rule, and a REPEAT waits again. No attendance is sent before the save is confirmed.</p>
+ *
+ * <p>Not built yet: 007's beans for the hook ports.</p>
  *
  * <p>Depends only on {@code pipeline.port}, {@code submit} (the attendance type, the template line),
  * {@code template} (the link check) and

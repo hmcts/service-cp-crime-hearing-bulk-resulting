@@ -4,6 +4,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
@@ -19,15 +21,20 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ResultDefinitions;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.StatusChange;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
+import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
 
 /**
  * Runs one claimed row one action forward. The read (004 User Story 3) reads the hearing as the
- * submitter and records what it decided, sending nothing. A command (User Story 2's attendance, User
- * Story 1's share) is recorded as sent (b), checked again, sent as the submitter and its result
- * recorded by FR-034. The share is built before its (b) from the batch's stored template and clerk
- * ({@link ShareLineBuilder}), at the version read plus one, with today's date in Europe/London; a share
- * recorded as sent is never sent again in its attempt (FR-036): past its deadline it goes to the
- * expired-wait rule, and a REPEAT, which only an attendance can have, waits again. Never moves a row
+ * submitter and records what it decided, sending nothing. A command (User Story 1's save and share,
+ * User Story 2's attendance) is recorded as sent (b), checked again, sent as the submitter and its
+ * result recorded by FR-034. The save is built before its (b) from the batch's stored template, the
+ * targets read and reference data's result definitions on the hearing date, read as the submitter
+ * ({@link DraftBuilder}), at the version read plus one; a line that cannot be drafted makes the row
+ * TECHNICAL_FAILURE (TEMPLATE_LINK) before any command. The share is built before its (b) from the
+ * batch's stored template and clerk ({@link ShareLineBuilder}), at the version read plus one, with
+ * today's date in Europe/London. A save or share recorded as sent is never sent again in its attempt
+ * (FR-036): past its deadline it goes to the expired-wait rule, and a REPEAT, which only an attendance
+ * can have, waits again. Never moves a row
  * past a sent step on a 2xx: only 005's recorded outcome does (FR-038). Logs identifiers and bounded
  * values only: the batch's log reference, the hearing id, the step and the result. Tells the pipeline's
  * hook of each run's end (outside any transaction), an uncertain send, a repeat once its (b) has
@@ -39,7 +46,10 @@ public class PipelineWorker {
     private static final ZoneId LONDON = ZoneId.of("Europe/London");
     private static final String ATT = "att";
     private static final String SHARE_STEP = "share";
+    private static final String SAVE_STEP = "save";
     private static final String IN_PROGRESS = "IN_PROGRESS";
+    private static final String REFERENCE_DATA = "step=save;dependency=referencedata;";
+    private static final String STATUS = "status=";
 
     private final HearingRows rows;
     private final HearingCommands commands;
@@ -119,29 +129,42 @@ public class PipelineWorker {
         final String step;
         if (action instanceof NextAction.Read) {
             step = "read";
-        } else if (action instanceof NextAction.Share || row.step() == Step.SHARE_SENT) {
-            step = SHARE_STEP;
-        } else if (action instanceof NextAction.SendAttendance || action instanceof NextAction.AwaitOutcome) {
+        } else if (action instanceof NextAction.Save) {
+            step = SAVE_STEP;
+        } else if (action instanceof NextAction.SendAttendance) {
             step = ATT;
+        } else if (action instanceof NextAction.Share) {
+            step = SHARE_STEP;
         } else {
-            step = "save";
+            step = sentStep(row.step());
         }
         return step;
+    }
+
+    /** The command a step recorded as sent belongs to, as the hook and the failure detail name it. */
+    private static String sentStep(final Step step) {
+        final String name;
+        if (step == Step.DRAFT_SENT) {
+            name = SAVE_STEP;
+        } else if (step == Step.SHARE_SENT) {
+            name = SHARE_STEP;
+        } else {
+            name = ATT;
+        }
+        return name;
     }
 
     private void advance(final PipelineRow row, final NextAction action) {
         if (action instanceof NextAction.Read) {
             read(row);
+        } else if (action instanceof NextAction.Save) {
+            save(row);
         } else if (action instanceof NextAction.SendAttendance send) {
             sendAttendance(row, send.defendantId());
         } else if (action instanceof NextAction.Share) {
             share(row);
-        } else if (action instanceof NextAction.AwaitOutcome) {
-            expiredWait(row);
         } else {
-            LOGGER.info("Pipeline run: batch={}, hearing={}, step={}, needs a step not built", row.batch().logRef(),
-                    row.ref().hearingId(), row.step());
-            waitAgain(row);
+            expiredWait(row);
         }
     }
 
@@ -206,6 +229,73 @@ public class PipelineWorker {
     }
 
     /**
+     * The save (FR-025, FR-027): the row has been read. With a spent budget (a retry of the save, or a
+     * reference data read that has backed off) the row fails with no call. Otherwise reference data's
+     * result definitions are read as the submitter, the draft is built and the save recorded as sent at
+     * the version read plus one; a retry of a save shown not sent reuses the attempt's id.
+     */
+    // The unreadable case names its pattern variable for the exhaustive switch; it carries nothing.
+    @SuppressWarnings("PMD.UnusedLocalVariable")
+    private void save(final PipelineRow row) {
+        if (row.versionRead() == null) {
+            throw new IllegalStateException("A row at the save has no version read");
+        }
+        if (row.attempts() > 0 && row.budgetSpent()) {
+            finish(row, row.rowVersion(), FinalOutcome.DEPENDENCY_UNAVAILABLE, null);
+            LOGGER.info("Pipeline run: batch={}, hearing={}, step=save, result=budget-spent", row.batch().logRef(),
+                    row.ref().hearingId());
+        } else {
+            final List<TemplateLine> template = batches.shareBatch(row.ref().bulkId()).template();
+            final List<UUID> ids = template.stream().map(TemplateLine::resultDefinitionId).distinct().toList();
+            switch (definitions.definitions(ids, row.batch().hearingDate(), row.batch().submitterId())) {
+                case QueryResult.Ok<Map<UUID, ResultDefinition>> read -> draft(row, template, read.value());
+                case QueryResult.Refused<Map<UUID, ResultDefinition>> refused -> settle(row,
+                        FinalOutcome.NOT_PERMITTED, REFERENCE_DATA + STATUS + refused.status());
+                case QueryResult.Unavailable<Map<UUID, ResultDefinition>> unavailable -> {
+                    if (!rows.backOff(row, settings.backoff().delay(row.attempts() + 1), settings.backoff().budget(),
+                            REFERENCE_DATA + unavailable.detail(), row.recheckPassed())) {
+                        lost(row, "back-off");
+                    }
+                    LOGGER.info("Pipeline run: batch={}, hearing={}, step=save, result=back-off",
+                            row.batch().logRef(), row.ref().hearingId());
+                }
+                case QueryResult.Rejected<Map<UUID, ResultDefinition>> rejected -> settle(row,
+                        FinalOutcome.REQUEST_REJECTED, REFERENCE_DATA + STATUS + rejected.status());
+                case QueryResult.Unreadable<Map<UUID, ResultDefinition>> unreadable -> settle(row,
+                        FinalOutcome.UNREADABLE_RESPONSE, REFERENCE_DATA + "failure=unreadable");
+            }
+        }
+    }
+
+    /** Builds the draft from the definitions read and sends it, or fails the row when it cannot be drafted. */
+    private void draft(final PipelineRow row, final List<TemplateLine> template,
+                       final Map<UUID, ResultDefinition> read) {
+        switch (DraftBuilder.lines(row.ref(), row.readTargets(), template, read, row.batch().hearingDate())) {
+            case DraftBuilder.Undraftable undraftable -> settle(row, FinalOutcome.TEMPLATE_LINK,
+                    REFERENCE_DATA + undraftable.detail());
+            case DraftBuilder.Built built -> {
+                final String correlationId = CorrelationId.save(row.ref(), row.batch().hearingDate(), row.attempt())
+                        .value();
+                final boolean retry = correlationId.equals(row.commandCorrelationId()) && row.attempts() > 0;
+                final SaveCommand command = new SaveCommand(row.batch().submitterId(), correlationId,
+                        row.ref().hearingId(), row.batch().hearingDate(), row.versionRead() + 1, built.lines());
+                final long prepared = System.nanoTime();
+                rows.recordSaveSent(row, correlationId, settings.eventWait())
+                        .ifPresentOrElse(version -> send(row, version, retry, SAVE_STEP,
+                                        window -> commands.save(command, window), prepared),
+                                () -> lost(row, "record"));
+            }
+        }
+    }
+
+    /** A final move of the save step before any command, logged with its outcome. */
+    private void settle(final PipelineRow row, final FinalOutcome outcome, final String detail) {
+        finish(row, row.rowVersion(), outcome, detail);
+        LOGGER.info("Pipeline run: batch={}, hearing={}, step=save, result={};code={}", row.batch().logRef(),
+                row.ref().hearingId(), outcome.status(), outcome.failureCode());
+    }
+
+    /**
      * The share (FR-031): every defendant's attendance is confirmed in this attempt. Built before its
      * (b), with {@code sharedDate} today in Europe/London fixed in the body; a retry of a share shown not
      * sent reuses the attempt's id.
@@ -234,7 +324,7 @@ public class PipelineWorker {
     }
 
     private void expiredWait(final PipelineRow row) {
-        final String step = row.step() == Step.SHARE_SENT ? SHARE_STEP : ATT;
+        final String step = sentStep(row.step());
         final ExpiredWaitDecision decision = expiredWaitRule.decide(row.step(), row.commandCorrelationId(),
                 row.repeatUsedCorrelationId());
         if (decision == ExpiredWaitDecision.REPEAT && row.step() == Step.ATTENDANCE_SENT) {
@@ -304,11 +394,11 @@ public class PipelineWorker {
                 yield "not-sent";
             }
             case CallResult.Refused refused -> {
-                finish(row, version, FinalOutcome.NOT_PERMITTED, detail(step, "status=" + refused.status()));
+                finish(row, version, FinalOutcome.NOT_PERMITTED, detail(step, STATUS + refused.status()));
                 yield "refused";
             }
             case CallResult.Rejected rejected -> {
-                finish(row, version, FinalOutcome.REQUEST_REJECTED, detail(step, "status=" + rejected.status()));
+                finish(row, version, FinalOutcome.REQUEST_REJECTED, detail(step, STATUS + rejected.status()));
                 yield "rejected";
             }
         };

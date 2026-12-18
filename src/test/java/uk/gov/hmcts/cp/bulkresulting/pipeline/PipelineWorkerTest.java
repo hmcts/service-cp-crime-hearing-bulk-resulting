@@ -84,6 +84,14 @@ class PipelineWorkerTest {
                     UUID.fromString("20000000-0000-4000-8000-000000000002"), "CHILD", "Synthetic child",
                     ResultLevel.OFFENCE, "A", true, null, List.of()));
 
+    private static final UUID PARENT_DEFINITION = UUID.fromString("20000000-0000-4000-8000-000000000001");
+    private static final UUID CHILD_DEFINITION = UUID.fromString("20000000-0000-4000-8000-000000000002");
+    /** Reference data's definitions of {@link #TEMPLATE}'s two lines: the child optional under the parent. */
+    private static final Map<UUID, ResultDefinition> DEFINITIONS = Map.of(
+            PARENT_DEFINITION, new ResultDefinition(PARENT_DEFINITION, "Synthetic group", List.of(),
+                    List.of(new ResultDefinition.Child(CHILD_DEFINITION, "optional"))),
+            CHILD_DEFINITION, new ResultDefinition(CHILD_DEFINITION, "Synthetic child group", List.of(), List.of()));
+
     @Mock
     private HearingRows rows;
     @Mock
@@ -115,14 +123,6 @@ class PipelineWorkerTest {
         when(rows.mayStillSend(row, 4, retry, TIME_LEFT_NEEDED)).thenReturn(true);
     }
 
-    private static final UUID PARENT_DEFINITION = UUID.fromString("20000000-0000-4000-8000-000000000001");
-    private static final UUID CHILD_DEFINITION = UUID.fromString("20000000-0000-4000-8000-000000000002");
-    /** Reference data's definitions of {@link #TEMPLATE}'s two lines: the child optional under the parent. */
-    private static final Map<UUID, ResultDefinition> DEFINITIONS = Map.of(
-            PARENT_DEFINITION, new ResultDefinition(PARENT_DEFINITION, "Synthetic group", List.of(),
-                    List.of(new ResultDefinition.Child(CHILD_DEFINITION, "optional"))),
-            CHILD_DEFINITION, new ResultDefinition(CHILD_DEFINITION, "Synthetic child group", List.of(), List.of()));
-
     private void definitionsRead(final QueryResult<Map<UUID, ResultDefinition>> answer) {
         when(batches.shareBatch(PipelineFixtures.BULK)).thenReturn(new ShareBatch(TEMPLATE, CLERK));
         when(definitions.definitions(List.of(PARENT_DEFINITION, CHILD_DEFINITION), DAY, SUBMITTER))
@@ -137,7 +137,7 @@ class PipelineWorkerTest {
 
     @Nested
     @DisplayName("The save, once the row is read (FR-025, FR-027; User Story 1 scenarios 1, 3, 4 and 6)")
-    class Save {
+    class SaveStep {
 
         private final PipelineRow row = saveRow(null, 0, false);
 

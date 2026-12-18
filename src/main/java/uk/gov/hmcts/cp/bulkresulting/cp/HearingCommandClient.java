@@ -16,9 +16,9 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingCommands;
 
 /**
- * Hearing's commands, as the submitter (004 contracts/consumed-apis.md): the attendance
- * ({@code POST /hearings}) and the share ({@code POST /hearings/{hearingId}/{hearingDay}}, its body
- * by {@link ShareBody}). Each call carries
+ * Hearing's commands, as the submitter (004 contracts/consumed-apis.md): the save and the share
+ * ({@code POST /hearings/{hearingId}/{hearingDay}}, their bodies by {@link DraftBody} and {@link ShareBody})
+ * and the attendance ({@code POST /hearings}). Each call carries
  * {@code CJSCPPUID} = the batch's submitter and {@code CPPCLIENTCORRELATIONID} = the command's id; the
  * body is serialised here and sent by {@link GuardedCommandClient} over HTTP/1.1 with an exact
  * {@code Content-Length} behind the write guard; connect 2 s, read 15 s, no retry in process. The
@@ -31,6 +31,7 @@ public class HearingCommandClient implements HearingCommands {
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
     private static final String HEARINGS_PATH = "/hearing-command-api/command/api/rest/hearing/hearings";
     private static final String SHARE_TYPE = "application/vnd.hearing.shared-results+json";
+    private static final String SAVE_TYPE = "application/vnd.hearing.save-draft-result-v2+json";
     private static final String ATTENDANCE_TYPE = "application/vnd.hearing.update-defendant-attendance-on-hearing-day+json";
 
     private final GuardedCommandClient transport;
@@ -97,8 +98,13 @@ public class HearingCommandClient implements HearingCommands {
                 ShareBody.json(command).getBytes(StandardCharsets.UTF_8), window);
     }
 
+    /** The save of the day's draft, in the hearing user interface's uncompressed form ({@link DraftBody}). */
     @Override
     public CallResult save(final SaveCommand command, final SendWindow window) {
-        return new CallResult.NotSent("failure=not-built");
+        return transport.post("hearing.save-draft-result-v2", "save",
+                URI.create(baseUrl + HEARINGS_PATH + "/" + command.hearingId() + "/" + command.hearingDay()),
+                SAVE_TYPE, Map.of("CJSCPPUID", command.submitterId().toString(),
+                        "CPPCLIENTCORRELATIONID", command.correlationId()),
+                DraftBody.json(command).getBytes(StandardCharsets.UTF_8), window);
     }
 }

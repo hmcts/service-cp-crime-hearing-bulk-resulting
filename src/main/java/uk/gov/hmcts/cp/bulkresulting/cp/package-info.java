@@ -5,11 +5,12 @@
  *
  * <p>The clients implement the ports in {@code search.port}, {@code submit.port} and
  * {@code pipeline.port} and may depend on those packages and their records; the pipeline's clients
- * ({@code HearingCommandClient}, {@code HearingReadClient}, and {@code UsersGroupsPermissionsClient},
- * which implements {@code security.SubmitterPermissions} for the access re-check) act as the batch's
- * submitter; the query clients share {@code PipelineQueryHttp}, and the commands go through
+ * ({@code HearingCommandClient}, {@code HearingReadClient}, {@code ResultDefinitionsClient}, reference
+ * data's result definitions for the save, and {@code UsersGroupsPermissionsClient}, which implements
+ * {@code security.SubmitterPermissions} for the access re-check) act as the batch's submitter; the
+ * query clients share {@code PipelineQueryHttp}, and the commands go through
  * {@code GuardedCommandClient}, whose write guard sends no body byte once the command's send window has
- * passed; the share's body is {@code ShareBody}'s. The pipeline's clients tell the call hook ({@code pipeline.port.CallObserver}) of every
+ * passed; the save's body is {@code DraftBody}'s and the share's {@code ShareBody}'s. The pipeline's clients tell the call hook ({@code pipeline.port.CallObserver}) of every
  * attempt, and default it to {@code pipeline.defaults}' no-op where it is not given. The core never
  * depends on this package.
  */

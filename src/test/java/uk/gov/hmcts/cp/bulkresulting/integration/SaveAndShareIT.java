@@ -165,7 +165,7 @@ class SaveAndShareIT {
     @BeforeEach
     void reset() {
         WIREMOCK.resetAll();
-        WIREMOCK.stubFor(post(urlPathMatching(COMMANDS + "/.*")).willReturn(aResponse().withStatus(202)));
+        WIREMOCK.stubFor(post(urlPathMatching(COMMANDS + "(/.*)?")).willReturn(aResponse().withStatus(202)));
         WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).willReturn(okJson(DEFINITIONS)));
         PipelineRows.clear(jdbc);
     }

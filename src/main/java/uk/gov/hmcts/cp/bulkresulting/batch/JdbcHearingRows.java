@@ -48,8 +48,8 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
  *
  * <p>The claim takes due rows the pipeline can advance: PENDING rows (the first claim moves them to
  * IN_PROGRESS with {@code attempt} 1 and starts the read's budget), IN_PROGRESS rows not yet read
- * (a read backing off) and IN_PROGRESS rows at DRAFT_SAVED, ATTENDANCE_SENT or SHARE_SENT. Rows holding a slot
- * come first, then the oldest due, then the earlier batch (004 plan, Poll order). It locks the row,
+ * (a read backing off) and IN_PROGRESS rows at READ, DRAFT_SENT, DRAFT_SAVED, ATTENDANCE_SENT or
+ * SHARE_SENT. Rows holding a slot come first, then the oldest due, then the earlier batch (004 plan, Poll order). It locks the row,
  * its batch ({@code FOR SHARE}) and a free slot with {@code SKIP LOCKED} only, so it never waits; a
  * row with no slot free stays as it was. Every later write is a compare-and-set on
  * {@code row_version}, fenced by the claim token and {@code claim_deadline_at > clock_timestamp()}.
@@ -92,6 +92,8 @@ public class JdbcHearingRows implements HearingRows {
     private static final String TOKEN = "token";
     private static final String BUDGET = "budgetMillis";
     private static final String DETAIL = "detail";
+    private static final String WAIT_MILLIS = "waitMillis";
+    private static final String RETURNING_VERSION = "\nRETURNING row_version";
     private static final String HEARING_ID_COLUMN = "hearing_id";
     private static final String IN_PROGRESS = "IN_PROGRESS";
     private static final String FENCE = "\n" + """
@@ -149,7 +151,8 @@ public class JdbcHearingRows implements HearingRows {
                             JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
                             WHERE (h.status = 'PENDING' AND h.step IS NULL AND h.bulk_id = ANY(:admitted)
                                    OR h.status = 'IN_PROGRESS'
-                                      AND (h.step IS NULL OR h.step IN ('DRAFT_SAVED', 'ATTENDANCE_SENT', 'SHARE_SENT')))
+                                      AND (h.step IS NULL OR h.step IN ('READ', 'DRAFT_SENT', 'DRAFT_SAVED', 'ATTENDANCE_SENT',
+                                                                     'SHARE_SENT')))
                               AND h.next_attempt_at <= now()
                               AND (h.claim_token IS NULL OR h.claim_expires_at < now())
                             ORDER BY h.inflight_slot IS NULL, h.next_attempt_at, b.created_at, h.bulk_id,
@@ -424,21 +427,34 @@ public class JdbcHearingRows implements HearingRows {
                                                       THEN now() ELSE step_started_at END,
                                command_correlation_id = :correlationId,
                                next_attempt_at = now() + :waitMillis * interval '1 millisecond',
-                               row_version = row_version + 1, updated_at = now()""" + FENCE + """
-
-                        RETURNING row_version""")
+                               row_version = row_version + 1, updated_at = now()""" + FENCE + RETURNING_VERSION)
                 .param("defendantId", defendantId)
                 .param("correlationId", correlationId)
-                .param("waitMillis", eventWait.toMillis())
+                .param(WAIT_MILLIS, eventWait.toMillis())
                 .params(fenceParams(row, row.rowVersion()))
                 .query(Integer.class)
                 .optional());
     }
 
+    /** The save's (b): step DRAFT_SENT, its id current; a new id starts the save's budget (row contract). */
     @Override
     public Optional<Integer> recordSaveSent(final PipelineRow row, final String correlationId,
                                             final Duration eventWait) {
-        return Optional.empty();
+        return underClaim(row, Optional.empty(), bounds -> jdbcClient.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET step = 'DRAFT_SENT', pending_defendant_id = NULL,
+                               attempts = CASE WHEN command_correlation_id IS DISTINCT FROM :correlationId
+                                               THEN 0 ELSE attempts END,
+                               step_started_at = CASE WHEN command_correlation_id IS DISTINCT FROM :correlationId
+                                                      THEN now() ELSE step_started_at END,
+                               command_correlation_id = :correlationId,
+                               next_attempt_at = now() + :waitMillis * interval '1 millisecond',
+                               row_version = row_version + 1, updated_at = now()""" + FENCE + RETURNING_VERSION)
+                .param("correlationId", correlationId)
+                .param(WAIT_MILLIS, eventWait.toMillis())
+                .params(fenceParams(row, row.rowVersion()))
+                .query(Integer.class)
+                .optional());
     }
 
     /**
@@ -461,11 +477,9 @@ public class JdbcHearingRows implements HearingRows {
                                                             ELSE array_append(share_correlation_ids, CAST(:correlationId AS text))
                                                        END,
                                next_attempt_at = now() + :waitMillis * interval '1 millisecond',
-                               row_version = row_version + 1, updated_at = now()""" + FENCE + """
-
-                        RETURNING row_version""")
+                               row_version = row_version + 1, updated_at = now()""" + FENCE + RETURNING_VERSION)
                 .param("correlationId", correlationId)
-                .param("waitMillis", eventWait.toMillis())
+                .param(WAIT_MILLIS, eventWait.toMillis())
                 .params(fenceParams(row, row.rowVersion()))
                 .query(Integer.class)
                 .optional());
@@ -477,10 +491,8 @@ public class JdbcHearingRows implements HearingRows {
                         UPDATE bulk_resulting_hearing
                            SET repeat_used_correlation_id = command_correlation_id,
                                next_attempt_at = now() + :waitMillis * interval '1 millisecond',
-                               row_version = row_version + 1""" + FENCE + """
-
-                        RETURNING row_version""")
-                .param("waitMillis", eventWait.toMillis())
+                               row_version = row_version + 1""" + FENCE + RETURNING_VERSION)
+                .param(WAIT_MILLIS, eventWait.toMillis())
                 .params(fenceParams(row, row.rowVersion()))
                 .query(Integer.class)
                 .optional());
@@ -751,6 +763,7 @@ public class JdbcHearingRows implements HearingRows {
         return underClaim(row, false, bounds -> jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET attempts = attempts + 1, failure_detail = :detail,
+                               step_started_at = COALESCE(step_started_at, now()),
                                recheck_passed_at = CASE WHEN :passed THEN COALESCE(recheck_passed_at, now())
                                                         ELSE recheck_passed_at END,
                                next_attempt_at = LEAST(now() + :delayMillis * interval '1 millisecond',

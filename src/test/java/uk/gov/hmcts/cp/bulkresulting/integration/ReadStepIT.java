@@ -215,9 +215,7 @@ class ReadStepIT {
             WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(QUERY + hearing + "/2026-12-01/draft-result"))
                     .withHeader("CJSCPPUID", equalTo(USER.toString())));
             WIREMOCK.verify(0, getRequestedFor(urlPathMatching(".*/share-results")));
-
-            poller.poll();
-            assertThat(WIREMOCK.findAll(anyRequestedFor(anyUrl()))).as("a row at READ waits for the save")
+            assertThat(WIREMOCK.findAll(anyRequestedFor(anyUrl()))).as("the re-check, the hearing and the draft only")
                     .hasSize(3);
             nothingWrittenToHearing();
         }
