@@ -330,6 +330,49 @@ class PipelineWorkerTest {
         }
 
         @Test
+        void reference_data_unavailable_with_a_lost_back_off_should_change_nothing_more() {
+            definitionsRead(new QueryResult.Unavailable<>("status=503"));
+            when(rows.backOff(any(), any(), any(), any(), anyBoolean())).thenReturn(false);
+
+            worker.run(row);
+
+            verify(rows).backOff(row, Duration.ofSeconds(5), Duration.ofMinutes(15),
+                    "step=save;dependency=referencedata;status=503", true);
+            verifyNoInteractions(commands);
+            verify(rows, never()).recordSaveSent(any(), any(), any());
+            verify(rows, never()).finish(any(), anyInt(), any(), any());
+            verify(rows, never()).release(any(), anyInt());
+            verify(observer).writeLost();
+        }
+
+        @Test
+        void a_row_at_read_with_no_version_read_should_fail_loudly_and_send_nothing() {
+            final PipelineRow unversioned = new PipelineRow(row.ref(), row.rowVersion(), row.claimToken(), row.step(),
+                    row.attempt(), row.attempts(), row.pendingDefendantId(), row.confirmedDefendantIds(),
+                    row.commandCorrelationId(), row.repeatUsedCorrelationId(), row.readTargets(), row.inflightSlot(),
+                    row.budgetSpent(), row.recheckPassed(), row.batch(), row.claimDeadlineAt(), row.deadlineNanos(),
+                    row.stepAge(), null);
+
+            assertThatThrownBy(() -> worker.run(unversioned)).isInstanceOf(IllegalStateException.class);
+
+            verifyNoInteractions(commands, definitions);
+            verify(rows, never()).recordSaveSent(any(), any(), any());
+        }
+
+        @Test
+        void the_same_id_at_no_tries_should_be_sent_as_a_first_send() {
+            final PipelineRow same = saveRow(saveId(), 0, false);
+            savable(same, false);
+            when(commands.save(any(), any())).thenReturn(new CallResult.Accepted());
+            when(rows.release(same, 4)).thenReturn(true);
+
+            worker.run(same);
+
+            verify(rows).mayStillSend(same, 4, false, TIME_LEFT_NEEDED);
+            verify(commands).save(any(), any());
+        }
+
+        @Test
         void reference_data_rejecting_the_read_should_be_request_rejected() {
             definitionsRead(new QueryResult.Rejected<>(400));
             when(rows.finish(row, 3, FinalOutcome.REQUEST_REJECTED, "step=save;dependency=referencedata;status=400"))
