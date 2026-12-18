@@ -73,6 +73,24 @@ class HearingCommandClientTest {
     }
 
     @Test
+    void a_send_interrupted_should_be_uncertain_and_keep_the_interrupt() {
+        final CallObserver observer = mock(CallObserver.class);
+        WIREMOCK.stubFor(post(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(202).withFixedDelay(1000)));
+        final HearingCommandClient client = new HearingCommandClient(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(2),
+                Duration.ofSeconds(5), observer);
+
+        Thread.currentThread().interrupt();
+        final CallResult result = client.attendance(COMMAND, OPEN);
+        final boolean interrupted = Thread.interrupted();
+
+        assertThat(result).as("the request may already be on the wire")
+                .isEqualTo(new CallResult.Uncertain("failure=reset"));
+        assertThat(interrupted).as("the interrupt is set again").isTrue();
+        assertThat(attempt(observer)).usingRecursiveComparison().ignoringFields("elapsed")
+                .isEqualTo(expected(CallAttempt.Outcome.NO_ANSWER, null, "reset"));
+    }
+
+    @Test
     void a_refused_connection_should_be_not_sent() throws IOException {
         final int closedPort;
         try (ServerSocket socket = new ServerSocket(0)) {

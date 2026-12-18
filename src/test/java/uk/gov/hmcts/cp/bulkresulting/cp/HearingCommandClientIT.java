@@ -2,6 +2,8 @@ package uk.gov.hmcts.cp.bulkresulting.cp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -29,9 +31,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CallResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.SendWindow;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpCallObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallAttempt;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 /**
@@ -119,6 +124,34 @@ class HearingCommandClientIT {
             assertThat(call.get(PATIENCE.toSeconds(), TimeUnit.SECONDS)).isEqualTo(GUARDED);
             await().atMost(PATIENCE).until(() -> server.connectionsServed() > fillers.size());
             assertThat(server.requests()).allSatisfy(received -> assertThat(received.bodyBytes()).isZero());
+        }
+    }
+
+    // The fillers are closed by the test once the call has ended.
+    @SuppressWarnings("PMD.CloseResource")
+    @Test
+    void a_connect_timeout_within_the_window_should_send_no_body_byte_and_be_not_sent() throws Exception {
+        try (RawServer server = new RawServer(true)) {
+            final List<Socket> fillers = server.fillAcceptQueue();
+            final CallObserver observer = mock(CallObserver.class);
+
+            final CallResult result = new GuardedCommandClient(Duration.ofMillis(300), Duration.ofSeconds(5), observer)
+                    .post(OPERATION, "att", uri(server), TYPE, HEADERS, BODY,
+                            new SendWindow(System.nanoTime(), Duration.ofSeconds(5)));
+
+            for (final Socket filler : fillers) {
+                filler.close();
+            }
+            server.acceptAll();
+            assertThat(result).as("FR-034: a connect timeout is shown not sent").isEqualTo(
+                    new CallResult.NotSent("failure=timeout"));
+            await().atMost(PATIENCE).until(() -> server.connectionsServed() >= fillers.size());
+            assertThat(server.requests()).allSatisfy(received -> assertThat(received.bodyBytes()).isZero());
+            final ArgumentCaptor<CallAttempt> attempt = ArgumentCaptor.forClass(CallAttempt.class);
+            verify(observer).attemptEnded(attempt.capture());
+            assertThat(attempt.getValue().outcome()).isEqualTo(CallAttempt.Outcome.NO_ANSWER);
+            assertThat(attempt.getValue().failureKind()).isEqualTo("timeout");
+            assertThat(attempt.getValue().httpStatus()).isNull();
         }
     }
 
