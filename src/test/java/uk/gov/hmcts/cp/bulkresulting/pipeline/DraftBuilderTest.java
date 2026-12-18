@@ -1,0 +1,364 @@
+package uk.gov.hmcts.cp.bulkresulting.pipeline;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.BULK;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.HEARING;
+import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.SUBMITTER;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import uk.gov.hmcts.cp.bulkresulting.cp.DraftBody;
+import uk.gov.hmcts.cp.bulkresulting.submit.ResultLevel;
+import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
+import uk.gov.hmcts.cp.bulkresulting.submit.TemplatePrompt;
+
+/**
+ * The draft (FR-025; contracts/consumed-apis.md, Draft body, Draft line, Draft prompts, Relations)
+ * against the golden draft files of the draft spike (STE-42, 18 Dec 2026). Each file in
+ * {@code src/test/resources/draft} holds the stored template, the result definitions reference data
+ * answers on the hearing date (trimmed to the fields read) and the save body for one case, one
+ * defendant and one offence, at L = 0. Every value is synthetic.
+ */
+class DraftBuilderTest {
+
+    private static final JsonMapper MAPPER = JsonMapper.builder().build();
+    private static final HearingRowRef ROW = new HearingRowRef(BULK, HEARING);
+    private static final UUID CASE = UUID.fromString("c0000000-0000-4000-8000-000000000001");
+    private static final UUID OTHER_CASE = UUID.fromString("c0000000-0000-4000-8000-000000000002");
+    private static final UUID DEFENDANT = UUID.fromString("d0000000-0000-4000-8000-000000000001");
+    private static final UUID OTHER_DEFENDANT = UUID.fromString("d0000000-0000-4000-8000-000000000002");
+    private static final UUID MASTER = UUID.fromString("d1000000-0000-4000-8000-000000000001");
+    private static final UUID OFFENCE = UUID.fromString("f0000000-0000-4000-8000-000000000001");
+    private static final UUID SECOND_OFFENCE = UUID.fromString("f0000000-0000-4000-8000-000000000002");
+    private static final UUID THIRD_OFFENCE = UUID.fromString("f0000000-0000-4000-8000-000000000003");
+    private static final LocalDate ORDERED = LocalDate.of(2026, 12, 1);
+    private static final UUID FIRST_LINE = UUID.fromString("10000000-0000-4000-8000-000000000001");
+    private static final UUID SECOND_LINE = UUID.fromString("10000000-0000-4000-8000-000000000002");
+    private static final UUID PARENT_DEFINITION = UUID.fromString("20000000-0000-4000-8000-000000000001");
+    private static final UUID CHILD_DEFINITION = UUID.fromString("20000000-0000-4000-8000-000000000002");
+    private static final UUID PROMPT = UUID.fromString("30000000-0000-4000-8000-000000000001");
+
+    private static JsonNode golden(final String code) throws IOException {
+        try (InputStream in = DraftBuilderTest.class.getResourceAsStream("/draft/" + code + ".json")) {
+            assertThat(in).as("golden draft file for %s", code).isNotNull();
+            return MAPPER.readTree(in);
+        }
+    }
+
+    /** The result definitions as reference data answers them, trimmed to the fields read. */
+    @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops") // one definition, one list per definition
+    private static Map<UUID, ResultDefinition> definitions(final JsonNode answered) {
+        final Map<UUID, ResultDefinition> definitions = new HashMap<>();
+        for (final JsonNode definition : answered) {
+            final List<ResultDefinition.Prompt> prompts = new ArrayList<>();
+            definition.path("prompts").forEach(prompt -> prompts.add(new ResultDefinition.Prompt(
+                    UUID.fromString(prompt.path("id").asString()), prompt.path("reference").asString(),
+                    prompt.path("type").asString(), text(prompt.path("referenceDataKey")),
+                    text(prompt.path("componentLabel")))));
+            final UUID id = UUID.fromString(definition.path("id").asString());
+            definitions.put(id, new ResultDefinition(id, text(definition.path("resultDefinitionGroup")), prompts,
+                    List.of()));
+        }
+        return definitions;
+    }
+
+    private static String text(final JsonNode node) {
+        return node.isString() ? node.asString() : null;
+    }
+
+    private static ReadTargets oneOffence() {
+        return new ReadTargets(List.of(new ReadTargets.CaseTargets(CASE,
+                List.of(new ReadTargets.DefendantTargets(DEFENDANT, MASTER, List.of(OFFENCE))))));
+    }
+
+    /** Two cases, two defendants and three offences (User Story 1 scenario 4). */
+    private static ReadTargets twoCasesThreeOffences() {
+        return new ReadTargets(List.of(
+                new ReadTargets.CaseTargets(CASE, List.of(
+                        new ReadTargets.DefendantTargets(DEFENDANT, MASTER, List.of(OFFENCE, SECOND_OFFENCE)))),
+                new ReadTargets.CaseTargets(OTHER_CASE, List.of(
+                        new ReadTargets.DefendantTargets(OTHER_DEFENDANT, null, List.of(THIRD_OFFENCE))))));
+    }
+
+    private static List<DraftLine> built(final DraftBuilder.Outcome outcome) {
+        assertThat(outcome).isInstanceOf(DraftBuilder.Built.class);
+        return ((DraftBuilder.Built) outcome).lines();
+    }
+
+    private static JsonNode body(final List<DraftLine> lines, final int version) {
+        return MAPPER.readTree(DraftBody.json(new SaveCommand(SUBMITTER, "corr", HEARING, ORDERED, version, lines)));
+    }
+
+    private static TemplateLine line(final UUID lineId, final List<UUID> children, final UUID definition,
+                                     final String shortCode, final List<TemplatePrompt> prompts) {
+        return new TemplateLine(lineId, children, definition, shortCode, "Synthetic " + shortCode,
+                ResultLevel.OFFENCE, "F", null, null, prompts);
+    }
+
+    private static ResultDefinition definition(final UUID id, final List<ResultDefinition.Child> children,
+                                               final ResultDefinition.Prompt... prompts) {
+        return new ResultDefinition(id, "bulkResulting", List.of(prompts), children);
+    }
+
+    private static TemplatePrompt prompt(final UUID id, final String ref, final String value) {
+        return new TemplatePrompt(id, ref, "Label " + ref, value, null);
+    }
+
+    private static ResultDefinition.Prompt definitionPrompt(final String ref, final String type) {
+        return new ResultDefinition.Prompt(PROMPT, ref, type, null, null);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"WDN", "NBWT", "BWTD", "BWTU", "TEXT", "ACNOTE"})
+    @DisplayName("The save body matches the golden draft file in every field (FR-025, SC-006)")
+    void lines_should_match_the_golden_draft_body(final String code) throws IOException {
+        final JsonNode golden = golden(code);
+
+        final List<DraftLine> lines = built(DraftBuilder.lines(ROW, oneOffence(),
+                ShareLineBuilderTest.template(golden.path("template")), definitions(golden.path("definitions")),
+                ORDERED));
+
+        assertThat(body(lines, 1)).isEqualTo(golden.path("body"));
+    }
+
+    @Nested
+    @DisplayName("One copy of each template line per offence read, with the share's line ids")
+    class Copies {
+
+        private final List<TemplateLine> template = List.of(
+                line(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE", List.of()),
+                line(SECOND_LINE, List.of(), CHILD_DEFINITION, "TWO", List.of()));
+        private final Map<UUID, ResultDefinition> definitions = Map.of(
+                PARENT_DEFINITION, definition(PARENT_DEFINITION, List.of()),
+                CHILD_DEFINITION, definition(CHILD_DEFINITION, List.of()));
+
+        @Test
+        void two_cases_two_defendants_and_three_offences_should_be_six_lines_offence_by_offence() {
+            final List<DraftLine> lines = built(DraftBuilder.lines(ROW, twoCasesThreeOffences(), template,
+                    definitions, ORDERED));
+
+            assertThat(lines).extracting(DraftLine::offenceId).containsExactly(OFFENCE, OFFENCE,
+                    SECOND_OFFENCE, SECOND_OFFENCE, THIRD_OFFENCE, THIRD_OFFENCE);
+            assertThat(lines).extracting(DraftLine::caseId).containsExactly(CASE, CASE, CASE, CASE, OTHER_CASE,
+                    OTHER_CASE);
+            assertThat(lines).extracting(DraftLine::defendantId).containsExactly(DEFENDANT, DEFENDANT, DEFENDANT,
+                    DEFENDANT, OTHER_DEFENDANT, OTHER_DEFENDANT);
+            assertThat(lines).extracting(DraftLine::masterDefendantId).containsExactly(MASTER, MASTER, MASTER,
+                    MASTER, null, null);
+            assertThat(lines).extracting(line -> line.result().shortCode()).containsExactly("ONE", "TWO", "ONE",
+                    "TWO", "ONE", "TWO");
+        }
+
+        @Test
+        void the_line_ids_should_be_the_shares() {
+            final CourtClerk clerk = new CourtClerk(SUBMITTER, "Synthetic", "Clerk");
+
+            final List<DraftLine> lines = built(DraftBuilder.lines(ROW, twoCasesThreeOffences(), template,
+                    definitions, ORDERED));
+
+            assertThat(lines).extracting(DraftLine::resultLineId).containsExactlyElementsOf(
+                    ShareLineBuilder.lines(ROW, twoCasesThreeOffences(), template, ORDERED, ORDERED, clerk).stream()
+                            .map(ShareResultLine::resultLineId).toList());
+        }
+
+        @Test
+        void the_body_should_key_each_line_by_its_id_with_one_standalone_relation_per_line_in_order() {
+            final List<DraftLine> lines = built(DraftBuilder.lines(ROW, twoCasesThreeOffences(), template,
+                    definitions, ORDERED));
+
+            final JsonNode body = body(lines, 4);
+
+            assertThat(body.path("version").asInt()).isEqualTo(4);
+            assertThat(body.path("resultLines").propertyNames()).containsExactlyElementsOf(
+                    lines.stream().map(line -> line.resultLineId().toString()).toList());
+            assertThat(body.path("relations").valueStream().map(relation -> relation.path("resultLineId").asString())
+                    .toList()).containsExactlyElementsOf(lines.stream().map(line -> line.resultLineId().toString())
+                    .toList());
+            assertThat(body.path("relations").valueStream()).allSatisfy(relation -> {
+                assertThat(relation.path("ruleType").asString()).isEqualTo("standalone");
+                assertThat(relation.path("childResultLineIds").isEmpty()).isTrue();
+            });
+            final JsonNode third = body.path("resultLines").path(lines.get(4).resultLineId().toString());
+            assertThat(third.path("caseId").asString()).isEqualTo(OTHER_CASE.toString());
+            assertThat(third.path("defendantId").asString()).isEqualTo(OTHER_DEFENDANT.toString());
+            assertThat(third.has("masterDefendantId")).as("no master defendant read, none written").isFalse();
+        }
+
+        @Test
+        void a_child_line_should_be_related_to_its_parent_by_the_childs_rule_type_in_the_parent_definition() {
+            final List<TemplateLine> linked = List.of(
+                    line(FIRST_LINE, List.of(SECOND_LINE), PARENT_DEFINITION, "PARENT", List.of()),
+                    line(SECOND_LINE, List.of(), CHILD_DEFINITION, "CHILD", List.of()));
+            final Map<UUID, ResultDefinition> withRule = Map.of(
+                    PARENT_DEFINITION, definition(PARENT_DEFINITION,
+                            List.of(new ResultDefinition.Child(CHILD_DEFINITION, "mandatory"))),
+                    CHILD_DEFINITION, definition(CHILD_DEFINITION, List.of()));
+
+            final List<DraftLine> lines = built(DraftBuilder.lines(ROW, twoCasesThreeOffences(), linked, withRule,
+                    ORDERED));
+
+            assertThat(lines).extracting(DraftLine::ruleType).containsExactly("standalone", "mandatory",
+                    "standalone", "mandatory", "standalone", "mandatory");
+            assertThat(lines).extracting(DraftLine::childResultLineIds).containsExactly(
+                    List.of(ResultLineIds.lineId(BULK, HEARING, OFFENCE, 1)), List.of(),
+                    List.of(ResultLineIds.lineId(BULK, HEARING, SECOND_OFFENCE, 1)), List.of(),
+                    List.of(ResultLineIds.lineId(BULK, HEARING, THIRD_OFFENCE, 1)), List.of());
+            final JsonNode relation = body(lines, 1).path("relations").get(0);
+            assertThat(relation.path("childResultLineIds").get(0).asString())
+                    .isEqualTo(ResultLineIds.lineId(BULK, HEARING, OFFENCE, 1).toString());
+        }
+
+        @Test
+        void a_link_to_no_line_of_the_template_should_be_a_fault_never_guessed() {
+            final List<TemplateLine> broken = List.of(line(FIRST_LINE, List.of(UUID.randomUUID()),
+                    PARENT_DEFINITION, "PARENT", List.of()));
+
+            assertThatThrownBy(() -> DraftBuilder.lines(ROW, oneOffence(), broken, definitions, ORDERED))
+                    .isInstanceOf(IllegalStateException.class);
+        }
+    }
+
+    @Nested
+    @DisplayName("A template that cannot be drafted on the date: TEMPLATE_LINK, nothing guessed")
+    class Undraftable {
+
+        @Test
+        void a_definition_missing_on_the_date_should_be_undraftable() {
+            final List<TemplateLine> template = List.of(line(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE",
+                    List.of()));
+
+            assertThat(DraftBuilder.lines(ROW, oneOffence(), template, Map.of(), ORDERED))
+                    .isEqualTo(new DraftBuilder.Undraftable("failure=definition-missing"));
+        }
+
+        @Test
+        void a_template_prompt_with_no_definition_prompt_should_be_undraftable() {
+            final List<TemplateLine> template = List.of(line(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE",
+                    List.of(prompt(PROMPT, "gone", "a value"))));
+            final Map<UUID, ResultDefinition> definitions = Map.of(PARENT_DEFINITION,
+                    definition(PARENT_DEFINITION, List.of(), definitionPrompt("other", "TXT")));
+
+            assertThat(DraftBuilder.lines(ROW, oneOffence(), template, definitions, ORDERED))
+                    .isEqualTo(new DraftBuilder.Undraftable("failure=definition-prompt-missing"));
+        }
+
+        @Test
+        void an_address_part_with_no_reference_data_key_should_be_undraftable() {
+            final List<TemplateLine> template = List.of(line(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE",
+                    List.of(prompt(PROMPT, "addressLine1", "1 Synthetic Street"))));
+            final Map<UUID, ResultDefinition> definitions = Map.of(PARENT_DEFINITION,
+                    definition(PARENT_DEFINITION, List.of(), definitionPrompt("addressLine1", "ADDRESS")));
+
+            assertThat(DraftBuilder.lines(ROW, oneOffence(), template, definitions, ORDERED))
+                    .isEqualTo(new DraftBuilder.Undraftable("failure=definition-prompt-missing"));
+        }
+
+        @Test
+        void a_child_its_parent_definition_does_not_name_should_be_undraftable() {
+            final List<TemplateLine> linked = List.of(
+                    line(FIRST_LINE, List.of(SECOND_LINE), PARENT_DEFINITION, "PARENT", List.of()),
+                    line(SECOND_LINE, List.of(), CHILD_DEFINITION, "CHILD", List.of()));
+            final Map<UUID, ResultDefinition> definitions = Map.of(
+                    PARENT_DEFINITION, definition(PARENT_DEFINITION, List.of()),
+                    CHILD_DEFINITION, definition(CHILD_DEFINITION, List.of()));
+
+            assertThat(DraftBuilder.lines(ROW, oneOffence(), linked, definitions, ORDERED))
+                    .isEqualTo(new DraftBuilder.Undraftable("failure=child-rule-missing"));
+        }
+    }
+
+    @Nested
+    @DisplayName("Prompts in the draft's typed form")
+    class Prompts {
+
+        @Test
+        void address_parts_should_be_grouped_by_key_at_the_first_parts_place_and_other_prompts_kept_in_order() {
+            final UUID addressPrompt = UUID.fromString("30000000-0000-4000-8000-000000000002");
+            final List<TemplateLine> template = List.of(line(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE",
+                    List.of(prompt(addressPrompt, "payeeAddress1", "1 Synthetic Street"),
+                            prompt(PROMPT, "amount", "10.00"),
+                            prompt(addressPrompt, "payeePostCode", "ZZ99 9ZZ"))));
+            final Map<UUID, ResultDefinition> definitions = Map.of(PARENT_DEFINITION, definition(PARENT_DEFINITION,
+                    List.of(),
+                    new ResultDefinition.Prompt(addressPrompt, "payeeAddress1", "ADDRESS", "payee", "Payee"),
+                    new ResultDefinition.Prompt(PROMPT, "amount", "CURR", null, null),
+                    new ResultDefinition.Prompt(addressPrompt, "payeePostCode", "ADDRESS", "payee", "Payee")));
+
+            final List<DraftLine> lines = built(DraftBuilder.lines(ROW, oneOffence(), template, definitions,
+                    ORDERED));
+
+            assertThat(lines).hasSize(1);
+            final JsonNode prompts = body(lines, 1).path("resultLines").path(lines.getFirst().resultLineId().toString())
+                    .path("resultPrompts");
+            assertThat(prompts).isEqualTo(MAPPER.readTree("""
+                    [{"type":"ADDRESS","label":"Payee","promptId":"30000000-0000-4000-8000-000000000002",
+                      "promptRef":"payee","value":[
+                        {"type":"TXT","label":"Label payeeAddress1","value":"1 Synthetic Street",
+                         "promptId":"30000000-0000-4000-8000-000000000002","promptRef":"payeeAddress1"},
+                        {"type":"TXT","label":"Label payeePostCode","value":"ZZ99 9ZZ",
+                         "promptId":"30000000-0000-4000-8000-000000000002","promptRef":"payeePostCode"}]},
+                     {"type":"CURR","label":"Label amount","value":"10.00",
+                      "promptId":"30000000-0000-4000-8000-000000000001","promptRef":"amount"}]
+                    """));
+        }
+
+        @Test
+        void the_flags_should_be_written_as_consumed_apis_says() {
+            final UUID booleanResult = UUID.fromString("20000000-0000-4000-8000-000000000009");
+            final List<TemplateLine> template = List.of(new TemplateLine(FIRST_LINE, List.of(), PARENT_DEFINITION,
+                    "ONE", "Synthetic ONE", ResultLevel.DEFENDANT, "I", null, booleanResult, List.of()),
+                    new TemplateLine(SECOND_LINE, List.of(), CHILD_DEFINITION, "TWO", "Synthetic TWO",
+                            ResultLevel.CASE, "A", true, null, List.of()));
+            final Map<UUID, ResultDefinition> definitions = Map.of(
+                    PARENT_DEFINITION, definition(PARENT_DEFINITION, List.of()),
+                    CHILD_DEFINITION, definition(CHILD_DEFINITION, List.of()));
+
+            final List<DraftLine> lines = built(DraftBuilder.lines(ROW, oneOffence(), template, definitions,
+                    ORDERED));
+
+            assertThat(lines).hasSize(2);
+            final JsonNode body = body(lines, 1).path("resultLines");
+            final JsonNode first = body.path(lines.get(0).resultLineId().toString());
+            final JsonNode second = body.path(lines.get(1).resultLineId().toString());
+            assertThat(first.path("resultLevel").asString()).isEqualTo("D");
+            assertThat(first.path("nonStandaloneAncillaryResult").asBoolean(true)).as("absent read as false")
+                    .isFalse();
+            assertThat(first.path("autoPopulateBooleanResult").asString()).isEqualTo(booleanResult.toString());
+            assertThat(second.path("resultLevel").asString()).isEqualTo("C");
+            assertThat(second.path("nonStandaloneAncillaryResult").asBoolean()).isTrue();
+            assertThat(second.has("autoPopulateBooleanResult")).isFalse();
+            assertThat(List.of(first, second)).allSatisfy(line -> assertThat(line.has("delegatedPowers")
+                    || line.has("conditionalMandatory") || line.has("promptChoices")
+                    || line.has("childResultDefinitions") || line.has("excludedFromResults")
+                    || line.has("bailStatusCode")).as("never written on a line").isFalse());
+        }
+    }
+
+    @Test
+    void the_text_forms_should_carry_no_prompt_value_or_label() throws IOException {
+        final JsonNode golden = golden("BWTD");
+        final List<DraftLine> lines = built(DraftBuilder.lines(ROW, oneOffence(),
+                ShareLineBuilderTest.template(golden.path("template")), definitions(golden.path("definitions")),
+                ORDERED));
+        final SaveCommand command = new SaveCommand(SUBMITTER, "corr", HEARING, ORDERED, 1, lines);
+
+        assertThat(lines).isNotEmpty();
+        assertThat(List.of(command.toString(), lines.getFirst().toString(),
+                lines.getFirst().prompts().toString())).allSatisfy(text -> assertThat(text)
+                .doesNotContain("Synthetic", "Courthouse", "2027-01-15", "Bail"));
+    }
+}

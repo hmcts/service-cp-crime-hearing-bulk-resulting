@@ -56,7 +56,7 @@ class ShareLineBuilderTest {
 
     /** The template in its stored form, as 003 writes it to {@code bulk_resulting.template}. */
     @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops") // one list and one line per stored line
-    private static List<TemplateLine> template(final JsonNode stored) {
+    static List<TemplateLine> template(final JsonNode stored) {
         final List<TemplateLine> lines = new ArrayList<>();
         for (final JsonNode line : stored) {
             final List<UUID> children = new ArrayList<>();
