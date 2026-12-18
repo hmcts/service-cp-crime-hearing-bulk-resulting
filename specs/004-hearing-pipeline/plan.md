@@ -288,9 +288,10 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 ├── batch/         JdbcHearingRows, JdbcInflightSlots, BatchRollup, JdbcDraftOwners,
 │                  JdbcBatches
 ├── cp/            GuardedCommandClient (JDK client, guarded body publisher), HearingCommandClient,
-│                  PipelineHttpClient (the query transport shared with 005 and 006: Spring
-│                  RestClient on the JDK client, timeouts per instance, no retry, returns a
-│                  CallResult, logs nothing), HearingReadClient on it (get.hearing, draft v2,
+│                  PipelineQueryHttp (package-private, the query transport: Spring RestClient
+│                  on the JDK client, timeouts per instance, no retry, returns a QueryResult
+│                  sorted by FR-034's query column, logs a failure once with the dependency,
+│                  status and elapsed time), HearingReadClient on it (get.hearing, draft v2,
 │                  share result v2; get.hearing's path, media type and answer mapping are 003's
 │                  HearingClient's, extended with the fields 004 reads), UsersGroupsPermissionsClient,
 │                  hearing/DraftAnswerParser (moved from 002's HearingDraftClient, shared),
