@@ -10,7 +10,7 @@ under `CP_BASE_URL`.
 | reference data | `/referencedata-query-api/query/api/rest/referencedata/courtrooms?oucode=` | `application/vnd.referencedata.ou-courtrooms+json` | `organisationunits[].id` (court centre id), `courtrooms[].id` / `courtroomName` |
 | listing | `/listing-query-api/query/api/rest/listing/hearings/range-search` | `application/vnd.listing.search.hearings+json` | Candidates: `results`, `hearings[]` (`id`, `type.description`, `hearingDays[0].hearingDate` / `courtRoomId`, `hearingDayCount`, `listedCases[]`) |
 | hearing | `/hearing-query-api/query/api/rest/hearing/hearings?date&courtCentreId&roomId` | `application/vnd.hearing.get.hearings+json` | Share state: `hearingSummaries[].hasSharedResults`, `hearingDays[].hasSharedResults` for the date, `courtApplicationSummaries` |
-| progression | `/progression-query-api/query/api/rest/progression/prosecutioncases/{caseId}` | `application/vnd.progression.query.prosecutioncase+json` | Account number: `prosecutionCase.relatedUrn`; a 200 with no body means none |
+| progression | `/progression-query-api/query/api/rest/progression/prosecutioncases/{caseId}` | `application/vnd.progression.query.prosecutioncase-v2+json` | Account number: `prosecutionCase.relatedUrn`; a 200 with no body means none |
 
 **Listing parameters**: `allocated=true`, `jurisdictionType=MAGISTRATES`, `ouCode`, `startDate` and
 `endDate` (both the requested hearing date), `courtRoomId` (optional), `courtSession` (AM, PM or AD; left out for any), `businessType`
