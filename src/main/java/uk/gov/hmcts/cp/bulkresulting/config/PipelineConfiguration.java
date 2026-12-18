@@ -184,7 +184,7 @@ public class PipelineConfiguration {
      * @return the worker
      */
     @Bean
-    @SuppressWarnings("checkstyle:ParameterNumber")
+    @SuppressWarnings("checkstyle:ParameterNumber") // one bean wiring every port the worker needs
     public PipelineWorker pipelineWorker(final HearingRows rows, final HearingCommands commands, final Batches batches,
                                          final ReadStep readStep, final ExpiredWaitRule rule,
                                          final UnconfirmedMove move, final PipelineProperties pipeline,
@@ -209,7 +209,7 @@ public class PipelineConfiguration {
      * @return the poller
      */
     @Bean
-    @SuppressWarnings("checkstyle:ParameterNumber")
+    @SuppressWarnings("checkstyle:ParameterNumber") // one bean wiring every port the poller needs
     public PipelinePoller pipelinePoller(final PollGate pollGate, final DispatchGate gate, final HearingRows rows,
                                          final PipelineWorker worker, final ExecutorService executor,
                                          final PipelineProperties pipeline, final PipelineObserver observer) {
