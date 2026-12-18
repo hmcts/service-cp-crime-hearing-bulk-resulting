@@ -94,7 +94,7 @@ public interface HearingRows {
      * @param row        the claimed row
      * @param version    the version (b) wrote
      * @param retry      whether this send is a retry
-     * @param callTime   the time a call may take, needed before the deadline
+     * @param callTime   the time that must be left before the deadline: a whole call plus the write reserve
      * @return whether the command may be sent
      */
     boolean mayStillSend(PipelineRow row, int version, boolean retry, Duration callTime);

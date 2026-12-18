@@ -51,6 +51,8 @@ class PipelineWorkerTest {
     private static final Duration WINDOW = Duration.ofSeconds(5);
     private static final Duration CALL_TIME = Duration.ofSeconds(17);
     private static final Duration RESERVE = Duration.ofSeconds(5);
+    /** A whole call, then the write reserve, must fit before the deadline: the request may run to D less the reserve. */
+    private static final Duration TIME_LEFT_NEEDED = CALL_TIME.plus(RESERVE);
     private static final Backoff BACKOFF = new Backoff(List.of(Duration.ofSeconds(5), Duration.ofSeconds(10)),
             Duration.ofMinutes(2), Duration.ofMinutes(15));
 
@@ -77,7 +79,7 @@ class PipelineWorkerTest {
 
     private void sendable(final PipelineRow row, final String id, final java.util.UUID defendant) {
         when(rows.recordAttendanceSent(row, id, defendant, WAIT)).thenReturn(Optional.of(4));
-        when(rows.mayStillSend(eq(row), eq(4), anyBoolean(), eq(CALL_TIME))).thenReturn(true);
+        when(rows.mayStillSend(eq(row), eq(4), anyBoolean(), eq(TIME_LEFT_NEEDED))).thenReturn(true);
     }
 
     @Nested
@@ -97,7 +99,7 @@ class PipelineWorkerTest {
             verify(commands).attendance(sent.capture(), any());
             assertThat(sent.getValue()).isEqualTo(new AttendanceCommand(SUBMITTER, attendanceId(D1), HEARING, D1, DAY,
                     AttendanceType.NOT_PRESENT));
-            verify(rows).mayStillSend(row, 4, false, CALL_TIME);
+            verify(rows).mayStillSend(row, 4, false, TIME_LEFT_NEEDED);
             verify(rows).release(row, 4);
         }
 
@@ -109,7 +111,7 @@ class PipelineWorkerTest {
                 recordedAt[0] = System.nanoTime();
                 return Optional.of(4);
             });
-            when(rows.mayStillSend(row, 4, false, CALL_TIME)).thenReturn(true);
+            when(rows.mayStillSend(row, 4, false, TIME_LEFT_NEEDED)).thenReturn(true);
             when(commands.attendance(any(), any())).thenReturn(new CallResult.Accepted());
             when(rows.release(row, 4)).thenReturn(true);
 
@@ -130,7 +132,7 @@ class PipelineWorkerTest {
 
             worker.run(row);
 
-            verify(rows).mayStillSend(row, 4, false, CALL_TIME);
+            verify(rows).mayStillSend(row, 4, false, TIME_LEFT_NEEDED);
             final ArgumentCaptor<SendWindow> window = ArgumentCaptor.forClass(SendWindow.class);
             verify(commands).attendance(any(), window.capture());
             assertThat(window.getValue().answerByNanos()).as("plan.md: time left = the deadline less the write reserve")
@@ -186,7 +188,7 @@ class PipelineWorkerTest {
         void a_failed_pre_send_check_should_roll_back_without_sending() {
             final PipelineRow row = row(Step.DRAFT_SAVED, null, List.of(), null, 0, false);
             when(rows.recordAttendanceSent(row, attendanceId(D1), D1, WAIT)).thenReturn(Optional.of(4));
-            when(rows.mayStillSend(row, 4, false, CALL_TIME)).thenReturn(false);
+            when(rows.mayStillSend(row, 4, false, TIME_LEFT_NEEDED)).thenReturn(false);
 
             worker.run(row);
 
@@ -262,7 +264,7 @@ class PipelineWorkerTest {
 
             worker.run(row);
 
-            verify(rows).mayStillSend(row, 4, true, CALL_TIME);
+            verify(rows).mayStillSend(row, 4, true, TIME_LEFT_NEEDED);
             verify(rows).rollBackNotSent(row, 4, Duration.ofMinutes(2), Duration.ofMinutes(15),
                     "step=att;dependency=hearing;failure=timeout");
         }
@@ -287,7 +289,7 @@ class PipelineWorkerTest {
 
             worker.run(row);
 
-            verify(rows).mayStillSend(row, 4, false, CALL_TIME);
+            verify(rows).mayStillSend(row, 4, false, TIME_LEFT_NEEDED);
         }
     }
 
@@ -322,7 +324,7 @@ class PipelineWorkerTest {
         void repeat_should_record_the_marker_then_resend_the_same_id_and_value() {
             when(rule.decide(Step.ATTENDANCE_SENT, attendanceId(D1), null)).thenReturn(ExpiredWaitDecision.REPEAT);
             when(rows.recordRepeatSent(row, WAIT)).thenReturn(Optional.of(4));
-            when(rows.mayStillSend(row, 4, true, CALL_TIME)).thenReturn(true);
+            when(rows.mayStillSend(row, 4, true, TIME_LEFT_NEEDED)).thenReturn(true);
             when(commands.attendance(any(), any())).thenReturn(new CallResult.Accepted());
             when(rows.release(row, 4)).thenReturn(true);
 
@@ -340,7 +342,7 @@ class PipelineWorkerTest {
                 recordedAt[0] = System.nanoTime();
                 return Optional.of(4);
             });
-            when(rows.mayStillSend(row, 4, true, CALL_TIME)).thenReturn(true);
+            when(rows.mayStillSend(row, 4, true, TIME_LEFT_NEEDED)).thenReturn(true);
             when(commands.attendance(any(), any())).thenReturn(new CallResult.Accepted());
             when(rows.release(row, 4)).thenReturn(true);
 
@@ -588,7 +590,7 @@ class PipelineWorkerTest {
         void a_repeat_should_be_reported_once_its_b_has_committed_and_the_wait_as_ended_by_the_deadline() {
             when(rule.decide(Step.ATTENDANCE_SENT, attendanceId(D1), null)).thenReturn(ExpiredWaitDecision.REPEAT);
             when(rows.recordRepeatSent(awaiting, WAIT)).thenReturn(Optional.of(4)).thenReturn(Optional.empty());
-            when(rows.mayStillSend(awaiting, 4, true, CALL_TIME)).thenReturn(true);
+            when(rows.mayStillSend(awaiting, 4, true, TIME_LEFT_NEEDED)).thenReturn(true);
             when(commands.attendance(any(), any())).thenReturn(new CallResult.Accepted());
             when(rows.release(awaiting, 4)).thenReturn(true);
 

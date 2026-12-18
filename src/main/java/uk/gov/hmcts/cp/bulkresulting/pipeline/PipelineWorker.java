@@ -222,7 +222,8 @@ public class PipelineWorker {
      */
     private void send(final PipelineRow row, final int version, final boolean retry, final String correlationId,
                       final UUID defendantId, final long prepared) {
-        if (rows.mayStillSend(row, version, retry, settings.callTime())) {
+        // A whole call must fit before the request's own end, D less the write reserve.
+        if (rows.mayStillSend(row, version, retry, settings.callTime().plus(settings.writeReserve()))) {
             final CallResult result = commands.attendance(new AttendanceCommand(row.batch().submitterId(),
                     correlationId, row.ref().hearingId(), defendantId, row.batch().hearingDate(),
                     row.batch().attendance()), new SendWindow(prepared, settings.sendWindow(),
