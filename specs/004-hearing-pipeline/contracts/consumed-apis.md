@@ -92,7 +92,7 @@ command checks the user's access to the hearing before queueing (403).
 
 | Query | Path | Accept | Fields read |
 |---|---|---|---|
-| `referencedata.query-result-definitions-by-ids` (003's call 6; the template's distinct definition ids on the hearing date) | `GET /result-definitions?on={hearingDate}&ids={id,id,…}` | `application/vnd.referencedata.query-result-definitions-by-ids+json` | `resultDefinitions[]`: `id`, `resultDefinitionGroup`, `prompts[]` (`id`, `reference`, `type`, `referenceDataKey`, `componentLabel`); read before the save (it may be cached per batch); a definition missing on the date → TECHNICAL_FAILURE (TEMPLATE_LINK) |
+| `referencedata.query-result-definitions-by-ids` (003's call 6; the template's distinct definition ids on the hearing date) | `GET /result-definitions?on={hearingDate}&ids={id,id,…}` | `application/vnd.referencedata.query-result-definitions-by-ids+json` | `resultDefinitions[]`: `id`, `resultDefinitionGroup`, `prompts[]` (`id`, `reference`, `type`, `referenceDataKey`, `componentLabel`), `childResultDefinitions[]` (`childResultDefinitionId`, `ruleType`; a child with no id is an unreadable answer); read before the save (it may be cached per batch); a definition missing on the date → TECHNICAL_FAILURE (TEMPLATE_LINK) |
 
 ## usersgroups (always: the submit is behind the permission from the start, 003 FR-036a)
 

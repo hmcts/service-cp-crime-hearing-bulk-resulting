@@ -109,7 +109,7 @@ pass frees a slot no live row records.
 | IN_PROGRESS | SUCCESS / SHARED_ELSEWHERE | Read finds the day shared | none |
 | IN_PROGRESS | NOT_ELIGIBLE | Read checks; partly shared day; 401/403 | MULTI_DAY, WRONG_DATE, WRONG_COURT, HAS_APPLICATION, NO_OFFENCES, PARTLY_SHARED, NOT_PERMITTED |
 | IN_PROGRESS | DRAFT_IN_PROGRESS | Someone else's draft (compressed form included); a resumed attempt's claim finding no ownership record for this batch at L + 1 (default of plan.md's FR-028 point) | none |
-| IN_PROGRESS | TECHNICAL_FAILURE | Rejected, unreadable, budget spent | REQUEST_REJECTED, UNREADABLE_RESPONSE, DEPENDENCY_UNAVAILABLE |
+| IN_PROGRESS | TECHNICAL_FAILURE | Rejected, unreadable, budget spent; at the save, a result definition or definition prompt (or a child's rule type) missing on the hearing date | REQUEST_REJECTED, UNREADABLE_RESPONSE, DEPENDENCY_UNAVAILABLE, TEMPLATE_LINK |
 
 UNCONFIRMED is written only through 006's `UnconfirmedMove` bean (row-contract.md), never by 004's
 own code.
@@ -119,7 +119,11 @@ same statement (003's `updatedAt`); 005 and 006 do the same.
 
 `failure_detail`: `step=<step>;dependency=<name>;status=<http status>` or
 `;failure=<timeout|connection-refused|reset|send-window|unreadable|shared-flag-without-lines|permission-withdrawn>`
-(`send-window`: the write guard's own exception, a command not sent).
+(`send-window`: the write guard's own exception, a command not sent). `<name>` is `hearing`,
+`usersgroups` or, for the save's result definitions read, `referencedata`. The save also writes
+`step=save;dependency=referencedata;failure=<definition-missing|definition-prompt-missing|child-rule-missing>`
+with TECHNICAL_FAILURE (TEMPLATE_LINK), before any command is sent, and a command not sent because the
+pre-send check found too little time left writes `step=<step>;failure=pre-send-check` (no dependency).
 `permission-withdrawn` is written only with `step=read;dependency=usersgroups` (FR-018, FR-018b): the
 access re-check's row and every row its permission sweep withdraws carry the same detail. A back-off writes it
 as the cause so far; a final move keeps or replaces it; 005 clears it on a confirmation.
