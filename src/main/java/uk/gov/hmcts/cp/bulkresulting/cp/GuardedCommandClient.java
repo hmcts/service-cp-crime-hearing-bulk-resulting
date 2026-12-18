@@ -104,6 +104,16 @@ public class GuardedCommandClient {
         return result;
     }
 
+    /**
+     * A test-only pause point between the write guard and the first body byte (004 User Story 5
+     * scenario 8): does nothing here, and nothing in the service overrides it. A fault suite's subclass
+     * overrides it to hold a request that has passed the guard, as an instance that froze while sending
+     * would, so it reaches hearing late. It is given nothing: no identifier, header or body.
+     */
+    protected void afterGuard() {
+        // No pause in the service: only a fault suite's subclass holds the request here.
+    }
+
     private static CallResult classify(final int status) {
         final CallResult result;
         if (status >= HTTP_OK && status < HTTP_MULTIPLE_CHOICES) {

@@ -791,6 +791,26 @@ public class JdbcHearingRows implements HearingRows {
         return result;
     }
 
+    /** The points of a transaction under a claim at which a test may pause the worker (004 plan, Testing: FaultIT). */
+    public enum PausePoint {
+        /** Just after a statement's {@code set_config} of {@code lock_timeout} and {@code statement_timeout}. */
+        AFTER_SET_CONFIG,
+        /** Just after the fenced compare-and-set, before the next statement. */
+        AFTER_COMPARE_AND_SET
+    }
+
+    /**
+     * A test-only pause point: does nothing here, and nothing in the service overrides it. A fault
+     * suite's subclass of the store overrides it to stall the worker inside its transaction, so the
+     * idle limit can be shown to end the session with nothing written (004 plan, Transaction bounds).
+     * It is given the point only: no identifier, name or value.
+     *
+     * @param point where the transaction is
+     */
+    protected void pauseAt(final PausePoint point) {
+        // No pause in the service: only a fault suite's subclass stalls here.
+    }
+
     private <T> T inTransaction(final Supplier<T> work) {
         return transactions.execute(status -> {
             bound();

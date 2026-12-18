@@ -56,7 +56,18 @@ public class HearingCommandClient implements HearingCommands {
      */
     public HearingCommandClient(final String baseUrl, final Duration connectTimeout, final Duration readTimeout,
                                 final CallObserver observer) {
-        this.transport = new GuardedCommandClient(connectTimeout, readTimeout, observer);
+        this(baseUrl, new GuardedCommandClient(connectTimeout, readTimeout, observer));
+    }
+
+    /**
+     * Creates the client on a given transport: the service builds it with the constructors above; a
+     * fault suite passes a transport that holds a request after the write guard.
+     *
+     * @param baseUrl   {@code CP_BASE_URL}
+     * @param transport the guarded transport
+     */
+    public HearingCommandClient(final String baseUrl, final GuardedCommandClient transport) {
+        this.transport = transport;
         this.baseUrl = baseUrl;
     }
 
