@@ -36,23 +36,44 @@ public class JdbcBatches implements Batches {
 
     @Override
     public ShareBatch shareBatch(final UUID bulkId) {
-        final List<String> stored = jdbcClient.sql("""
+        final Stored stored = jdbcClient.sql("""
                         SELECT template::text AS template, court_clerk::text AS clerk
                         FROM bulk_resulting WHERE bulk_id = :bulkId""")
                 .param("bulkId", bulkId)
-                .query((rs, rowNum) -> List.of(rs.getString("template"), String.valueOf(rs.getString("clerk"))))
+                .query((rs, rowNum) -> new Stored(rs.getString("template"), rs.getString("clerk")))
                 .single();
-        return new ShareBatch(template(MAPPER.readTree(stored.get(0))), clerk(MAPPER.readTree(stored.get(1))));
+        return new ShareBatch(template(MAPPER.readTree(present(stored.template(), "template"))),
+                clerk(MAPPER.readTree(present(stored.clerk(), "clerk profile"))));
+    }
+
+    /** The batch's two stored columns, as text. */
+    private record Stored(String template, String clerk) {
+    }
+
+    private static String present(final String column, final String what) {
+        if (column == null) {
+            throw new IllegalStateException("A batch at the share has no " + what);
+        }
+        return column;
+    }
+
+    private static JsonNode array(final JsonNode node, final String what) {
+        if (!node.isArray()) {
+            throw new IllegalStateException("A stored " + what + " is not an array");
+        }
+        return node;
     }
 
     @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops") // one line, with its links and prompts, per stored line
     private static List<TemplateLine> template(final JsonNode stored) {
         final List<TemplateLine> lines = new ArrayList<>();
-        for (final JsonNode line : stored) {
+        for (final JsonNode line : array(stored, "template")) {
             final List<UUID> children = new ArrayList<>();
-            line.path("childLineIds").forEach(child -> children.add(required(child)));
+            optionalArray(line.path("childLineIds"), "child link list")
+                    .forEach(child -> children.add(required(child)));
             final List<TemplatePrompt> prompts = new ArrayList<>();
-            line.path("prompts").forEach(prompt -> prompts.add(new TemplatePrompt(uuid(prompt.path("id")),
+            optionalArray(line.path("prompts"), "prompt list").forEach(prompt -> prompts.add(new TemplatePrompt(
+                    uuid(prompt.path("id")),
                     text(prompt.path("promptRef")), text(prompt.path("label")), text(prompt.path("value")),
                     text(prompt.path("welshValue")))));
             final String level = text(line.path("level"));
@@ -64,6 +85,10 @@ public class JdbcBatches implements Batches {
                     prompts));
         }
         return lines;
+    }
+
+    private static JsonNode optionalArray(final JsonNode node, final String what) {
+        return absent(node) ? node : array(node, what);
     }
 
     private static CourtClerk clerk(final JsonNode clerk) {
