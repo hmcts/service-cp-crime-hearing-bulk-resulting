@@ -63,7 +63,7 @@ class PermissionSweepIT {
             "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions";
     private static final String NO_BULK_PERMISSION = """
             {"groups": [{"groupName": "Court Clerks"}], "permissions": [{"object": "Results", "action": "View"}]}""";
-    private static final String WITHDRAWN = "step=read;dependency=usersgroups;failure=permission-withdrawn";
+    private static final String WITHDRAWN_DETAIL = "step=read;dependency=usersgroups;failure=permission-withdrawn";
     private static final UUID OTHER_BATCH = UUID.fromString("b0000000-0000-4000-8000-000000000002");
 
     @Container
@@ -191,7 +191,7 @@ class PermissionSweepIT {
 
     private void withdrawn(final UUID hearing) {
         assertThat(row(hearing)).as("withdrawn").containsEntry("status", "NOT_ELIGIBLE")
-                .containsEntry("failure_code", "PERMISSION_WITHDRAWN").containsEntry("failure_detail", WITHDRAWN)
+                .containsEntry("failure_code", "PERMISSION_WITHDRAWN").containsEntry("failure_detail", WITHDRAWN_DETAIL)
                 .containsEntry("inflight_slot", null).containsEntry("unclaimed", true).containsEntry("not_due", true);
     }
 
@@ -341,7 +341,7 @@ class PermissionSweepIT {
             try (Connection other = dataSource.getConnection()) {
                 other.setAutoCommit(false);
                 lockBatch(other);
-                swept = CompletableFuture.supplyAsync(() -> rows.withdrawPermission(mine, WITHDRAWN));
+                swept = CompletableFuture.supplyAsync(() -> rows.withdrawPermission(mine, WITHDRAWN_DETAIL));
                 TimeUnit.MILLISECONDS.sleep(500);
                 assertThat(swept).as("the sweep waits for the batch").isNotDone();
                 try (PreparedStatement update = other.prepareStatement(
