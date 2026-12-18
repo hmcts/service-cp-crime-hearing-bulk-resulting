@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.absent;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -19,6 +20,7 @@ import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D2;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.USER;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -57,6 +59,11 @@ class ReadStepIT {
 
     private static final String QUERY = "/hearing-query-api/query/api/rest/hearing/hearings/";
     private static final String ANY_HEARING = QUERY + "[0-9a-f-]{36}";
+    private static final String PERMISSIONS =
+            "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions";
+    private static final String PERMISSIONS_TYPE = "application/vnd.usersgroups.get-logged-in-user-permissions+json";
+    private static final String BULK_PERMISSION = """
+            {"groups": [], "permissions": [{"object": "Bulk resulting for Enforcement", "action": "Home page link"}]}""";
     private static final String COURT = "11111111-1111-4111-8111-111111111111";
     private static final String CASE = "c0000000-0000-4000-8000-000000000001";
     private static final String O1 = "f0000000-0000-4000-8000-000000000001";
@@ -105,6 +112,7 @@ class ReadStepIT {
     @BeforeEach
     void reset() {
         WIREMOCK.resetAll();
+        permissionsAnswer(okJson(BULK_PERMISSION));
         PipelineRows.clear(jdbc);
         jdbc.sql("DELETE FROM bulk_draft_owner").update();
         PipelineRows.batch(jdbc, "NOT_PRESENT");
@@ -117,6 +125,10 @@ class ReadStepIT {
                         INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, next_attempt_at)
                         VALUES (:b, :h, 'PENDING', now() - interval '1 second')""")
                 .param("b", BULK).param("h", hearing).update();
+    }
+
+    private static void permissionsAnswer(final ResponseDefinitionBuilder answer) {
+        WIREMOCK.stubFor(get(urlPathEqualTo(PERMISSIONS)).willReturn(answer));
     }
 
     private static String hearingBody(final String days, final boolean hearingShared, final String court,
@@ -155,6 +167,7 @@ class ReadStepIT {
                                read_targets::text AS read_targets, inflight_slot, claim_token IS NULL AS unclaimed,
                                next_attempt_at <= now() AS due, next_attempt_at IS NULL AS not_due,
                                step_started_at IS NOT NULL AS started, shared_by,
+                               recheck_passed_at IS NOT NULL AS rechecked,
                                shared_at = timestamp '2026-12-01 00:00' AT TIME ZONE 'Europe/London' AS shared_at_day
                         FROM bulk_resulting_hearing WHERE hearing_id = :h""")
                 .param("h", hearing).query().singleRow();
@@ -205,7 +218,7 @@ class ReadStepIT {
 
             poller.poll();
             assertThat(WIREMOCK.findAll(anyRequestedFor(anyUrl()))).as("a row at READ waits for the save")
-                    .hasSize(2);
+                    .hasSize(3);
             nothingWrittenToHearing();
         }
 
@@ -536,5 +549,101 @@ class ReadStepIT {
         assertThat(slotsHeld()).isEqualTo(10);
         assertThat(jdbc.sql("SELECT count(*) FROM bulk_resulting_hearing WHERE status = 'PENDING'")
                 .query(Integer.class).single()).as("one waits for a slot").isEqualTo(1);
+    }
+
+    @Nested
+    @DisplayName("The access re-check before the read (FR-018, FR-018a; US3 scenarios 4 and 5)")
+    class Recheck {
+
+        @Test
+        void the_recheck_should_read_the_permissions_as_the_submitter_and_record_the_pass_with_the_read() {
+            final UUID hearing = UUID.randomUUID();
+            pending(hearing);
+            hearingAnswers(eligible());
+            draftAnswers("{\"targets\": []}");
+
+            poller.poll();
+
+            assertThat(row(hearing)).containsEntry("step", "READ").containsEntry("rechecked", true);
+            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(PERMISSIONS))
+                    .withHeader("Accept", equalTo(PERMISSIONS_TYPE))
+                    .withHeader("CJSCPPUID", equalTo(USER.toString()))
+                    .withHeader("CPPCLIENTCORRELATIONID", absent()));
+        }
+
+        @Test
+        void a_pass_should_be_recorded_with_a_back_off_and_not_rechecked_on_the_retry() {
+            final UUID hearing = UUID.randomUUID();
+            pending(hearing);
+            WIREMOCK.stubFor(get(urlPathMatching(ANY_HEARING)).willReturn(aResponse().withStatus(503)));
+
+            poller.poll();
+
+            assertThat(row(hearing)).containsEntry("status", "IN_PROGRESS").containsEntry("attempts", 1)
+                    .containsEntry("failure_detail", "step=read;dependency=hearing;status=503")
+                    .containsEntry("rechecked", true);
+
+            jdbc.sql("UPDATE bulk_resulting_hearing SET next_attempt_at = now() - interval '1 second' "
+                    + "WHERE hearing_id = :h").param("h", hearing).update();
+            hearingAnswers(eligible());
+            draftAnswers("{\"targets\": []}");
+
+            poller.poll();
+
+            assertThat(row(hearing)).containsEntry("step", "READ").containsEntry("rechecked", true);
+            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(PERMISSIONS)));
+        }
+
+        @Test
+        void usersgroups_unavailable_should_back_off_neither_refused_nor_passed() {
+            final UUID hearing = UUID.randomUUID();
+            pending(hearing);
+            permissionsAnswer(aResponse().withStatus(503));
+
+            poller.poll();
+
+            final Map<String, Object> backedOff = row(hearing);
+            assertThat(backedOff).containsEntry("status", "IN_PROGRESS").containsEntry("step", null)
+                    .containsEntry("attempts", 1).containsEntry("due", false).containsEntry("unclaimed", true)
+                    .containsEntry("rechecked", false)
+                    .containsEntry("failure_detail", "step=read;dependency=usersgroups;status=503");
+            assertThat(backedOff.get("inflight_slot")).as("slot kept through the back-off").isNotNull();
+            WIREMOCK.verify(0, getRequestedFor(urlPathMatching(ANY_HEARING + ".*")));
+            nothingWrittenToHearing();
+        }
+
+        @Test
+        void usersgroups_refusing_the_submitter_should_be_not_permitted() {
+            final UUID hearing = UUID.randomUUID();
+            pending(hearing);
+            permissionsAnswer(aResponse().withStatus(403));
+
+            poller.poll();
+
+            assertThat(row(hearing)).containsEntry("status", "NOT_ELIGIBLE")
+                    .containsEntry("failure_code", "NOT_PERMITTED")
+                    .containsEntry("failure_detail", "step=read;dependency=usersgroups;status=403")
+                    .containsEntry("inflight_slot", null).containsEntry("rechecked", false);
+            WIREMOCK.verify(0, getRequestedFor(urlPathMatching(ANY_HEARING + ".*")));
+        }
+
+        @Test
+        void the_permission_gone_should_make_the_row_not_eligible_permission_withdrawn_with_no_hearing_read() {
+            final UUID hearing = UUID.randomUUID();
+            pending(hearing);
+            permissionsAnswer(okJson("{\"groups\": [{\"groupName\": \"Court Clerks\"}], \"permissions\": []}"));
+
+            poller.poll();
+
+            assertThat(row(hearing)).containsEntry("status", "NOT_ELIGIBLE")
+                    .containsEntry("failure_code", "PERMISSION_WITHDRAWN")
+                    .containsEntry("failure_detail", "step=read;dependency=usersgroups;failure=permission-withdrawn")
+                    .containsEntry("inflight_slot", null).containsEntry("unclaimed", true)
+                    .containsEntry("not_due", true).containsEntry("rechecked", false);
+            assertThat(slotsHeld()).isZero();
+            assertThat(batch()).isEqualTo("FAILED:1:0:1:0");
+            WIREMOCK.verify(0, getRequestedFor(urlPathMatching(ANY_HEARING + ".*")));
+            nothingWrittenToHearing();
+        }
     }
 }

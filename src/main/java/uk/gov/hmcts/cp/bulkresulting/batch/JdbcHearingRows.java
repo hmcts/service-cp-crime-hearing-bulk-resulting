@@ -152,7 +152,7 @@ public class JdbcHearingRows implements HearingRows {
                                   AS read_targets, h.inflight_slot,
                                   (h.step_started_at IS NOT NULL
                                    AND now() >= h.step_started_at + :budgetMillis * interval '1 millisecond')
-                                  AS budget_spent,
+                                  AS budget_spent, h.recheck_passed_at IS NOT NULL AS recheck_passed,
                                   b.created_by, b.hearing_date, b.attendance_type, COALESCE(b.batch_ref, b.bulk_id)
                                   AS log_ref, b.court_centre_id, jsonb_array_length(b.template) AS template_lines""")
                 .param("owner", owner)
@@ -195,7 +195,7 @@ public class JdbcHearingRows implements HearingRows {
                 rs.getObject("pending_defendant_id", UUID.class), uuids(rs.getArray("confirmed_defendant_ids")),
                 rs.getString("command_correlation_id"), rs.getString("repeat_used_correlation_id"),
                 step == null ? new ReadTargets(List.of()) : readTargets(rs.getString("read_targets")),
-                rs.getInt("inflight_slot"), rs.getBoolean("budget_spent"),
+                rs.getInt("inflight_slot"), rs.getBoolean("budget_spent"), rs.getBoolean("recheck_passed"),
                 new BatchFacts(rs.getObject("created_by", UUID.class), rs.getObject("hearing_date", LocalDate.class),
                         AttendanceType.fromValue(rs.getString("attendance_type")),
                         rs.getObject("log_ref", UUID.class), rs.getObject("court_centre_id", UUID.class),
@@ -400,7 +400,8 @@ public class JdbcHearingRows implements HearingRows {
     }
 
     @Override
-    public boolean backOff(final PipelineRow row, final Duration delay, final Duration budget, final String detail) {
+    public boolean backOff(final PipelineRow row, final Duration delay, final Duration budget, final String detail,
+                           final boolean recheckPassed) {
         return inTransaction(() -> jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET attempts = attempts + 1, failure_detail = :detail,

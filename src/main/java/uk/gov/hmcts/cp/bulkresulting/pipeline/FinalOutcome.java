@@ -34,6 +34,8 @@ public record FinalOutcome(String status, String failureCode) {
     public static final FinalOutcome WRONG_COURT = new FinalOutcome(NOT_ELIGIBLE, "WRONG_COURT");
     /** The hearing has a court application. */
     public static final FinalOutcome HAS_APPLICATION = new FinalOutcome(NOT_ELIGIBLE, "HAS_APPLICATION");
+    /** The access re-check found the submitter's permission gone (FR-018b). */
+    public static final FinalOutcome PERMISSION_WITHDRAWN = new FinalOutcome(NOT_ELIGIBLE, "PERMISSION_WITHDRAWN");
     /** The hearing has no offence. */
     public static final FinalOutcome NO_OFFENCES = new FinalOutcome(NOT_ELIGIBLE, "NO_OFFENCES");
 }

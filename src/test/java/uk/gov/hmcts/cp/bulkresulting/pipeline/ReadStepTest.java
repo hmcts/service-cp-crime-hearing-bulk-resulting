@@ -2,6 +2,8 @@ package uk.gov.hmcts.cp.bulkresulting.pipeline;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -27,8 +29,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.AccessRecheck;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
 import uk.gov.hmcts.cp.bulkresulting.search.HearingDraft;
@@ -46,17 +50,21 @@ class ReadStepTest {
             List.of(new ReadTargets.DefendantTargets(D1, null, List.of())))));
     private static final String READ = "step=read";
     private static final String HEARING_DETAIL = "step=read;dependency=hearing;";
+    private static final String USERSGROUPS_DETAIL = "step=read;dependency=usersgroups;";
 
     @Mock
     private HearingQueries queries;
     @Mock
     private DraftOwners owners;
+    @Mock
+    private AccessRecheck recheck;
 
     private ReadStep step;
 
     @BeforeEach
     void setUp() {
-        step = new ReadStep(queries, owners);
+        step = new ReadStep(queries, owners, recheck);
+        lenient().when(recheck.recheck(SUBMITTER)).thenReturn(new QueryResult.Ok<>(AccessRecheck.Verdict.PASSED));
     }
 
     private static PipelineRow row() {
@@ -135,7 +143,7 @@ class ReadStepTest {
             shareLinesAre();
 
             assertThat(step.read(row())).isEqualTo(
-                    new ReadDecision.BackOff(HEARING_DETAIL + "failure=shared-flag-without-lines"));
+                    new ReadDecision.BackOff(HEARING_DETAIL + "failure=shared-flag-without-lines", true));
             verify(queries, never()).draft(any(), any(), any());
         }
 
@@ -285,9 +293,9 @@ class ReadStepTest {
                     Arguments.of(new QueryResult.Refused<>(401),
                             new ReadDecision.Settled(FinalOutcome.NOT_PERMITTED, HEARING_DETAIL + "status=401")),
                     Arguments.of(new QueryResult.Unavailable<>("status=503"),
-                            new ReadDecision.BackOff(HEARING_DETAIL + "status=503")),
+                            new ReadDecision.BackOff(HEARING_DETAIL + "status=503", true)),
                     Arguments.of(new QueryResult.Unavailable<>("failure=timeout"),
-                            new ReadDecision.BackOff(HEARING_DETAIL + "failure=timeout")),
+                            new ReadDecision.BackOff(HEARING_DETAIL + "failure=timeout", true)),
                     Arguments.of(new QueryResult.Rejected<>(404),
                             new ReadDecision.Settled(FinalOutcome.REQUEST_REJECTED, HEARING_DETAIL + "status=404")),
                     Arguments.of(new QueryResult.Unreadable<>(), new ReadDecision.Settled(
@@ -335,5 +343,64 @@ class ReadStepTest {
 
         verify(queries).hearing(HEARING, SUBMITTER);
         verify(queries).draft(HEARING, DAY, SUBMITTER);
+    }
+
+    @Nested
+    @DisplayName("The access re-check before the read (FR-018, FR-018a; US3 scenarios 4 and 5)")
+    class Recheck {
+
+        @Test
+        void read_should_recheck_the_submitter_before_any_hearing_query() {
+            hearingIs(eligible());
+            draftIs(new HearingDraft.None());
+
+            assertThat(step.read(row())).isEqualTo(new ReadDecision.Recorded(0, TARGETS));
+
+            final InOrder order = inOrder(recheck, queries);
+            order.verify(recheck).recheck(SUBMITTER);
+            order.verify(queries).hearing(HEARING, SUBMITTER);
+        }
+
+        @Test
+        void read_of_a_row_whose_recheck_passed_before_should_not_recheck_again() {
+            final PipelineRow passed = PipelineFixtures.row(null, null, List.of(), null, 1, false, true);
+            when(queries.hearing(HEARING, SUBMITTER)).thenReturn(new QueryResult.Unavailable<>("status=503"));
+
+            assertThat(step.read(passed)).isEqualTo(new ReadDecision.BackOff(HEARING_DETAIL + "status=503", true));
+            verify(recheck, never()).recheck(any());
+        }
+
+        @Test
+        void read_with_the_permission_gone_should_be_permission_withdrawn_with_no_hearing_query() {
+            when(recheck.recheck(SUBMITTER)).thenReturn(new QueryResult.Ok<>(AccessRecheck.Verdict.WITHDRAWN));
+
+            assertThat(step.read(row())).isEqualTo(
+                    new ReadDecision.PermissionWithdrawn(USERSGROUPS_DETAIL + "failure=permission-withdrawn"));
+            verifyNoInteractions(queries, owners);
+        }
+
+        static Stream<Arguments> failures() {
+            return Stream.of(
+                    Arguments.of(new QueryResult.Refused<>(403),
+                            new ReadDecision.Settled(FinalOutcome.NOT_PERMITTED, USERSGROUPS_DETAIL + "status=403")),
+                    Arguments.of(new QueryResult.Unavailable<>("status=503"),
+                            new ReadDecision.BackOff(USERSGROUPS_DETAIL + "status=503", false)),
+                    Arguments.of(new QueryResult.Unavailable<>("failure=connection-refused"),
+                            new ReadDecision.BackOff(USERSGROUPS_DETAIL + "failure=connection-refused", false)),
+                    Arguments.of(new QueryResult.Rejected<>(404),
+                            new ReadDecision.Settled(FinalOutcome.REQUEST_REJECTED, USERSGROUPS_DETAIL + "status=404")),
+                    Arguments.of(new QueryResult.Unreadable<>(), new ReadDecision.Settled(
+                            FinalOutcome.UNREADABLE_RESPONSE, USERSGROUPS_DETAIL + "failure=unreadable")));
+        }
+
+        @ParameterizedTest
+        @MethodSource("failures")
+        void read_with_the_recheck_failing_should_decide_by_the_query_column_and_read_nothing(
+                final QueryResult<AccessRecheck.Verdict> result, final ReadDecision expected) {
+            when(recheck.recheck(SUBMITTER)).thenReturn(result);
+
+            assertThat(step.read(row())).isEqualTo(expected);
+            verifyNoInteractions(queries, owners);
+        }
     }
 }

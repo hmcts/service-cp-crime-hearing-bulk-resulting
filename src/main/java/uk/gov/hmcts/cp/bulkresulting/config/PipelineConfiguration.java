@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.config;
 
 import java.util.concurrent.ExecutorService;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -11,9 +12,11 @@ import uk.gov.hmcts.cp.bulkresulting.batch.JdbcDraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingReadClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.UsersGroupsPermissionsClient;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadStep;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.AccessRecheck;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DispatchGate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
@@ -22,6 +25,10 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.PipelinePoller;
+import uk.gov.hmcts.cp.bulkresulting.security.DroolsAccessRecheck;
+import uk.gov.hmcts.cp.bulkresulting.security.SubmitterPermissions;
+import uk.gov.moj.cpp.authz.drools.DroolsAuthzEngine;
+import uk.gov.moj.cpp.authz.http.config.HttpAuthzProperties;
 
 /**
  * Wires the per-hearing pipeline (004, User Story 2 slice). 004's replaceable defaults are in
@@ -85,15 +92,53 @@ public class PipelineConfiguration {
     }
 
     /**
+     * usersgroups' logged-in-user permissions for the access re-check, as the submitter, on their own
+     * client and the pipeline's timeouts, with no retry.
+     *
+     * @param properties the service settings
+     * @param pipeline   the pipeline settings
+     * @return the client
+     */
+    @Bean
+    public SubmitterPermissions submitterPermissions(final BulkResultingProperties properties,
+                                                     final PipelineProperties pipeline) {
+        return new UsersGroupsPermissionsClient(properties.cp().baseUrl(), pipeline.connectTimeout(),
+                pipeline.readTimeout());
+    }
+
+    /**
+     * The access re-check over the service's own Drools rules: the authorisation filter's engine when
+     * the filter is on, otherwise an engine over the same rules ({@code classpath:/acl/**}{@code /*.drl}),
+     * so the re-check never depends on the filter's switch (FR-018a).
+     *
+     * @param engine      the filter's engine, when there is one
+     * @param permissions the submitter's permissions
+     * @return the re-check
+     */
+    @Bean
+    public AccessRecheck accessRecheck(final ObjectProvider<DroolsAuthzEngine> engine,
+                                       final SubmitterPermissions permissions) {
+        return new DroolsAccessRecheck(engine.getIfAvailable(PipelineConfiguration::serviceRules), permissions);
+    }
+
+    private static DroolsAuthzEngine serviceRules() {
+        final HttpAuthzProperties rules = new HttpAuthzProperties();
+        rules.setDroolsClasspathPattern("classpath:/acl/**/*.drl");
+        return new DroolsAuthzEngine(rules);
+    }
+
+    /**
      * The read step.
      *
-     * @param queries     hearing's queries
-     * @param draftOwners the draft-ownership record
+     * @param queries       hearing's queries
+     * @param draftOwners   the draft-ownership record
+     * @param accessRecheck the access re-check
      * @return the step
      */
     @Bean
-    public ReadStep readStep(final HearingQueries queries, final DraftOwners draftOwners) {
-        return new ReadStep(queries, draftOwners);
+    public ReadStep readStep(final HearingQueries queries, final DraftOwners draftOwners,
+                             final AccessRecheck accessRecheck) {
+        return new ReadStep(queries, draftOwners, accessRecheck);
     }
 
     /**

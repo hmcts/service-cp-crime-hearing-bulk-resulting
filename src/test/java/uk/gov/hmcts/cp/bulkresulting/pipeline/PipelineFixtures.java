@@ -57,8 +57,26 @@ public final class PipelineFixtures {
      */
     public static PipelineRow row(final Step step, final UUID pending, final List<UUID> confirmed,
                                   final String commandId, final int attempts, final boolean spent) {
+        return row(step, pending, confirmed, commandId, attempts, spent, false);
+    }
+
+    /**
+     * A claimed row, its access re-check passed or not.
+     *
+     * @param step          the step
+     * @param pending       the defendant awaited
+     * @param confirmed     the defendants confirmed
+     * @param commandId     the current id
+     * @param attempts      tries so far
+     * @param spent         whether the budget is spent
+     * @param recheckPassed whether the re-check has passed
+     * @return the row
+     */
+    public static PipelineRow row(final Step step, final UUID pending, final List<UUID> confirmed,
+                                  final String commandId, final int attempts, final boolean spent,
+                                  final boolean recheckPassed) {
         return new PipelineRow(new HearingRowRef(BULK, HEARING), 3, TOKEN, step, 1, attempts, pending, confirmed,
-                commandId, null, targets(), 1, spent,
+                commandId, null, targets(), 1, spent, recheckPassed,
                 new BatchFacts(SUBMITTER, DAY, AttendanceType.NOT_PRESENT, BULK, COURT, 2));
     }
 

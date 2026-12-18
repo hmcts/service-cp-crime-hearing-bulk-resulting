@@ -344,14 +344,41 @@ class PipelineWorkerTest {
         @Test
         void a_read_that_may_pass_later_should_back_off_by_the_tries_so_far() {
             final PipelineRow tried = row(null, null, List.of(), null, 1, false);
-            when(readStep.read(tried)).thenReturn(new ReadDecision.BackOff("step=read;dependency=hearing;status=503"));
+            when(readStep.read(tried)).thenReturn(
+                    new ReadDecision.BackOff("step=read;dependency=hearing;status=503", true));
             when(rows.backOff(tried, Duration.ofSeconds(10), Duration.ofMinutes(15),
-                    "step=read;dependency=hearing;status=503")).thenReturn(true);
+                    "step=read;dependency=hearing;status=503", true)).thenReturn(true);
 
             worker.run(tried);
 
             verify(rows).backOff(tried, Duration.ofSeconds(10), Duration.ofMinutes(15),
-                    "step=read;dependency=hearing;status=503");
+                    "step=read;dependency=hearing;status=503", true);
+            verifyNoInteractions(commands);
+        }
+
+        @Test
+        void a_recheck_that_may_pass_later_should_back_off_without_recording_a_pass() {
+            when(readStep.read(unread)).thenReturn(
+                    new ReadDecision.BackOff("step=read;dependency=usersgroups;status=503", false));
+            when(rows.backOff(unread, Duration.ofSeconds(5), Duration.ofMinutes(15),
+                    "step=read;dependency=usersgroups;status=503", false)).thenReturn(true);
+
+            worker.run(unread);
+
+            verify(rows).backOff(unread, Duration.ofSeconds(5), Duration.ofMinutes(15),
+                    "step=read;dependency=usersgroups;status=503", false);
+            verifyNoInteractions(commands);
+        }
+
+        @Test
+        void a_permission_withdrawn_should_make_the_row_not_eligible_permission_withdrawn() {
+            final String detail = "step=read;dependency=usersgroups;failure=permission-withdrawn";
+            when(readStep.read(unread)).thenReturn(new ReadDecision.PermissionWithdrawn(detail));
+            when(rows.finish(unread, 3, FinalOutcome.PERMISSION_WITHDRAWN, detail)).thenReturn(true);
+
+            worker.run(unread);
+
+            verify(rows).finish(unread, 3, FinalOutcome.PERMISSION_WITHDRAWN, detail);
             verifyNoInteractions(commands);
         }
 

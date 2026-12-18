@@ -109,10 +109,14 @@ public class PipelineWorker {
                 }
                 case ReadDecision.BackOff backOff -> {
                     if (!rows.backOff(row, settings.backoff().delay(row.attempts() + 1), settings.backoff().budget(),
-                            backOff.detail())) {
+                            backOff.detail(), false)) {
                         lost(row, "back-off");
                     }
                     yield "back-off";
+                }
+                case ReadDecision.PermissionWithdrawn withdrawn -> {
+                    waitAgain(row);
+                    yield "permission-withdrawn, not built";
                 }
             };
             LOGGER.info("Pipeline run: batch={}, hearing={}, step=read, result={}", row.batch().logRef(),

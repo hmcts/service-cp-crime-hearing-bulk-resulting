@@ -119,15 +119,17 @@ public interface HearingRows {
 
     /**
      * Backs off a query that may pass later (row-contract.md, "Back-off"): {@code attempts} + 1, the
-     * cause recorded, due after the delay capped at the step's budget end, claim released, slot kept.
+     * cause recorded, due after the delay capped at the step's budget end, claim released, slot kept;
+     * the re-check pass recorded in {@code recheck_passed_at} when it has passed.
      *
-     * @param row    the claimed row
-     * @param delay  the back-off
-     * @param budget the step's budget
-     * @param detail the bounded cause
+     * @param row           the claimed row
+     * @param delay         the back-off
+     * @param budget        the step's budget
+     * @param detail        the bounded cause
+     * @param recheckPassed whether the access re-check has passed
      * @return false when lost
      */
-    boolean backOff(PipelineRow row, Duration delay, Duration budget, String detail);
+    boolean backOff(PipelineRow row, Duration delay, Duration budget, String detail, boolean recheckPassed);
 
     /**
      * Moves the row to SHARED_ELSEWHERE with the sharer and the shared date (start of that day,

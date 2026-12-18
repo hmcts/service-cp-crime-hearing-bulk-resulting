@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.AccessRecheck;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
 import uk.gov.hmcts.cp.bulkresulting.search.HearingDraft;
@@ -43,16 +44,19 @@ public class ReadStep {
 
     private final HearingQueries queries;
     private final DraftOwners draftOwners;
+    private final AccessRecheck accessRecheck;
 
     /**
      * Creates the step.
      *
-     * @param queries     hearing's queries
-     * @param draftOwners the draft-ownership record
+     * @param queries       hearing's queries
+     * @param draftOwners   the draft-ownership record
+     * @param accessRecheck the access re-check
      */
-    public ReadStep(final HearingQueries queries, final DraftOwners draftOwners) {
+    public ReadStep(final HearingQueries queries, final DraftOwners draftOwners, final AccessRecheck accessRecheck) {
         this.queries = queries;
         this.draftOwners = draftOwners;
+        this.accessRecheck = accessRecheck;
     }
 
     /**
@@ -92,7 +96,7 @@ public class ReadStep {
         } else if (answer instanceof SharedDayRule.PartlyShared) {
             decision = new ReadDecision.Settled(FinalOutcome.PARTLY_SHARED, STEP_READ);
         } else {
-            decision = new ReadDecision.BackOff(HEARING + "failure=shared-flag-without-lines");
+            decision = new ReadDecision.BackOff(HEARING + "failure=shared-flag-without-lines", false);
         }
         return decision;
     }
@@ -137,7 +141,7 @@ public class ReadStep {
         return switch (result) {
             case QueryResult.Ok<T> ok -> onAnswer.apply(ok.value());
             case QueryResult.Refused<T> refused -> settled(FinalOutcome.NOT_PERMITTED, "status=" + refused.status());
-            case QueryResult.Unavailable<T> unavailable -> new ReadDecision.BackOff(HEARING + unavailable.detail());
+            case QueryResult.Unavailable<T> unavailable -> new ReadDecision.BackOff(HEARING + unavailable.detail(), false);
             case QueryResult.Rejected<T> rejected -> settled(FinalOutcome.REQUEST_REJECTED, "status=" + rejected.status());
             case QueryResult.Unreadable<T> unreadable -> settled(FinalOutcome.UNREADABLE_RESPONSE, "failure=unreadable");
         };
