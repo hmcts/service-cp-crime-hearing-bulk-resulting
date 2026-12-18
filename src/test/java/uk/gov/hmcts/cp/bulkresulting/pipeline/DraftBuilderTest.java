@@ -258,6 +258,17 @@ class DraftBuilderTest {
         }
 
         @Test
+        void a_definition_prompt_with_no_reference_should_never_match_a_template_prompt() {
+            final List<TemplateLine> template = List.of(line(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE",
+                    List.of(prompt(PROMPT_ID, null, "a value"))));
+            final Map<UUID, ResultDefinition> definitions = Map.of(PARENT_DEFINITION,
+                    definition(PARENT_DEFINITION, List.of(), definitionPrompt(null, "TXT")));
+
+            assertThat(DraftBuilder.lines(ROW, oneOffence(), template, definitions, ORDERED))
+                    .isEqualTo(new DraftBuilder.Undraftable("failure=definition-prompt-missing"));
+        }
+
+        @Test
         void an_address_part_with_no_reference_data_key_should_be_undraftable() {
             final List<TemplateLine> template = List.of(line(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE",
                     List.of(prompt(PROMPT_ID, "addressLine1", "1 Synthetic Street"))));
