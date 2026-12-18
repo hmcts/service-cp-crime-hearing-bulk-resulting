@@ -108,7 +108,7 @@ gate; the partly shared day (NOT_ELIGIBLE, PARTLY_SHARED); share ids dropped whe
   and the permission sweep included; `movedToUnconfirmed(StatusChange)` once 006's
   `UnconfirmedMove` has returned `true` (its transaction has committed; 006 makes no observer
   call); `batchRolledUp(bulkRef, previousRollup, newRollup, countsByFinalStatus, createdAt)` in
-  `JdbcBatchRollup` when a recompute changes the roll-up (005 and 006 roll up through it);
+  `BatchRollup.rollUp` when a recompute changes the roll-up (005 and 006 roll up through it);
   `stepRunEnded(step, duration)` after each run, outside any transaction;
   `commandUncertain(step)` when a send's result is uncertain; `attendanceRepeated()` once a
   repeat's (b) has committed; `writeLost()` when a worker's CAS finds the row changed;
@@ -273,7 +273,7 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 │   │              PipelineObserver, CallObserver, TemplateLinks (judged per batch)
 │   └── defaults/  WaitAgainExpiredWaitRule, UnreachableUnconfirmedMove, InactiveOutcomeSource,
 │                  NoOpPipelineObserver, NoOpCallObserver
-├── batch/         JdbcHearingRows, JdbcInflightSlots, JdbcBatchRollup, JdbcDraftOwners,
+├── batch/         JdbcHearingRows, JdbcInflightSlots, BatchRollup, JdbcDraftOwners,
 │                  JdbcBatches
 ├── cp/            GuardedCommandClient (JDK client, guarded body publisher), HearingCommandClient,
 │                  PipelineHttpClient (the query transport shared with 005 and 006: Spring
