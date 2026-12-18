@@ -62,6 +62,11 @@ class HearingCommandClientIT {
         return new GuardedCommandClient(connect, read, new NoOpCallObserver());
     }
 
+    /** A send window whose answer is not needed for an hour. */
+    private static SendWindow window(final long prepared, final Duration length) {
+        return new SendWindow(prepared, length, prepared + Duration.ofHours(1).toNanos());
+    }
+
     private static URI uri(final RawServer server) {
         return URI.create(Loopback.baseUrl(server.port()) + "/hearing-command-api/command/api/rest/hearing/hearings");
     }
@@ -72,7 +77,7 @@ class HearingCommandClientIT {
             server.acceptAll();
 
             final CallResult result = client(Duration.ofSeconds(2), Duration.ofSeconds(5)).post(OPERATION, "att",
-                    uri(server), TYPE, HEADERS, BODY, new SendWindow(System.nanoTime(), Duration.ofSeconds(5)));
+                    uri(server), TYPE, HEADERS, BODY, window(System.nanoTime(), Duration.ofSeconds(5)));
 
             assertThat(result).isEqualTo(new CallResult.Accepted());
             final Received received = server.requests().getFirst();
@@ -89,7 +94,7 @@ class HearingCommandClientIT {
             server.acceptAll();
 
             final CallResult result = client(Duration.ofSeconds(2), Duration.ofSeconds(5)).post(OPERATION, "att",
-                    uri(server), TYPE, HEADERS, BODY, new SendWindow(System.nanoTime() - Duration.ofSeconds(1).toNanos(),
+                    uri(server), TYPE, HEADERS, BODY, window(System.nanoTime() - Duration.ofSeconds(1).toNanos(),
                             Duration.ofMillis(100)));
 
             assertThat(result).isEqualTo(GUARDED);
@@ -107,7 +112,7 @@ class HearingCommandClientIT {
             final Duration length = Duration.ofMillis(300);
             final AtomicLong windowStarted = new AtomicLong();
             final CompletableFuture<CallResult> call = CompletableFuture.supplyAsync(() -> {
-                final SendWindow window = new SendWindow(System.nanoTime(), length);
+                final SendWindow window = window(System.nanoTime(), length);
                 windowStarted.set(window.preparedNanos());
                 return client(Duration.ofSeconds(8), Duration.ofSeconds(5)).post(OPERATION, "att", uri(server), TYPE,
                         HEADERS, BODY, window);
@@ -137,7 +142,7 @@ class HearingCommandClientIT {
 
             final CallResult result = new GuardedCommandClient(Duration.ofMillis(300), Duration.ofSeconds(5), observer)
                     .post(OPERATION, "att", uri(server), TYPE, HEADERS, BODY,
-                            new SendWindow(System.nanoTime(), Duration.ofSeconds(5)));
+                            window(System.nanoTime(), Duration.ofSeconds(5)));
 
             for (final Socket filler : fillers) {
                 filler.close();
@@ -162,7 +167,7 @@ class HearingCommandClientIT {
             final byte[] large = new byte[64 * 1024 * 1024];
 
             final CallResult result = client(Duration.ofSeconds(2), Duration.ofSeconds(1)).post(OPERATION, "att",
-                    uri(server), TYPE, HEADERS, large, new SendWindow(System.nanoTime(), Duration.ofSeconds(5)));
+                    uri(server), TYPE, HEADERS, large, window(System.nanoTime(), Duration.ofSeconds(5)));
 
             assertThat(result).isEqualTo(new CallResult.Uncertain("failure=timeout"));
         }

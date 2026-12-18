@@ -88,16 +88,16 @@ public interface HearingRows {
     Optional<Integer> recordRepeatSent(PipelineRow row, Duration eventWait);
 
     /**
-     * The pre-send check: the claim, version and deadline still hold, with enough time to send, and a
-     * retry's budget is not spent.
+     * The pre-send check: the claim, version and deadline still hold, with a whole call's time (connect
+     * + read timeout) left before the deadline, and a retry's budget is not spent.
      *
      * @param row        the claimed row
      * @param version    the version (b) wrote
      * @param retry      whether this send is a retry
-     * @param sendWindow the time the send needs before the deadline
+     * @param callTime   the time a call may take, needed before the deadline
      * @return whether the command may be sent
      */
-    boolean mayStillSend(PipelineRow row, int version, boolean retry, Duration sendWindow);
+    boolean mayStillSend(PipelineRow row, int version, boolean retry, Duration callTime);
 
     /**
      * Releases the claim after an accepted or uncertain call, the row unchanged otherwise.

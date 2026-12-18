@@ -42,11 +42,15 @@ public class PipelineWorker {
     /**
      * The worker's timings.
      *
-     * @param eventWait  how long a sent command waits for its outcome
-     * @param sendWindow the time a send needs before the processing deadline
-     * @param backoff    back-off and budget
+     * @param eventWait    how long a sent command waits for its outcome
+     * @param sendWindow   the send window, checked by the write guard
+     * @param callTime     the time a call may take (connect + read timeout), needed before the
+     *                     processing deadline at the pre-send check
+     * @param writeReserve the write reserve: the answer must arrive by the monotonic deadline less it
+     * @param backoff      back-off and budget
      */
-    public record Settings(Duration eventWait, Duration sendWindow, Backoff backoff) {
+    public record Settings(Duration eventWait, Duration sendWindow, Duration callTime, Duration writeReserve,
+                           Backoff backoff) {
     }
 
     /**
@@ -218,10 +222,11 @@ public class PipelineWorker {
      */
     private void send(final PipelineRow row, final int version, final boolean retry, final String correlationId,
                       final UUID defendantId, final long prepared) {
-        if (rows.mayStillSend(row, version, retry, settings.sendWindow())) {
+        if (rows.mayStillSend(row, version, retry, settings.callTime())) {
             final CallResult result = commands.attendance(new AttendanceCommand(row.batch().submitterId(),
                     correlationId, row.ref().hearingId(), defendantId, row.batch().hearingDate(),
-                    row.batch().attendance()), new SendWindow(prepared, settings.sendWindow()));
+                    row.batch().attendance()), new SendWindow(prepared, settings.sendWindow(),
+                    row.deadlineNanos() - settings.writeReserve().toNanos()));
             record(row, version, result);
         } else {
             LOGGER.info("Pipeline run: batch={}, hearing={}, step=att, not sent: the pre-send check failed",

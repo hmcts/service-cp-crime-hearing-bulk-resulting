@@ -451,14 +451,14 @@ public class JdbcHearingRows implements HearingRows {
 
     @Override
     public boolean mayStillSend(final PipelineRow row, final int version, final boolean retry,
-                                final Duration sendWindow) {
+                                final Duration callTime) {
         return underClaim(row, false, bounds -> jdbcClient.sql("""
                         SELECT count(*) FROM bulk_resulting_hearing""" + FENCE + """
 
-                           AND claim_deadline_at > clock_timestamp() + :windowMillis * interval '1 millisecond'
+                           AND claim_deadline_at > clock_timestamp() + :callMillis * interval '1 millisecond'
                            AND (NOT :retry OR step_started_at IS NULL
                                 OR now() < step_started_at + :budgetMillis * interval '1 millisecond')""")
-                .param("windowMillis", sendWindow.toMillis())
+                .param("callMillis", callTime.toMillis())
                 .param("retry", retry)
                 .param(BUDGET, settings.budget().toMillis())
                 .params(fenceParams(row, version))

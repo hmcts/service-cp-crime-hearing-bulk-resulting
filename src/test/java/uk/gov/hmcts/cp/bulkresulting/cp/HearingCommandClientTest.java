@@ -34,7 +34,8 @@ class HearingCommandClientTest {
     private static final WireMockServer WIREMOCK = new WireMockServer(Loopback.wireMockOptions());
     private static final AttendanceCommand COMMAND = new AttendanceCommand(PipelineFixtures.SUBMITTER, "corr",
             PipelineFixtures.HEARING, PipelineFixtures.D1, PipelineFixtures.DAY, AttendanceType.IN_PERSON);
-    private static final SendWindow OPEN = new SendWindow(System.nanoTime(), Duration.ofHours(1));
+    private static final SendWindow OPEN = new SendWindow(System.nanoTime(), Duration.ofHours(1),
+            System.nanoTime() + Duration.ofHours(1).toNanos());
 
     @BeforeAll
     static void start() {
@@ -91,6 +92,20 @@ class HearingCommandClientTest {
     }
 
     @Test
+    void a_request_should_time_out_when_its_answer_is_needed_before_the_read_timeout() {
+        WIREMOCK.stubFor(post(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(403).withFixedDelay(3000)));
+        final long now = System.nanoTime();
+        final SendWindow window = new SendWindow(now, Duration.ofSeconds(5), now + Duration.ofMillis(500).toNanos());
+
+        final CallResult result = client(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(10)).attendance(COMMAND, window);
+        final Duration took = Duration.ofNanos(System.nanoTime() - now);
+
+        assertThat(result).as("the refusal arrives after the time left: it could no longer be recorded")
+                .isEqualTo(new CallResult.Uncertain("failure=timeout"));
+        assertThat(took).isLessThan(Duration.ofMillis(2500));
+    }
+
+    @Test
     void a_refused_connection_should_be_not_sent() throws IOException {
         final int closedPort;
         try (ServerSocket socket = new ServerSocket(0)) {
@@ -142,7 +157,7 @@ class HearingCommandClientTest {
         final CallObserver guarded = mock(CallObserver.class);
         new HearingCommandClient(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(2), Duration.ofSeconds(5), guarded)
                 .attendance(COMMAND, new SendWindow(System.nanoTime() - Duration.ofSeconds(1).toNanos(),
-                        Duration.ofMillis(1)));
+                        Duration.ofMillis(1), System.nanoTime() + Duration.ofHours(1).toNanos()));
 
         assertThat(attempt(refused)).usingRecursiveComparison().ignoringFields("elapsed")
                 .isEqualTo(expected(CallAttempt.Outcome.NO_ANSWER, null, "connect_failure"));

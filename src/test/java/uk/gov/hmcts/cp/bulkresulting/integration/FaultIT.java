@@ -280,6 +280,30 @@ class FaultIT {
     }
 
     @Nested
+    @DisplayName("The pre-send check close to the deadline (plan.md, Pre-send check)")
+    class PreSendCheck {
+
+        @Test
+        void a_send_with_less_than_connect_plus_read_timeout_left_before_D_should_not_be_sent() {
+            final JdbcHearingRows rows = store(Duration.ofSeconds(10), Duration.ofSeconds(1), Duration.ofMillis(200));
+            final PipelineRow row = claim(rows);
+            final Map<String, Object> before = stored();
+
+            assertThat(rows.mayStillSend(row, row.rowVersion(), false, Duration.ofSeconds(17)))
+                    .as("D is about 10 s away, less than connect + read timeout (17 s)").isFalse();
+            assertThat(stored()).isEqualTo(before);
+        }
+
+        @Test
+        void a_send_with_a_whole_call_left_before_D_should_be_sent() {
+            final JdbcHearingRows rows = store(Duration.ofSeconds(30), Duration.ofSeconds(1), Duration.ofMillis(200));
+            final PipelineRow row = claim(rows);
+
+            assertThat(rows.mayStillSend(row, row.rowVersion(), false, Duration.ofSeconds(17))).isTrue();
+        }
+    }
+
+    @Nested
     @DisplayName("The repeat's record (recordRepeatSent), against PostgreSQL")
     class RepeatRecord {
 

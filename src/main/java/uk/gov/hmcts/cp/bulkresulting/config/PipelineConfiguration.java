@@ -174,6 +174,7 @@ public class PipelineConfiguration {
                                          final PipelineObserver observer) {
         return new PipelineWorker(rows, commands, readStep, new PermissionSweep(rows), rule, move,
                 new PipelineWorker.Settings(pipeline.eventWait(), pipeline.sendWindow(),
+                        pipeline.connectTimeout().plus(pipeline.readTimeout()), pipeline.writeReserve(),
                         new Backoff(pipeline.backoffSteps(), pipeline.backoffRepeat(), pipeline.backoffBudget())),
                 observer);
     }

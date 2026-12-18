@@ -20,8 +20,9 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 
 /**
  * The transport of hearing's commands (004 plan.md, Write guard; FR-005a, FR-034, FR-034a): the JDK
- * HTTP client over HTTP/1.1, no redirect, no retry, the connect timeout on the client and the read
- * timeout as the request's timeout. The body, serialised before the call, is sent with its exact
+ * HTTP client over HTTP/1.1, no redirect, no retry, the connect timeout on the client and, as the
+ * request's timeout, the read timeout or the time left before the answer is needed, whichever is
+ * shorter (plan.md, Processing deadline). The body, serialised before the call, is sent with its exact
  * {@code Content-Length} through a guarded body publisher: when the client first asks for the body,
  * which it does only once the connection is up ({@code HearingCommandClientIT}), the publisher checks
  * the send window on the monotonic clock; past it, it fails with the guard's own exception before any
@@ -47,7 +48,7 @@ public class GuardedCommandClient {
      * Creates the transport.
      *
      * @param connectTimeout the connect timeout
-     * @param readTimeout    the read timeout, the request's timeout
+     * @param readTimeout    the read timeout, the request's longest timeout
      * @param observer       the call hook, told of each attempt
      */
     public GuardedCommandClient(final Duration connectTimeout, final Duration readTimeout,
@@ -76,7 +77,7 @@ public class GuardedCommandClient {
     public CallResult post(final String operation, final String step, final URI uri, final String contentType,
                            final Map<String, String> headers, final byte[] body, final SendWindow window) {
         final HttpRequest.Builder request = HttpRequest.newBuilder(uri)
-                .timeout(readTimeout)
+                .timeout(window.requestTimeout(readTimeout, System.nanoTime()))
                 .header("Content-Type", contentType)
                 .POST(new GuardedBody(body, window));
         headers.forEach(request::header);
