@@ -2,8 +2,11 @@ package uk.gov.hmcts.cp.bulkresulting.pipeline;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.Batches;
@@ -18,8 +21,12 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 
 /**
  * Runs one claimed row one action forward. The read (004 User Story 3) reads the hearing as the
- * submitter and records what it decided, sending nothing. A command (User Story 2's attendance)
- * is recorded as sent (b), checked again, sent as the submitter and its result recorded by FR-034. Never moves a row
+ * submitter and records what it decided, sending nothing. A command (User Story 2's attendance, User
+ * Story 1's share) is recorded as sent (b), checked again, sent as the submitter and its result
+ * recorded by FR-034. The share is built before its (b) from the batch's stored template and clerk
+ * ({@link ShareLineBuilder}), at the version read plus one, with today's date in Europe/London; a share
+ * recorded as sent is never sent again in its attempt (FR-036): past its deadline it goes to the
+ * expired-wait rule, and a REPEAT, which only an attendance can have, waits again. Never moves a row
  * past a sent step on a 2xx: only 005's recorded outcome does (FR-038). Logs identifiers and bounded
  * values only: the batch's log reference, the hearing id, the step and the result. Tells the pipeline's
  * hook of each run's end (outside any transaction), an uncertain send, a repeat once its (b) has
@@ -28,8 +35,9 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 public class PipelineWorker {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PipelineWorker.class);
-    private static final String STEP = "step=att";
+    private static final ZoneId LONDON = ZoneId.of("Europe/London");
     private static final String ATT = "att";
+    private static final String SHARE_STEP = "share";
     private static final String IN_PROGRESS = "IN_PROGRESS";
 
     private final HearingRows rows;
@@ -107,10 +115,10 @@ public class PipelineWorker {
         final String step;
         if (action instanceof NextAction.Read) {
             step = "read";
+        } else if (action instanceof NextAction.Share || row.step() == Step.SHARE_SENT) {
+            step = SHARE_STEP;
         } else if (action instanceof NextAction.SendAttendance || action instanceof NextAction.AwaitOutcome) {
             step = ATT;
-        } else if (action instanceof NextAction.Share || row.step() == Step.SHARE_SENT) {
-            step = "share";
         } else {
             step = "save";
         }
@@ -122,13 +130,13 @@ public class PipelineWorker {
             read(row);
         } else if (action instanceof NextAction.SendAttendance send) {
             sendAttendance(row, send.defendantId());
+        } else if (action instanceof NextAction.Share) {
+            share(row);
         } else if (action instanceof NextAction.AwaitOutcome) {
             expiredWait(row);
         } else {
-            LOGGER.info("Pipeline run: batch={}, hearing={}, step={}, {}", row.batch().logRef(), row.ref().hearingId(),
-                    row.step(), action instanceof NextAction.Share
-                            ? "every attendance confirmed, the share step is not built"
-                            : "needs a step not built");
+            LOGGER.info("Pipeline run: batch={}, hearing={}, step={}, needs a step not built", row.batch().logRef(),
+                    row.ref().hearingId(), row.step());
             waitAgain(row);
         }
     }
@@ -185,19 +193,51 @@ public class PipelineWorker {
         } else {
             final long prepared = System.nanoTime();
             rows.recordAttendanceSent(row, correlationId, defendantId, settings.eventWait())
-                    .ifPresentOrElse(version -> send(row, version, retry, correlationId, defendantId, prepared),
+                    .ifPresentOrElse(version -> send(row, version, retry, ATT, window -> commands.attendance(
+                            new AttendanceCommand(row.batch().submitterId(), correlationId, row.ref().hearingId(),
+                                    defendantId, row.batch().hearingDate(), row.batch().attendance()), window),
+                                    prepared),
+                            () -> lost(row, "record"));
+        }
+    }
+
+    /**
+     * The share (FR-031): every defendant's attendance is confirmed in this attempt. Built before its
+     * (b), with {@code sharedDate} today in Europe/London fixed in the body; a retry of a share shown not
+     * sent reuses the attempt's id.
+     */
+    private void share(final PipelineRow row) {
+        if (row.versionRead() == null) {
+            throw new IllegalStateException("A row at the share has no version read");
+        }
+        final String correlationId = CorrelationId.share(row.ref(), row.batch().hearingDate(), row.attempt()).value();
+        final boolean retry = correlationId.equals(row.commandCorrelationId()) && row.attempts() > 0;
+        if (retry && row.budgetSpent()) {
+            finish(row, row.rowVersion(), FinalOutcome.DEPENDENCY_UNAVAILABLE, null);
+        } else {
+            final ShareBatch batch = batches.shareBatch(row.ref().bulkId());
+            final LocalDate today = LocalDate.ofInstant(clock.instant(), LONDON);
+            final ShareCommand command = new ShareCommand(row.batch().submitterId(), correlationId,
+                    row.ref().hearingId(), row.batch().hearingDate(), row.versionRead() + 1, batch.clerk(),
+                    ShareLineBuilder.lines(row.ref(), row.readTargets(), batch.template(), row.batch().hearingDate(),
+                            today, batch.clerk()));
+            final long prepared = System.nanoTime();
+            rows.recordShareSent(row, correlationId, settings.eventWait())
+                    .ifPresentOrElse(version -> send(row, version, retry, SHARE_STEP,
+                                    window -> commands.share(command, window), prepared),
                             () -> lost(row, "record"));
         }
     }
 
     private void expiredWait(final PipelineRow row) {
+        final String step = row.step() == Step.SHARE_SENT ? SHARE_STEP : ATT;
         final ExpiredWaitDecision decision = expiredWaitRule.decide(row.step(), row.commandCorrelationId(),
                 row.repeatUsedCorrelationId());
-        if (decision == ExpiredWaitDecision.REPEAT) {
-            observer.waitEndedByDeadline(ATT, row.stepAge());
+        if (decision == ExpiredWaitDecision.REPEAT && row.step() == Step.ATTENDANCE_SENT) {
+            observer.waitEndedByDeadline(step, row.stepAge());
             repeat(row);
         } else if (decision == ExpiredWaitDecision.UNCONFIRM) {
-            observer.waitEndedByDeadline(ATT, row.stepAge());
+            observer.waitEndedByDeadline(step, row.stepAge());
             if (unconfirmedMove.moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken())) {
                 observer.movedToUnconfirmed(new StatusChange(StatusChange.WORKER,
                         new BulkRef(row.ref().bulkId(), row.batch().logRef()), row.ref().hearingId(), IN_PROGRESS,
@@ -206,6 +246,10 @@ public class PipelineWorker {
                 lost(row, "unconfirm");
             }
         } else {
+            if (decision == ExpiredWaitDecision.REPEAT) {
+                LOGGER.info("Pipeline run: batch={}, hearing={}, step={}, a repeat is for an attendance only;"
+                        + " nothing is sent again", row.batch().logRef(), row.ref().hearingId(), step);
+            }
             waitAgain(row);
         }
     }
@@ -218,7 +262,10 @@ public class PipelineWorker {
             final Optional<Integer> version = rows.recordRepeatSent(row, settings.eventWait());
             version.ifPresentOrElse(written -> {
                 observer.attendanceRepeated();
-                send(row, written, true, row.commandCorrelationId(), row.pendingDefendantId(), prepared);
+                send(row, written, true, ATT, window -> commands.attendance(new AttendanceCommand(
+                        row.batch().submitterId(), row.commandCorrelationId(), row.ref().hearingId(),
+                        row.pendingDefendantId(), row.batch().hearingDate(), row.batch().attendance()), window),
+                        prepared);
             },
                     () -> lost(row, "repeat"));
         }
@@ -228,44 +275,41 @@ public class PipelineWorker {
      * Sends a command recorded as sent; its send window started on the monotonic clock just before
      * that (b) was committed ({@code prepared}), and the command client's write guard checks it.
      */
-    private void send(final PipelineRow row, final int version, final boolean retry, final String correlationId,
-                      final UUID defendantId, final long prepared) {
+    private void send(final PipelineRow row, final int version, final boolean retry, final String step,
+                      final Function<SendWindow, CallResult> call, final long prepared) {
         // A whole call must fit before the request's own end, D less the write reserve.
         if (rows.mayStillSend(row, version, retry, settings.callTime().plus(settings.writeReserve()))) {
-            final CallResult result = commands.attendance(new AttendanceCommand(row.batch().submitterId(),
-                    correlationId, row.ref().hearingId(), defendantId, row.batch().hearingDate(),
-                    row.batch().attendance()), new SendWindow(prepared, settings.sendWindow(),
-                    row.deadlineNanos() - settings.writeReserve().toNanos()));
-            record(row, version, result);
+            record(row, version, step, call.apply(new SendWindow(prepared, settings.sendWindow(),
+                    row.deadlineNanos() - settings.writeReserve().toNanos())));
         } else {
-            LOGGER.info("Pipeline run: batch={}, hearing={}, step=att, not sent: the pre-send check failed",
-                    row.batch().logRef(), row.ref().hearingId());
-            rollBack(row, version, STEP + ";failure=pre-send-check");
+            LOGGER.info("Pipeline run: batch={}, hearing={}, step={}, not sent: the pre-send check failed",
+                    row.batch().logRef(), row.ref().hearingId(), step);
+            rollBack(row, version, "step=" + step + ";failure=pre-send-check");
         }
     }
 
-    private void record(final PipelineRow row, final int version, final CallResult result) {
+    private void record(final PipelineRow row, final int version, final String step, final CallResult result) {
         final String outcome = switch (result) {
             case CallResult.Accepted accepted -> released(row, version, accepted);
             case CallResult.Uncertain uncertain -> {
-                observer.commandUncertain(ATT);
+                observer.commandUncertain(step);
                 yield released(row, version, uncertain);
             }
             case CallResult.NotSent notSent -> {
-                rollBack(row, version, detail(notSent.detail()));
+                rollBack(row, version, detail(step, notSent.detail()));
                 yield "not-sent";
             }
             case CallResult.Refused refused -> {
-                finish(row, version, FinalOutcome.NOT_PERMITTED, detail("status=" + refused.status()));
+                finish(row, version, FinalOutcome.NOT_PERMITTED, detail(step, "status=" + refused.status()));
                 yield "refused";
             }
             case CallResult.Rejected rejected -> {
-                finish(row, version, FinalOutcome.REQUEST_REJECTED, detail("status=" + rejected.status()));
+                finish(row, version, FinalOutcome.REQUEST_REJECTED, detail(step, "status=" + rejected.status()));
                 yield "rejected";
             }
         };
-        LOGGER.info("Pipeline run: batch={}, hearing={}, step=att, result={}", row.batch().logRef(),
-                row.ref().hearingId(), outcome);
+        LOGGER.info("Pipeline run: batch={}, hearing={}, step={}, result={}", row.batch().logRef(),
+                row.ref().hearingId(), step, outcome);
     }
 
     private String released(final PipelineRow row, final int version, final CallResult result) {
@@ -300,7 +344,7 @@ public class PipelineWorker {
                 row.batch().logRef(), row.ref().hearingId(), write);
     }
 
-    private static String detail(final String cause) {
-        return STEP + ";dependency=hearing;" + cause;
+    private static String detail(final String step, final String cause) {
+        return "step=" + step + ";dependency=hearing;" + cause;
     }
 }

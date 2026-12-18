@@ -26,7 +26,7 @@ public sealed interface NextAction permits NextAction.Read, NextAction.SendAtten
     record AwaitOutcome() implements NextAction {
     }
 
-    /** The row's step needs a step not built yet (the save, the share). */
+    /** The row's step needs a step not built yet (the save, FR-025). */
     record NotBuilt() implements NextAction {
     }
 }

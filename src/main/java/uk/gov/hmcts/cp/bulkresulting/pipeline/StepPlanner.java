@@ -20,9 +20,9 @@ public final class StepPlanner {
      *     <li>DRAFT_SAVED, or ATTENDANCE_SENT with no defendant awaited: the first defendant read, in
      *     order, whose attendance is not confirmed in this attempt (FR-029); with none left, the
      *     share.</li>
-     *     <li>ATTENDANCE_SENT with a defendant awaited: the command is recorded as sent and the row came
-     *     due at its deadline with no outcome, so the expired-wait rule decides.</li>
-     *     <li>Any other step needs the save or the share, not built yet.</li>
+     *     <li>ATTENDANCE_SENT with a defendant awaited, or SHARE_SENT: the command is recorded as sent
+     *     and the row came due at its deadline with no outcome, so the expired-wait rule decides.</li>
+     *     <li>Any other step (READ, DRAFT_SENT) needs the save, not built yet (FR-025).</li>
      * </ul>
      *
      * @param row the claimed row
@@ -34,7 +34,7 @@ public final class StepPlanner {
             action = new NextAction.Read();
         } else if (row.step() == Step.DRAFT_SAVED || row.step() == Step.ATTENDANCE_SENT && row.pendingDefendantId() == null) {
             action = nextDefendant(row.readTargets().distinctDefendantIds(), row.confirmedDefendantIds());
-        } else if (row.step() == Step.ATTENDANCE_SENT) {
+        } else if (row.step() == Step.ATTENDANCE_SENT || row.step() == Step.SHARE_SENT) {
             action = new NextAction.AwaitOutcome();
         } else {
             action = new NextAction.NotBuilt();

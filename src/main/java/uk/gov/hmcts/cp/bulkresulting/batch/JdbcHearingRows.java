@@ -48,7 +48,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
  *
  * <p>The claim takes due rows the pipeline can advance: PENDING rows (the first claim moves them to
  * IN_PROGRESS with {@code attempt} 1 and starts the read's budget), IN_PROGRESS rows not yet read
- * (a read backing off) and IN_PROGRESS rows at DRAFT_SAVED or ATTENDANCE_SENT. Rows holding a slot
+ * (a read backing off) and IN_PROGRESS rows at DRAFT_SAVED, ATTENDANCE_SENT or SHARE_SENT. Rows holding a slot
  * come first, then the oldest due, then the earlier batch (004 plan, Poll order). It locks the row,
  * its batch ({@code FOR SHARE}) and a free slot with {@code SKIP LOCKED} only, so it never waits; a
  * row with no slot free stays as it was. Every later write is a compare-and-set on
@@ -149,7 +149,7 @@ public class JdbcHearingRows implements HearingRows {
                             JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
                             WHERE (h.status = 'PENDING' AND h.step IS NULL AND h.bulk_id = ANY(:admitted)
                                    OR h.status = 'IN_PROGRESS'
-                                      AND (h.step IS NULL OR h.step IN ('DRAFT_SAVED', 'ATTENDANCE_SENT')))
+                                      AND (h.step IS NULL OR h.step IN ('DRAFT_SAVED', 'ATTENDANCE_SENT', 'SHARE_SENT')))
                               AND h.next_attempt_at <= now()
                               AND (h.claim_token IS NULL OR h.claim_expires_at < now())
                             ORDER BY h.inflight_slot IS NULL, h.next_attempt_at, b.created_at, h.bulk_id,
@@ -306,7 +306,7 @@ public class JdbcHearingRows implements HearingRows {
                                   b.created_by, b.hearing_date, b.attendance_type, COALESCE(b.batch_ref, b.bulk_id)
                                   AS log_ref, b.court_centre_id, jsonb_array_length(b.template) AS template_lines,
                                   h.claim_deadline_at, CEIL(EXTRACT(EPOCH FROM clock_timestamp() - h.step_started_at)
-                                  * 1000)::bigint AS step_age_millis, clock_timestamp() AS claimed_at""")
+                                  * 1000)::bigint AS step_age_millis, clock_timestamp() AS claimed_at, h.version_read""")
                 .param("owner", owner)
                 .param(TOKEN, UUID.randomUUID())
                 .param("claimMillis", settings.claim().toMillis())
@@ -380,7 +380,7 @@ public class JdbcHearingRows implements HearingRows {
                         rs.getInt("template_lines")),
                 rs.getObject("claim_deadline_at", OffsetDateTime.class), deadlineNanos,
                 rs.getObject("step_age_millis") == null ? null : Duration.ofMillis(rs.getLong("step_age_millis")),
-                null);
+                rs.getObject("version_read", Integer.class));
     }
 
     private static List<UUID> uuids(final Array array) throws SQLException {
@@ -435,10 +435,34 @@ public class JdbcHearingRows implements HearingRows {
                 .optional());
     }
 
+    /**
+     * The share's (b): its id is added to {@code share_correlation_ids} unless already there (FR-017a),
+     * as the share may reach hearing from this commit on.
+     */
     @Override
     public Optional<Integer> recordShareSent(final PipelineRow row, final String correlationId,
                                              final Duration eventWait) {
-        return Optional.empty();
+        return underClaim(row, Optional.empty(), bounds -> jdbcClient.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET step = 'SHARE_SENT', pending_defendant_id = NULL,
+                               attempts = CASE WHEN command_correlation_id IS DISTINCT FROM :correlationId
+                                               THEN 0 ELSE attempts END,
+                               step_started_at = CASE WHEN command_correlation_id IS DISTINCT FROM :correlationId
+                                                      THEN now() ELSE step_started_at END,
+                               command_correlation_id = :correlationId,
+                               share_correlation_ids = CASE WHEN :correlationId = ANY(share_correlation_ids)
+                                                            THEN share_correlation_ids
+                                                            ELSE array_append(share_correlation_ids, CAST(:correlationId AS text))
+                                                       END,
+                               next_attempt_at = now() + :waitMillis * interval '1 millisecond',
+                               row_version = row_version + 1, updated_at = now()""" + FENCE + """
+
+                        RETURNING row_version""")
+                .param("correlationId", correlationId)
+                .param("waitMillis", eventWait.toMillis())
+                .params(fenceParams(row, row.rowVersion()))
+                .query(Integer.class)
+                .optional());
     }
 
     @Override
@@ -492,12 +516,20 @@ public class JdbcHearingRows implements HearingRows {
                 .update() == 1);
     }
 
+    /**
+     * A share's rollback also drops its id from {@code share_correlation_ids} (row contract, Rollback):
+     * the step and id the share's (b) wrote are the row's as the update reads it, and every earlier try
+     * of that id was shown not sent too, or there would be no retry. Other share ids are kept.
+     */
     @Override
     public boolean rollBackNotSent(final PipelineRow row, final int version, final Duration delay,
                                    final Duration budget, final String detail) {
         return underClaim(row, false, bounds -> jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
-                           SET step = :step, pending_defendant_id = :pending, repeat_used_correlation_id = :marker,
+                           SET share_correlation_ids = CASE WHEN step = 'SHARE_SENT'
+                                                            THEN array_remove(share_correlation_ids, command_correlation_id)
+                                                            ELSE share_correlation_ids END,
+                               step = :step, pending_defendant_id = :pending, repeat_used_correlation_id = :marker,
                                attempts = attempts + 1, failure_detail = :detail, updated_at = now(),
                                next_attempt_at = LEAST(now() + :delayMillis * interval '1 millisecond',
                                                        step_started_at + :budgetMillis * interval '1 millisecond'),

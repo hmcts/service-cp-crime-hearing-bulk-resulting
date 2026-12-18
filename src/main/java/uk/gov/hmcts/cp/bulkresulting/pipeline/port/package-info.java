@@ -1,5 +1,6 @@
 /**
- * The pipeline's ports: the row store (with the template pass's list, stored template and move), hearing's commands and queries, the access re-check, the
+ * The pipeline's ports: the row store (with the template pass's list, stored template and move), the
+ * share's read of its batch ({@code Batches}), hearing's commands and queries, the access re-check, the
  * draft-ownership record,
  * the dispatch gate, the outcome source and
  * the expired-wait pair 006 replaces (row-contract.md), and the hook ports 007 binds (plan.md, Seams

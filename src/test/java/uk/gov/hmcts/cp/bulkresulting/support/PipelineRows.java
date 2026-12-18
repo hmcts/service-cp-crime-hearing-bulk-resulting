@@ -69,7 +69,7 @@ public final class PipelineRows {
     }
 
     /**
-     * Seeds a due row.
+     * Seeds a due row; a row with a step has been read, with no draft (L = 0).
      *
      * @param jdbc      the JDBC client
      * @param hearingId the hearing
@@ -81,8 +81,10 @@ public final class PipelineRows {
                            final String extra) {
         jdbc.sql("""
                         INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, step, attempt, read_targets,
-                                                            next_attempt_at)
-                        VALUES (:b, :h, :s, :step, 1, CAST(:t AS jsonb), now() - interval '1 second')""")
+                                                            version_read, next_attempt_at)
+                        VALUES (:b, :h, :s, :step, 1, CAST(:t AS jsonb),
+                                CASE WHEN CAST(:step AS text) IS NULL THEN NULL ELSE 0 END,
+                                now() - interval '1 second')""")
                 .param("b", BULK).param("h", hearingId).param("s", status).param("step", step).param("t", TARGETS)
                 .update();
         if (!extra.isEmpty()) {
