@@ -542,6 +542,31 @@ class PipelineWorkerTest {
         }
 
         @Test
+        void a_lost_shared_elsewhere_move_should_be_reported() {
+            final PipelineRow unread = row(null, null, List.of(), null, 0, false);
+            final java.util.UUID clerk = java.util.UUID.randomUUID();
+            when(readStep.read(unread)).thenReturn(new ReadDecision.SharedElsewhere(clerk, DAY));
+            when(rows.finishShared(unread, 3, clerk, DAY)).thenReturn(false);
+
+            worker.run(unread);
+
+            verify(observer).writeLost();
+        }
+
+        @Test
+        void a_lost_back_off_should_be_reported() {
+            final PipelineRow unread = row(null, null, List.of(), null, 0, false);
+            when(readStep.read(unread)).thenReturn(
+                    new ReadDecision.BackOff("step=read;dependency=hearing;status=503", true));
+            when(rows.backOff(unread, Duration.ofSeconds(5), Duration.ofMinutes(15),
+                    "step=read;dependency=hearing;status=503", true)).thenReturn(false);
+
+            worker.run(unread);
+
+            verify(observer).writeLost();
+        }
+
+        @Test
         void a_repeat_should_be_reported_once_its_b_has_committed_and_the_wait_as_ended_by_the_deadline() {
             when(rule.decide(Step.ATTENDANCE_SENT, attendanceId(D1), null)).thenReturn(ExpiredWaitDecision.REPEAT);
             when(rows.recordRepeatSent(awaiting, WAIT)).thenReturn(Optional.of(4)).thenReturn(Optional.empty());
