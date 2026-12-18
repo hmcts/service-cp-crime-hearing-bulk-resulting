@@ -106,6 +106,30 @@ class UsersGroupsPermissionsClientIT {
                     .isEqualTo(new QueryResult.Ok<>(new UserPermissions(List.of(), List.of())));
         }
 
+        @Test
+        void a_group_without_a_name_should_be_dropped() {
+            answer("""
+                    {"groups": [{"groupId": "g1"}, {"groupName": null}, {"groupName": "Court Clerks"}],
+                     "permissions": []}""");
+
+            assertThat(client.permissions(SUBMITTER))
+                    .isEqualTo(new QueryResult.Ok<>(new UserPermissions(List.of("Court Clerks"), List.of())));
+        }
+
+        @Test
+        void a_permission_without_an_object_or_an_action_should_hold_no_value_for_it() {
+            answer("""
+                    {"permissions": [{"action": "Home page link"}, {"object": null, "action": "View"},
+                                     {"object": "Bulk resulting for Enforcement"},
+                                     {"object": "Results", "action": null}]}""");
+
+            assertThat(client.permissions(SUBMITTER)).isEqualTo(new QueryResult.Ok<>(new UserPermissions(List.of(),
+                    List.of(new UserPermissions.Permission(null, "Home page link"),
+                            new UserPermissions.Permission(null, "View"),
+                            new UserPermissions.Permission("Bulk resulting for Enforcement", null),
+                            new UserPermissions.Permission("Results", null)))));
+        }
+
         @ParameterizedTest
         @ValueSource(strings = {
             "",
