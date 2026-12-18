@@ -66,7 +66,8 @@ public class HearingCommandClient implements HearingCommands {
         body.put("defendantId", command.defendantId().toString());
         body.put("attendanceDay", attendanceDay);
         final byte[] bytes = MAPPER.writeValueAsString(body).getBytes(StandardCharsets.UTF_8);
-        return transport.post("hearing.update-defendant-attendance-on-hearing-day", "att", URI.create(baseUrl + ATTENDANCE_PATH), ATTENDANCE_TYPE,
+        return transport.post("hearing.update-defendant-attendance-on-hearing-day", "att",
+                URI.create(baseUrl + ATTENDANCE_PATH), ATTENDANCE_TYPE,
                 Map.of("CJSCPPUID", command.submitterId().toString(),
                         "CPPCLIENTCORRELATIONID", command.correlationId()), bytes, window);
     }

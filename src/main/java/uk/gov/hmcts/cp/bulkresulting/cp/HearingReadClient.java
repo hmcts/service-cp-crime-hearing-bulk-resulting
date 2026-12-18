@@ -65,20 +65,21 @@ public class HearingReadClient implements HearingQueries {
 
     @Override
     public QueryResult<HearingRead> hearing(final UUID hearingId, final UUID submitterId) {
-        return http.get("hearing.get.hearing", http.uri(QUERY, hearingId), HEARING_TYPE, submitterId, HearingReadClient::hearingRead);
+        return http.get("hearing.get.hearing", http.uri(QUERY, hearingId), HEARING_TYPE, submitterId,
+                HearingReadClient::hearingRead);
     }
 
     @Override
     public QueryResult<HearingDraft> draft(final UUID hearingId, final LocalDate day, final UUID submitterId) {
-        return http.get("hearing.get-draft-result-v2", http.uri(QUERY + "/{hearingDay}/draft-result", hearingId, day), DRAFT_TYPE, submitterId,
-                HearingReadClient::draftAnswer);
+        return http.get("hearing.get-draft-result-v2", http.uri(QUERY + "/{hearingDay}/draft-result", hearingId, day),
+                DRAFT_TYPE, submitterId, HearingReadClient::draftAnswer);
     }
 
     @Override
     public QueryResult<List<ShareLine>> shareResult(final UUID hearingId, final LocalDate day,
                                                     final UUID submitterId) {
-        return http.get("hearing.get-share-result-v2", http.uri(QUERY + "/{hearingDay}/share-results", hearingId, day), SHARE_TYPE, submitterId,
-                HearingReadClient::shareLines);
+        return http.get("hearing.get-share-result-v2", http.uri(QUERY + "/{hearingDay}/share-results", hearingId, day),
+                SHARE_TYPE, submitterId, HearingReadClient::shareLines);
     }
 
     private static HearingRead hearingRead(final JsonNode body) {

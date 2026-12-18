@@ -73,8 +73,8 @@ public class GuardedCommandClient {
      * @param window      the send window
      * @return the call's result
      */
-    public CallResult post(final String operation, final String step, final URI uri, final String contentType, final Map<String, String> headers,
-                           final byte[] body, final SendWindow window) {
+    public CallResult post(final String operation, final String step, final URI uri, final String contentType,
+                           final Map<String, String> headers, final byte[] body, final SendWindow window) {
         final HttpRequest.Builder request = HttpRequest.newBuilder(uri)
                 .timeout(readTimeout)
                 .header("Content-Type", contentType)

@@ -57,7 +57,8 @@ public class UsersGroupsPermissionsClient implements SubmitterPermissions {
 
     @Override
     public QueryResult<UserPermissions> permissions(final UUID submitterId) {
-        return http.get("usersgroups.get-logged-in-user-permissions", http.uri(PATH), ACCEPT, submitterId, UsersGroupsPermissionsClient::read);
+        return http.get("usersgroups.get-logged-in-user-permissions", http.uri(PATH), ACCEPT, submitterId,
+                UsersGroupsPermissionsClient::read);
     }
 
     private static UserPermissions read(final JsonNode body) {
