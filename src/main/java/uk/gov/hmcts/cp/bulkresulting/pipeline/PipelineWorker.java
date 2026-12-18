@@ -136,8 +136,9 @@ public class PipelineWorker {
         if (retry && row.budgetSpent()) {
             finish(row, row.rowVersion(), FinalOutcome.DEPENDENCY_UNAVAILABLE, null);
         } else {
+            final long prepared = System.nanoTime();
             rows.recordAttendanceSent(row, correlationId, defendantId, settings.eventWait())
-                    .ifPresentOrElse(version -> send(row, version, retry, correlationId, defendantId),
+                    .ifPresentOrElse(version -> send(row, version, retry, correlationId, defendantId, prepared),
                             () -> lost(row, "record"));
         }
     }
@@ -160,19 +161,24 @@ public class PipelineWorker {
         if (row.budgetSpent()) {
             finish(row, row.rowVersion(), FinalOutcome.DEPENDENCY_UNAVAILABLE, null);
         } else {
+            final long prepared = System.nanoTime();
             final Optional<Integer> version = rows.recordRepeatSent(row, settings.eventWait());
             version.ifPresentOrElse(
-                    written -> send(row, written, true, row.commandCorrelationId(), row.pendingDefendantId()),
+                    written -> send(row, written, true, row.commandCorrelationId(), row.pendingDefendantId(), prepared),
                     () -> lost(row, "repeat"));
         }
     }
 
+    /**
+     * Sends a command recorded as sent; its send window started on the monotonic clock just before
+     * that (b) was committed ({@code prepared}), and the command client's write guard checks it.
+     */
     private void send(final PipelineRow row, final int version, final boolean retry, final String correlationId,
-                      final UUID defendantId) {
+                      final UUID defendantId, final long prepared) {
         if (rows.mayStillSend(row, version, retry, settings.sendWindow())) {
             final CallResult result = commands.attendance(new AttendanceCommand(row.batch().submitterId(),
                     correlationId, row.ref().hearingId(), defendantId, row.batch().hearingDate(),
-                    row.batch().attendance()));
+                    row.batch().attendance()), new SendWindow(prepared, settings.sendWindow()));
             record(row, version, result);
         } else {
             LOGGER.info("Pipeline run: batch={}, hearing={}, step=att, not sent: the pre-send check failed",

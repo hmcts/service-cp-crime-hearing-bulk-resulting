@@ -1,0 +1,207 @@
+package uk.gov.hmcts.cp.bulkresulting.cp;
+
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.nio.ByteBuffer;
+import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.Flow;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.CallResult;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.SendWindow;
+
+/**
+ * The transport of hearing's commands (004 plan.md, Write guard; FR-005a, FR-034, FR-034a): the JDK
+ * HTTP client over HTTP/1.1, no redirect, no retry, the connect timeout on the client and the read
+ * timeout as the request's timeout. The body, serialised before the call, is sent with its exact
+ * {@code Content-Length} through a guarded body publisher: when the client first asks for the body,
+ * which it does only once the connection is up ({@code HearingCommandClientIT}), the publisher checks
+ * the send window on the monotonic clock; past it, it fails with the guard's own exception before any
+ * body byte, the exchange is aborted, and the result is not sent ({@code failure=send-window}). A
+ * request that passed the guard may still reach hearing late (FR-037).
+ */
+public class GuardedCommandClient {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(GuardedCommandClient.class);
+    private static final int HTTP_OK = 200;
+    private static final int HTTP_MULTIPLE_CHOICES = 300;
+    private static final int HTTP_UNAUTHORIZED = 401;
+    private static final int HTTP_FORBIDDEN = 403;
+    private static final int HTTP_REQUEST_TIMEOUT = 408;
+    private static final int HTTP_TOO_MANY_REQUESTS = 429;
+    private static final int HTTP_INTERNAL_SERVER_ERROR = 500;
+
+    private final HttpClient httpClient;
+    private final Duration readTimeout;
+
+    /**
+     * Creates the transport.
+     *
+     * @param connectTimeout the connect timeout
+     * @param readTimeout    the read timeout, the request's timeout
+     */
+    public GuardedCommandClient(final Duration connectTimeout, final Duration readTimeout) {
+        this.httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .connectTimeout(connectTimeout)
+                .build();
+        this.readTimeout = readTimeout;
+    }
+
+    /**
+     * Posts one command and classifies its result (FR-034).
+     *
+     * @param uri         the command's URI
+     * @param contentType the command's media type
+     * @param headers     the other headers ({@code CJSCPPUID}, {@code CPPCLIENTCORRELATIONID})
+     * @param body        the serialised body
+     * @param window      the send window
+     * @return the call's result
+     */
+    public CallResult post(final URI uri, final String contentType, final Map<String, String> headers,
+                           final byte[] body, final SendWindow window) {
+        final HttpRequest.Builder request = HttpRequest.newBuilder(uri)
+                .timeout(readTimeout)
+                .header("Content-Type", contentType)
+                .POST(new GuardedBody(body, window));
+        headers.forEach(request::header);
+        final long started = System.nanoTime();
+        CallResult result;
+        try {
+            result = classify(httpClient.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode());
+        } catch (final IOException transportFailure) {
+            result = transport(transportFailure);
+        } catch (final InterruptedException interrupted) {
+            // The request may already be on the wire: uncertain, under the bounded "any other failure" kind.
+            Thread.currentThread().interrupt();
+            result = new CallResult.Uncertain("failure=reset");
+        }
+        if (!(result instanceof CallResult.Accepted)) {
+            LOGGER.warn("Dependency {} command failed: {} after {} ms", HearingCommandClient.DEPENDENCY,
+                    describe(result), Duration.ofNanos(System.nanoTime() - started).toMillis());
+        }
+        return result;
+    }
+
+    private static CallResult classify(final int status) {
+        final CallResult result;
+        if (status >= HTTP_OK && status < HTTP_MULTIPLE_CHOICES) {
+            result = new CallResult.Accepted();
+        } else if (status == HTTP_UNAUTHORIZED || status == HTTP_FORBIDDEN) {
+            result = new CallResult.Refused(status);
+        } else if (status == HTTP_REQUEST_TIMEOUT || status == HTTP_TOO_MANY_REQUESTS
+                || status >= HTTP_INTERNAL_SERVER_ERROR) {
+            result = new CallResult.Uncertain("status=" + status);
+        } else {
+            result = new CallResult.Rejected(status);
+        }
+        return result;
+    }
+
+    /**
+     * Only a refused connection or a connect timeout is shown not sent; any other failure may have
+     * been.
+     */
+    private static CallResult transport(final IOException failure) {
+        final CallResult result;
+        if (guarded(failure)) {
+            result = new CallResult.NotSent("failure=send-window");
+        } else if (failure instanceof HttpConnectTimeoutException) {
+            result = new CallResult.NotSent("failure=timeout");
+        } else if (failure instanceof ConnectException) {
+            result = new CallResult.NotSent("failure=connection-refused");
+        } else if (failure instanceof HttpTimeoutException) {
+            result = new CallResult.Uncertain("failure=timeout");
+        } else {
+            result = new CallResult.Uncertain("failure=reset");
+        }
+        return result;
+    }
+
+    /** The guard's own exception, wherever the client put it in the cause chain. */
+    private static boolean guarded(final Throwable failure) {
+        Throwable cause = failure;
+        while (cause != null && !(cause instanceof SendWindowPassedException)) {
+            cause = cause.getCause();
+        }
+        return cause != null;
+    }
+
+    private static String describe(final CallResult result) {
+        final String described;
+        if (result instanceof CallResult.Uncertain uncertain) {
+            described = "uncertain " + uncertain.detail();
+        } else if (result instanceof CallResult.NotSent notSent) {
+            described = "not sent " + notSent.detail();
+        } else if (result instanceof CallResult.Refused refused) {
+            described = "refused status=" + refused.status();
+        } else if (result instanceof CallResult.Rejected rejected) {
+            described = "rejected status=" + rejected.status();
+        } else {
+            described = "accepted";
+        }
+        return described;
+    }
+
+    /**
+     * The guarded body: the window is checked when the client first asks for the body; past it, the
+     * subscriber gets the guard's exception and no byte.
+     */
+    private static final class GuardedBody implements HttpRequest.BodyPublisher {
+
+        private final byte[] body;
+        private final SendWindow window;
+
+        private GuardedBody(final byte[] body, final SendWindow window) {
+            this.body = body;
+            this.window = window;
+        }
+
+        @Override
+        public long contentLength() {
+            return body.length;
+        }
+
+        @Override
+        public void subscribe(final Flow.Subscriber<? super ByteBuffer> subscriber) {
+            if (window.passed(System.nanoTime())) {
+                subscriber.onSubscribe(new NoBytes());
+                subscriber.onError(new SendWindowPassedException());
+            } else {
+                HttpRequest.BodyPublishers.ofByteArray(body).subscribe(subscriber);
+            }
+        }
+    }
+
+    /** A subscription that never publishes: the guard has failed it. */
+    private static final class NoBytes implements Flow.Subscription {
+
+        @Override
+        public void request(final long count) {
+            // Nothing is published: the guard has already signalled its error.
+        }
+
+        @Override
+        public void cancel() {
+            // Nothing to cancel.
+        }
+    }
+
+    /** The guard's own exception: the send window passed before any body byte was sent (FR-034a). */
+    /* default */ static final class SendWindowPassedException extends IOException {
+
+        private static final long serialVersionUID = 1L;
+
+        /* default */ SendWindowPassedException() {
+            super("The send window passed before the body was asked for");
+        }
+    }
+}

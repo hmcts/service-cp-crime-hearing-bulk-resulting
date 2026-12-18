@@ -118,7 +118,8 @@ Every write that changes a row's status, step or failure code sets `updated_at` 
 same statement (003's `updatedAt`); 005 and 006 do the same.
 
 `failure_detail`: `step=<step>;dependency=<name>;status=<http status>` or
-`;failure=<timeout|connection-refused|unreadable|shared-flag-without-lines|permission-withdrawn>`.
+`;failure=<timeout|connection-refused|reset|send-window|unreadable|shared-flag-without-lines|permission-withdrawn>`
+(`send-window`: the write guard's own exception, a command not sent).
 `permission-withdrawn` is written only with `step=read;dependency=usersgroups` (FR-018, FR-018b): the
 access re-check's row and every row its permission sweep withdraws carry the same detail. A back-off writes it
 as the cause so far; a final move keeps or replaces it; 005 clears it on a confirmation.

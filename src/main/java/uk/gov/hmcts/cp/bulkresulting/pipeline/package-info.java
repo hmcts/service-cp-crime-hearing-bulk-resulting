@@ -13,14 +13,15 @@
  * compare-and-set and a pre-send check (FR-005, FR-005a), the call-result table for a command
  * (FR-034, FR-034a), back-off and its budget (FR-035), the expired-wait ports with 004's WAIT-only
  * defaults (FR-033), final moves that release the slot and roll the batch up (FR-012, FR-014), and the
- * dispatch gate (FR-008a); the template pass ({@code TemplatePass}, FR-026a), first in each poll:
+ * dispatch gate (FR-008a); the send window ({@code SendWindow}, FR-005a), started on the monotonic
+ * clock just before each command's (b) and checked by the command client's write guard; the template pass ({@code TemplatePass}, FR-026a), first in each poll:
  * each batch with due PENDING rows judged once by 003's {@code TemplateLinkCheck}, a broken batch's
  * rows moved to TECHNICAL_FAILURE (TEMPLATE_LINK) with no slot, only the batches judged intact
  * admitted to the claim and left out of the pass's list, and a stored template that cannot be read
  * kept to its batch (never admitted, never moved).</p>
  *
- * <p>Not built yet: the save and the share (User Story 1), the write guard and the full transaction
- * bounds (User Story 5), and 007's hook ports. A row whose every defendant is confirmed waits for the
+ * <p>Not built yet: the save and the share (User Story 1), the full transaction bounds (User Story
+ * 5), and 007's hook ports. A row whose every defendant is confirmed waits for the
  * share step, one event wait at a time, holding its slot.</p>
  *
  * <p>Depends only on {@code pipeline.port}, {@code submit} (the attendance type, the template line),

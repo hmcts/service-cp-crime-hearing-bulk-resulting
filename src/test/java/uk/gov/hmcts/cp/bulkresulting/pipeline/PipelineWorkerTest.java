@@ -79,13 +79,13 @@ class PipelineWorkerTest {
         void run_after_the_save_should_record_then_send_the_first_defendant_as_the_submitter() {
             final PipelineRow row = row(Step.DRAFT_SAVED, null, List.of(), null, 0, false);
             sendable(row, attendanceId(D1), D1);
-            when(commands.attendance(any())).thenReturn(new CallResult.Accepted());
+            when(commands.attendance(any(), any())).thenReturn(new CallResult.Accepted());
             when(rows.release(row, 4)).thenReturn(true);
 
             worker.run(row);
 
             final ArgumentCaptor<AttendanceCommand> sent = ArgumentCaptor.forClass(AttendanceCommand.class);
-            verify(commands).attendance(sent.capture());
+            verify(commands).attendance(sent.capture(), any());
             assertThat(sent.getValue()).isEqualTo(new AttendanceCommand(SUBMITTER, attendanceId(D1), HEARING, D1, DAY,
                     AttendanceType.NOT_PRESENT));
             verify(rows).mayStillSend(row, 4, false, WINDOW);
@@ -93,16 +93,36 @@ class PipelineWorkerTest {
         }
 
         @Test
-        void run_after_the_first_confirmation_should_send_the_second_defendant() {
-            final PipelineRow row = row(Step.ATTENDANCE_SENT, null, List.of(D1), attendanceId(D1), 0, false);
-            sendable(row, attendanceId(D2), D2);
-            when(commands.attendance(any())).thenReturn(new CallResult.Uncertain("status=503"));
+        void the_send_window_should_start_before_the_command_is_recorded_as_sent() {
+            final PipelineRow row = row(Step.DRAFT_SAVED, null, List.of(), null, 0, false);
+            final long[] recordedAt = new long[1];
+            when(rows.recordAttendanceSent(row, attendanceId(D1), D1, WAIT)).thenAnswer(invocation -> {
+                recordedAt[0] = System.nanoTime();
+                return Optional.of(4);
+            });
+            when(rows.mayStillSend(row, 4, false, WINDOW)).thenReturn(true);
+            when(commands.attendance(any(), any())).thenReturn(new CallResult.Accepted());
             when(rows.release(row, 4)).thenReturn(true);
 
             worker.run(row);
 
-            verify(commands).attendance(new AttendanceCommand(SUBMITTER, attendanceId(D2), HEARING, D2, DAY,
-                    AttendanceType.NOT_PRESENT));
+            final ArgumentCaptor<SendWindow> window = ArgumentCaptor.forClass(SendWindow.class);
+            verify(commands).attendance(any(), window.capture());
+            assertThat(window.getValue().length()).isEqualTo(WINDOW);
+            assertThat(window.getValue().preparedNanos()).isLessThanOrEqualTo(recordedAt[0]);
+        }
+
+        @Test
+        void run_after_the_first_confirmation_should_send_the_second_defendant() {
+            final PipelineRow row = row(Step.ATTENDANCE_SENT, null, List.of(D1), attendanceId(D1), 0, false);
+            sendable(row, attendanceId(D2), D2);
+            when(commands.attendance(any(), any())).thenReturn(new CallResult.Uncertain("status=503"));
+            when(rows.release(row, 4)).thenReturn(true);
+
+            worker.run(row);
+
+            verify(commands).attendance(eq(new AttendanceCommand(SUBMITTER, attendanceId(D2), HEARING, D2, DAY,
+                    AttendanceType.NOT_PRESENT)), any());
             verify(rows).release(row, 4);
         }
 
@@ -164,7 +184,7 @@ class PipelineWorkerTest {
 
         @Test
         void refused_should_be_not_eligible_not_permitted() {
-            when(commands.attendance(any())).thenReturn(new CallResult.Refused(403));
+            when(commands.attendance(any(), any())).thenReturn(new CallResult.Refused(403));
             when(rows.finish(row, 4, FinalOutcome.NOT_PERMITTED, "step=att;dependency=hearing;status=403")).thenReturn(true);
 
             worker.run(row);
@@ -174,7 +194,7 @@ class PipelineWorkerTest {
 
         @Test
         void rejected_should_be_technical_failure_request_rejected() {
-            when(commands.attendance(any())).thenReturn(new CallResult.Rejected(400));
+            when(commands.attendance(any(), any())).thenReturn(new CallResult.Rejected(400));
             when(rows.finish(row, 4, FinalOutcome.REQUEST_REJECTED, "step=att;dependency=hearing;status=400"))
                     .thenReturn(false);
 
@@ -185,7 +205,7 @@ class PipelineWorkerTest {
 
         @Test
         void not_sent_should_roll_back_and_back_off() {
-            when(commands.attendance(any())).thenReturn(new CallResult.NotSent("failure=connection-refused"));
+            when(commands.attendance(any(), any())).thenReturn(new CallResult.NotSent("failure=connection-refused"));
 
             worker.run(row);
 
@@ -195,7 +215,7 @@ class PipelineWorkerTest {
 
         @Test
         void a_lost_release_should_change_nothing_more() {
-            when(commands.attendance(any())).thenReturn(new CallResult.Accepted());
+            when(commands.attendance(any(), any())).thenReturn(new CallResult.Accepted());
             when(rows.release(row, 4)).thenReturn(false);
 
             worker.run(row);
@@ -213,7 +233,7 @@ class PipelineWorkerTest {
         void a_retry_of_the_same_id_should_be_sent_as_a_retry() {
             final PipelineRow row = row(Step.DRAFT_SAVED, null, List.of(), attendanceId(D1), 2, false);
             sendable(row, attendanceId(D1), D1);
-            when(commands.attendance(any())).thenReturn(new CallResult.NotSent("failure=timeout"));
+            when(commands.attendance(any(), any())).thenReturn(new CallResult.NotSent("failure=timeout"));
 
             worker.run(row);
 
@@ -237,7 +257,7 @@ class PipelineWorkerTest {
         void a_new_id_with_a_spent_budget_should_still_be_sent() {
             final PipelineRow row = row(Step.ATTENDANCE_SENT, null, List.of(D1), attendanceId(D1), 1, true);
             sendable(row, attendanceId(D2), D2);
-            when(commands.attendance(any())).thenReturn(new CallResult.Accepted());
+            when(commands.attendance(any(), any())).thenReturn(new CallResult.Accepted());
             when(rows.release(row, 4)).thenReturn(true);
 
             worker.run(row);
@@ -278,13 +298,33 @@ class PipelineWorkerTest {
             when(rule.decide(Step.ATTENDANCE_SENT, attendanceId(D1), null)).thenReturn(ExpiredWaitDecision.REPEAT);
             when(rows.recordRepeatSent(row, WAIT)).thenReturn(Optional.of(4));
             when(rows.mayStillSend(row, 4, true, WINDOW)).thenReturn(true);
-            when(commands.attendance(any())).thenReturn(new CallResult.Accepted());
+            when(commands.attendance(any(), any())).thenReturn(new CallResult.Accepted());
             when(rows.release(row, 4)).thenReturn(true);
 
             worker.run(row);
 
-            verify(commands).attendance(new AttendanceCommand(SUBMITTER, attendanceId(D1), HEARING, D1, DAY,
-                    AttendanceType.NOT_PRESENT));
+            verify(commands).attendance(eq(new AttendanceCommand(SUBMITTER, attendanceId(D1), HEARING, D1, DAY,
+                    AttendanceType.NOT_PRESENT)), any());
+        }
+
+        @Test
+        void a_repeats_send_window_should_start_before_the_repeat_is_recorded() {
+            final long[] recordedAt = new long[1];
+            when(rule.decide(Step.ATTENDANCE_SENT, attendanceId(D1), null)).thenReturn(ExpiredWaitDecision.REPEAT);
+            when(rows.recordRepeatSent(row, WAIT)).thenAnswer(invocation -> {
+                recordedAt[0] = System.nanoTime();
+                return Optional.of(4);
+            });
+            when(rows.mayStillSend(row, 4, true, WINDOW)).thenReturn(true);
+            when(commands.attendance(any(), any())).thenReturn(new CallResult.Accepted());
+            when(rows.release(row, 4)).thenReturn(true);
+
+            worker.run(row);
+
+            final ArgumentCaptor<SendWindow> window = ArgumentCaptor.forClass(SendWindow.class);
+            verify(commands).attendance(any(), window.capture());
+            assertThat(window.getValue().length()).isEqualTo(WINDOW);
+            assertThat(window.getValue().preparedNanos()).isLessThanOrEqualTo(recordedAt[0]);
         }
 
         @Test

@@ -19,6 +19,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.AttendanceCommand;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CallResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.SendWindow;
 import uk.gov.hmcts.cp.bulkresulting.submit.AttendanceType;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
@@ -28,6 +29,7 @@ class HearingCommandClientTest {
     private static final WireMockServer WIREMOCK = new WireMockServer(Loopback.wireMockOptions());
     private static final AttendanceCommand COMMAND = new AttendanceCommand(PipelineFixtures.SUBMITTER, "corr",
             PipelineFixtures.HEARING, PipelineFixtures.D1, PipelineFixtures.DAY, AttendanceType.IN_PERSON);
+    private static final SendWindow OPEN = new SendWindow(System.nanoTime(), Duration.ofHours(1));
 
     @BeforeAll
     static void start() {
@@ -50,18 +52,18 @@ class HearingCommandClientTest {
     void each_status_should_be_classified(final int status, final String kind) {
         WIREMOCK.stubFor(post(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(status)));
 
-        assertThat(client(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(5)).attendance(COMMAND).getClass()
+        assertThat(client(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(5)).attendance(COMMAND, OPEN).getClass()
                 .getSimpleName()).isEqualTo(kind);
     }
 
     @Test
     void a_reset_or_a_read_timeout_should_be_uncertain() {
         WIREMOCK.stubFor(post(urlPathEqualTo(PATH)).willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
-        assertThat(client(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(5)).attendance(COMMAND))
+        assertThat(client(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(5)).attendance(COMMAND, OPEN))
                 .isInstanceOf(CallResult.Uncertain.class);
 
         WIREMOCK.stubFor(post(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(202).withFixedDelay(1500)));
-        assertThat(client(Loopback.baseUrl(WIREMOCK), Duration.ofMillis(200)).attendance(COMMAND))
+        assertThat(client(Loopback.baseUrl(WIREMOCK), Duration.ofMillis(200)).attendance(COMMAND, OPEN))
                 .isEqualTo(new CallResult.Uncertain("failure=timeout"));
     }
 
@@ -72,7 +74,7 @@ class HearingCommandClientTest {
             closedPort = socket.getLocalPort();
         }
 
-        assertThat(client(Loopback.baseUrl(closedPort), Duration.ofSeconds(5)).attendance(COMMAND))
+        assertThat(client(Loopback.baseUrl(closedPort), Duration.ofSeconds(5)).attendance(COMMAND, OPEN))
                 .isEqualTo(new CallResult.NotSent("failure=connection-refused"));
         assertThat(UUID.fromString(PipelineFixtures.SUBMITTER.toString())).isNotNull();
     }
