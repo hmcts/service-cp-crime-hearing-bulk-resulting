@@ -269,17 +269,20 @@ specs/004-hearing-pipeline/
 
 ```text
 src/main/java/uk/gov/hmcts/cp/bulkresulting/
-├── pipeline/      core: PipelineWorker, StepPlanner (FR-038 order), ReadStep, SaveStep,
+├── pipeline/      core: PipelineWorker (the save step lives here, beside the share; there is
+│                  no SaveStep class), StepPlanner (FR-038 order), ReadStep,
 │                  AttendanceStep, ShareStep, CallOutcomeHandler (FR-034), Backoff,
 │                  ProcessingDeadline, SharedDayRule, DraftRule, ResultLineIds, ShareLineBuilder,
 │                  DraftBuilder, CorrelationId, CommandRef, PermissionSweep, records
 │                  (HearingRowSnapshot, HearingRowRef (bulk id, hearing id), Step (the V1 step
-│                  values), ReadTargets, Template, CourtClerk, CallResult)
+│                  values), ReadTargets, Template, CourtClerk, CallResult, ResultDefinition,
+│                  DraftLine, DraftPrompt, SaveCommand)
 │   ├── port/      HearingRows (claims, CAS writes, rollback), InflightSlots, BatchRollup,
 │   │              DraftOwners, Batches (read: submitter, template, clerk, date, attendance),
 │   │              HearingCommands, HearingQueries, AccessRecheck, ExpiredWaitRule and
 │   │              ExpiredWaitDecision, UnconfirmedMove, PollGate, DispatchGate, OutcomeSource,
-│   │              PipelineObserver, CallObserver, TemplateLinks (judged per batch)
+│   │              PipelineObserver, CallObserver, TemplateLinks (judged per batch),
+│   │              ResultDefinitions (reference data's result definitions, read for the save)
 │   └── defaults/  WaitAgainExpiredWaitRule, UnreachableUnconfirmedMove, InactiveOutcomeSource,
 │                  NoOpPipelineObserver, NoOpCallObserver
 ├── batch/         JdbcHearingRows, JdbcInflightSlots, BatchRollup, JdbcDraftOwners,
@@ -290,7 +293,9 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 │                  CallResult, logs nothing), HearingReadClient on it (get.hearing, draft v2,
 │                  share result v2; get.hearing's path, media type and answer mapping are 003's
 │                  HearingClient's, extended with the fields 004 reads), UsersGroupsPermissionsClient,
-│                  hearing/DraftAnswerParser (moved from 002's HearingDraftClient, shared)
+│                  hearing/DraftAnswerParser (moved from 002's HearingDraftClient, shared),
+│                  ResultDefinitionsClient (referencedata.query-result-definitions-by-ids, as the
+│                  submitter), DraftBody (the save-draft-result-v2 body)
 ├── security/      DroolsAccessRecheck (AccessRecheck over DroolsAuthzEngine)
 ├── scheduling/    PipelinePoller (SmartLifecycle, fixed delay; template pass first),
 │                  ReadinessPollGate (PollGate), ConfiguredDispatchGate (DispatchGate)
