@@ -390,7 +390,9 @@ class PermissionSweepIT {
         @ParameterizedTest
         @ValueSource(strings = {
             "claim_token = gen_random_uuid(), claim_owner = 'another-instance', row_version = row_version + 1",
-            "claim_deadline_at = clock_timestamp() - interval '1 second'"
+            "claim_deadline_at = clock_timestamp() - interval '1 second'",
+            "status = 'PENDING'",
+            "step = 'DRAFT_SAVED'"
         })
         void the_initiating_claim_replaced_or_expired_while_waiting_for_a_lock_should_roll_the_whole_sweep_back(
                 final String change) throws Exception {
@@ -414,7 +416,7 @@ class PermissionSweepIT {
             }
 
             assertThat(swept.get(10, TimeUnit.SECONDS)).as("lost: nothing written").isZero();
-            assertThat(row(initiating)).containsEntry("status", "IN_PROGRESS").containsEntry("failure_code", null)
+            assertThat(row(initiating)).doesNotContainEntry("status", "NOT_ELIGIBLE").containsEntry("failure_code", null)
                     .containsEntry("inflight_slot", mine.inflightSlot());
             assertThat(everyOtherRow()).as("no other row changed").isEqualTo(rowsBefore);
             assertThat(slots()).as("no slot changed").isEqualTo(slotsBefore);
