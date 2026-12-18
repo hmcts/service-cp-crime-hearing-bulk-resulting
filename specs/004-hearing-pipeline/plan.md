@@ -151,7 +151,7 @@ gate; the partly shared day (NOT_ELIGIBLE, PARTLY_SHARED); share ids dropped whe
   powers: the draft carries the top-level `delegatedPowers` boolean, written `true`; confirmed on
   STE-42 the same day (the UI writes nothing else for it; a bulk-written draft with it loads as "in
   use" and its share carries `delegatedPowers` on the line).
-- **Empty draft (decided 18 Dec 2026, Sachin, CRA-477)**: when a clerk deletes bulk's results in Manage
+- **Empty draft (decided 18 Dec 2026, CRA-477)**: when a clerk deletes bulk's results in Manage
   Hearing, hearing keeps the draft at a higher version with `resultLines` `{}`. An empty draft counts
   as no draft: the hearing is listed by the search again and can be bulk resulted, the save going at
   that version + 1 (Draft rule). Built by T031a and T031b.

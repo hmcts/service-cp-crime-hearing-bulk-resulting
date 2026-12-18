@@ -14,19 +14,19 @@
           "id": "1cb45bf1-1560-4f7c-92b3-8463badea6b3",
           "promptRef": "bailDirectionWhenTheDefendantShallBeBailedToAppearAtCourt",
           "label": "Bail direction - when the defendant shall be bailed to appear at court",
-          "value": "Next available enforcement court at Lavender Hill"
+          "value": "Next available enforcement court at Synthetic Town"
         },
         {
           "id": "66868c04-72c4-46d9-a4fc-860a82107475",
           "promptRef": "hCHOUSEOrganisationName",
           "label": "Courthouse organisation name",
-          "value": "Lavender Hill Magistrates' Court"
+          "value": "Synthetic Magistrates' Court"
         },
         {
           "id": "66868c04-72c4-46d9-a4fc-860a82107475",
           "promptRef": "hCHOUSEAddress1",
           "label": "Courthouse address line 1",
-          "value": "176A Lavender Hill"
+          "value": "1 Synthetic Street"
         },
         {
           "id": "66868c04-72c4-46d9-a4fc-860a82107475",
@@ -38,19 +38,19 @@
           "id": "66868c04-72c4-46d9-a4fc-860a82107475",
           "promptRef": "hCHOUSEPostCode",
           "label": "Courthouse post code",
-          "value": "SW11 1JU"
+          "value": "ZZ99 9ZZ"
         },
         {
           "id": "66868c04-72c4-46d9-a4fc-860a82107475",
           "promptRef": "hCHOUSEEmailAddress1",
           "label": "Courthouse email address 1",
-          "value": "London.magistrates@cps.gov.uk"
+          "value": "court@example.invalid"
         },
         {
           "id": "66868c04-72c4-46d9-a4fc-860a82107475",
           "promptRef": "hCHOUSEEmailAddress2",
           "label": "Courthouse email address 2",
-          "value": "periodicwarrants@geoamey.co.uk"
+          "value": "enforcer@example.invalid"
         },
         {
           "id": "08943860-6bc3-4a15-8774-21a76d58fc97",
@@ -197,7 +197,7 @@
           {
             "type": "TXT",
             "label": "Bail direction - when the defendant shall be bailed to appear at court",
-            "value": "Next available enforcement court at Lavender Hill",
+            "value": "Next available enforcement court at Synthetic Town",
             "promptId": "1cb45bf1-1560-4f7c-92b3-8463badea6b3",
             "promptRef": "bailDirectionWhenTheDefendantShallBeBailedToAppearAtCourt"
           },
@@ -208,14 +208,14 @@
               {
                 "type": "TXT",
                 "label": "Courthouse organisation name",
-                "value": "Lavender Hill Magistrates' Court",
+                "value": "Synthetic Magistrates' Court",
                 "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
                 "promptRef": "hCHOUSEOrganisationName"
               },
               {
                 "type": "TXT",
                 "label": "Courthouse address line 1",
-                "value": "176A Lavender Hill",
+                "value": "1 Synthetic Street",
                 "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
                 "promptRef": "hCHOUSEAddress1"
               },
@@ -229,21 +229,21 @@
               {
                 "type": "TXT",
                 "label": "Courthouse post code",
-                "value": "SW11 1JU",
+                "value": "ZZ99 9ZZ",
                 "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
                 "promptRef": "hCHOUSEPostCode"
               },
               {
                 "type": "TXT",
                 "label": "Courthouse email address 1",
-                "value": "London.magistrates@cps.gov.uk",
+                "value": "court@example.invalid",
                 "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
                 "promptRef": "hCHOUSEEmailAddress1"
               },
               {
                 "type": "TXT",
                 "label": "Courthouse email address 2",
-                "value": "periodicwarrants@geoamey.co.uk",
+                "value": "enforcer@example.invalid",
                 "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
                 "promptRef": "hCHOUSEEmailAddress2"
               }

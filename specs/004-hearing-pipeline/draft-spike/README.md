@@ -6,8 +6,11 @@ hearing UI wrote itself. The draft form is in `../contracts/consumed-apis.md` (D
 Draft prompts, Relations); the golden draft files for `DraftBuilderTest` are
 `src/test/resources/draft/{WDN,NBWT,BWTD,BWTU,TEXT,ACNOTE}.json`.
 
-Environment: STE-42, hearing day 2026-12-11, Lavender Hill, synthetic enforcement cases with one
-defendant and one offence each. Frontend user erica@test.hmcts.net.
+Environment: STE-42, hearing day 2026-12-11, one magistrates' court, synthetic enforcement cases with
+one defendant and one offence each, worked through as a test frontend user. This repository is
+public: the courthouse name, address and email addresses in the prompt values, and the sharing
+clerk's name and user id, have since been replaced with synthetic values in every file here and in
+the golden draft files; ids, labels, types and the result definitions are as read.
 
 ## What was done
 
