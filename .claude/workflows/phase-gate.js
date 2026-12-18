@@ -164,8 +164,9 @@ function incomplete(work, opts) {
   if (work.build_exit_code !== 0) out.push(synthetic('BLOCKER', `the build exited ${work.build_exit_code}: ${work.build_summary}`, 'make the full build exit 0, test-first'))
   // in resume mode the range may already be fully committed before this run: no new commit is fine then
   if (!work.commits.length && !a.resume) out.push(synthetic('BLOCKER', 'no commits were made', 'implement the range and commit it'))
-  // implementers sometimes return "T004 - what it did" rather than the bare id: count any id they name
-  const done = new Set((work.tasks_done || []).flatMap(x => String(x).match(/T\d{3}/g) || []))
+  // implementers sometimes return "T004 - what it did" rather than the bare id: count any id they name,
+  // including a lettered id such as T031a
+  const done = new Set((work.tasks_done || []).flatMap(x => String(x).match(/T\d{3}[a-z]?/g) || []))
   const missing = fixer ? [] : TASKS.filter(t => !done.has(t))
   if (missing.length) out.push(synthetic('BLOCKER', `tasks not completed: ${missing.join(', ')}`, 'complete every task in the range'))
   const status = String(work.git_status_after || '').trim()
