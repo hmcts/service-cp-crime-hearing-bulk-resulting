@@ -79,7 +79,7 @@ public class GuardedCommandClient {
         final HttpRequest.Builder request = HttpRequest.newBuilder(uri)
                 .timeout(window.requestTimeout(readTimeout, System.nanoTime()))
                 .header("Content-Type", contentType)
-                .POST(new GuardedBody(body, window));
+                .POST(new GuardedBody(body, window, this::afterGuard));
         headers.forEach(request::header);
         final long started = System.nanoTime();
         Integer status = null;
@@ -188,16 +188,19 @@ public class GuardedCommandClient {
 
     /**
      * The guarded body: the window is checked when the client first asks for the body; past it, the
-     * subscriber gets the guard's exception and no byte.
+     * subscriber gets the guard's exception and no byte; within it, the test-only pause point runs
+     * (a no-op in the service), then the bytes are published.
      */
     private static final class GuardedBody implements HttpRequest.BodyPublisher {
 
         private final byte[] body;
         private final SendWindow window;
+        private final Runnable afterGuard;
 
-        private GuardedBody(final byte[] body, final SendWindow window) {
+        private GuardedBody(final byte[] body, final SendWindow window, final Runnable afterGuard) {
             this.body = body;
             this.window = window;
+            this.afterGuard = afterGuard;
         }
 
         @Override
@@ -211,6 +214,7 @@ public class GuardedCommandClient {
                 subscriber.onSubscribe(new NoBytes());
                 subscriber.onError(new SendWindowPassedException());
             } else {
+                afterGuard.run();
                 HttpRequest.BodyPublishers.ofByteArray(body).subscribe(subscriber);
             }
         }

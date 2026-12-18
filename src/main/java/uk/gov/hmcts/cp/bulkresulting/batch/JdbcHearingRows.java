@@ -856,6 +856,7 @@ public class JdbcHearingRows implements HearingRows {
         /** The fenced compare-and-set has been made: later statements run to D plus the write reserve. */
         private void casMade() {
             afterCas = true;
+            pauseAt(PausePoint.AFTER_COMPARE_AND_SET);
         }
 
         private void allow(final boolean start) {
@@ -875,6 +876,7 @@ public class JdbcHearingRows implements HearingRows {
                     .param("offsetMillis", (afterCas ? 1 : -1) * settings.writeReserve().toMillis())
                     .query((rs, rowNum) -> rowNum)
                     .list();
+            pauseAt(PausePoint.AFTER_SET_CONFIG);
         }
     }
 
