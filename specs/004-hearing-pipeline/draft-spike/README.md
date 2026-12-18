@@ -57,8 +57,9 @@ The A drafts were made with delegated powers not in use, so a follow-up the same
 
 ## Findings for the owner
 
-1. A discarded draft is not "no draft": after the clerk deletes bulk's result, hearing holds an empty
-   draft at a higher version, which the Draft rule reads as not bulk's (plan.md, open point).
+1. After the clerk deletes bulk's result, hearing holds an empty draft at a higher version. Decided
+   18 Dec 2026: an empty draft counts as no draft, keeping its version for the next save (plan.md,
+   Draft rule).
 2. Opening a draft in Manage Hearing does not rewrite it (drafts only opened stayed at version 1).
 3. The share keeps bulk's `resultLineId`.
 
