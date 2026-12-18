@@ -118,7 +118,9 @@ Every write that changes a row's status, step or failure code sets `updated_at` 
 same statement (003's `updatedAt`); 005 and 006 do the same.
 
 `failure_detail`: `step=<step>;dependency=<name>;status=<http status>` or
-`;failure=<timeout|connection-refused|unreadable|shared-flag-without-lines>`. A back-off writes it
+`;failure=<timeout|connection-refused|unreadable|shared-flag-without-lines|permission-withdrawn>`.
+`permission-withdrawn` is written only with `step=read;dependency=usersgroups` (FR-018, FR-018b): the
+access re-check's row and every row its permission sweep withdraws carry the same detail. A back-off writes it
 as the cause so far; a final move keeps or replaces it; 005 clears it on a confirmation.
 Every final move: `next_attempt_at` NULL, claim cleared, `inflight_slot` NULL, slot released,
 roll-up; `share_correlation_ids`, `command_correlation_id`, `attempt` and `step` kept.
