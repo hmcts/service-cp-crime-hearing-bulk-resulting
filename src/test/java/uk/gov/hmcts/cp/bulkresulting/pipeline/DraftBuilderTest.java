@@ -50,7 +50,7 @@ class DraftBuilderTest {
     private static final UUID SECOND_LINE = UUID.fromString("10000000-0000-4000-8000-000000000002");
     private static final UUID PARENT_DEFINITION = UUID.fromString("20000000-0000-4000-8000-000000000001");
     private static final UUID CHILD_DEFINITION = UUID.fromString("20000000-0000-4000-8000-000000000002");
-    private static final UUID PROMPT = UUID.fromString("30000000-0000-4000-8000-000000000001");
+    private static final UUID PROMPT_ID = UUID.fromString("30000000-0000-4000-8000-000000000001");
 
     private static JsonNode golden(final String code) throws IOException {
         try (InputStream in = DraftBuilderTest.class.getResourceAsStream("/draft/" + code + ".json")) {
@@ -119,7 +119,7 @@ class DraftBuilderTest {
     }
 
     private static ResultDefinition.Prompt definitionPrompt(final String ref, final String type) {
-        return new ResultDefinition.Prompt(PROMPT, ref, type, null, null);
+        return new ResultDefinition.Prompt(PROMPT_ID, ref, type, null, null);
     }
 
     @ParameterizedTest(name = "{0}")
@@ -248,7 +248,7 @@ class DraftBuilderTest {
         @Test
         void a_template_prompt_with_no_definition_prompt_should_be_undraftable() {
             final List<TemplateLine> template = List.of(line(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE",
-                    List.of(prompt(PROMPT, "gone", "a value"))));
+                    List.of(prompt(PROMPT_ID, "gone", "a value"))));
             final Map<UUID, ResultDefinition> definitions = Map.of(PARENT_DEFINITION,
                     definition(PARENT_DEFINITION, List.of(), definitionPrompt("other", "TXT")));
 
@@ -259,7 +259,7 @@ class DraftBuilderTest {
         @Test
         void an_address_part_with_no_reference_data_key_should_be_undraftable() {
             final List<TemplateLine> template = List.of(line(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE",
-                    List.of(prompt(PROMPT, "addressLine1", "1 Synthetic Street"))));
+                    List.of(prompt(PROMPT_ID, "addressLine1", "1 Synthetic Street"))));
             final Map<UUID, ResultDefinition> definitions = Map.of(PARENT_DEFINITION,
                     definition(PARENT_DEFINITION, List.of(), definitionPrompt("addressLine1", "ADDRESS")));
 
@@ -290,12 +290,12 @@ class DraftBuilderTest {
             final UUID addressPrompt = UUID.fromString("30000000-0000-4000-8000-000000000002");
             final List<TemplateLine> template = List.of(line(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE",
                     List.of(prompt(addressPrompt, "payeeAddress1", "1 Synthetic Street"),
-                            prompt(PROMPT, "amount", "10.00"),
+                            prompt(PROMPT_ID, "amount", "10.00"),
                             prompt(addressPrompt, "payeePostCode", "ZZ99 9ZZ"))));
             final Map<UUID, ResultDefinition> definitions = Map.of(PARENT_DEFINITION, definition(PARENT_DEFINITION,
                     List.of(),
                     new ResultDefinition.Prompt(addressPrompt, "payeeAddress1", "ADDRESS", "payee", "Payee"),
-                    new ResultDefinition.Prompt(PROMPT, "amount", "CURR", null, null),
+                    new ResultDefinition.Prompt(PROMPT_ID, "amount", "CURR", null, null),
                     new ResultDefinition.Prompt(addressPrompt, "payeePostCode", "ADDRESS", "payee", "Payee")));
 
             final List<DraftLine> lines = built(DraftBuilder.lines(ROW, oneOffence(), template, definitions,
