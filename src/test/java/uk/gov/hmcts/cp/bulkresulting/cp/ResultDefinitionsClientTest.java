@@ -128,6 +128,24 @@ class ResultDefinitionsClientTest {
                 new ResultDefinition(PARENT, null, List.of(), List.of()))));
     }
 
+    @Test
+    void a_definition_repeated_in_the_answer_should_keep_the_first() {
+        answer(okJson("{\"resultDefinitions\": [{\"id\": \"" + PARENT + "\", \"resultDefinitionGroup\": \"first\"},"
+                + "{\"id\": \"" + PARENT + "\", \"resultDefinitionGroup\": \"second\"}]}"));
+
+        assertThat(read()).isEqualTo(new QueryResult.Ok<>(Map.of(PARENT,
+                new ResultDefinition(PARENT, "first", List.of(), List.of()))));
+    }
+
+    @Test
+    void null_prompts_and_children_should_be_read_as_none() {
+        answer(okJson("{\"resultDefinitions\": [{\"id\": \"" + PARENT + "\", \"prompts\": null,"
+                + " \"childResultDefinitions\": null}]}"));
+
+        assertThat(read()).isEqualTo(new QueryResult.Ok<>(Map.of(PARENT,
+                new ResultDefinition(PARENT, null, List.of(), List.of()))));
+    }
+
     @ParameterizedTest
     @CsvSource({"401, Refused", "403, Refused", "408, Unavailable", "429, Unavailable", "500, Unavailable",
         "503, Unavailable", "400, Rejected", "404, Rejected"})
