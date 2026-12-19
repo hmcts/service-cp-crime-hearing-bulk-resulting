@@ -33,9 +33,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -452,6 +455,38 @@ class NotepadDefinitionsClientTest {
         private final AtomicInteger peak = new AtomicInteger();
         private final Map<String, AtomicInteger> calls = new ConcurrentHashMap<>();
         private final List<Thread> readThreads = new CopyOnWriteArrayList<>();
+        private final List<CountDownLatch> latches = new CopyOnWriteArrayList<>();
+        private final AtomicInteger joiners = new AtomicInteger();
+
+        /** A latch released after each test whatever happens, so no read is left parked. */
+        private CountDownLatch latch(final int count) {
+            final CountDownLatch latch = new CountDownLatch(count);
+            latches.add(latch);
+            return latch;
+        }
+
+        @AfterEach
+        void releaseEveryLatch() {
+            latches.forEach(latch -> {
+                while (latch.getCount() > 0) {
+                    latch.countDown();
+                }
+            });
+        }
+
+        /** Spins (bounded) until the condition holds. */
+        private void until(final BooleanSupplier condition) {
+            assertTimeoutPreemptively(Duration.ofSeconds(WAIT_SECONDS), () -> {
+                while (!condition.getAsBoolean()) {
+                    Thread.onSpinWait();
+                }
+            });
+        }
+
+        /** Whether the read thread is parked: waiting for a latch or for the instance's permit. */
+        private static boolean parked(final Thread thread) {
+            return thread.getState() == Thread.State.WAITING;
+        }
 
         /** What one short code's read does. */
         @FunctionalInterface
@@ -495,8 +530,14 @@ class NotepadDefinitionsClientTest {
                     throw new OutOfMemoryError("synthetic: no thread");
                 }
                 final Thread thread = Thread.ofVirtual().unstarted(read);
-                readThreads.add(thread);
                 thread.start();
+                // Listed once started: interrupting a thread not yet started would do nothing.
+                readThreads.add(thread);
+            }
+
+            @Override
+            protected void joined() {
+                joiners.incrementAndGet();
             }
 
             void failStarts(final int count) {
@@ -526,8 +567,8 @@ class NotepadDefinitionsClientTest {
 
         @Test
         void callers_asking_at_once_should_share_one_read() throws Exception {
-            final CountDownLatch started = new CountDownLatch(1);
-            final CountDownLatch release = new CountDownLatch(1);
+            final CountDownLatch started = latch(1);
+            final CountDownLatch release = latch(1);
             scripts.put("BWTD", awaiting(started, release));
             final Scripted client = scripted(PARALLELISM);
 
@@ -537,6 +578,8 @@ class NotepadDefinitionsClientTest {
                         pool.submit(() -> client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy())),
                         pool.submit(() -> client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy())));
                 await(started);
+                // The read is still under way, so the other two callers can only have joined it.
+                until(() -> joiners.get() == 2);
                 release.countDown();
 
                 assertThat(asked).allSatisfy(each -> assertThat(each.get(WAIT_SECONDS, TimeUnit.SECONDS))
@@ -549,8 +592,8 @@ class NotepadDefinitionsClientTest {
         @CsvSource({"10, 4", "2, 2"})
         void the_reads_under_way_should_be_limited_across_the_instance(final int parallelism, final int expected)
                 throws Exception {
-            final CountDownLatch started = new CountDownLatch(expected);
-            final CountDownLatch release = new CountDownLatch(1);
+            final CountDownLatch started = latch(expected);
+            final CountDownLatch release = latch(1);
             List.of("AAAA", "BBBB", "CCCC", "DDDD").forEach(code -> scripts.put(code, awaiting(started, release)));
             final Scripted client = scripted(parallelism);
 
@@ -560,7 +603,10 @@ class NotepadDefinitionsClientTest {
                         pool.submit(() -> client.definitions(OTHER_BULK, List.of("CCCC", "DDDD"), ON, SUBMITTER,
                                 answerBy())));
                 await(started);
+                // All four reads, of both calls, are started and parked: reading, or queued for a permit.
+                until(() -> readThreads.size() == 4 && readThreads.stream().allMatch(Concurrency::parked));
                 assertThat(inFlight.get()).as("under way at once, both calls together").isEqualTo(expected);
+                assertThat(peak.get()).as("never more").isEqualTo(expected);
                 release.countDown();
 
                 assertThat(asked).allSatisfy(each -> assertThat(each.get(WAIT_SECONDS, TimeUnit.SECONDS))
@@ -571,7 +617,7 @@ class NotepadDefinitionsClientTest {
 
         @Test
         void template_order_should_decide_whatever_order_the_reads_end_in() {
-            final CountDownLatch laterDone = new CountDownLatch(1);
+            final CountDownLatch laterDone = latch(1);
             scripts.put("LATER", () -> {
                 laterDone.countDown();
                 return new QueryResult.Refused<>(403);
@@ -586,18 +632,34 @@ class NotepadDefinitionsClientTest {
         }
 
         @Test
-        void the_reads_a_call_started_should_be_waited_for_after_its_first_failure() {
-            final AtomicInteger ended = new AtomicInteger();
-            scripts.put("ZZZZ", () -> new QueryResult.Unavailable<>("status=503"));
+        void the_reads_a_call_started_should_be_waited_for_after_its_first_failure() throws Exception {
+            final CountDownLatch failed = latch(1);
+            final CountDownLatch laterStarted = latch(1);
+            final CountDownLatch releaseLater = latch(1);
+            scripts.put("ZZZZ", () -> {
+                failed.countDown();
+                return new QueryResult.Unavailable<>("status=503");
+            });
             scripts.put("LATER", () -> {
-                ended.incrementAndGet();
+                laterStarted.countDown();
+                releaseLater.await();
                 return new QueryResult.Ok<>(Optional.empty());
             });
             final Scripted client = scripted(PARALLELISM);
 
-            assertThat(client.definitions(BULK, List.of("ZZZZ", "LATER"), ON, SUBMITTER, answerBy()))
-                    .isEqualTo(new QueryResult.Unavailable<>("status=503"));
-            assertThat(ended.get()).as("the later read ended before the call returned").isEqualTo(1);
+            try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+                final Future<QueryResult<Map<String, ResultDefinition>>> asked = pool.submit(() -> client.definitions(
+                        BULK, List.of("ZZZZ", "LATER"), ON, SUBMITTER, answerBy()));
+                await(failed);
+                await(laterStarted);
+                // ZZZZ has failed and LATER is held back: the call must still be waiting for LATER.
+                assertThatThrownBy(() -> asked.get(500, TimeUnit.MILLISECONDS))
+                        .as("the call waits for the read it started").isInstanceOf(TimeoutException.class);
+                releaseLater.countDown();
+
+                assertThat(asked.get(WAIT_SECONDS, TimeUnit.SECONDS))
+                        .isEqualTo(new QueryResult.Unavailable<>("status=503"));
+            }
             assertThat(client.definitions(BULK, List.of("LATER"), ON, SUBMITTER, answerBy()))
                     .isEqualTo(new QueryResult.Ok<>(Map.of()));
             assertThat(called("LATER")).as("and its usable answer held").isEqualTo(1);
@@ -606,8 +668,8 @@ class NotepadDefinitionsClientTest {
         @Test
         void an_answer_not_in_by_the_answer_by_time_should_be_unavailable_and_held_for_the_next_run()
                 throws Exception {
-            final CountDownLatch started = new CountDownLatch(1);
-            final CountDownLatch release = new CountDownLatch(1);
+            final CountDownLatch started = latch(1);
+            final CountDownLatch release = latch(1);
             scripts.put("BWTD", awaiting(started, release));
             final Scripted client = scripted(PARALLELISM);
 
@@ -623,8 +685,8 @@ class NotepadDefinitionsClientTest {
 
         @Test
         void an_interrupted_wait_should_be_unavailable_and_keep_the_flag() throws Exception {
-            final CountDownLatch started = new CountDownLatch(1);
-            final CountDownLatch release = new CountDownLatch(1);
+            final CountDownLatch started = latch(1);
+            final CountDownLatch release = latch(1);
             scripts.put("BWTD", awaiting(started, release));
             final Scripted client = scripted(PARALLELISM);
             final QueryResult<Map<String, ResultDefinition>> result;
@@ -645,26 +707,25 @@ class NotepadDefinitionsClientTest {
 
         @Test
         void an_interrupted_read_should_be_unavailable_and_not_held() throws Exception {
-            final CountDownLatch started = new CountDownLatch(1);
-            final CountDownLatch release = new CountDownLatch(1);
+            final CountDownLatch started = latch(1);
+            final CountDownLatch release = latch(1);
             scripts.put("AAAA", awaiting(started, release));
             final Scripted client = scripted(1);
 
-            try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
-                final Future<QueryResult<Map<String, ResultDefinition>>> asked = pool.submit(() -> client.definitions(
-                        BULK, List.of("AAAA", "BBBB"), ON, SUBMITTER, answerBy()));
+            try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+                final Future<QueryResult<Map<String, ResultDefinition>>> first = pool.submit(() -> client.definitions(
+                        BULK, List.of("AAAA"), ON, SUBMITTER, answerBy()));
                 await(started);
-                // AAAA holds the only permit, so BBBB's read is waiting for it; that wait is interrupted.
-                assertTimeoutPreemptively(Duration.ofSeconds(WAIT_SECONDS), () -> {
-                    while (readThreads.size() < 2) {
-                        Thread.onSpinWait();
-                    }
-                });
+                // AAAA holds the only permit; BBBB's read, started after, can only wait for it.
+                final Future<QueryResult<Map<String, ResultDefinition>>> second = pool.submit(() -> client.definitions(
+                        BULK, List.of("BBBB"), ON, SUBMITTER, answerBy()));
+                until(() -> readThreads.size() == 2 && parked(readThreads.get(1)));
                 readThreads.get(1).interrupt();
-                release.countDown();
 
-                assertThat(asked.get(WAIT_SECONDS, TimeUnit.SECONDS))
+                assertThat(second.get(WAIT_SECONDS, TimeUnit.SECONDS))
                         .isEqualTo(new QueryResult.Unavailable<>("failure=interrupted"));
+                release.countDown();
+                assertThat(first.get(WAIT_SECONDS, TimeUnit.SECONDS)).isEqualTo(new QueryResult.Ok<>(Map.of()));
             }
             assertThat(called("BBBB")).as("never read").isZero();
             assertThat(client.definitions(BULK, List.of("BBBB"), ON, SUBMITTER, answerBy()))
@@ -674,8 +735,8 @@ class NotepadDefinitionsClientTest {
 
         @Test
         void an_unexpected_exception_should_be_unreadable_for_every_caller_and_not_held() throws Exception {
-            final CountDownLatch started = new CountDownLatch(1);
-            final CountDownLatch release = new CountDownLatch(1);
+            final CountDownLatch started = latch(1);
+            final CountDownLatch release = latch(1);
             final AtomicInteger runs = new AtomicInteger();
             scripts.put("BWTD", () -> {
                 if (runs.getAndIncrement() == 0) {
@@ -693,6 +754,8 @@ class NotepadDefinitionsClientTest {
                             pool.submit(() -> client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy())),
                             pool.submit(() -> client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy())));
                     await(started);
+                    // The second caller shares the failing read, not a fresh one.
+                    until(() -> joiners.get() == 1);
                     release.countDown();
 
                     assertThat(asked).allSatisfy(each -> assertThat(each.get())

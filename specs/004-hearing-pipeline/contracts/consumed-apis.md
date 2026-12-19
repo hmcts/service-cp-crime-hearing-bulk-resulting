@@ -6,8 +6,8 @@ Commands also carry `CPPCLIENTCORRELATIONID` = `bulkId:hearingId:hearingDay:atte
 framework maps that header to the command's client correlation id, which its events carry.
 Queries send no correlation id. Connect 2 s, read 15 s; no in-process retry. A command's request is
 also bounded by the time its run has left (`min(read timeout, time left)`). A query is bounded by the
-fixed timeouts only: start-up refuses settings unless 3 × (connect + read) + the write reserve is less
-than the processing deadline (data-model.md, Settings), and a write refused for lack of time leaves the
+fixed timeouts only: start-up refuses settings unless 3 × (connect + read) + the write reserve + the
+idle limit is less than the processing deadline (data-model.md, Settings), and a write refused for lack of time leaves the
 row for its claim to expire, to run again. Commands are sent over HTTP/1.1 with the body serialised
 before the call and an exact `Content-Length`.
 
@@ -122,14 +122,16 @@ limit shared by every worker), so the save spends about one query's time on refe
 start-up rule on query timeouts (above) still holds. The run waits for the answers only until its
 answer-by time, the monotonic processing deadline less the write reserve and the idle limit: an answer
 not in by then is unavailable (`failure=deadline`, a back-off with time left to write it), while the read
-goes on and a usable answer is held for the next run. The first short code, in template order, whose
+goes on and a usable answer is held for the next run. A back-off write refused because a stall used up
+the last of that time (the idle limit) leaves the row for its claim to expire, to run again, nothing
+lost, as for any refused write. The first short code, in template order, whose
 read fails gives the save's call result (FR-034); the run still waits, to the same time, for the reads
 it started itself, and never cancels a shared read. An answer whose
 `resultDefinitionId` is not the template line's, or no definition, → TECHNICAL_FAILURE (TEMPLATE_LINK).
 
 | Query | Path | Accept | Fields read |
 |---|---|---|---|
-| `referencedata.notepad.parse-result-definition` (003's call 7; once per distinct short code of the template per batch on each instance while held) | `GET /definition?originalText={shortCode}&orderedDate={hearingDate}&hearingJurisdiction=MAGISTRATES` | `application/vnd.referencedata.notepad.parse-result-definition+json` | `resultDefinitionId` (absent or null: no definition for the short code on the date), `resultDefinitionGroup`, `promptChoices[]` (`code`, `promptRef`, `label`, `type`, `componentType`, `hidden`, `children[].promptRef`), `childResultDefinitions[]` (`code`, `ruleType`). Not an object, a `resultDefinitionId` that is blank or not a UUID, a list that is not an array of objects, a prompt choice with no `code` or `type`, a choice's child with no `promptRef`, or a child definition with no `code` or `ruleType` is an unreadable answer |
+| `referencedata.notepad.parse-result-definition` (003's call 7; once per distinct short code of the template per batch on each instance while held) | `GET /definition?originalText={shortCode}&orderedDate={hearingDate}&hearingJurisdiction=MAGISTRATES` | `application/vnd.referencedata.notepad.parse-result-definition+json` | `resultDefinitionId` (absent or null: no definition for the short code on the date; otherwise a canonical 8-4-4-4-12 hexadecimal UUID, either case), `resultDefinitionGroup`, `promptChoices[]` (`code`, `promptRef`, `label`, `type`, `componentType`, `hidden`, `children[].promptRef`), `childResultDefinitions[]` (`code`, a canonical UUID likewise, `ruleType`). Not an object, a `resultDefinitionId` or child `code` that is blank or not a canonical 8-4-4-4-12 hexadecimal UUID, a list that is not an array of objects, a prompt choice with no `code` or `type`, a choice's child with no `promptRef`, or a child definition with no `code` or `ruleType` is an unreadable answer |
 
 ## usersgroups (always: the submit is behind the permission from the start, 003 FR-036a)
 

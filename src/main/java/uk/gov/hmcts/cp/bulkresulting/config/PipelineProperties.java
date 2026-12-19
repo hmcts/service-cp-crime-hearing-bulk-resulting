@@ -72,9 +72,10 @@ public record PipelineProperties(@NotNull Duration pollInterval, @Min(1) int wor
         require(processingDeadline.plus(writeReserve).plus(idleLimit).compareTo(claim) < 0, "claim",
                 "must exceed processing-deadline + write-reserve + idle-limit");
         require(idleLimit.compareTo(writeReserve) < 0, "idle-limit", "must be less than write-reserve");
-        require(connectTimeout.plus(readTimeout).multipliedBy(HTTP_TRIES).plus(writeReserve)
+        // The save's notepad answers are needed by the deadline less the write reserve and the idle limit.
+        require(connectTimeout.plus(readTimeout).multipliedBy(HTTP_TRIES).plus(writeReserve).plus(idleLimit)
                 .compareTo(processingDeadline) < 0, "processing-deadline",
-                "must exceed 3 x (connect-timeout + read-timeout) + write-reserve");
+                "must exceed 3 x (connect-timeout + read-timeout) + write-reserve + idle-limit");
         require(sendWindow.compareTo(eventWait) < 0, "send-window", "must be less than event-wait");
         require(sendWindow.compareTo(connectTimeout.plus(readTimeout)) <= 0, "send-window",
                 "must not exceed connect-timeout + read-timeout");

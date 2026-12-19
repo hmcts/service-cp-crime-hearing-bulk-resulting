@@ -37,7 +37,8 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ResultDefinitions;
  * {@code componentType}, {@code hidden} and {@code children[].promptRef}, and the child definitions'
  * {@code code} and {@code ruleType}. An answer whose {@code resultDefinitionId} is absent or null is
  * reference data finding no definition for the short code on the date. A 2xx that is not an object, a
- * {@code resultDefinitionId} that is blank or not a UUID, a list that is not an array of objects, a
+ * {@code resultDefinitionId} or child definition {@code code} that is not a canonical 8-4-4-4-12
+ * hexadecimal UUID, a list that is not an array of objects, a
  * prompt choice with no code or type, a child of a choice with no {@code promptRef}, or a child
  * definition with no code or rule type is unreadable.</p>
  *
@@ -118,7 +119,7 @@ public class NotepadDefinitionsClient implements ResultDefinitions {
                     failed = failure(read);
                 }
             } else if (entry.getValue().started()) {
-                // No read this call started outlives it: its answer is waited for (and held if usable).
+                // A read this call started is waited for, to the answer-by time only (and held if usable).
                 await(entry.getValue().answer(), answerByNanos);
             }
         }
@@ -167,9 +168,15 @@ public class NotepadDefinitionsClient implements ResultDefinitions {
             }
             pending = new Pending(mine, true);
         } else {
+            joined();
             pending = new Pending(theirs, false);
         }
         return pending;
+    }
+
+    /** Told when a caller shares a read another caller started, or a held answer; does nothing here. */
+    protected void joined() {
+        // A seam for tests that must know every caller shares one read before letting it end.
     }
 
     /**

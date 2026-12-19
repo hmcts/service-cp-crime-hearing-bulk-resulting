@@ -2,6 +2,7 @@ package uk.gov.hmcts.cp.bulkresulting.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -21,8 +22,10 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.CallResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.QueryResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadStep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.SendWindow;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareBatch;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpPipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.Batches;
@@ -84,5 +87,21 @@ class PipelineConfigurationTest {
         assertThat(window.getValue().length()).as("the send window setting").isEqualTo(Duration.ofSeconds(4));
         assertThat(window.getValue().answerByNanos()).as("the monotonic deadline less the write reserve")
                 .isEqualTo(row.deadlineNanos() - Duration.ofSeconds(6).toNanos());
+    }
+
+    @Test
+    void the_worker_should_need_the_notepad_answers_by_the_deadline_less_the_write_reserve_and_the_idle_limit() {
+        when(clock.getIfAvailable(any())).thenReturn(Clock.systemUTC());
+        final PipelineWorker worker = new PipelineConfiguration().pipelineWorker(rows, commands, batches, definitions,
+                readStep, rule, move, SETTINGS, new NoOpPipelineObserver(), clock);
+        final PipelineRow row = PipelineFixtures.saveRow(null, 0, false);
+        when(batches.shareBatch(PipelineFixtures.BULK)).thenReturn(new ShareBatch(List.of(), null));
+        when(definitions.definitions(any(), any(), any(), any(), anyLong()))
+                .thenReturn(new QueryResult.Rejected<>(400));
+
+        worker.run(row);
+
+        verify(definitions).definitions(any(), any(), any(), any(),
+                eq(row.deadlineNanos() - Duration.ofSeconds(6).toNanos() - Duration.ofSeconds(1).toNanos()));
     }
 }

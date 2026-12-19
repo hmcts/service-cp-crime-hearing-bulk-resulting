@@ -187,7 +187,8 @@ Read by the draft rule (`version_written` equals the draft's `version` → bulk'
 
 Start-up refuses, naming the setting: cap or workers < 1; cap > 32767; a non-positive duration;
 processing deadline ≥ claim; processing deadline + write reserve + idle limit ≥ claim; idle limit ≥
-write reserve; 3 × (connect + read) + write reserve ≥ processing deadline; send window ≥ event wait;
+write reserve; 3 × (connect + read) + write reserve + idle limit ≥ processing deadline (the save's
+notepad answers are needed by the deadline less the write reserve and the idle limit); send window ≥ event wait;
 send window > connect + read; connect timeout > send window; a dispatch value other than `off`,
 `on` or `unguarded`; `on` while 004's default expired-wait pair or outcome source is in place. None
 is returned by `GET /config`.

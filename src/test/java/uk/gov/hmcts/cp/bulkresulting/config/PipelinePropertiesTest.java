@@ -41,6 +41,8 @@ class PipelinePropertiesTest {
         "claim, PT95S, claim",
         "idle-limit, PT5S, idle-limit",
         "read-timeout, PT28S, processing-deadline",
+        "processing-deadline, PT56.5S, processing-deadline",
+        "processing-deadline, PT57S, processing-deadline",
         "send-window, PT60S, send-window",
         "send-window, PT1S, connect-timeout",
         "connect-timeout, PT6S, connect-timeout"})
@@ -48,6 +50,15 @@ class PipelinePropertiesTest {
                                                                        final String named) {
         assertThatThrownBy(() -> with(setting, value).check()).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("bulkresulting.pipeline." + named);
+    }
+
+    @Test
+    void the_idle_limit_should_count_in_the_time_a_runs_reads_may_take() {
+        // 3 x (2 s + 15 s) + 5 s = 56 s; with the 1 s idle limit, 57 s: a deadline just above that passes.
+        assertThatCode(() -> with("processing-deadline", Duration.ofMillis(57_500)).check())
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> with("processing-deadline", Duration.ofMillis(56_500)).check())
+                .hasMessageContaining("write-reserve + idle-limit");
     }
 
     @Test
