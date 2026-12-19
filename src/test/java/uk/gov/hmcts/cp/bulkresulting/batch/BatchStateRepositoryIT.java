@@ -158,14 +158,16 @@ class BatchStateRepositoryIT {
             connection.setAutoCommit(false);
             try (PreparedStatement insertBatch = connection.prepareStatement("""
                     INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
-                                                template, status)
-                    VALUES (?, ?, 'hash', '11111111-1111-4111-8111-111111111111', ?, '[]'::jsonb, 'IN_PROGRESS')
+                                                hearing_date, template, status, template_validation_mode)
+                    VALUES (?, ?, 'hash', '11111111-1111-4111-8111-111111111111', ?, ?, '[]'::jsonb, 'IN_PROGRESS',
+                            'enforce')
                     """);
                  PreparedStatement insertRow = connection.prepareStatement(
                          "INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status) VALUES (?, ?, ?)")) {
                 insertBatch.setObject(1, bulkId);
                 insertBatch.setObject(2, USER);
                 insertBatch.setObject(3, DAY);
+                insertBatch.setObject(4, DAY);
                 insertBatch.executeUpdate();
                 insertRow.setObject(1, bulkId);
                 insertRow.setObject(2, TAKEN_LATE);
@@ -186,9 +188,10 @@ class BatchStateRepositoryIT {
         final UUID bulkId = UUID.randomUUID();
         jdbcClient.sql("""
                         INSERT INTO bulk_resulting (bulk_id, created_by, created_at, request_hash, court_centre_id,
-                                                    hearing_day, template, status)
+                                                    hearing_day, hearing_date, template, status,
+                                                    template_validation_mode)
                         VALUES (:bulkId, :createdBy, :createdAt, 'hash', '11111111-1111-4111-8111-111111111111',
-                                :hearingDay, '[]'::jsonb, 'IN_PROGRESS')
+                                :hearingDay, :hearingDay, '[]'::jsonb, 'IN_PROGRESS', 'enforce')
                         """)
                 .param("bulkId", bulkId)
                 .param("createdBy", createdBy)

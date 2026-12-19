@@ -1,0 +1,54 @@
+package uk.gov.hmcts.cp.bulkresulting.events;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
+import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
+
+/**
+ * Applies a kept event: judges it against the row and writes by compare-and-set; a lost
+ * compare-and-set is judged again from a fresh read, up to five times, then counted as a failed
+ * application (FR-009). Any failure of the application is counted in a separate transaction; a
+ * failure of that count is thrown.
+ */
+public class OutcomeEventApplier {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(OutcomeEventApplier.class);
+    private static final int MAX_JUDGEMENTS = 5;
+
+    private final OutcomeTransactions transactions;
+    private final KeptEventStore store;
+
+    /**
+     * Creates the applier.
+     *
+     * @param transactions the applying transactions
+     * @param store        the kept events, for the failure count
+     */
+    public OutcomeEventApplier(final OutcomeTransactions transactions, final KeptEventStore store) {
+        this.transactions = transactions;
+        this.store = store;
+    }
+
+    /**
+     * Applies one kept event.
+     *
+     * @param key the event
+     */
+    @SuppressWarnings("PMD.AvoidCatchingGenericException")
+    public void apply(final KeptEventKey key) {
+        boolean settled = false;
+        try {
+            for (int judgement = 1; judgement <= MAX_JUDGEMENTS && !settled; judgement++) {
+                settled = transactions.applyOnce(key, OutcomeRules::judge) != OutcomeTransactions.Result.LOST;
+            }
+        } catch (final RuntimeException failed) {
+            LOGGER.warn("Kept event application failed: event={}, cause={}", key.eventName(),
+                    failed.getClass().getSimpleName());
+        }
+        if (!settled) {
+            final String state = store.countFailure(key);
+            LOGGER.warn("Kept event application counted as failed: event={}, state={}", key.eventName(), state);
+        }
+    }
+}

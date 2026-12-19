@@ -83,7 +83,7 @@ class HearingSearchServiceTest {
     void bulkTypes() {
         // Given out of order: the search covers them in ascending code order.
         when(businessTypes.current(any())).thenReturn(new LinkedHashSet<>(List.of("ENF_AUTO", "ENF")));
-        when(drafts.draft(any(), any(), any())).thenReturn(new HearingDraft.None());
+        when(drafts.draft(any(), any(), any())).thenReturn(new HearingDraft.None(0));
         when(batchState.snapshot(any(), any(), any())).thenReturn(snapshot(Set.of(), Set.of(), Set.of(), Map.of(), 0));
     }
 
@@ -521,6 +521,18 @@ class HearingSearchServiceTest {
             assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
                     .filteredOn(line -> line.startsWith("Hidden"))
                     .containsExactly("Hidden: 0 in flight, 0 shared by bulk, 2 with a draft");
+        }
+
+        @Test
+        void search_with_an_empty_draft_should_list_the_hearing_as_with_no_draft() {
+            final CandidateHearing emptied = candidate("Amy", Optional.of(ROOM));
+            listed(emptied);
+            draft(emptied, new HearingDraft.None(4));
+
+            final SearchPage page = service.search(CALLER, filter(1));
+
+            assertThat(ids(page)).containsExactly(emptied.hearingId());
+            assertThat(page.hiddenCounts()).isEqualTo(new HiddenCounts(0, 0, 0));
         }
 
         @Test

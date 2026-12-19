@@ -11,12 +11,46 @@ import org.springframework.validation.annotation.Validated;
 /**
  * The service's settings, bound from {@code bulkresulting.*}.
  *
- * @param cp     the Common Platform client settings
- * @param search the search settings
+ * @param cp                 the Common Platform client settings
+ * @param search             the search settings
+ * @param submit             the batch submit settings (003)
+ * @param templateValidation the template check mode (003 FR-016)
  */
 @Validated
 @ConfigurationProperties("bulkresulting")
-public record BulkResultingProperties(@Valid @NotNull Cp cp, @Valid @NotNull Search search) {
+public record BulkResultingProperties(@Valid @NotNull Cp cp, @Valid @NotNull Search search,
+                                      @Valid @NotNull Submit submit,
+                                      @Valid @NotNull TemplateValidation templateValidation) {
+
+    /**
+     * Batch submit settings.
+     *
+     * @param enabled whether {@code POST /batches} takes hearings; when false the UI stub answers and
+     *                stores nothing. False until the court consistency and template checks are built
+     *                (constitution Principle VI)
+     * @param take    the take's transaction bounds
+     */
+    public record Submit(boolean enabled, @Valid @NotNull Take take) {
+    }
+
+    /**
+     * The take's transaction bounds, {@code bulkresulting.submit.take.*} (003 plan).
+     *
+     * @param lockTimeout      PostgreSQL {@code lock_timeout}
+     * @param statementTimeout PostgreSQL {@code statement_timeout}
+     * @param idleTimeout      PostgreSQL {@code idle_in_transaction_session_timeout}
+     */
+    public record Take(@NotBlank String lockTimeout, @NotBlank String statementTimeout, @NotBlank String idleTimeout) {
+    }
+
+    /**
+     * The template check mode: {@code enforce}, {@code log-only} or {@code off}; any other value
+     * stops start-up.
+     *
+     * @param mode the mode
+     */
+    public record TemplateValidation(@NotBlank String mode) {
+    }
 
     /**
      * Common Platform client settings.

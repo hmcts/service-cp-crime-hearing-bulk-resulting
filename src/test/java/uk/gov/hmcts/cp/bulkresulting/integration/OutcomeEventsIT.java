@@ -1,0 +1,317 @@
+package uk.gov.hmcts.cp.bulkresulting.integration;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
+import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
+import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D1;
+import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D2;
+import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.attendanceId;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import jakarta.jms.ConnectionFactory;
+import jakarta.jms.TextMessage;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jms.core.JmsTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import uk.gov.hmcts.cp.bulkresulting.config.OutcomeEventsConfiguration;
+import uk.gov.hmcts.cp.bulkresulting.events.jms.HearingOutcomeListener;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.OutcomeSource;
+import uk.gov.hmcts.cp.bulkresulting.scheduling.PipelinePoller;
+import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
+import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
+import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
+
+/**
+ * 005's attendance confirmation through an embedded Artemis broker: the shared durable subscription,
+ * the intake, the kept event and the applier, then 004's next run. Every fixture is synthetic.
+ */
+@Testcontainers
+@SpringBootTest(properties = {"bulkresulting.events.enabled=true", "spring.artemis.mode=embedded",
+    "bulkresulting.events.sweep-interval=1h", "bulkresulting.pipeline.dispatch=unguarded",
+    "bulkresulting.pipeline.poll-interval=1h"})
+class OutcomeEventsIT {
+
+    private static final String ATTENDANCE = "public.hearing.defendant-attendance-updated";
+    private static final String COMMAND = "/hearing-command-api/command/api/rest/hearing/hearings";
+    private static final Duration PATIENCE = Duration.ofSeconds(10);
+
+    @Container
+    @ServiceConnection
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
+
+    static final WireMockServer WIREMOCK = new WireMockServer(wireMockOptions()
+            .usingFilesUnderDirectory("docker/wiremock"));
+
+    @Autowired
+    private JdbcClient jdbc;
+    @Autowired
+    private ConnectionFactory connectionFactory;
+    @Autowired
+    private OutcomeSource outcomeSource;
+    @Autowired
+    private OutcomeEventsConfiguration.ScheduledSweep sweep;
+    @Autowired
+    private PipelinePoller poller;
+
+    @BeforeAll
+    static void startWireMock() {
+        WIREMOCK.start();
+    }
+
+    @AfterAll
+    static void stopWireMock() {
+        WIREMOCK.stop();
+    }
+
+    @DynamicPropertySource
+    static void cpBaseUrl(final DynamicPropertyRegistry registry) {
+        registry.add(Loopback.SERVER_ADDRESS_PROPERTY, () -> Loopback.ADDRESS);
+        registry.add("bulkresulting.cp.base-url", () -> baseUrl(WIREMOCK));
+    }
+
+    @BeforeEach
+    void reset() {
+        WIREMOCK.resetAll();
+        WIREMOCK.stubFor(post(urlPathEqualTo(COMMAND)).willReturn(aResponse().withStatus(202)));
+        PipelineRows.clear(jdbc);
+        PipelineRows.batch(jdbc, "NOT_PRESENT");
+    }
+
+    private void publish(final UUID eventId, final String name, final String correlation, final String payload) {
+        final JmsTemplate jms = new JmsTemplate(connectionFactory);
+        jms.setPubSubDomain(true);
+        jms.send(HearingOutcomeListener.DESTINATION, session -> {
+            final TextMessage message = session.createTextMessage("""
+                    {"_metadata": {"id": "%s", "name": "%s", "correlation": {"client": "%s"}}%s}"""
+                    .formatted(eventId, name, correlation, payload));
+            message.setStringProperty("CPPNAME", name);
+            return message;
+        });
+    }
+
+    private static String attendancePayload(final UUID hearing, final String defendant) {
+        return ", \"hearingId\": \"%s\", \"defendantId\": \"%s\", \"attendanceDay\": {\"day\": \"2026-12-01\"}"
+                .formatted(hearing, defendant);
+    }
+
+    private Map<String, Object> kept(final UUID eventId) {
+        return jdbc.sql("""
+                        SELECT state, reason, step, defendant_id::text AS defendant, error_type, error_code
+                        FROM bulk_event_inbox WHERE event_id = :e""")
+                .param("e", eventId).query().singleRow();
+    }
+
+    private int keptCount() {
+        return jdbc.sql("SELECT count(*) FROM bulk_event_inbox").query(Integer.class).single();
+    }
+
+    private void waitingOn(final UUID hearing, final UUID defendant, final String confirmed) {
+        PipelineRows.row(jdbc, hearing, "IN_PROGRESS", "ATTENDANCE_SENT", "pending_defendant_id = '" + defendant
+                + "', command_correlation_id = '" + attendanceId(hearing, defendant) + "', confirmed_defendant_ids = '"
+                + confirmed + "', next_attempt_at = now() + interval '1 minute', attempts = 2, step_started_at = now()");
+    }
+
+    @Test
+    void the_subscription_should_be_the_active_outcome_source() {
+        await().atMost(PATIENCE).until(outcomeSource::active);
+    }
+
+    @Test
+    void the_awaited_attendance_should_confirm_the_defendant_and_the_next_run_should_send_the_next() {
+        final UUID hearing = UUID.randomUUID();
+        waitingOn(hearing, D1, "{}");
+        jdbc.sql("UPDATE bulk_resulting_hearing SET claim_owner = 'w', claim_token = gen_random_uuid(), "
+                + "claim_expires_at = now() + interval '2 minutes', claim_deadline_at = now() + interval '90 seconds'")
+                .update();
+        final UUID eventId = UUID.randomUUID();
+
+        publish(eventId, ATTENDANCE, attendanceId(hearing, D1), attendancePayload(hearing, D1.toString()));
+
+        await().atMost(PATIENCE).until(() -> keptCount() == 1 && "APPLIED".equals(kept(eventId).get("state")));
+        assertThat(kept(eventId)).containsEntry("reason", "CHANGED").containsEntry("step", "att")
+                .containsEntry("defendant", D1.toString());
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "IN_PROGRESS")
+                .containsEntry("step", "ATTENDANCE_SENT").containsEntry("confirmed", D1.toString())
+                .containsEntry("unclaimed", true).containsEntry("due", true).containsEntry("attempts", 0)
+                .containsEntry("started", false).containsEntry("command_correlation_id", attendanceId(hearing, D1));
+        assertThat(PipelineRows.read(jdbc, hearing).get("pending")).isNull();
+
+        poller.poll();
+
+        WIREMOCK.verify(postRequestedFor(urlPathEqualTo(COMMAND))
+                .withHeader("CPPCLIENTCORRELATIONID", equalTo(attendanceId(hearing, D2))));
+    }
+
+    @Test
+    void a_redelivery_should_change_nothing() {
+        final UUID hearing = UUID.randomUUID();
+        waitingOn(hearing, D1, "{}");
+        final UUID eventId = UUID.randomUUID();
+        publish(eventId, ATTENDANCE, attendanceId(hearing, D1), attendancePayload(hearing, D1.toString()));
+        await().atMost(PATIENCE).until(() -> keptCount() == 1);
+        final Object version = PipelineRows.read(jdbc, hearing).get("row_version");
+
+        publish(eventId, ATTENDANCE, attendanceId(hearing, D1), attendancePayload(hearing, D1.toString()));
+        final UUID second = UUID.randomUUID();
+        publish(second, ATTENDANCE, attendanceId(hearing, D1), attendancePayload(hearing, D1.toString()));
+
+        await().atMost(PATIENCE).until(() -> keptCount() == 2 && "APPLIED".equals(kept(second).get("state")));
+        assertThat(kept(second)).containsEntry("reason", "ROW_MOVED_ON");
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("row_version", version)
+                .containsEntry("confirmed", D1.toString());
+    }
+
+    @Test
+    void foreign_malformed_and_mismatched_events_should_be_dropped_or_kept_in_error() {
+        final UUID hearing = UUID.randomUUID();
+        waitingOn(hearing, D1, "{}");
+        final UUID malformed = UUID.randomUUID();
+        final UUID mismatched = UUID.randomUUID();
+        final UUID otherBatch = UUID.randomUUID();
+
+        publish(UUID.randomUUID(), ATTENDANCE, "ui-session-1", attendancePayload(hearing, D1.toString()));
+        publish(otherBatch, ATTENDANCE, attendanceId(UUID.randomUUID(), D1), attendancePayload(hearing,
+                D1.toString()));
+        publish(malformed, ATTENDANCE, attendanceId(hearing, D1), attendancePayload(hearing, "not-a-uuid"));
+        publish(mismatched, ATTENDANCE, attendanceId(hearing, D1), attendancePayload(hearing, D2.toString()));
+
+        await().atMost(PATIENCE).until(() -> keptCount() == 2);
+        assertThat(kept(malformed)).containsEntry("state", "ERROR").containsEntry("reason", "MALFORMED_PAYLOAD");
+        assertThat(kept(mismatched)).containsEntry("state", "ERROR").containsEntry("reason", "PAYLOAD_MISMATCH");
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("pending", D1.toString())
+                .containsEntry("confirmed", "");
+    }
+
+    @Test
+    void an_answer_before_its_command_is_recorded_should_wait_then_apply_on_the_sweep() {
+        final UUID hearing = UUID.randomUUID();
+        waitingOn(hearing, D1, "{}");
+        final UUID early = UUID.randomUUID();
+
+        publish(early, ATTENDANCE, attendanceId(hearing, D2), attendancePayload(hearing, D2.toString()));
+        await().atMost(PATIENCE).until(() -> keptCount() == 1 && "AWAITING_COMMAND".equals(kept(early).get("reason")));
+        assertThat(kept(early)).containsEntry("state", "RECEIVED");
+
+        PipelineRows.confirm(jdbc, hearing, D1);
+        jdbc.sql("UPDATE bulk_resulting_hearing SET pending_defendant_id = :d, command_correlation_id = :id")
+                .param("d", D2).param("id", attendanceId(hearing, D2)).update();
+        jdbc.sql("UPDATE bulk_event_inbox SET next_apply_at = now()").update();
+        sweep.run();
+
+        assertThat(kept(early)).containsEntry("state", "APPLIED").containsEntry("reason", "CHANGED");
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("confirmed", D1 + "," + D2);
+    }
+
+    @Test
+    void a_save_answer_should_be_kept_and_wait_for_its_rules_never_counted_as_failed() {
+        final UUID hearing = UUID.randomUUID();
+        waitingOn(hearing, D1, "{}");
+        final UUID saved = UUID.randomUUID();
+
+        publish(saved, "public.hearing.draft-result-saved", PipelineRows.BULK + ":" + hearing + ":2026-12-01:1:save",
+                ", \"hearingId\": \"" + hearing + "\"");
+
+        await().atMost(PATIENCE).until(() -> keptCount() == 1 && "RULE_NOT_BUILT".equals(kept(saved).get("reason")));
+        assertThat(jdbc.sql("SELECT failure_count FROM bulk_event_inbox WHERE event_id = :e").param("e", saved)
+                .query(Integer.class).single()).isZero();
+        assertThat(List.of(kept(saved).get("state"))).containsExactly("RECEIVED");
+    }
+
+    @Test
+    void an_expired_wait_unconfirmed_row_should_be_confirmed_back_to_in_progress_keeping_its_first_time() {
+        final UUID hearing = UUID.randomUUID();
+        PipelineRows.row(jdbc, hearing, "UNCONFIRMED", "ATTENDANCE_SENT", "pending_defendant_id = '" + D1
+                + "', command_correlation_id = '" + attendanceId(hearing, D1)
+                + "', first_unconfirmed_at = TIMESTAMPTZ '2026-12-01 10:00:00+00'");
+        final UUID eventId = UUID.randomUUID();
+
+        publish(eventId, ATTENDANCE, attendanceId(hearing, D1), attendancePayload(hearing, D1.toString()));
+
+        await().atMost(PATIENCE).until(() -> keptCount() == 1 && "APPLIED".equals(kept(eventId).get("state")));
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "IN_PROGRESS")
+                .containsEntry("confirmed", D1.toString()).containsEntry("due", true);
+        assertThat(PipelineRows.read(jdbc, hearing).get("inflight_slot")).isNull();
+        assertThat(jdbc.sql("SELECT first_unconfirmed_at = TIMESTAMPTZ '2026-12-01 10:00:00+00' FROM "
+                + "bulk_resulting_hearing WHERE hearing_id = :h").param("h", hearing).query(Boolean.class).single())
+                .isTrue();
+    }
+
+    @Test
+    void an_answer_for_a_final_or_parked_row_should_change_nothing() {
+        final UUID finalRow = UUID.randomUUID();
+        final UUID parked = UUID.randomUUID();
+        PipelineRows.row(jdbc, finalRow, "NOT_ELIGIBLE", "ATTENDANCE_SENT", "pending_defendant_id = '" + D1
+                + "', command_correlation_id = '" + attendanceId(finalRow, D1) + "', failure_code = 'NOT_PERMITTED'");
+        PipelineRows.row(jdbc, parked, "UNCONFIRMED", "ATTENDANCE_SENT", "pending_defendant_id = '" + D1
+                + "', command_correlation_id = '" + attendanceId(parked, D1) + "', failure_code = 'CONFLICT_PENDING'");
+        final UUID toFinal = UUID.randomUUID();
+        final UUID toParked = UUID.randomUUID();
+
+        publish(toFinal, ATTENDANCE, attendanceId(finalRow, D1), attendancePayload(finalRow, D1.toString()));
+        publish(toParked, ATTENDANCE, attendanceId(parked, D1), attendancePayload(parked, D1.toString()));
+
+        await().atMost(PATIENCE).until(() -> keptCount() == 2 && "APPLIED".equals(kept(toFinal).get("state"))
+                && "APPLIED".equals(kept(toParked).get("state")));
+        assertThat(kept(toFinal)).containsEntry("reason", "ROW_FINAL");
+        assertThat(kept(toParked)).containsEntry("reason", "ROW_PARKED");
+        assertThat(PipelineRows.read(jdbc, finalRow)).containsEntry("confirmed", "").containsEntry("status", "NOT_ELIGIBLE");
+        assertThat(PipelineRows.read(jdbc, parked)).containsEntry("confirmed", "").containsEntry("status", "UNCONFIRMED");
+    }
+
+    @Test
+    void intake_should_log_no_correlation_id_or_user_id() {
+        final UUID hearing = UUID.randomUUID();
+        waitingOn(hearing, D1, "{}");
+        final UUID malformed = UUID.randomUUID();
+
+        final List<String> lines = CapturedLogs.during(() -> {
+            publish(malformed, ATTENDANCE, attendanceId(hearing, D1), attendancePayload(hearing, "not-a-uuid"));
+            await().atMost(PATIENCE).until(() -> keptCount() == 1);
+            return null;
+        });
+
+        assertThat(lines).anyMatch(line -> line.contains("MALFORMED_PAYLOAD"))
+                .noneMatch(line -> line.contains(attendanceId(hearing, D1)) || line.contains(PipelineRows.USER.toString())
+                        || line.contains("not-a-uuid"));
+    }
+
+    @Test
+    void an_event_for_a_refused_batch_or_another_day_should_be_dropped() {
+        final UUID hearing = UUID.randomUUID();
+        waitingOn(hearing, D1, "{}");
+        final String otherDay = PipelineRows.BULK + ":" + hearing + ":2026-12-02:1:att:" + D1;
+
+        publish(UUID.randomUUID(), ATTENDANCE, otherDay, ", \"hearingId\": \"" + hearing + "\", \"defendantId\": \""
+                + D1 + "\"");
+        jdbc.sql("UPDATE bulk_resulting SET status = 'REFUSED'").update();
+        publish(UUID.randomUUID(), ATTENDANCE, attendanceId(hearing, D1), attendancePayload(hearing, D1.toString()));
+        await().pollDelay(Duration.ofSeconds(1)).atMost(PATIENCE).until(() -> keptCount() == 0);
+        jdbc.sql("UPDATE bulk_resulting SET status = 'IN_PROGRESS'").update();
+        final UUID marker = UUID.randomUUID();
+        publish(marker, ATTENDANCE, attendanceId(hearing, D1), attendancePayload(hearing, D1.toString()));
+
+        await().atMost(PATIENCE).until(() -> keptCount() == 1);
+        assertThat(kept(marker)).containsEntry("state", "APPLIED");
+    }
+}

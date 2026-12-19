@@ -10,12 +10,12 @@ by any writer, frees the slot (`bulk_id`, `hearing_id`, `taken_at` NULL, matched
 | Transition | Writer | Status | Step / attendance fields | Attempt, correlation id | `next_attempt_at` | Claim | Slot |
 |---|---|---|---|---|---|---|---|
 | Template pass | 004, on an unclaimed PENDING row | TECHNICAL_FAILURE (TEMPLATE_LINK) | unchanged | unchanged | NULL | none | none held |
-| Read recorded | 004 | IN_PROGRESS | READ; `version_read`, `read_targets`, `recheck_passed_at` | unchanged | now | released | kept |
-| Command sent (b) | 004 | unchanged | DRAFT_SENT; ATTENDANCE_SENT + `pending_defendant_id`; SHARE_SENT | id set; share id appended to `share_correlation_ids` if absent; `attempts` 0, `step_started_at` now when the id is new | now + event wait | kept | kept |
+| Read recorded | 004 | IN_PROGRESS | READ; `version_read`, `read_targets`, `recheck_passed_at`; failure detail cleared | `attempts` 0, `step_started_at` NULL (the read's budget has ended; the save's first back-off, of its reference data read, or else its (b), starts a new one, as after a confirmation); attempt and id unchanged | now | released | kept |
+| Command sent (b) | 004 | unchanged | DRAFT_SENT; ATTENDANCE_SENT + `pending_defendant_id`; SHARE_SENT | id set; share id appended to `share_correlation_ids` if absent; `attempts` 0, `step_started_at` now when the id is new (the save keeps one a back-off of its reference data read already set) | now + event wait | kept | kept |
 | Repeat sent (b) | 004 on 006's REPEAT | unchanged | unchanged; `repeat_used_correlation_id` = current id | unchanged | now + event wait | kept | kept |
 | Call accepted (2xx) | 004 | unchanged | unchanged | unchanged | unchanged | released | kept |
 | Call uncertain (FR-034) | 004 | unchanged | unchanged | unchanged | unchanged | released | kept |
-| Back-off (query unavailable) | 004 | unchanged | unchanged (+ re-check pass); `attempts` + 1; cause in `failure_detail` | unchanged | back-off, capped at the budget's end | released | kept |
+| Back-off (query unavailable) | 004 | unchanged | unchanged (+ re-check pass); `attempts` + 1; cause in `failure_detail` | unchanged; `step_started_at` set to now when NULL (a reference data back-off at READ, where the read recorded cleared it, starts the save's 15-minute budget) | back-off, capped at the budget's end | released | kept |
 | Rollback (not sent) | 004, on the version (b) wrote | unchanged | claim-time step, defendant, marker; `attempts` + 1 | id and `step_started_at` kept; a share's id removed from `share_correlation_ids` (every try of it was shown not sent), other share ids kept | back-off, capped at the budget's end | released | kept |
 | Deadline passed, rule says WAIT | 004 | unchanged | unchanged | unchanged | now + event wait | released | kept |
 | Deadline passed, rule says UNCONFIRM | 006's `UnconfirmedMove`, in 004's run | UNCONFIRMED | unchanged; first/last UNCONFIRMED times (006 FR-003) | unchanged | NULL | cleared | released; `inflight_slot` NULL |

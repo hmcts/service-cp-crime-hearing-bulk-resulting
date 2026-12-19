@@ -97,20 +97,17 @@ by its PR #13, and contract **0.3.0** released it
 service never uses the generated enum, and its batch store and `LabelStatuses` already use
 `TECHNICAL_FAILURE`); `api-bulkresulting` is bumped to 0.3.0 with no code change.
 
-[NEEDS CLARIFICATION: do listing's range search and hearing's `get.hearings` (with `roomId`) return
-ended, unshared hearings for a past date as they do for today? To be confirmed in a test
-environment with a past-dated fixture before User Story 1 is tasked. Default: past dates behave as
-today. If they do not, User Story 1 is not tasked until the listing and hearing owners have been
-asked for the change; the other stories go ahead.]
-
-*Status (Phase 3):* not yet confirmed. T001 still concerns past dates only: whether listing and
-hearing return ended, unshared hearings for a past date. Future dates need no confirmation (they are
-listed, unshared hearings like today's; #19, T043 and T044 removed the range check). User Story 1
-(T007, T008, T010 to T015) was built on the default above, that past dates behave as today, by
-decision of the feature owner. T001 stays open
-and is a merge gate: the feature does not merge until T001's outcome is recorded here. The WireMock
-tests pin this service's behaviour only; they cannot show what listing and hearing return for a
-past date.
+**Past hearing dates** (resolved by T001). Listing's range search and hearing's `get.hearings` (with
+`roomId`) return ended, unshared hearings for a past date as they do for today, so User Story 1's
+default stands: past dates behave as today. Confirmed on STE-42 on 18 Dec 2026, read-only as a Legal
+Adviser test user, with the parameters this service sends, against synthetic hearings at `B01LY00` on
+11 Dec 2026 (7 days earlier): listing's range search for `ENF` returned 17 hearings, every test
+hearing among them; `get.hearings` for the courtroom returned them with 14 unshared. Listing's
+`RangeSearchQuery` and `RangeSearchQueryRequestFactory` have no rule that compares a date with
+today. Only 7 days back could be tested (the environment had been rebuilt on 7 Dec 2026); with no
+look-back rule in the code, older dates are expected to behave the same. Future dates need no
+confirmation (#19, T043 and T044 removed the range check). The WireMock tests pin this service's
+behaviour only.
 
 **Settings** (FR-004, User Story 6). `ConfigController` implements 0.2.0's `ConfigApi` and returns
 `maxBatchSize` from `bulkresulting.search.max-batch-size` (003 enforces the same value).

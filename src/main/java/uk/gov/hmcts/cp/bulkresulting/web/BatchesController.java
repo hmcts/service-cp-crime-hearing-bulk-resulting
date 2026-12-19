@@ -10,7 +10,13 @@ import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchSubmitted;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchSubmissionService;
 
-/** Submits a batch through the configured service. Only the UI stub is available today. */
+/**
+ * {@code POST /batches} (003 FR-001). Unless {@code bulkresulting.submit.enabled} is true the UI stub
+ * answers and no hearing is taken: the court consistency and template checks are not built yet, so no
+ * deployed environment may take hearings (constitution Principle VI). Either way a submit needs the
+ * "Bulk resulting for Enforcement" permission ({@code acl/bulkresulting-rules.drl}). The batch reads
+ * are not built in this slice; the generated interface answers them 501.
+ */
 @RestController
 public class BatchesController implements BatchesApi {
 

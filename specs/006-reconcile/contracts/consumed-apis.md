@@ -72,7 +72,7 @@ search, the pipeline and reconcile cannot drift:
 |---|---|
 | a draft with its `version` | resume only when `DraftRule` finds it bulk's own at `version_read + 1` (default: `bulk_draft_owner` names this batch at that version; alternative: every line-id key is this batch's, the parser then also returning the keys); otherwise another writer's draft, no resume |
 | a draft that is not bulk's (the UI's compressed form; not decompressed or decoded) | another writer's draft: no resume, never a failed read |
-| no draft (`targets`, no `version`) | **no draft**: no resume |
+| no draft (`targets`, no `version`; or an empty draft: integer `version`, no result lines, decided 18 Dec 2026) | **no draft**: no resume |
 | unreadable (what `DraftRule` maps to UNREADABLE_RESPONSE) | **failed read** |
 
 ## Outcomes of a read
@@ -93,7 +93,7 @@ elapsed) and counted in the run line; never the body.
 ## Access
 
 Hearing authorises each query independently, by the stored submitter's groups at the time of the
-read; bulk's own submit rule (which under the interim rule admits any identified caller) guarantees
+read; bulk's own submit rule (which requires "Bulk resulting for Enforcement", 003 FR-036a) guarantees
 neither. The share-result query admits a narrower set of groups than the draft query (it does not
 admit System Users, which reconcile never uses). Either query may therefore answer 403 for a
 submitter who could submit, or whose groups were later removed; that is a refused read, handled as

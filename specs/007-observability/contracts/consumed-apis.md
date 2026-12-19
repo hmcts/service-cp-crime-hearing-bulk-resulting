@@ -53,7 +53,7 @@ upstream work.
 | `hearing` | `hearing.save-draft-result-v2` (command) | `POST /hearings/{hearingId}/{hearingDay}` | 004 | `pipeline` | as the draft read: depends on upstream for a bulk-only user |
 | `hearing` | `hearing.update-defendant-attendance-on-hearing-day` (command) | `POST /hearings` | 004 | `pipeline` | as the draft read: depends on upstream for a bulk-only user |
 | `hearing` | `hearing.share-days-results` (command) | `POST /hearings/{hearingId}/{hearingDay}` | 004 | `pipeline` | as the draft read: depends on upstream for a bulk-only user |
-| `progression` | `progression.query.prosecutioncase-v2` | `GET /prosecutioncases/{caseId}` | 001 | `search` | shipped |
+| `progression` | `progression.query.prosecutioncase-v2` | `GET /prosecutioncases/{caseId}` | 001 | `search` | shipped for users in existing groups; depends on upstream for a bulk-only user: progression's v2 rule must admit the bulk permission (hmcts/cpp-context-progression#796) |
 | `usersgroups` | `usersgroups.get-logged-in-user-details` | `GET /users/logged-in-user` | 003 | `submit` | shipped |
 | `usersgroups` | `usersgroups.get-logged-in-user-permissions` (the access re-check) | `GET /users/logged-in-user/permissions` | 004 | `pipeline` | shipped |
 

@@ -109,7 +109,7 @@ pass frees a slot no live row records.
 | IN_PROGRESS | SUCCESS / SHARED_ELSEWHERE | Read finds the day shared | none |
 | IN_PROGRESS | NOT_ELIGIBLE | Read checks; partly shared day; 401/403 | MULTI_DAY, WRONG_DATE, WRONG_COURT, HAS_APPLICATION, NO_OFFENCES, PARTLY_SHARED, NOT_PERMITTED |
 | IN_PROGRESS | DRAFT_IN_PROGRESS | Someone else's draft (compressed form included); a resumed attempt's claim finding no ownership record for this batch at L + 1 (default of plan.md's FR-028 point) | none |
-| IN_PROGRESS | TECHNICAL_FAILURE | Rejected, unreadable, budget spent | REQUEST_REJECTED, UNREADABLE_RESPONSE, DEPENDENCY_UNAVAILABLE |
+| IN_PROGRESS | TECHNICAL_FAILURE | Rejected, unreadable, budget spent; at the save, a result definition or definition prompt (or a child's rule type) missing on the hearing date | REQUEST_REJECTED, UNREADABLE_RESPONSE, DEPENDENCY_UNAVAILABLE, TEMPLATE_LINK |
 
 UNCONFIRMED is written only through 006's `UnconfirmedMove` bean (row-contract.md), never by 004's
 own code.
@@ -118,7 +118,15 @@ Every write that changes a row's status, step or failure code sets `updated_at` 
 same statement (003's `updatedAt`); 005 and 006 do the same.
 
 `failure_detail`: `step=<step>;dependency=<name>;status=<http status>` or
-`;failure=<timeout|connection-refused|unreadable|shared-flag-without-lines>`. A back-off writes it
+`;failure=<timeout|connection-refused|reset|send-window|unreadable|shared-flag-without-lines|permission-withdrawn>`
+(`send-window`: the write guard's own exception, a command not sent). `<name>` is `hearing`,
+`usersgroups` or, for the save's notepad definitions read, `referencedata`. The save also writes
+`step=save;dependency=referencedata;failure=<definition-missing|definition-mismatch|definition-prompt-missing|one-of-prompt|hidden-address-prompt|child-rule-missing>`
+with TECHNICAL_FAILURE (TEMPLATE_LINK), before any command is sent; its back-off can carry
+`failure=deadline` (the notepad answers not in by the run's answer-by time) or `failure=interrupted`; and a command not sent because the
+pre-send check found too little time left writes `step=<step>;failure=pre-send-check` (no dependency).
+`permission-withdrawn` is written only with `step=read;dependency=usersgroups` (FR-018, FR-018b): the
+access re-check's row and every row its permission sweep withdraws carry the same detail. A back-off writes it
 as the cause so far; a final move keeps or replaces it; 005 clears it on a confirmation.
 Every final move: `next_attempt_at` NULL, claim cleared, `inflight_slot` NULL, slot released,
 roll-up; `share_correlation_ids`, `command_correlation_id`, `attempt` and `step` kept.
@@ -179,7 +187,8 @@ Read by the draft rule (`version_written` equals the draft's `version` → bulk'
 
 Start-up refuses, naming the setting: cap or workers < 1; cap > 32767; a non-positive duration;
 processing deadline ≥ claim; processing deadline + write reserve + idle limit ≥ claim; idle limit ≥
-write reserve; 3 × (connect + read) + write reserve ≥ processing deadline; send window ≥ event wait;
+write reserve; 3 × (connect + read) + write reserve + idle limit ≥ processing deadline (the save's
+notepad answers are needed by the deadline less the write reserve and the idle limit); send window ≥ event wait;
 send window > connect + read; connect timeout > send window; a dispatch value other than `off`,
 `on` or `unguarded`; `on` while 004's default expired-wait pair or outcome source is in place. None
 is returned by `GET /config`.

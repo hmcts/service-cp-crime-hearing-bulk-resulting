@@ -184,8 +184,8 @@ class HearingSearchIT {
         insertHearing(batch, hearing(8), "IN_PROGRESS");
         // Hearing 8 is in flight and drafted: counted once, as in flight. Hearing 9 is drafted only, and
         // the committed stub of hearing 11 answers a draft.
-        stubDraft(hearing(8), "{\"version\":1,\"note\":\"DRAFT-CONTENT-MARKER\"}");
-        stubDraft(hearing(9), "{\"version\":2,\"note\":\"DRAFT-CONTENT-MARKER\"}");
+        stubDraft(hearing(8), "{\"version\":1,\"resultLines\":{\"l\":{}},\"note\":\"DRAFT-CONTENT-MARKER\"}");
+        stubDraft(hearing(9), "{\"version\":2,\"resultLines\":{\"l\":{}},\"note\":\"DRAFT-CONTENT-MARKER\"}");
         final ListAppender<ILoggingEvent> logs = new ListAppender<>();
         final Logger logger = (Logger) LoggerFactory.getLogger("uk.gov.hmcts.cp.bulkresulting");
         logs.start();
@@ -807,9 +807,9 @@ class HearingSearchIT {
         final UUID bulkId = UUID.randomUUID();
         jdbcClient.sql("""
                         INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
-                                                    template, status)
+                                                    hearing_date, template, status, template_validation_mode)
                         VALUES (:bulkId, :createdBy, 'hash', '11111111-1111-4111-8111-111111111111',
-                                DATE '2026-12-01', '[]'::jsonb, 'IN_PROGRESS')
+                                DATE '2026-12-01', DATE '2026-12-01', '[]'::jsonb, 'IN_PROGRESS', 'enforce')
                         """)
                 .param("bulkId", bulkId)
                 .param("createdBy", UUID.fromString(createdBy))

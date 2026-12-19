@@ -108,8 +108,8 @@ curl -s -H "CJSCPPUID: <an STE user id>" \
 Then through the gateway, signed in to the STE frontend: `GET /api/bulkresulting/hearings?...`.
 
 The test user needs a placement at the court searched, and must be in a group that listing's range
-search and hearing's `get.hearings` admit (for example Legal Advisers). The interim authorisation
-rule in this service admits any identified caller.
+search and hearing's `get.hearings` admit (for example Legal Advisers). They also need
+the "Bulk resulting for Enforcement" permission in usersgroups; without it this service answers 403.
 
 ## Roll back or remove
 

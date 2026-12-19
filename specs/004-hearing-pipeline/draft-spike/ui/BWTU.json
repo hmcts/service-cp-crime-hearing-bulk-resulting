@@ -1,0 +1,104 @@
+{
+    "version": 2,
+    "hearingId": "431ff28f-9b7f-47a9-9d2b-61c9eb6f6848",
+    "relations": [
+        {
+            "ruleType": "standalone",
+            "resultLineId": "4bcd8fe1-59af-4b48-85cf-b5c83c1f75e0",
+            "childResultLineIds": []
+        }
+    ],
+    "hearingDay": "2026-12-11",
+    "resultLines": {
+        "4bcd8fe1-59af-4b48-85cf-b5c83c1f75e0": {
+            "label": "Enforcement warrant with bail (undated)",
+            "valid": true,
+            "caseId": "b3a1cd2a-74b3-40c7-a2b0-37ee4d5798d3",
+            "category": "F",
+            "offenceId": "2e2026e6-dedb-43ff-a6d1-c9266f3b2802",
+            "shortCode": "bwtu",
+            "defendantId": "81e29111-0455-4948-8402-4e180319ffd0",
+            "orderedDate": "2026-12-11",
+            "resultLevel": "O",
+            "unscheduled": false,
+            "originalText": "bwtu",
+            "resultLineId": "4bcd8fe1-59af-4b48-85cf-b5c83c1f75e0",
+            "resultPrompts": [
+                {
+                    "type": "TXT",
+                    "label": "Bail direction - when the defendant shall be bailed to appear at court",
+                    "value": "Next available enforcement court at Synthetic Town",
+                    "promptId": "1cb45bf1-1560-4f7c-92b3-8463badea6b3",
+                    "promptRef": "bailDirectionWhenTheDefendantShallBeBailedToAppearAtCourt"
+                },
+                {
+                    "type": "NAMEADDRESS",
+                    "label": "Courthouse",
+                    "value": [
+                        {
+                            "type": "TXT",
+                            "label": "Courthouse organisation name",
+                            "value": "Synthetic Magistrates' Court",
+                            "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
+                            "promptRef": "hCHOUSEOrganisationName"
+                        },
+                        {
+                            "type": "TXT",
+                            "label": "Courthouse address line 1",
+                            "value": "1 Synthetic Street",
+                            "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
+                            "promptRef": "hCHOUSEAddress1"
+                        },
+                        {
+                            "type": "TXT",
+                            "label": "Courthouse address line 2",
+                            "value": "London",
+                            "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
+                            "promptRef": "hCHOUSEAddress2"
+                        },
+                        {
+                            "type": "TXT",
+                            "label": "Courthouse post code",
+                            "value": "ZZ99 9ZZ",
+                            "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
+                            "promptRef": "hCHOUSEPostCode"
+                        },
+                        {
+                            "type": "TXT",
+                            "label": "Courthouse email address 1",
+                            "value": "court@example.invalid",
+                            "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
+                            "promptRef": "hCHOUSEEmailAddress1"
+                        },
+                        {
+                            "type": "TXT",
+                            "label": "Courthouse email address 2",
+                            "value": "enforcer@example.invalid",
+                            "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
+                            "promptRef": "hCHOUSEEmailAddress2"
+                        }
+                    ],
+                    "promptId": "66868c04-72c4-46d9-a4fc-860a82107475",
+                    "promptRef": "hCHOUSE"
+                },
+                {
+                    "type": "FIXL",
+                    "label": "Enforcer code",
+                    "value": "Bail Warrant \u2013 Undated",
+                    "promptId": "08943860-6bc3-4a15-8774-21a76d58fc97",
+                    "promptRef": "enforcerCode"
+                }
+            ],
+            "isDeemedServed": false,
+            "unresolvedParts": [],
+            "masterDefendantId": "81e29111-0455-4948-8402-4e180319ffd0",
+            "resultDefinitionId": "c39dc548-69ef-453b-9770-22959cdc27b1",
+            "resultDefinitionGroup": "Enforcement,bulkResulting",
+            "nonStandaloneAncillaryResult": false
+        }
+    },
+    "__metadata__": {
+        "version": 1
+    },
+    "shadowListedOffenceIds": []
+}

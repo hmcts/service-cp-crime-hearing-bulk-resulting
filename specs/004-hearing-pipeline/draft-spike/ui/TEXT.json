@@ -1,0 +1,47 @@
+{
+    "version": 2,
+    "hearingId": "5b107987-e126-4982-ad39-2179fed01d0b",
+    "relations": [
+        {
+            "ruleType": "standalone",
+            "resultLineId": "d6f1973e-daf2-4b83-816c-8d2121060d9d",
+            "childResultLineIds": []
+        }
+    ],
+    "hearingDay": "2026-12-11",
+    "resultLines": {
+        "d6f1973e-daf2-4b83-816c-8d2121060d9d": {
+            "label": "Text",
+            "valid": true,
+            "caseId": "ec86cb32-10f3-40af-a186-705a0ad14992",
+            "category": "A",
+            "offenceId": "fda0ab9e-64b8-47e1-82c8-fd7686141013",
+            "shortCode": "text",
+            "defendantId": "243b19de-a335-47cf-aef5-2165b4c24c8f",
+            "orderedDate": "2026-12-11",
+            "resultLevel": "O",
+            "unscheduled": false,
+            "originalText": "text",
+            "resultLineId": "d6f1973e-daf2-4b83-816c-8d2121060d9d",
+            "resultPrompts": [
+                {
+                    "type": "TXT",
+                    "label": "Text",
+                    "value": "Defendant agreed payment plan",
+                    "promptId": "b4ac2e46-5dd3-11e8-9c2d-fa7ae01bbebc",
+                    "promptRef": "text"
+                }
+            ],
+            "isDeemedServed": false,
+            "unresolvedParts": [],
+            "masterDefendantId": "243b19de-a335-47cf-aef5-2165b4c24c8f",
+            "resultDefinitionId": "98138ec8-5dd3-11e8-9c2d-fa7ae01bbebc",
+            "resultDefinitionGroup": "bulkResulting",
+            "nonStandaloneAncillaryResult": true
+        }
+    },
+    "__metadata__": {
+        "version": 1
+    },
+    "shadowListedOffenceIds": []
+}

@@ -4,8 +4,11 @@ Under `CP_BASE_URL`. Every call carries `CJSCPPUID` = the submitter's id stored 
 Commands also carry `CPPCLIENTCORRELATIONID` = `bulkId:hearingId:hearingDay:attempt:step[:defendantId]`
 (`hearingDay` `yyyy-MM-dd`; `step` `save`, `att` or `share`; defendant on `att` only). Hearing's
 framework maps that header to the command's client correlation id, which its events carry.
-Queries send no correlation id. Connect 2 s, read 15 s, each request also bounded by the run's
-processing deadline; no in-process retry. Commands are sent over HTTP/1.1 with the body serialised
+Queries send no correlation id. Connect 2 s, read 15 s; no in-process retry. A command's request is
+also bounded by the time its run has left (`min(read timeout, time left)`). A query is bounded by the
+fixed timeouts only: start-up refuses settings unless 3 × (connect + read) + the write reserve + the
+idle limit is less than the processing deadline (data-model.md, Settings), and a write refused for lack of time leaves the
+row for its claim to expire, to run again. Commands are sent over HTTP/1.1 with the body serialised
 before the call and an exact `Content-Length`.
 
 ## Hearing commands (`/hearing-command-api/command/api/rest/hearing`), all answer 202
@@ -27,17 +30,60 @@ on a line, never at the top level. `autoPopulateBooleanResult` is carried unchan
 template line: in the hearing UI's lines it is a result definition id (a UUID string), which
 contract 0.4.0, the release 003 pins, types as such (003's contract point).
 
-**Draft line** (FR-025; built only after the draft spike and its golden fixtures): `resultLineId`,
-`orderedDate`, `originalText`, `resultDefinitionId`, `shortCode`, `label`, `resultLevel` (C, D, O),
-`category`, `nonStandaloneAncillaryResult`, `autoPopulateBooleanResult`, `resultPrompts`,
-`unresolvedParts` `[]`, `valid`, `caseId`, `defendantId`, `masterDefendantId`, `offenceId`. No
-`delegatedPowers` flag. `resultPrompts` hold each prompt in the draft's typed form (`promptId`,
-type, typed value, address and one-of prompts nested) as the spike maps it; the share's flattened
-prompts are never copied in.
+**Draft body** (FR-025, settled by the draft spike, STE-42, 18 Dec 2026; golden files
+`src/test/resources/draft/{WDN,NBWT,BWTD,BWTU,TEXT,ACNOTE,BWTD-HCROOM}.json`): `version` (L + 1), `hearingId`,
+`hearingDay`, `delegatedPowers` `true` (the hearing UI keeps the "Delegated powers activity" choice as
+this top-level boolean and, when a clerk shares the draft, adds `delegatedPowers` = the clerk to each
+line only when it is true; bulk always shares with delegated powers, FR-023. Confirmed on STE-42: the UI writes only this
+field for it, and a bulk-written draft carrying it loads as "Delegated powers in use" and shares with
+`delegatedPowers` on the line; `draft-spike/README.md`), `relations[]`, `resultLines` (an object keyed by `resultLineId`),
+`shadowListedOffenceIds` `[]`, `__metadata__` `{"version": 1}`. No `isResetResults`.
+
+**Draft line** (one per template line per offence read, as for the share): `resultLineId` (the same
+id as the share line, `ResultLineIds`), `label` (the template's `resultLabel`), `valid` `true`,
+`caseId`, `defendantId`, `masterDefendantId`, `offenceId`, `category`, `shortCode` and
+`originalText` (both the template line's `shortCode` as stored; the hearing UI writes what the clerk
+typed, lower case, and the spike showed upper case loads and shares unchanged), `orderedDate` (batch
+hearing date), `resultLevel` (C, D, O from CASE, DEFENDANT, OFFENCE), `unscheduled` `false`,
+`isDeemedServed` `false`, `unresolvedParts` `[]`, `resultPrompts`, `resultDefinitionId`,
+`resultDefinitionGroup` (the definition's, reference data), `nonStandaloneAncillaryResult` (absent
+read as false), `autoPopulateBooleanResult` only when the template line has it. Never written:
+`delegatedPowers` on a line, `conditionalMandatory`, `promptChoices`, `childResultDefinitions`,
+`excludedFromResults`, `bailStatusCode`.
+
+**Draft prompts**: in template order, each template prompt matched by `promptRef` to a prompt
+choice's `promptRef` in reference data's notepad answer for the line's short code (below), the answer
+Manage Hearing builds its form from, and written `{type, label, value, welshValue, promptId,
+promptRef}`: `type` `HIDDEN` when the choice is `hidden`, else its `componentType` when it has one,
+else its `type` (as Manage Hearing's prompt choice patch types its form: a courtroom is `HCROOM`, not
+`INT`, and `hidden` is applied after the component type, so it wins), `label`, `value`, `welshValue` (only when the
+template prompt has one) and `promptId` (= the template prompt's `id`) as the template holds them. A
+name and address choice (`type` `NAMEADDRESS` or `ADDRESS`, with `children`) arrives as its parts
+(a hidden one is refused, below):
+template prompts matching its `children[].promptRef` are grouped, at the first part's place, under one
+prompt `{type: the choice's type, label: the choice's label, value: [parts], promptId: the choice's
+code, promptRef: the choice's promptRef}`, each part written `{type: "TXT", label, value, welshValue,
+promptId, promptRef}`; nothing is inferred from `referenceDataKey`.
+Values are strings as the template holds them (DATE `yyyy-MM-dd`, FIXL the list text). That holds for
+the types the bulk results use (TXT, FIXL, INT, DATE, TIME and the name and address parts); the share's
+flat prompts are never copied in as they are. Typed values (BOOLEAN, YESBOX, DURATION, FIXLM, FIXLOM),
+the ONEOF wrapper and child lines come with AECB in 008, which specifies their draft form from the same
+notepad answer; until then a template prompt of a one-of choice (`componentType` `ONEOF`, matched by
+its own or a child's `promptRef`) makes the line undraftable (`failure=one-of-prompt`), and so does a
+part of a hidden name and address choice (`failure=hidden-address-prompt`): Manage Hearing never builds a
+hidden choice as an address group, and its share would write the parts as `[object Object]`. A template line
+whose short code has no definition on the date (`failure=definition-missing`) or whose answer names
+another definition than the line's `resultDefinitionId` (`failure=definition-mismatch`), or a prompt
+with no prompt choice (`failure=definition-prompt-missing`), cannot be drafted: the row becomes
+TECHNICAL_FAILURE (TEMPLATE_LINK) before the save is sent, as for FR-026a; nothing is guessed. Reference data unreachable or answering
+a failure is a call result like any other (FR-034).
 
 **Relations**: exactly one entry per line: `resultLineId`, `childResultLineIds` (remapped to this
-hearing's line ids), `ruleType` = `standalone` for a line with no parent, otherwise the child's rule
-type as the spike settles it.
+hearing's line ids), `ruleType` `standalone` for a line with no parent, otherwise the `ruleType` of the
+child (its `code` = the child line's `resultDefinitionId`) in the parent's notepad
+`childResultDefinitions` (the hearing UI writes `mandatory` for NHMC under AECB, as AECB's notepad
+answer gives it). The bulk screen sends no child lines today (`childLineIds` `[]`), and 003 refuses
+every next-hearing line (`AECB_NOT_SUPPORTED`) until 008.
 
 **Draft form**: the uncompressed form only. The hearing UI can also save a compressed form (a
 string `body` holding the compressed draft, plus `__metadata__`, with no top-level `version`);
@@ -58,19 +104,45 @@ command checks the user's access to the hearing before queueing (403).
 | Query | Path | Accept | Fields read |
 |---|---|---|---|
 | `hearing.get.hearing` | `GET /hearings/{hearingId}` | `application/vnd.hearing.get.hearing+json` | `hearing.id`, `hearing.courtCentre.id`, `hearing.hasSharedResults`, `hearing.hearingDays[]` (`sittingDay`, first 10 characters as the day; `hasSharedResults`), `hearing.courtApplications` (non-empty = application), `hearing.prosecutionCases[].id`, `.defendants[]` (`id`, `masterDefendantId`), `.offences[].id` |
-| `hearing.get-draft-result-v2` | `GET /hearings/{hearingId}/{hearingDay}/draft-result` | `application/vnd.hearing.get-draft-result-v2+json` | Hearing returns the stored payload as saved. Top-level `version` (integer → a draft). A string `body` with `__metadata__` and no `version` → the UI's compressed draft (a draft, never bulk's; not decoded). With no draft hearing returns its targets shape (`targets`, no `version`) → L = 0 |
+| `hearing.get-draft-result-v2` | `GET /hearings/{hearingId}/{hearingDay}/draft-result` | `application/vnd.hearing.get-draft-result-v2+json` | Hearing returns the stored payload as saved. Top-level `version` (integer → a draft; with `resultLines` absent or an empty object → no draft, L = that version, decided 18 Dec 2026). A string `body` with `__metadata__` and no `version` → the UI's compressed draft (a draft, never bulk's; not decoded). With no draft hearing returns its targets shape (`targets`, no `version`) → L = 0 |
 | `hearing.get-share-result-v2` | `GET /hearings/{hearingId}/{hearingDay}/share-results` | `application/vnd.hearing.get-share-result-v2+json` | `resultLines[]` (`resultLineId`, `offenceId`, `sharedDate`, `delegatedPowers.userId`). No day-level flag: a line with a `sharedDate` is a shared line; the day is shared only when every target offence has one, partly shared when some have ([row-contract.md](row-contract.md), Shared-day rule); none, or an empty list, means not shared |
 
-## usersgroups (only under the permission rule)
+## Reference data (`/referencedata-query-api/query/api/rest/referencedata`), for the save only
+
+The notepad parse is the answer the hearing user interface builds its result form from, so the draft's
+prompt types, name and address grouping and child rule types are the form's. It is read as the
+submitter before the save, one call per distinct short code of the template per batch on each instance
+while the answer is held: a usable answer (a definition or none) is held in memory by batch, short code
+and date for the back-off budget (15 min) and shared by the batch's hearings, including those asking at
+once; after the budget, a restart, an eviction (at most 10,000 answers are held) or on another instance
+it is read again. A failed read is not held, nor is a read that ends in an unexpected error, which is
+unreadable for every caller sharing it, nor an interrupted one (`failure=interrupted`, unavailable). The
+short codes not yet held are read in parallel, at most `CP_PARALLELISM` at once across the instance (one
+limit shared by every worker), so the save spends about one query's time on reference data and the
+start-up rule on query timeouts (above) still holds. The run waits for the answers only until its
+answer-by time, the monotonic processing deadline less the write reserve and the idle limit: an answer
+not in by then is unavailable (`failure=deadline`, a back-off with time left to write it), while the read
+goes on and a usable answer is held for the next run. A back-off write refused because a stall used up
+the last of that time (the idle limit) leaves the row for its claim to expire, to run again, nothing
+lost, as for any refused write. The first short code, in template order, whose
+read fails gives the save's call result (FR-034); the run still waits, to the same time, for the reads
+it started itself, and never cancels a shared read. An answer whose
+`resultDefinitionId` is not the template line's, or no definition, → TECHNICAL_FAILURE (TEMPLATE_LINK).
+
+| Query | Path | Accept | Fields read |
+|---|---|---|---|
+| `referencedata.notepad.parse-result-definition` (003's call 7; once per distinct short code of the template per batch on each instance while held) | `GET /definition?originalText={shortCode}&orderedDate={hearingDate}&hearingJurisdiction=MAGISTRATES` | `application/vnd.referencedata.notepad.parse-result-definition+json` | `resultDefinitionId` (absent or null: no definition for the short code on the date; otherwise a canonical 8-4-4-4-12 hexadecimal UUID, either case), `resultDefinitionGroup`, `promptChoices[]` (`code`, a canonical UUID, `promptRef`, `label`, `type`, `componentType`, `hidden`, `children[].promptRef`), `childResultDefinitions[]` (`code`, a canonical UUID likewise, `ruleType`). Not an object, a `resultDefinitionId`, prompt choice `code` or child definition `code` that is blank or not a canonical 8-4-4-4-12 hexadecimal UUID, a list that is not an array of objects, a prompt choice with no `code` or `type`, a choice's child with no `promptRef`, or a child definition with no `code` or `ruleType` is an unreadable answer |
+
+## usersgroups (always: the submit is behind the permission from the start, 003 FR-036a)
 
 `GET /usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions`,
 Accept `application/vnd.usersgroups.get-logged-in-user-permissions+json`, as the submitter.
 Read: `groups[]`, `permissions[]` (`object`, `action`), given to the service's Drools rules for
-`bulkresulting.submit-batch`. Under the interim rule no call is made.
+`bulkresulting.submit-batch`.
 
 ## Not called
 
-Reference data, the results validator (hearing's share calls it), listing, progression,
+The results validator (hearing's share calls it), listing, progression,
 courtscheduler.
 
 ## Call results (FR-034)
@@ -83,8 +155,9 @@ courtscheduler.
 | Connection refused, connect timeout, the write guard's own exception (before any body byte) | Back off | Not sent: roll back, back off |
 | Other status (3xx, 400, 404, 409, 415, …) | TECHNICAL_FAILURE REQUEST_REJECTED | TECHNICAL_FAILURE REQUEST_REJECTED |
 
-This table is the pipeline's classification. `PipelineHttpClient` and `HearingReadClient` return a
-`CallResult` and classify nothing: each caller classifies it. 005's STATE "207" read follows its own
+This table is the pipeline's classification. `HearingCommandClient` returns a `CallResult` and
+`HearingReadClient` a `QueryResult`, each sorted by this table's column for its kind and nothing
+more: what an answer means (a settled row, a back-off) is the read step's. 005's STATE "207" read follows its own
 data model; 006's reconcile reads, on their own client instance and timeouts (read 10 s), treat 400,
 404, 409 and 415 as a failed read that leaves the row, never TECHNICAL_FAILURE (006 plan, to confirm with
 the design owner).

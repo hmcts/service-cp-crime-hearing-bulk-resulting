@@ -68,8 +68,7 @@ public class ActionHeaderFilter extends OncePerRequestFilter {
     public static final String GET_CONFIG = "bulkresulting.get-config";
     /** The action for {@code GET /} (and HEAD). */
     public static final String ROOT = "bulkresulting.root";
-
-    /** The action for {@code POST /batches}. */
+    /** The action for {@code POST /batches} (003 FR-031). */
     public static final String SUBMIT_BATCH = "bulkresulting.submit-batch";
 
     private static final String CONTENT_TYPE = "Content-Type";

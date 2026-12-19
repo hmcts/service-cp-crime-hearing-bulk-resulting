@@ -66,7 +66,8 @@ No placement is read (FR-005). No event is consumed.
 
 | Answer | Meaning |
 |---|---|
-| Top-level `version` that is a whole number | A draft with that version; bulk's own only when `bulk_draft_owner` holds that version for the hearing and date |
+| Top-level `version` that is a whole number and `resultLines` absent or an empty object | No draft (an empty draft, e.g. after a clerk deleted every result; decided 18 Dec 2026). Its version is kept for 004's next save |
+| Top-level `version` that is a whole number, with result lines | A draft with that version; bulk's own only when `bulk_draft_owner` holds that version for the hearing and date |
 | No `version`; `body` a string and `__metadata__` an object | A draft that is not bulk's; not decoded |
 | No `version`; `targets` an array | No draft |
 | Anything else: empty body, `{}`, a non-integer `version`, any other shape | Unusable → 502 `DEPENDENCY_FAILED` |

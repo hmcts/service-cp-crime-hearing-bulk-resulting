@@ -1,0 +1,150 @@
+{
+ "version": 1,
+ "hearingId": "2aa8b9ff-9991-4363-b240-bbfbdfae3c13",
+ "hearingDay": "2026-12-18",
+ "delegatedPowers": true,
+ "relations": [
+  {
+   "ruleType": "standalone",
+   "resultLineId": "ea14282f-ab8e-4e84-ace5-514bff2b68b5",
+   "childResultLineIds": [
+    "919102da-6b31-48f6-9d6d-a6adeb8be827"
+   ]
+  },
+  {
+   "ruleType": "mandatory",
+   "resultLineId": "919102da-6b31-48f6-9d6d-a6adeb8be827",
+   "childResultLineIds": []
+  },
+  {
+   "ruleType": "standalone",
+   "resultLineId": "d62c46ee-a9ce-4d16-b8e7-6d94327f49eb",
+   "childResultLineIds": [
+    "f8c41a11-fb90-4c29-b4f3-baa7318b613e"
+   ]
+  },
+  {
+   "ruleType": "mandatory",
+   "resultLineId": "f8c41a11-fb90-4c29-b4f3-baa7318b613e",
+   "childResultLineIds": []
+  }
+ ],
+ "resultLines": {
+  "ea14282f-ab8e-4e84-ace5-514bff2b68b5": {
+   "label": "Adjournment (bulk enforcement case)",
+   "valid": true,
+   "caseId": "2527410d-dabd-4873-a4ba-cf7bc16364d5",
+   "category": "I",
+   "offenceId": "68b666e2-d9a8-4a31-bb4f-3e8dcf2e7a2f",
+   "shortCode": "AECB",
+   "defendantId": "07205081-dc1f-41de-9dc1-d83034b10d91",
+   "orderedDate": "2026-12-18",
+   "resultLevel": "O",
+   "unscheduled": false,
+   "originalText": "AECB",
+   "resultLineId": "ea14282f-ab8e-4e84-ace5-514bff2b68b5",
+   "resultPrompts": [
+    {
+     "type": "ONEOF",
+     "label": "Defendant excused attendance at next hearing",
+     "value": {
+      "type": "BOOLEAN",
+      "label": "Defendant to attend the next hearing",
+      "value": true,
+      "promptId": "61f951c3-f18d-4a44-ae4a-0cad4efb4133",
+      "promptRef": "defendantToAttendTheNextHearing"
+     },
+     "promptId": "150a22a8-05d0-4be1-ada7-a0d512a63b5d",
+     "promptRef": "defendantExcusedAttendanceAtNextHearing"
+    }
+   ],
+   "isDeemedServed": false,
+   "unresolvedParts": [],
+   "masterDefendantId": "07205081-dc1f-41de-9dc1-d83034b10d91",
+   "resultDefinitionId": "d5f8d3ad-4d1b-4880-9c7f-e3cc15035718",
+   "resultDefinitionGroup": "Enforcement,bulkResulting",
+   "nonStandaloneAncillaryResult": false
+  },
+  "919102da-6b31-48f6-9d6d-a6adeb8be827": {
+   "label": "Next hearing in magistrates' court",
+   "valid": true,
+   "caseId": "2527410d-dabd-4873-a4ba-cf7bc16364d5",
+   "category": "A",
+   "offenceId": "68b666e2-d9a8-4a31-bb4f-3e8dcf2e7a2f",
+   "shortCode": "NHMC",
+   "defendantId": "07205081-dc1f-41de-9dc1-d83034b10d91",
+   "orderedDate": "2026-12-18",
+   "resultLevel": "O",
+   "unscheduled": false,
+   "originalText": "NHMC",
+   "resultLineId": "919102da-6b31-48f6-9d6d-a6adeb8be827",
+   "resultPrompts": [],
+   "isDeemedServed": false,
+   "unresolvedParts": [],
+   "masterDefendantId": "07205081-dc1f-41de-9dc1-d83034b10d91",
+   "resultDefinitionId": "70c98fa6-804d-11e8-adc0-fa7ae01bbebc",
+   "resultDefinitionGroup": "Next hearing",
+   "nonStandaloneAncillaryResult": false
+  },
+  "d62c46ee-a9ce-4d16-b8e7-6d94327f49eb": {
+   "label": "Adjournment (bulk enforcement case)",
+   "valid": true,
+   "caseId": "2527410d-dabd-4873-a4ba-cf7bc16364d5",
+   "category": "I",
+   "offenceId": "ddbd7a8e-b5e3-40ee-a559-c805227299b5",
+   "shortCode": "AECB",
+   "defendantId": "07205081-dc1f-41de-9dc1-d83034b10d91",
+   "orderedDate": "2026-12-18",
+   "resultLevel": "O",
+   "unscheduled": false,
+   "originalText": "AECB",
+   "resultLineId": "d62c46ee-a9ce-4d16-b8e7-6d94327f49eb",
+   "resultPrompts": [
+    {
+     "type": "ONEOF",
+     "label": "Defendant excused attendance at next hearing",
+     "value": {
+      "type": "BOOLEAN",
+      "label": "Defendant to attend the next hearing",
+      "value": true,
+      "promptId": "61f951c3-f18d-4a44-ae4a-0cad4efb4133",
+      "promptRef": "defendantToAttendTheNextHearing"
+     },
+     "promptId": "150a22a8-05d0-4be1-ada7-a0d512a63b5d",
+     "promptRef": "defendantExcusedAttendanceAtNextHearing"
+    }
+   ],
+   "isDeemedServed": false,
+   "unresolvedParts": [],
+   "masterDefendantId": "07205081-dc1f-41de-9dc1-d83034b10d91",
+   "resultDefinitionId": "d5f8d3ad-4d1b-4880-9c7f-e3cc15035718",
+   "resultDefinitionGroup": "Enforcement,bulkResulting",
+   "nonStandaloneAncillaryResult": false
+  },
+  "f8c41a11-fb90-4c29-b4f3-baa7318b613e": {
+   "label": "Next hearing in magistrates' court",
+   "valid": true,
+   "caseId": "2527410d-dabd-4873-a4ba-cf7bc16364d5",
+   "category": "A",
+   "offenceId": "ddbd7a8e-b5e3-40ee-a559-c805227299b5",
+   "shortCode": "NHMC",
+   "defendantId": "07205081-dc1f-41de-9dc1-d83034b10d91",
+   "orderedDate": "2026-12-18",
+   "resultLevel": "O",
+   "unscheduled": false,
+   "originalText": "NHMC",
+   "resultLineId": "f8c41a11-fb90-4c29-b4f3-baa7318b613e",
+   "resultPrompts": [],
+   "isDeemedServed": false,
+   "unresolvedParts": [],
+   "masterDefendantId": "07205081-dc1f-41de-9dc1-d83034b10d91",
+   "resultDefinitionId": "70c98fa6-804d-11e8-adc0-fa7ae01bbebc",
+   "resultDefinitionGroup": "Next hearing",
+   "nonStandaloneAncillaryResult": false
+  }
+ },
+ "shadowListedOffenceIds": [],
+ "__metadata__": {
+  "version": 1
+ }
+}

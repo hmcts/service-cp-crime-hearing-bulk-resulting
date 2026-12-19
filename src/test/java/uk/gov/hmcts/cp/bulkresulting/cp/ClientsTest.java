@@ -135,17 +135,22 @@ class ClientsTest {
     void progression_should_read_related_urn_and_treat_an_empty_body_as_none() {
         final UUID withNumber = UUID.randomUUID();
         final UUID without = UUID.randomUUID();
+        final UUID notFound = UUID.randomUUID();
         final UUID missing = UUID.randomUUID();
         wireMock.stubFor(get(urlPathEqualTo("/progression-query-api/query/api/rest/progression/prosecutioncases/"
                 + withNumber)).willReturn(okJson("{\"prosecutionCase\":{\"relatedUrn\":\"ACC1\"}}")));
         wireMock.stubFor(get(urlPathEqualTo("/progression-query-api/query/api/rest/progression/prosecutioncases/"
                 + without)).willReturn(okJson("{\"prosecutionCase\":{}}")));
+        // Progression's own answer for a case it does not know: an empty object.
+        wireMock.stubFor(get(urlPathEqualTo("/progression-query-api/query/api/rest/progression/prosecutioncases/"
+                + notFound)).willReturn(okJson("{}")));
         wireMock.stubFor(get(urlPathEqualTo("/progression-query-api/query/api/rest/progression/prosecutioncases/"
                 + missing)).willReturn(aResponse().withStatus(200)));
         final ProgressionClient client = new ProgressionClient(http);
 
         assertThat(client.accountNumber(withNumber, CALLER)).contains("ACC1");
         assertThat(client.accountNumber(without, CALLER)).isEmpty();
+        assertThat(client.accountNumber(notFound, CALLER)).isEmpty();
         assertThat(client.accountNumber(missing, CALLER)).isEmpty();
     }
 

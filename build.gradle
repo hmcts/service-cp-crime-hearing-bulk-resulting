@@ -70,11 +70,14 @@ dependencies {
   implementation libs.caffeine
   implementation libs.spring.boot.starter.opentelemetry
   implementation libs.cp.auth.rules.filter
+  // 005: hearing's public events through one shared durable subscription (Jakarta JMS, Artemis).
+  implementation libs.spring.boot.starter.artemis
 
   // Should come in with the api
   implementation libs.swagger.core
 
   testImplementation libs.wiremock.standalone
+  testImplementation libs.artemis.jakarta.server
   testImplementation libs.spring.boot.restclient
   testImplementation(platform(libs.junit.bom))
   testRuntimeOnly libs.junit.jupiter.engine

@@ -44,6 +44,7 @@ public class CpHttpClient {
     private static final int HTTP_MULTIPLE_CHOICES = 300;
     private static final int HTTP_UNAUTHORIZED = 401;
     private static final int HTTP_FORBIDDEN = 403;
+    private static final int HTTP_NOT_FOUND = 404;
     private static final int HTTP_REQUEST_TIMEOUT = 408;
     private static final int HTTP_TOO_MANY_REQUESTS = 429;
     private static final int HTTP_INTERNAL_SERVER_ERROR = 500;
@@ -130,10 +131,31 @@ public class CpHttpClient {
      */
     public Optional<JsonNode> getJson(final String dependency, final URI uri, final String accept,
                                       final CallerContext caller) {
+        return get(dependency, uri, accept, caller, false);
+    }
+
+    /**
+     * GETs a JSON document that may be absent: a 404 is an empty result rather than a failure, as a
+     * Common Platform query answers 404 when its handler returns no payload.
+     *
+     * @param dependency the dependency's short name, used in logs and errors
+     * @param uri        the full URI
+     * @param accept     the vendor media type to accept
+     * @param caller     the calling user
+     * @return the body, or empty for a 404 or a 2xx with no body
+     * @throws CpDependencyException when no usable answer arrives
+     */
+    public Optional<JsonNode> getJsonOrAbsent(final String dependency, final URI uri, final String accept,
+                                              final CallerContext caller) {
+        return get(dependency, uri, accept, caller, true);
+    }
+
+    private Optional<JsonNode> get(final String dependency, final URI uri, final String accept,
+                                   final CallerContext caller, final boolean absentOnNotFound) {
         Duration backoff = initialBackoff;
         Attempt outcome = null;
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-            outcome = tryOnce(dependency, uri, accept, caller);
+            outcome = tryOnce(dependency, uri, accept, caller, absentOnNotFound);
             if (!(outcome instanceof Attempt.Retryable retryable) || attempt == maxAttempts) {
                 break;
             }
@@ -171,13 +193,13 @@ public class CpHttpClient {
     }
 
     private Attempt tryOnce(final String dependency, final URI uri, final String accept,
-                            final CallerContext caller) {
+                            final CallerContext caller, final boolean absentOnNotFound) {
         Attempt attempt;
         try {
             attempt = restClient.get().uri(uri)
                     .header("Accept", accept)
                     .headers(withCaller(caller))
-                    .exchange((request, response) -> classify(dependency,
+                    .exchange((request, response) -> classify(dependency, absentOnNotFound,
                             response.getStatusCode().value(),
                             response.getHeaders().getFirst(RETRY_AFTER),
                             response.getBody()), true);
@@ -195,11 +217,13 @@ public class CpHttpClient {
         };
     }
 
-    private static Attempt classify(final String dependency, final int status, final String retryAfter,
-                                    final InputStream body) throws IOException {
+    private static Attempt classify(final String dependency, final boolean absentOnNotFound, final int status,
+                                    final String retryAfter, final InputStream body) throws IOException {
         final Attempt attempt;
         if (status >= HTTP_OK && status < HTTP_MULTIPLE_CHOICES) {
             attempt = parse(dependency, status, body);
+        } else if (absentOnNotFound && status == HTTP_NOT_FOUND) {
+            attempt = new Attempt.Success(Optional.empty());
         } else if (isRetryable(status)) {
             attempt = new Attempt.Retryable(status, retryAfterSeconds(retryAfter));
         } else if (status == HTTP_UNAUTHORIZED || status == HTTP_FORBIDDEN) {

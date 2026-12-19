@@ -1,5 +1,6 @@
 package uk.gov.hmcts.cp.bulkresulting.web;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import java.net.URI;
 import org.slf4j.Logger;
@@ -19,7 +20,12 @@ import uk.gov.hmcts.cp.bulkresulting.search.InvalidCallerException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidFilterException;
 import uk.gov.hmcts.cp.bulkresulting.search.TooManyResultsException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
+import uk.gov.hmcts.cp.bulkresulting.submit.BulkIdReusedException;
+import uk.gov.hmcts.cp.bulkresulting.submit.HearingCheckRefusedException;
+import uk.gov.hmcts.cp.bulkresulting.submit.NoHearingsTakenException;
 import uk.gov.hmcts.cp.bulkresulting.submit.SubmitRequestRefusedException;
+import uk.gov.hmcts.cp.bulkresulting.submit.SubmitterProfileException;
 
 /**
  * Maps failures to RFC 9457 problem details. Each carries a machine-readable {@code code}.
@@ -30,29 +36,9 @@ public class ProblemDetailsHandler {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ProblemDetailsHandler.class);
     private static final String CODE = "code";
-
-    /**
-     * Handles malformed bodies and violations of the generated request constraints.
-     *
-     * @param exception the binding or validation failure
-     * @return 400 with the invalid request code
-     */
-    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentNotValidException.class})
-    public ProblemDetail unreadableBody(final Exception exception) {
-        return problem(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
-                "The request body is missing, unreadable or not in the contract's schema");
-    }
-
-    /**
-     * A submission refused before any Common Platform call.
-     *
-     * @param exception the failure
-     * @return 400 with the refusal code
-     */
-    @ExceptionHandler(SubmitRequestRefusedException.class)
-    public ProblemDetail submitRequestRefused(final SubmitRequestRefusedException exception) {
-        return problem(HttpStatus.BAD_REQUEST, exception.getCode().name(), exception.getMessage());
-    }
+    private static final String HEARING_IDS = "hearingIds";
+    private static final String INVALID_REQUEST = "INVALID_REQUEST";
+    private static final String POST = "POST";
 
     /**
      * A filter the service refuses.
@@ -84,8 +70,99 @@ public class ProblemDetailsHandler {
      */
     @ExceptionHandler({MissingServletRequestParameterException.class, MethodArgumentTypeMismatchException.class,
         HandlerMethodValidationException.class, ConstraintViolationException.class})
-    public ProblemDetail badParameter(final Exception exception) {
-        return problem(HttpStatus.BAD_REQUEST, "INVALID_FILTER", "A query parameter is missing or invalid");
+    public ProblemDetail badParameter(final Exception exception, final HttpServletRequest request) {
+        return POST.equals(request.getMethod())
+                ? invalidRequest("The request body is not in the contract's schema")
+                : problem(HttpStatus.BAD_REQUEST, "INVALID_FILTER", "A query parameter is missing or invalid");
+    }
+
+    /**
+     * A request body that is missing, unreadable, carries an undeclared property or fails the
+     * contract's constraints (003 FR-002).
+     *
+     * @param exception the failure
+     * @return 400 {@code INVALID_REQUEST}
+     */
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentNotValidException.class})
+    public ProblemDetail unreadableBody(final Exception exception) {
+        return invalidRequest("The request body is missing, unreadable or not in the contract's schema");
+    }
+
+    /**
+     * A submission refused before any Common Platform call.
+     *
+     * @param exception the failure
+     * @return 400 with the refusal code
+     */
+    @ExceptionHandler(SubmitRequestRefusedException.class)
+    public ProblemDetail submitRequestRefused(final SubmitRequestRefusedException exception) {
+        return problem(HttpStatus.BAD_REQUEST, exception.getCode().name(), exception.getMessage());
+    }
+
+    /**
+     * A hearing check that refused the submit.
+     *
+     * @param exception the failure
+     * @return 400 naming the hearings
+     */
+    @ExceptionHandler(HearingCheckRefusedException.class)
+    public ProblemDetail hearingCheckRefused(final HearingCheckRefusedException exception) {
+        final ProblemDetail problem = problem(HttpStatus.BAD_REQUEST, exception.getCode(), exception.getMessage());
+        problem.setProperty(HEARING_IDS, exception.getHearingIds());
+        return problem;
+    }
+
+    /**
+     * Every requested hearing is in flight elsewhere.
+     *
+     * @param exception the failure
+     * @return 409 {@code NO_HEARINGS_TAKEN} naming the hearings
+     */
+    @ExceptionHandler(NoHearingsTakenException.class)
+    public ProblemDetail noHearingsTaken(final NoHearingsTakenException exception) {
+        final ProblemDetail problem = problem(HttpStatus.CONFLICT, "NO_HEARINGS_TAKEN", exception.getMessage());
+        problem.setProperty(HEARING_IDS, exception.getHearingIds());
+        return problem;
+    }
+
+    /**
+     * A {@code bulkId} kept for another user or other content.
+     *
+     * @param exception the failure
+     * @return 409 {@code BULK_ID_REUSED}
+     */
+    @ExceptionHandler(BulkIdReusedException.class)
+    public ProblemDetail bulkIdReused(final BulkIdReusedException exception) {
+        return problem(HttpStatus.CONFLICT, "BULK_ID_REUSED", exception.getMessage());
+    }
+
+    /**
+     * The submitter's profile could not be read (003 FR-006): never 401 or 403.
+     *
+     * @param exception the failure
+     * @return 503 {@code AUTHORISATION_UNAVAILABLE} when usersgroups gave no answer, otherwise 502
+     */
+    @ExceptionHandler(SubmitterProfileException.class)
+    public ProblemDetail submitterProfile(final SubmitterProfileException exception) {
+        LOGGER.error("Dependency usersgroups failed for the submitter's profile (upstream status {})",
+                exception.getUpstreamStatus());
+        final ProblemDetail problem = exception.isUnavailable()
+                ? problem(HttpStatus.SERVICE_UNAVAILABLE, "AUTHORISATION_UNAVAILABLE", "usersgroups is unavailable")
+                : problem(HttpStatus.BAD_GATEWAY, "DEPENDENCY_FAILED", "usersgroups returned an error");
+        problem.setProperty("dependency", "usersgroups");
+        return problem;
+    }
+
+    /**
+     * The batch store failed.
+     *
+     * @param exception the failure
+     * @return 503 {@code DEPENDENCY_UNAVAILABLE}
+     */
+    @ExceptionHandler(BatchStoreUnavailableException.class)
+    public ProblemDetail batchStoreUnavailable(final BatchStoreUnavailableException exception) {
+        LOGGER.error("The batch store failed: {}", exception.getMessage());
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "DEPENDENCY_UNAVAILABLE", "The batch store is unavailable");
     }
 
     /**
@@ -143,6 +220,10 @@ public class ProblemDetailsHandler {
         };
         problem.setProperty("dependency", exception.getDependency());
         return problem;
+    }
+
+    private static ProblemDetail invalidRequest(final String detail) {
+        return problem(HttpStatus.BAD_REQUEST, INVALID_REQUEST, detail);
     }
 
     private static ProblemDetail problem(final HttpStatus status, final String code, final String detail) {

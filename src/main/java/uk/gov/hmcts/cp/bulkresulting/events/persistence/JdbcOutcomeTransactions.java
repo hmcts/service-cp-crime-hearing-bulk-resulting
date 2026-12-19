@@ -1,0 +1,211 @@
+package uk.gov.hmcts.cp.bulkresulting.events.persistence;
+
+import java.sql.Array;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.BiFunction;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import uk.gov.hmcts.cp.bulkresulting.events.Decision;
+import uk.gov.hmcts.cp.bulkresulting.events.HearingRowState;
+import uk.gov.hmcts.cp.bulkresulting.events.KeptEvent;
+import uk.gov.hmcts.cp.bulkresulting.events.KeptEventKey;
+import uk.gov.hmcts.cp.bulkresulting.events.OutcomeEventName;
+import uk.gov.hmcts.cp.bulkresulting.events.PayloadFields;
+import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
+
+/**
+ * One application in one transaction (005 data-model, Effects of a change): the kept event is
+ * locked first ({@code FOR UPDATE SKIP LOCKED}, so another application of it is skipped, not waited
+ * for), the row read and judged, the row written by compare-and-set and the event's state recorded.
+ * A lost compare-and-set rolls the transaction back.
+ */
+public class JdbcOutcomeTransactions implements OutcomeTransactions {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(JdbcOutcomeTransactions.class);
+    private static final JsonMapper MAPPER = JsonMapper.builder().build();
+    private static final String EVENT_ID = "eventId";
+    private static final String EVENT_NAME = "eventName";
+
+    private final JdbcClient jdbcClient;
+    private final TransactionTemplate transactions;
+    private final Duration sweepInterval;
+
+    /**
+     * Creates the adapter.
+     *
+     * @param jdbcClient    the JDBC client
+     * @param transactions  the transactions
+     * @param sweepInterval how far a waiting event's next application moves on
+     */
+    public JdbcOutcomeTransactions(final JdbcClient jdbcClient, final TransactionTemplate transactions,
+                                   final Duration sweepInterval) {
+        this.jdbcClient = jdbcClient;
+        this.transactions = transactions;
+        this.sweepInterval = sweepInterval;
+    }
+
+    @Override
+    public Result applyOnce(final KeptEventKey key, final BiFunction<KeptEvent, HearingRowState, Decision> judge) {
+        return transactions.execute(status -> {
+            final Optional<KeptEvent> event = lockEvent(key);
+            Result result = Result.SKIPPED;
+            if (event.isPresent()) {
+                final HearingRowState row = readRow(event.get().correlationId());
+                result = record(key, judge.apply(event.get(), row), event.get());
+                if (result == Result.LOST) {
+                    status.setRollbackOnly();
+                }
+            }
+            return result;
+        });
+    }
+
+    private Optional<KeptEvent> lockEvent(final KeptEventKey key) {
+        return jdbcClient.sql("""
+                        SELECT event_id, event_name, correlation_id, payload_hearing_id, payload_defendant_id,
+                               payload_hearing_day, error_type, error_code, last_updated_version
+                        FROM bulk_event_inbox
+                        WHERE event_id = :eventId AND event_name = :eventName AND state = 'RECEIVED'
+                        FOR UPDATE SKIP LOCKED""")
+                .param(EVENT_ID, key.eventId())
+                .param(EVENT_NAME, key.eventName())
+                .query((rs, rowNum) -> keptEvent(rs))
+                .optional();
+    }
+
+    private static KeptEvent keptEvent(final ResultSet rs) throws SQLException {
+        final String name = rs.getString("event_name");
+        final String correlation = rs.getString("correlation_id");
+        return new KeptEvent(rs.getObject("event_id", UUID.class),
+                OutcomeEventName.fromWireName(name).orElseThrow(() -> new IllegalStateException(
+                        "A kept event has a name outside the six")),
+                CorrelationId.parse(correlation).orElseThrow(() -> new IllegalStateException(
+                        "A kept event has a correlation id not in the bulk format")),
+                new PayloadFields(false, rs.getObject("payload_hearing_id", UUID.class),
+                        rs.getObject("payload_defendant_id", UUID.class),
+                        rs.getObject("payload_hearing_day", LocalDate.class), rs.getString("error_type"),
+                        rs.getString("error_code"), (Integer) rs.getObject("last_updated_version"), null));
+    }
+
+    private HearingRowState readRow(final CorrelationId id) {
+        return jdbcClient.sql("""
+                        SELECT status, failure_code, step, attempt, pending_defendant_id, confirmed_defendant_ids,
+                               command_correlation_id, repeat_used_correlation_id, read_targets::text AS read_targets,
+                               row_version
+                        FROM bulk_resulting_hearing WHERE bulk_id = :bulkId AND hearing_id = :hearingId""")
+                .param("bulkId", id.bulkId())
+                .param("hearingId", id.hearingId())
+                .query((rs, rowNum) -> rowState(rs))
+                .single();
+    }
+
+    private static HearingRowState rowState(final ResultSet rs) throws SQLException {
+        final String step = rs.getString("step");
+        final Array confirmed = rs.getArray("confirmed_defendant_ids");
+        return new HearingRowState(rs.getString("status"), rs.getString("failure_code"),
+                step == null ? null : Step.valueOf(step), rs.getInt("attempt"),
+                rs.getObject("pending_defendant_id", UUID.class),
+                confirmed == null ? List.of() : Arrays.asList((UUID[]) confirmed.getArray()),
+                rs.getString("command_correlation_id"), rs.getString("repeat_used_correlation_id"),
+                readTargets(rs.getString("read_targets")), rs.getInt("row_version"));
+    }
+
+    @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
+    private static ReadTargets readTargets(final String json) {
+        ReadTargets targets = null;
+        if (json != null) {
+            final List<ReadTargets.CaseTargets> cases = new ArrayList<>();
+            for (final JsonNode caseNode : MAPPER.readTree(json)) {
+                final List<ReadTargets.DefendantTargets> defendants = new ArrayList<>();
+                for (final JsonNode defendant : caseNode.path("defendants")) {
+                    defendants.add(new ReadTargets.DefendantTargets(
+                            UUID.fromString(defendant.path("defendantId").asString()), null, List.of()));
+                }
+                cases.add(new ReadTargets.CaseTargets(UUID.fromString(caseNode.path("caseId").asString()),
+                        defendants));
+            }
+            targets = new ReadTargets(cases);
+        }
+        return targets;
+    }
+
+    private Result record(final KeptEventKey key, final Decision decision, final KeptEvent event) {
+        return switch (decision) {
+            case Decision.Error error -> {
+                mark(key, "ERROR", error.reason());
+                LOGGER.warn("Kept event in ERROR: event={}, reason={}", key.eventName(), error.reason());
+                yield Result.DONE;
+            }
+            case Decision.NoChange noChange -> {
+                mark(key, "APPLIED", noChange.reason());
+                yield Result.DONE;
+            }
+            case Decision.Wait wait -> {
+                jdbcClient.sql("""
+                                UPDATE bulk_event_inbox
+                                   SET reason = :reason, next_apply_at = now() + :sweepMillis * interval '1 millisecond'
+                                 WHERE event_id = :eventId AND event_name = :eventName""")
+                        .param("reason", wait.reason())
+                        .param("sweepMillis", sweepInterval.toMillis())
+                        .param(EVENT_ID, key.eventId())
+                        .param(EVENT_NAME, key.eventName())
+                        .update();
+                yield Result.DONE;
+            }
+            case Decision.ConfirmAttendance confirm -> confirmAttendance(key, confirm, event.correlationId());
+        };
+    }
+
+    /** 004's row contract, "Attendance confirmed for D": one compare-and-set; the slot is untouched. */
+    private Result confirmAttendance(final KeptEventKey key, final Decision.ConfirmAttendance confirm,
+                                     final CorrelationId id) {
+        final boolean changed = jdbcClient.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET confirmed_defendant_ids = array_append(confirmed_defendant_ids, :defendantId),
+                               pending_defendant_id = NULL, failure_code = NULL, failure_detail = NULL,
+                               claim_owner = NULL, claim_token = NULL, claim_expires_at = NULL,
+                               claim_deadline_at = NULL, attempts = 0, step_started_at = NULL,
+                               next_attempt_at = now(),
+                               status = CASE WHEN status = 'UNCONFIRMED' THEN 'IN_PROGRESS' ELSE status END,
+                               row_version = row_version + 1, updated_at = now()
+                         WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version""")
+                .param("defendantId", confirm.defendantId())
+                .param("bulkId", id.bulkId())
+                .param("hearingId", id.hearingId())
+                .param("version", confirm.rowVersion())
+                .update() == 1;
+        Result result = Result.LOST;
+        if (changed) {
+            mark(key, "APPLIED", "CHANGED");
+            result = Result.DONE;
+        }
+        return result;
+    }
+
+    private void mark(final KeptEventKey key, final String state, final String reason) {
+        jdbcClient.sql("""
+                        UPDATE bulk_event_inbox
+                           SET state = :state, reason = :reason, applied_at = now(), read_claim_token = NULL
+                         WHERE event_id = :eventId AND event_name = :eventName""")
+                .param("state", state)
+                .param("reason", reason)
+                .param(EVENT_ID, key.eventId())
+                .param(EVENT_NAME, key.eventName())
+                .update();
+    }
+}

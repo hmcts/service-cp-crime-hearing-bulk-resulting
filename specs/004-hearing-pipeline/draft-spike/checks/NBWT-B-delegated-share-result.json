@@ -1,0 +1,75 @@
+{
+    "resultLines": [
+        {
+            "orderedDate": "2026-12-11",
+            "sharedDate": "2026-12-18",
+            "resultLineId": "3f7599e8-05d3-4250-a303-e68966db3dd0",
+            "offenceId": "3f7a6008-de12-4618-ad67-d6320d380123",
+            "defendantId": "fb25ae16-21c5-43d7-94df-a81053092e40",
+            "masterDefendantId": "fb25ae16-21c5-43d7-94df-a81053092e40",
+            "resultDefinitionId": "3f68a99b-293b-483c-a4df-8751351ba6b4",
+            "prompts": [
+                {
+                    "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+                    "label": "Courthouse organisation name",
+                    "promptRef": "hCHOUSEOrganisationName",
+                    "value": "Synthetic Magistrates' Court"
+                },
+                {
+                    "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+                    "label": "Courthouse address line 1",
+                    "promptRef": "hCHOUSEAddress1",
+                    "value": "1 Synthetic Street"
+                },
+                {
+                    "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+                    "label": "Courthouse address line 2",
+                    "promptRef": "hCHOUSEAddress2",
+                    "value": "London"
+                },
+                {
+                    "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+                    "label": "Courthouse post code",
+                    "promptRef": "hCHOUSEPostCode",
+                    "value": "ZZ99 9ZZ"
+                },
+                {
+                    "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+                    "label": "Courthouse email address 1",
+                    "promptRef": "hCHOUSEEmailAddress1",
+                    "value": "court@example.invalid"
+                },
+                {
+                    "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+                    "label": "Courthouse email address 2",
+                    "promptRef": "hCHOUSEEmailAddress2",
+                    "value": "enforcer@example.invalid"
+                },
+                {
+                    "id": "08943860-6bc3-4a15-8774-21a76d58fc97",
+                    "label": "Enforcer code",
+                    "promptRef": "enforcerCode",
+                    "value": "No Bail Warrant"
+                }
+            ],
+            "level": "OFFENCE",
+            "delegatedPowers": {
+                "firstName": "Synthetic",
+                "lastName": "Clerk",
+                "userId": "c1e00000-0000-4000-8000-000000000001"
+            },
+            "resultLabel": "Enforcement warrant without bail",
+            "shadowListed": false,
+            "draftResult": "{}",
+            "caseId": "aaa8e068-e872-4160-a1fe-0363eaca8c11",
+            "shortCode": "NBWT",
+            "isDeleted": false,
+            "childResultLineIds": [],
+            "parentResultLineIds": [],
+            "category": "F",
+            "nonStandaloneAncillaryResult": false,
+            "complete": true,
+            "modified": true
+        }
+    ]
+}

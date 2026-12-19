@@ -1,0 +1,49 @@
+{
+  "template": [
+    {
+      "lineId": "10000000-0000-4000-8000-000000000001",
+      "childLineIds": [],
+      "resultDefinitionId": "20000000-0000-4000-8000-000000000001",
+      "shortCode": "WDN",
+      "resultLabel": "Withdrawn",
+      "level": "OFFENCE",
+      "category": "F",
+      "prompts": []
+    }
+  ],
+  "body": {
+    "courtClerk": {
+      "userId": "77777777-7777-4777-8777-777777777777",
+      "firstName": "Synthetic",
+      "lastName": "Clerk"
+    },
+    "version": 1,
+    "resultLines": [
+      {
+        "resultLineId": "4703f5dc-0588-3eab-b99f-6acafb4e5647",
+        "childResultLineIds": [],
+        "offenceId": "f0000000-0000-4000-8000-000000000001",
+        "defendantId": "d0000000-0000-4000-8000-000000000001",
+        "masterDefendantId": "d1000000-0000-4000-8000-000000000001",
+        "caseId": "c0000000-0000-4000-8000-000000000001",
+        "resultDefinitionId": "20000000-0000-4000-8000-000000000001",
+        "shortCode": "WDN",
+        "resultLabel": "Withdrawn",
+        "level": "OFFENCE",
+        "category": "F",
+        "prompts": [],
+        "orderedDate": "2026-12-01",
+        "sharedDate": "2026-12-02",
+        "delegatedPowers": {
+          "userId": "77777777-7777-4777-8777-777777777777",
+          "firstName": "Synthetic",
+          "lastName": "Clerk"
+        },
+        "isComplete": true,
+        "isModified": true,
+        "draftResult": "{}",
+        "shadowListed": false
+      }
+    ]
+  }
+}
