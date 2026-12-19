@@ -33,9 +33,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -455,6 +455,7 @@ class NotepadDefinitionsClientTest {
         private final AtomicInteger peak = new AtomicInteger();
         private final Map<String, AtomicInteger> calls = new ConcurrentHashMap<>();
         private final List<Thread> readThreads = new CopyOnWriteArrayList<>();
+        private final List<String> waitedFor = new CopyOnWriteArrayList<>();
         private final List<CountDownLatch> latches = new CopyOnWriteArrayList<>();
         private final AtomicInteger joiners = new AtomicInteger();
 
@@ -465,6 +466,7 @@ class NotepadDefinitionsClientTest {
             return latch;
         }
 
+        /** Releases every latch, so no read or caller is left parked; also run after each test. */
         @AfterEach
         void releaseEveryLatch() {
             latches.forEach(latch -> {
@@ -474,13 +476,16 @@ class NotepadDefinitionsClientTest {
             });
         }
 
-        /** Spins (bounded) until the condition holds. */
-        private void until(final BooleanSupplier condition) {
-            assertTimeoutPreemptively(Duration.ofSeconds(WAIT_SECONDS), () -> {
-                while (!condition.getAsBoolean()) {
-                    Thread.onSpinWait();
-                }
-            });
+        /**
+         * Polls, at most {@link #WAIT_SECONDS}, until the condition holds; an interrupt ends the wait at once.
+         * Only how soon the state is seen depends on the polling, never whether the test passes.
+         */
+        private static void until(final BooleanSupplier condition) throws InterruptedException {
+            final long giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+            while (!condition.getAsBoolean()) {
+                assertThat(System.nanoTime() - giveUp).as("reached in time").isNegative();
+                Thread.sleep(1);
+            }
         }
 
         /** Whether the read thread is parked: waiting for a latch or for the instance's permit. */
@@ -540,6 +545,11 @@ class NotepadDefinitionsClientTest {
                 joiners.incrementAndGet();
             }
 
+            @Override
+            protected void waiting(final String shortCode) {
+                waitedFor.add(shortCode);
+            }
+
             void failStarts(final int count) {
                 startFailures.set(count);
             }
@@ -577,13 +587,17 @@ class NotepadDefinitionsClientTest {
                         pool.submit(() -> client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy())),
                         pool.submit(() -> client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy())),
                         pool.submit(() -> client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy())));
-                await(started);
-                // The read is still under way, so the other two callers can only have joined it.
-                until(() -> joiners.get() == 2);
-                release.countDown();
+                try {
+                    await(started);
+                    // The read is still under way, so the other two callers can only have joined it.
+                    until(() -> joiners.get() == 2);
+                    release.countDown();
 
-                assertThat(asked).allSatisfy(each -> assertThat(each.get(WAIT_SECONDS, TimeUnit.SECONDS))
-                        .isEqualTo(new QueryResult.Ok<>(Map.of())));
+                    assertThat(asked).allSatisfy(each -> assertThat(each.get(WAIT_SECONDS, TimeUnit.SECONDS))
+                            .isEqualTo(new QueryResult.Ok<>(Map.of())));
+                } finally {
+                    releaseEveryLatch();
+                }
             }
             assertThat(called("BWTD")).isEqualTo(1);
         }
@@ -602,15 +616,19 @@ class NotepadDefinitionsClientTest {
                         pool.submit(() -> client.definitions(BULK, List.of("AAAA", "BBBB"), ON, SUBMITTER, answerBy())),
                         pool.submit(() -> client.definitions(OTHER_BULK, List.of("CCCC", "DDDD"), ON, SUBMITTER,
                                 answerBy())));
-                await(started);
-                // All four reads, of both calls, are started and parked: reading, or queued for a permit.
-                until(() -> readThreads.size() == 4 && readThreads.stream().allMatch(Concurrency::parked));
-                assertThat(inFlight.get()).as("under way at once, both calls together").isEqualTo(expected);
-                assertThat(peak.get()).as("never more").isEqualTo(expected);
-                release.countDown();
+                try {
+                    await(started);
+                    // All four reads, of both calls, are started and parked: reading, or queued for a permit.
+                    until(() -> readThreads.size() == 4 && readThreads.stream().allMatch(Concurrency::parked));
+                    assertThat(inFlight.get()).as("under way at once, both calls together").isEqualTo(expected);
+                    assertThat(peak.get()).as("never more").isEqualTo(expected);
+                    release.countDown();
 
-                assertThat(asked).allSatisfy(each -> assertThat(each.get(WAIT_SECONDS, TimeUnit.SECONDS))
-                        .isEqualTo(new QueryResult.Ok<>(Map.of())));
+                    assertThat(asked).allSatisfy(each -> assertThat(each.get(WAIT_SECONDS, TimeUnit.SECONDS))
+                            .isEqualTo(new QueryResult.Ok<>(Map.of())));
+                } finally {
+                    releaseEveryLatch();
+                }
             }
             assertThat(peak.get()).isEqualTo(expected);
         }
@@ -647,18 +665,29 @@ class NotepadDefinitionsClientTest {
             });
             final Scripted client = scripted(PARALLELISM);
 
-            try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
-                final Future<QueryResult<Map<String, ResultDefinition>>> asked = pool.submit(() -> client.definitions(
-                        BULK, List.of("ZZZZ", "LATER"), ON, SUBMITTER, answerBy()));
-                await(failed);
-                await(laterStarted);
-                // ZZZZ has failed and LATER is held back: the call must still be waiting for LATER.
-                assertThatThrownBy(() -> asked.get(500, TimeUnit.MILLISECONDS))
-                        .as("the call waits for the read it started").isInstanceOf(TimeoutException.class);
-                releaseLater.countDown();
+            final AtomicReference<Thread> caller = new AtomicReference<>();
 
-                assertThat(asked.get(WAIT_SECONDS, TimeUnit.SECONDS))
-                        .isEqualTo(new QueryResult.Unavailable<>("status=503"));
+            try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+                final Future<QueryResult<Map<String, ResultDefinition>>> asked = pool.submit(() -> {
+                    caller.set(Thread.currentThread());
+                    return client.definitions(BULK, List.of("ZZZZ", "LATER"), ON, SUBMITTER, answerBy());
+                });
+                try {
+                    await(failed);
+                    await(laterStarted);
+                    // ZZZZ has failed and LATER is held back. The call must reach its wait for LATER and park
+                    // there; one that returns first has skipped the wait.
+                    until(() -> asked.isDone() || (waitedFor.contains("LATER")
+                            && caller.get().getState() == Thread.State.TIMED_WAITING));
+                    assertThat(asked.isDone()).as("the call waits for the read it started").isFalse();
+                    assertThat(waitedFor).as("after ZZZZ's failure").containsExactly("ZZZZ", "LATER");
+                    releaseLater.countDown();
+
+                    assertThat(asked.get(WAIT_SECONDS, TimeUnit.SECONDS))
+                            .isEqualTo(new QueryResult.Unavailable<>("status=503"));
+                } finally {
+                    releaseEveryLatch();
+                }
             }
             assertThat(client.definitions(BULK, List.of("LATER"), ON, SUBMITTER, answerBy()))
                     .isEqualTo(new QueryResult.Ok<>(Map.of()));
@@ -715,17 +744,26 @@ class NotepadDefinitionsClientTest {
             try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
                 final Future<QueryResult<Map<String, ResultDefinition>>> first = pool.submit(() -> client.definitions(
                         BULK, List.of("AAAA"), ON, SUBMITTER, answerBy()));
-                await(started);
-                // AAAA holds the only permit; BBBB's read, started after, can only wait for it.
-                final Future<QueryResult<Map<String, ResultDefinition>>> second = pool.submit(() -> client.definitions(
-                        BULK, List.of("BBBB"), ON, SUBMITTER, answerBy()));
-                until(() -> readThreads.size() == 2 && parked(readThreads.get(1)));
-                readThreads.get(1).interrupt();
+                try {
+                    await(started);
+                    // AAAA's read thread is listed before BBBB's call starts, so the second thread listed is BBBB's.
+                    until(() -> readThreads.size() == 1);
+                    final Thread aaaa = readThreads.getFirst();
+                    // AAAA holds the only permit; BBBB's read, started after, can only wait for it.
+                    final Future<QueryResult<Map<String, ResultDefinition>>> second = pool.submit(() ->
+                            client.definitions(BULK, List.of("BBBB"), ON, SUBMITTER, answerBy()));
+                    until(() -> readThreads.size() == 2 && parked(readThreads.get(1)));
+                    final Thread bbbb = readThreads.get(1);
+                    assertThat(bbbb).isNotSameAs(aaaa);
+                    bbbb.interrupt();
 
-                assertThat(second.get(WAIT_SECONDS, TimeUnit.SECONDS))
-                        .isEqualTo(new QueryResult.Unavailable<>("failure=interrupted"));
-                release.countDown();
-                assertThat(first.get(WAIT_SECONDS, TimeUnit.SECONDS)).isEqualTo(new QueryResult.Ok<>(Map.of()));
+                    assertThat(second.get(WAIT_SECONDS, TimeUnit.SECONDS))
+                            .isEqualTo(new QueryResult.Unavailable<>("failure=interrupted"));
+                    release.countDown();
+                    assertThat(first.get(WAIT_SECONDS, TimeUnit.SECONDS)).isEqualTo(new QueryResult.Ok<>(Map.of()));
+                } finally {
+                    releaseEveryLatch();
+                }
             }
             assertThat(called("BBBB")).as("never read").isZero();
             assertThat(client.definitions(BULK, List.of("BBBB"), ON, SUBMITTER, answerBy()))
@@ -753,13 +791,17 @@ class NotepadDefinitionsClientTest {
                     final List<Future<QueryResult<Map<String, ResultDefinition>>>> asked = List.of(
                             pool.submit(() -> client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy())),
                             pool.submit(() -> client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy())));
-                    await(started);
-                    // The second caller shares the failing read, not a fresh one.
-                    until(() -> joiners.get() == 1);
-                    release.countDown();
+                    try {
+                        await(started);
+                        // The second caller shares the failing read, not a fresh one.
+                        until(() -> joiners.get() == 1);
+                        release.countDown();
 
-                    assertThat(asked).allSatisfy(each -> assertThat(each.get())
-                            .isEqualTo(new QueryResult.Unreadable<>()));
+                        assertThat(asked).allSatisfy(each -> assertThat(each.get())
+                                .isEqualTo(new QueryResult.Unreadable<>()));
+                    } finally {
+                        releaseEveryLatch();
+                    }
                 }
             });
             assertThat(client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy()))

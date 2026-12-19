@@ -37,10 +37,10 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ResultDefinitions;
  * {@code componentType}, {@code hidden} and {@code children[].promptRef}, and the child definitions'
  * {@code code} and {@code ruleType}. An answer whose {@code resultDefinitionId} is absent or null is
  * reference data finding no definition for the short code on the date. A 2xx that is not an object, a
- * {@code resultDefinitionId} or child definition {@code code} that is not a canonical 8-4-4-4-12
- * hexadecimal UUID, a list that is not an array of objects, a
- * prompt choice with no code or type, a child of a choice with no {@code promptRef}, or a child
- * definition with no code or rule type is unreadable.</p>
+ * {@code resultDefinitionId}, prompt choice {@code code} or child definition {@code code} that is not a
+ * canonical 8-4-4-4-12 hexadecimal UUID, a list that is not an array of objects, a prompt choice with
+ * no code or type, a child of a choice with no {@code promptRef}, or a child definition with no code or
+ * rule type is unreadable.</p>
  *
  * <p>{@link #definitions} reads each short code once per batch on this instance while the answer is
  * held: a usable answer (with or without a definition) is held in memory by batch, short code and date
@@ -112,6 +112,7 @@ public class NotepadDefinitionsClient implements ResultDefinitions {
         QueryResult<Map<String, ResultDefinition>> failed = null;
         for (final Map.Entry<Key, Pending> entry : pending.entrySet()) {
             if (failed == null) {
+                waiting(entry.getKey().shortCode());
                 final QueryResult<Optional<ResultDefinition>> read = await(entry.getValue().answer(), answerByNanos);
                 if (read instanceof QueryResult.Ok<Optional<ResultDefinition>> ok) {
                     ok.value().ifPresent(definition -> definitions.put(entry.getKey().shortCode(), definition));
@@ -120,6 +121,7 @@ public class NotepadDefinitionsClient implements ResultDefinitions {
                 }
             } else if (entry.getValue().started()) {
                 // A read this call started is waited for, to the answer-by time only (and held if usable).
+                waiting(entry.getKey().shortCode());
                 await(entry.getValue().answer(), answerByNanos);
             }
         }
@@ -172,6 +174,15 @@ public class NotepadDefinitionsClient implements ResultDefinitions {
             pending = new Pending(theirs, false);
         }
         return pending;
+    }
+
+    /**
+     * Told just before the caller waits for a short code's answer; does nothing here.
+     *
+     * @param shortCode the short code whose answer is waited for
+     */
+    protected void waiting(final String shortCode) {
+        // A seam for tests that must know the caller has reached its wait for a given answer.
     }
 
     /** Told when a caller shares a read another caller started, or a held answer; does nothing here. */
