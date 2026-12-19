@@ -24,8 +24,8 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplatePrompt;
  * address ({@code NAMEADDRESS}, {@code ADDRESS}) match the choice's children and are grouped under the
  * choice at the first part's place. A short code with no definition on the date, or one whose
  * definition is not the template line's, a prompt with no prompt choice, a prompt of a one-of
- * ({@code ONEOF}, 008) or a child's rule type missing makes the template undraftable: nothing is
- * guessed. A link that names no template line is a fault, as for the share. Pure.
+ * ({@code ONEOF}, 008), a part of a hidden name and address choice (Manage Hearing never groups a hidden
+ * choice) or a child's rule type missing makes the template undraftable: nothing is guessed. A link that names no template line is a fault, as for the share. Pure.
  */
 public final class DraftBuilder {
 
@@ -89,6 +89,10 @@ public final class DraftBuilder {
             failure = "failure=definition-prompt-missing";
         } else if (matched.stream().anyMatch(found -> found.orElseThrow().choice().isOneOf())) {
             failure = "failure=one-of-prompt";
+        } else if (matched.stream().map(Optional::orElseThrow).map(Match::choice)
+                .anyMatch(choice -> choice.hidden() && choice.isNameAndAddress())) {
+            // Manage Hearing never builds a hidden choice as a name and address group, so none is guessed.
+            failure = "failure=hidden-address-prompt";
         } else if (ruleType(template, childIndexes, definitions, index).isEmpty()) {
             failure = "failure=child-rule-missing";
         } else {
@@ -187,7 +191,7 @@ public final class DraftBuilder {
                                         final List<Integer> indexes) {
         final ResultDefinition.PromptChoice choice = matched.get(indexes.getFirst()).choice();
         return choice.isNameAndAddress()
-                ? new DraftPrompt.Group(choice.groupType(), choice.label(),
+                ? new DraftPrompt.Group(choice.type(), choice.label(),
                         indexes.stream().map(index -> single(PART_TYPE, prompts.get(index))).toList(), choice.code(),
                         choice.promptRef())
                 : single(choice.draftType(), prompts.get(indexes.getFirst()));

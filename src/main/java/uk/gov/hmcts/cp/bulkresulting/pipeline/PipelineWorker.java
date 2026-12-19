@@ -71,10 +71,13 @@ public class PipelineWorker {
      * @param callTime     the time a call may take (connect + read timeout); the pre-send check needs
      *                     it plus the write reserve left before the processing deadline
      * @param writeReserve the write reserve: the answer must arrive by the monotonic deadline less it
+     * @param idleLimit    {@code idle_in_transaction_session_timeout}: reference data's answers must be in
+     *                     by the monotonic deadline less the write reserve and this, so a back-off can still
+     *                     be written
      * @param backoff      back-off and budget
      */
     public record Settings(Duration eventWait, Duration sendWindow, Duration callTime, Duration writeReserve,
-                           Backoff backoff) {
+                           Duration idleLimit, Backoff backoff) {
     }
 
     /**
@@ -231,8 +234,10 @@ public class PipelineWorker {
     /**
      * The save (FR-025, FR-027): the row has been read. With a spent budget (a retry of the save, or a
      * reference data read that has backed off) the row fails with no call. Otherwise reference data's
-     * notepad definitions of the template's short codes are read as the submitter (once per batch), the draft is built and the save recorded as sent at
-     * the version read plus one; a retry of a save shown not sent reuses the attempt's id.
+     * notepad definitions of the template's short codes are read as the submitter (once per short code per
+     * batch on each instance while held, answered by the monotonic deadline less the write reserve and the
+     * idle limit; later is a back-off), the draft is built and the save recorded as sent at the version
+     * read plus one; a retry of a save shown not sent reuses the attempt's id.
      */
     // The unreadable case names its pattern variable for the exhaustive switch; it carries nothing.
     @SuppressWarnings("PMD.UnusedLocalVariable")
@@ -247,8 +252,10 @@ public class PipelineWorker {
         } else {
             final List<TemplateLine> template = batches.shareBatch(row.ref().bulkId()).template();
             final List<String> shortCodes = template.stream().map(TemplateLine::shortCode).distinct().toList();
+            final long answerBy = row.deadlineNanos() - settings.writeReserve().toNanos()
+                    - settings.idleLimit().toNanos();
             switch (definitions.definitions(row.ref().bulkId(), shortCodes, row.batch().hearingDate(),
-                    row.batch().submitterId())) {
+                    row.batch().submitterId(), answerBy)) {
                 case QueryResult.Ok<Map<String, ResultDefinition>> read -> draft(row, template, read.value());
                 case QueryResult.Refused<Map<String, ResultDefinition>> refused -> settle(row,
                         FinalOutcome.NOT_PERMITTED, REFERENCE_DATA + STATUS + refused.status());

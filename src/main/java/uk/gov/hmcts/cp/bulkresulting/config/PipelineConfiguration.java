@@ -216,7 +216,7 @@ public class PipelineConfiguration {
         return new PipelineWorker(rows, commands, batches, definitions, readStep, new PermissionSweep(rows), rule, move,
                 new PipelineWorker.Settings(pipeline.eventWait(), pipeline.sendWindow(),
                         pipeline.connectTimeout().plus(pipeline.readTimeout()), pipeline.writeReserve(),
-                        new Backoff(pipeline.backoffSteps(), pipeline.backoffRepeat(), pipeline.backoffBudget())),
+                        pipeline.idleLimit(), new Backoff(pipeline.backoffSteps(), pipeline.backoffRepeat(), pipeline.backoffBudget())),
                 observer, clock.getIfAvailable(Clock::systemUTC));
     }
 

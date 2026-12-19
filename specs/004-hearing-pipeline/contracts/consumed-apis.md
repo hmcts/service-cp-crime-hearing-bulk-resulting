@@ -58,9 +58,10 @@ promptRef}`: `type` `HIDDEN` when the choice is `hidden`, else its `componentTyp
 else its `type` (as Manage Hearing's prompt choice patch types its form: a courtroom is `HCROOM`, not
 `INT`, and `hidden` is applied after the component type, so it wins), `label`, `value`, `welshValue` (only when the
 template prompt has one) and `promptId` (= the template prompt's `id`) as the template holds them. A
-name and address choice (`type` `NAMEADDRESS` or `ADDRESS`, with `children`) arrives as its parts:
+name and address choice (`type` `NAMEADDRESS` or `ADDRESS`, with `children`) arrives as its parts
+(a hidden one is refused, below):
 template prompts matching its `children[].promptRef` are grouped, at the first part's place, under one
-prompt `{type: the choice's type (`HIDDEN` when the choice is hidden), label: the choice's label, value: [parts], promptId: the choice's
+prompt `{type: the choice's type, label: the choice's label, value: [parts], promptId: the choice's
 code, promptRef: the choice's promptRef}`, each part written `{type: "TXT", label, value, welshValue,
 promptId, promptRef}`; nothing is inferred from `referenceDataKey`.
 Values are strings as the template holds them (DATE `yyyy-MM-dd`, FIXL the list text). That holds for
@@ -68,7 +69,9 @@ the types the bulk results use (TXT, FIXL, INT, DATE, TIME and the name and addr
 flat prompts are never copied in as they are. Typed values (BOOLEAN, YESBOX, DURATION, FIXLM, FIXLOM),
 the ONEOF wrapper and child lines come with AECB in 008, which specifies their draft form from the same
 notepad answer; until then a template prompt of a one-of choice (`componentType` `ONEOF`, matched by
-its own or a child's `promptRef`) makes the line undraftable (`failure=one-of-prompt`). A template line
+its own or a child's `promptRef`) makes the line undraftable (`failure=one-of-prompt`), and so does a
+part of a hidden name and address choice (`failure=hidden-address-prompt`): Manage Hearing never builds a
+hidden choice as an address group, and its share would write the parts as `[object Object]`. A template line
 whose short code has no definition on the date (`failure=definition-missing`) or whose answer names
 another definition than the line's `resultDefinitionId` (`failure=definition-mismatch`), or a prompt
 with no prompt choice (`failure=definition-prompt-missing`), cannot be drafted: the row becomes
@@ -113,10 +116,15 @@ while the answer is held: a usable answer (a definition or none) is held in memo
 and date for the back-off budget (15 min) and shared by the batch's hearings, including those asking at
 once; after the budget, a restart, an eviction (at most 10,000 answers are held) or on another instance
 it is read again. A failed read is not held, nor is a read that ends in an unexpected error, which is
-unreadable for every caller sharing it. The short codes not yet held are read in parallel, at most
-`CP_PARALLELISM` at once, so the save spends about one query's time on reference data and the start-up
-rule on query timeouts (above) still holds; the first short code, in template order, whose read fails
-gives the save's call result (FR-034). An answer whose
+unreadable for every caller sharing it, nor an interrupted one (`failure=interrupted`, unavailable). The
+short codes not yet held are read in parallel, at most `CP_PARALLELISM` at once across the instance (one
+limit shared by every worker), so the save spends about one query's time on reference data and the
+start-up rule on query timeouts (above) still holds. The run waits for the answers only until its
+answer-by time, the monotonic processing deadline less the write reserve and the idle limit: an answer
+not in by then is unavailable (`failure=deadline`, a back-off with time left to write it), while the read
+goes on and a usable answer is held for the next run. The first short code, in template order, whose
+read fails gives the save's call result (FR-034); the run still waits, to the same time, for the reads
+it started itself, and never cancels a shared read. An answer whose
 `resultDefinitionId` is not the template line's, or no definition, → TECHNICAL_FAILURE (TEMPLATE_LINK).
 
 | Query | Path | Accept | Fields read |

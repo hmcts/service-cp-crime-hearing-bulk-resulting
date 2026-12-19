@@ -11,7 +11,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
@@ -42,9 +46,15 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ResultDefinitions;
  * for the back-off budget, and hearings of the batch asking at once share the one call; a restart, an
  * eviction or another instance reads again. A failed read is not held, so the next run asks again; a
  * read that ends in an unexpected exception is unreadable for every caller sharing it, and is not held
- * either. The short codes of one call not yet held are read in parallel, on virtual threads, at most the
- * Common Platform parallelism at once, so a save with no more uncached short codes than that spends
- * about one query's time on reference data. {@link #definition} is the single uncached call.</p>
+ * either; an interrupted read is unavailable ({@code failure=interrupted}). The short codes not yet held
+ * are read in parallel, on virtual threads, at most the Common Platform parallelism at once across the
+ * whole instance (one limit shared by every worker), so a save with no more uncached short codes than
+ * that spends about one query's time on reference data. A caller waits for each answer only until its
+ * answer-by time: an answer not in by then is unavailable ({@code failure=deadline}), so the run backs
+ * off with time left to write; the read goes on, and a usable answer is held for the next run. Once a
+ * short code's answer, in template order, has failed, the call still waits (to the same time) for the
+ * reads it started itself before giving that failure; shared reads are never cancelled.
+ * {@link #definition} is the single uncached call.</p>
  */
 public class NotepadDefinitionsClient implements ResultDefinitions {
 
@@ -57,11 +67,15 @@ public class NotepadDefinitionsClient implements ResultDefinitions {
     private static final String CODE = "code";
     private static final long MAX_HELD = 10_000;
     private static final String DEFINITION_ID = "resultDefinitionId";
+    private static final String DEADLINE = "failure=deadline";
+    private static final String INTERRUPTED = "failure=interrupted";
+    private static final Pattern CANONICAL_UUID = Pattern.compile(
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
     private static final Logger LOGGER = LoggerFactory.getLogger(NotepadDefinitionsClient.class);
 
     private final PipelineQueryHttp http;
     private final Cache<Key, CompletableFuture<QueryResult<Optional<ResultDefinition>>>> answers;
-    private final int parallelism;
+    private final Semaphore permits;
 
     /**
      * Creates the client, telling the call hook of each attempt.
@@ -72,7 +86,7 @@ public class NotepadDefinitionsClient implements ResultDefinitions {
      * @param observer       the call hook
      * @param hold           how long a usable answer is held for its batch (the back-off budget)
      * @param ticker         the hold's time source
-     * @param parallelism    the most short codes of one call read at once
+     * @param parallelism    the most reads under way at once on this instance
      */
     public NotepadDefinitionsClient(final String baseUrl, final Duration connectTimeout, final Duration readTimeout,
                                     final CallObserver observer, final Duration hold, final Ticker ticker,
@@ -82,27 +96,30 @@ public class NotepadDefinitionsClient implements ResultDefinitions {
         }
         this.http = new PipelineQueryHttp(baseUrl, connectTimeout, readTimeout, DEPENDENCY, "save", observer);
         this.answers = Caffeine.newBuilder().ticker(ticker).expireAfterWrite(hold).maximumSize(MAX_HELD).build();
-        this.parallelism = parallelism;
+        this.permits = new Semaphore(parallelism);
     }
 
     @Override
     public QueryResult<Map<String, ResultDefinition>> definitions(final UUID bulkId, final List<String> shortCodes,
-                                                                  final LocalDate on, final UUID submitterId) {
-        final Semaphore permits = new Semaphore(parallelism);
+                                                                  final LocalDate on, final UUID submitterId,
+                                                                  final long answerByNanos) {
         // Every short code not yet held starts reading at once; the answers are then taken in template order.
-        final Map<Key, CompletableFuture<QueryResult<Optional<ResultDefinition>>>> pending = new LinkedHashMap<>();
+        final Map<Key, Pending> pending = new LinkedHashMap<>();
         shortCodes.stream().distinct().map(shortCode -> new Key(bulkId, shortCode, on))
-                .forEach(key -> pending.put(key, held(key, submitterId, permits)));
+                .forEach(key -> pending.put(key, held(key, submitterId)));
         final Map<String, ResultDefinition> definitions = new LinkedHashMap<>();
         QueryResult<Map<String, ResultDefinition>> failed = null;
-        for (final Map.Entry<Key, CompletableFuture<QueryResult<Optional<ResultDefinition>>>> entry
-                : pending.entrySet()) {
-            final QueryResult<Optional<ResultDefinition>> read = answer(entry.getValue());
-            if (read instanceof QueryResult.Ok<Optional<ResultDefinition>> ok) {
-                ok.value().ifPresent(definition -> definitions.put(entry.getKey().shortCode(), definition));
-            } else {
-                failed = failure(read);
-                break;
+        for (final Map.Entry<Key, Pending> entry : pending.entrySet()) {
+            if (failed == null) {
+                final QueryResult<Optional<ResultDefinition>> read = await(entry.getValue().answer(), answerByNanos);
+                if (read instanceof QueryResult.Ok<Optional<ResultDefinition>> ok) {
+                    ok.value().ifPresent(definition -> definitions.put(entry.getKey().shortCode(), definition));
+                } else {
+                    failed = failure(read);
+                }
+            } else if (entry.getValue().started()) {
+                // No read this call started outlives it: its answer is waited for (and held if usable).
+                await(entry.getValue().answer(), answerByNanos);
             }
         }
         return failed == null ? new QueryResult.Ok<>(Map.copyOf(definitions)) : failed;
@@ -128,22 +145,46 @@ public class NotepadDefinitionsClient implements ResultDefinitions {
 
     /**
      * The batch's held answer, or a read of it started on a virtual thread, which callers asking meanwhile
-     * share. The read's future is always completed, whatever the read throws, so no caller waits forever.
+     * share. The read's future is always completed, whatever the read or its start throws, so no caller
+     * waits forever.
      */
-    private CompletableFuture<QueryResult<Optional<ResultDefinition>>> held(final Key key, final UUID submitterId,
-                                                                            final Semaphore permits) {
+    // A failed start, of whatever kind, must complete the shared future before it is rethrown.
+    @SuppressWarnings("PMD.AvoidCatchingGenericException")
+    private Pending held(final Key key, final UUID submitterId) {
         final CompletableFuture<QueryResult<Optional<ResultDefinition>>> mine = new CompletableFuture<>();
         final CompletableFuture<QueryResult<Optional<ResultDefinition>>> theirs = answers.asMap().putIfAbsent(key, mine);
+        final Pending pending;
         if (theirs == null) {
-            Thread.ofVirtual().name("notepad-read").start(() -> fetch(key, submitterId, permits, mine));
+            try {
+                start(() -> fetch(key, submitterId, mine));
+            } catch (final Throwable notStarted) {
+                try {
+                    answers.asMap().remove(key, mine);
+                } finally {
+                    mine.completeExceptionally(notStarted);
+                }
+                throw notStarted;
+            }
+            pending = new Pending(mine, true);
+        } else {
+            pending = new Pending(theirs, false);
         }
-        return theirs == null ? mine : theirs;
+        return pending;
     }
 
-    /** One read for the hold; only a usable answer stays held. */
+    /**
+     * Starts one read on its own virtual thread.
+     *
+     * @param read the read
+     */
+    protected void start(final Runnable read) {
+        Thread.ofVirtual().name("notepad-read").start(read);
+    }
+
+    /** One read for the hold, under the instance's limit; only a usable answer stays held. */
     // Any failure of the read, expected or not, must complete the shared future, so none is let escape.
     @SuppressWarnings("PMD.AvoidCatchingGenericException")
-    private void fetch(final Key key, final UUID submitterId, final Semaphore permits,
+    private void fetch(final Key key, final UUID submitterId,
                        final CompletableFuture<QueryResult<Optional<ResultDefinition>>> mine) {
         QueryResult<Optional<ResultDefinition>> result = null;
         try {
@@ -155,14 +196,24 @@ public class NotepadDefinitionsClient implements ResultDefinitions {
             }
         } catch (final InterruptedException interrupted) {
             Thread.currentThread().interrupt();
+            result = new QueryResult.Unavailable<>(INTERRUPTED);
         } catch (final RuntimeException unexpected) {
             LOGGER.warn("Dependency {} notepad answer could not be read: {}", DEPENDENCY,
                     unexpected.getClass().getSimpleName());
         } finally {
+            complete(key, mine, result);
+        }
+    }
+
+    /** Completes a read's future; only a usable answer stays held. */
+    private void complete(final Key key, final CompletableFuture<QueryResult<Optional<ResultDefinition>>> mine,
+                          final QueryResult<Optional<ResultDefinition>> result) {
+        try {
             if (!(result instanceof QueryResult.Ok)) {
                 // Removed before completing, so only the callers already waiting share the failure.
                 answers.asMap().remove(key, mine);
             }
+        } finally {
             if (result == null) {
                 mine.completeExceptionally(new IllegalStateException("The notepad read ended with no answer"));
             } else {
@@ -171,11 +222,25 @@ public class NotepadDefinitionsClient implements ResultDefinitions {
         }
     }
 
-    /** A read's answer; one that ended with no answer is unreadable. */
-    private static QueryResult<Optional<ResultDefinition>> answer(
-            final CompletableFuture<QueryResult<Optional<ResultDefinition>>> read) {
-        final QueryResult<Optional<ResultDefinition>> unreadable = new QueryResult.Unreadable<>();
-        return read.handle((result, failure) -> failure == null && result != null ? result : unreadable).join();
+    /**
+     * A read's answer, waited for until the answer-by time: one not in by then is unavailable
+     * ({@code failure=deadline}), an interrupted wait is unavailable ({@code failure=interrupted}, the flag
+     * kept), and one that ended with no answer is unreadable.
+     */
+    private static QueryResult<Optional<ResultDefinition>> await(
+            final CompletableFuture<QueryResult<Optional<ResultDefinition>>> read, final long answerByNanos) {
+        QueryResult<Optional<ResultDefinition>> answer;
+        try {
+            answer = read.get(Math.max(0, answerByNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
+        } catch (final TimeoutException late) {
+            answer = new QueryResult.Unavailable<>(DEADLINE);
+        } catch (final InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            answer = new QueryResult.Unavailable<>(INTERRUPTED);
+        } catch (final ExecutionException noAnswer) {
+            answer = new QueryResult.Unreadable<>();
+        }
+        return answer;
     }
 
     // The unreadable and usable cases name their pattern variables for the exhaustive switch; they carry nothing.
@@ -244,8 +309,17 @@ public class NotepadDefinitionsClient implements ResultDefinitions {
         return items;
     }
 
+    /** A UUID in its canonical 8-4-4-4-12 hexadecimal form, either case; any other form is unreadable. */
     private static UUID uuid(final JsonNode node, final String field) {
-        return JsonFields.uuid(node, field).orElseThrow(UnreadableAnswerException::new);
+        final JsonNode value = node.get(field);
+        if (value == null || !value.isString() || !CANONICAL_UUID.matcher(value.asString()).matches()) {
+            throw new UnreadableAnswerException();
+        }
+        return UUID.fromString(value.asString());
+    }
+
+    /** A short code's answer as this call waits for it, and whether this call started its read. */
+    private record Pending(CompletableFuture<QueryResult<Optional<ResultDefinition>>> answer, boolean started) {
     }
 
     /** What a held answer is for: one short code of one batch on its date. */

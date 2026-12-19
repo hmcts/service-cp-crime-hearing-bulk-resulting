@@ -13,7 +13,8 @@ public sealed interface DraftPrompt permits DraftPrompt.Single, DraftPrompt.Grou
     /**
      * A single prompt, or one part of a group.
      *
-     * @param type       the prompt choice's component type, else its type ({@code TXT} for a part)
+     * @param type       {@code HIDDEN} for a hidden prompt choice, else its component type, else its type
+     *                   ({@code TXT} for a part)
      * @param label      the template prompt's label
      * @param value      the template prompt's value, as the template holds it
      * @param welshValue the template prompt's Welsh value; null when absent
@@ -32,7 +33,8 @@ public sealed interface DraftPrompt permits DraftPrompt.Single, DraftPrompt.Grou
     /**
      * The parts of a name and address, at the first part's place.
      *
-     * @param type      the prompt choice's type ({@code NAMEADDRESS} or {@code ADDRESS})
+     * @param type      the prompt choice's type ({@code NAMEADDRESS} or {@code ADDRESS}); a hidden choice is
+     *                  never grouped (its line is undraftable)
      * @param label     the prompt choice's label
      * @param parts     the parts, in template order
      * @param promptId  the prompt choice's code

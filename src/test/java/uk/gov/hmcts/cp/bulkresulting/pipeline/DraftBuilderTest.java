@@ -427,15 +427,11 @@ class DraftBuilderTest {
         @Test
         void a_hidden_choice_should_be_typed_hidden_as_manage_hearing_types_it_whatever_its_component_type() {
             final UUID room = UUID.fromString("30000000-0000-4000-8000-000000000003");
-            final UUID addressPrompt = UUID.fromString("30000000-0000-4000-8000-000000000002");
             final List<TemplateLine> template = List.of(line(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE",
-                    List.of(prompt(room, "HCROOM", "Courtroom 02"), prompt(PROMPT_ID, "secret", "Synthetic"),
-                            prompt(addressPrompt, "payeeAddress1", "1 Synthetic Street"))));
+                    List.of(prompt(room, "HCROOM", "Courtroom 02"), prompt(PROMPT_ID, "secret", "Synthetic"))));
             final Map<String, ResultDefinition> definitions = Map.of("ONE", definition(PARENT_DEFINITION, List.of(),
                     new ResultDefinition.PromptChoice(room, "HCROOM", "Courtroom", "INT", "HCROOM", true, List.of()),
-                    new ResultDefinition.PromptChoice(PROMPT_ID, "secret", "Secret", "TXT", null, true, List.of()),
-                    new ResultDefinition.PromptChoice(addressPrompt, "payee", "Payee", "ADDRESS", null, true,
-                            List.of("payeeAddress1"))));
+                    new ResultDefinition.PromptChoice(PROMPT_ID, "secret", "Secret", "TXT", null, true, List.of())));
 
             final List<DraftLine> lines = built(DraftBuilder.lines(ROW, oneOffence(), template, definitions,
                     ORDERED));
@@ -443,9 +439,20 @@ class DraftBuilderTest {
             final JsonNode prompts = body(lines, 1).path("resultLines").path(lines.getFirst().resultLineId().toString())
                     .path("resultPrompts");
             assertThat(prompts.valueStream().map(prompt -> prompt.path("type").asString()).toList())
-                    .containsExactly("HIDDEN", "HIDDEN", "HIDDEN");
-            assertThat(prompts.get(2).path("value").get(0).path("type").asString()).as("a part stays TXT")
-                    .isEqualTo("TXT");
+                    .containsExactly("HIDDEN", "HIDDEN");
+        }
+
+        @Test
+        void a_part_of_a_hidden_name_and_address_choice_should_be_undraftable() {
+            final UUID addressPrompt = UUID.fromString("30000000-0000-4000-8000-000000000002");
+            final List<TemplateLine> template = List.of(line(FIRST_LINE, List.of(), PARENT_DEFINITION, "ONE",
+                    List.of(prompt(addressPrompt, "payeeAddress1", "1 Synthetic Street"))));
+            final Map<String, ResultDefinition> definitions = Map.of("ONE", definition(PARENT_DEFINITION, List.of(),
+                    new ResultDefinition.PromptChoice(addressPrompt, "payee", "Payee", "ADDRESS", null, true,
+                            List.of("payeeAddress1"))));
+
+            assertThat(DraftBuilder.lines(ROW, oneOffence(), template, definitions, ORDERED))
+                    .isEqualTo(new DraftBuilder.Undraftable("failure=hidden-address-prompt"));
         }
 
         @Test

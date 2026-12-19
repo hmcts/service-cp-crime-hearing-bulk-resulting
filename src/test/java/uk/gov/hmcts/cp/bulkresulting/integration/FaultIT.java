@@ -277,7 +277,7 @@ class FaultIT {
                 Loopback.baseUrl(WIREMOCK), CONNECT, READ, new NoOpCallObserver(), backoff.budget(),
                 Ticker.systemTicker(), 10), readStep, new PermissionSweep(rows), rule,
                 new UnreachableUnconfirmedMove(), new PipelineWorker.Settings(EVENT_WAIT, sendWindow,
-                        CONNECT.plus(READ), RESERVE, backoff), new NoOpPipelineObserver(), Clock.systemUTC());
+                        CONNECT.plus(READ), RESERVE, IDLE, backoff), new NoOpPipelineObserver(), Clock.systemUTC());
     }
 
     /** Hearing's commands, at WireMock. */
@@ -783,6 +783,28 @@ class FaultIT {
                     .param("h", hearing).query(Double.class).single();
             assertThat(dueIn).as("due at the budget's end (10 s), not after the first step (1 min)")
                     .isCloseTo(10.0, within(0.5));
+        }
+
+        @Test
+        void a_reference_data_answer_not_in_by_the_answer_by_time_should_back_the_save_off_not_lose_the_write() {
+            // D is 2 s away, so the answers must be in within 0.5 s (less the 1 s write reserve and 0.5 s idle
+            // limit); reference data answers after 1.5 s, inside its own 2 s read timeout.
+            WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).willReturn(okJson(PipelineRows.DEFINITIONS)
+                    .withFixedDelay(1500)));
+            jdbc.sql("""
+                            UPDATE bulk_resulting_hearing
+                               SET status = 'IN_PROGRESS', step = 'READ', version_read = 0, recheck_passed_at = now(),
+                                   step_started_at = NULL, attempts = 0
+                             WHERE hearing_id = :h""")
+                    .param("h", hearing).update();
+            final FaultyRows rows = store(Duration.ofSeconds(2), RESERVE, IDLE);
+
+            worker(rows, commands(), WAIT).run(claim(rows));
+
+            assertThat(stored()).containsEntry("step", "READ").containsEntry("attempts", 1)
+                    .containsEntry("unclaimed", true)
+                    .containsEntry("failure_detail", "step=save;dependency=referencedata;failure=deadline");
+            WIREMOCK.verify(0, postRequestedFor(urlPathMatching(COMMANDS_PATH + ".*")));
         }
     }
 

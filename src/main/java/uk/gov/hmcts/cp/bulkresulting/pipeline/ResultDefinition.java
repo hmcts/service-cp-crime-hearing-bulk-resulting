@@ -87,16 +87,6 @@ public record ResultDefinition(UUID id, String resultDefinitionGroup, List<Promp
         }
 
         /**
-         * The type of a name and address group in the draft: {@code HIDDEN} for a hidden choice, else the
-         * choice's type.
-         *
-         * @return the group's type
-         */
-        public String groupType() {
-            return hidden ? HIDDEN : type;
-        }
-
-        /**
          * Whether the choice is a name and address whose parts arrive as their own prompts.
          *
          * @return true for a {@code NAMEADDRESS} or {@code ADDRESS} choice with children

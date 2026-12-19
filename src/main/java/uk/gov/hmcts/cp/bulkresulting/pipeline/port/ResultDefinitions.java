@@ -15,15 +15,19 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.ResultDefinition;
 public interface ResultDefinitions {
 
     /**
-     * The definitions of the given short codes on the date, one read per short code per batch; a short code
-     * with no definition on the date is absent. The first short code whose read fails gives the result.
+     * The definitions of the given short codes on the date, one read per short code per batch on each
+     * instance while the answer is held; a short code with no definition on the date is absent. The first
+     * short code, in template order, whose read fails gives the result; an answer not in by the answer-by
+     * time is unavailable ({@code failure=deadline}).
      *
-     * @param bulkId      the batch, whose reads are shared by its hearings
-     * @param shortCodes  the template's distinct short codes, in template order
-     * @param on          the batch's hearing date
-     * @param submitterId the submitter, sent as {@code CJSCPPUID}
+     * @param bulkId        the batch, whose reads are shared by its hearings
+     * @param shortCodes    the template's distinct short codes, in template order
+     * @param on            the batch's hearing date
+     * @param submitterId   the submitter, sent as {@code CJSCPPUID}
+     * @param answerByNanos the {@link System#nanoTime()} by which the answers must be in, so the run still
+     *                      has time to write
      * @return the definitions by short code, or why there are none
      */
     QueryResult<Map<String, ResultDefinition>> definitions(UUID bulkId, List<String> shortCodes, LocalDate on,
-                                                           UUID submitterId);
+                                                           UUID submitterId, long answerByNanos);
 }

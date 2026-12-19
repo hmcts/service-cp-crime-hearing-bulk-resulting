@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
@@ -67,6 +68,7 @@ class PipelineWorkerTest {
     private static final Duration WINDOW = Duration.ofSeconds(5);
     private static final Duration CALL_TIME = Duration.ofSeconds(17);
     private static final Duration RESERVE = Duration.ofSeconds(5);
+    private static final Duration IDLE = Duration.ofSeconds(2);
     /** A whole call, then the write reserve, must fit before the deadline: the request may run to D less the reserve. */
     private static final Duration TIME_LEFT_NEEDED = CALL_TIME.plus(RESERVE);
     private static final Backoff BACKOFF = new Backoff(List.of(Duration.ofSeconds(5), Duration.ofSeconds(10)),
@@ -114,7 +116,7 @@ class PipelineWorkerTest {
     @BeforeEach
     void setUp() {
         worker = new PipelineWorker(rows, commands, batches, definitions, readStep, new PermissionSweep(rows), rule, move,
-                new PipelineWorker.Settings(WAIT, WINDOW, CALL_TIME, RESERVE, BACKOFF), observer, CLOCK);
+                new PipelineWorker.Settings(WAIT, WINDOW, CALL_TIME, RESERVE, IDLE, BACKOFF), observer, CLOCK);
     }
 
     private void shareable(final PipelineRow row, final boolean retry) {
@@ -125,7 +127,8 @@ class PipelineWorkerTest {
 
     private void definitionsRead(final QueryResult<Map<String, ResultDefinition>> answer) {
         when(batches.shareBatch(PipelineFixtures.BULK)).thenReturn(new ShareBatch(TEMPLATE, CLERK));
-        when(definitions.definitions(PipelineFixtures.BULK, List.of("PARENT", "CHILD"), DAY, SUBMITTER))
+        when(definitions.definitions(eq(PipelineFixtures.BULK), eq(List.of("PARENT", "CHILD")), eq(DAY), eq(SUBMITTER),
+                anyLong()))
                 .thenReturn(answer);
     }
 
@@ -178,7 +181,7 @@ class PipelineWorkerTest {
             worker.run(row);
 
             final InOrder order = inOrder(definitions, rows, commands);
-            order.verify(definitions).definitions(any(), any(), any(), any());
+            order.verify(definitions).definitions(any(), any(), any(), any(), anyLong());
             order.verify(rows).recordSaveSent(row, saveId(), WAIT);
             order.verify(rows).mayStillSend(row, 4, false, TIME_LEFT_NEEDED);
             final ArgumentCaptor<SendWindow> window = ArgumentCaptor.forClass(SendWindow.class);
@@ -314,6 +317,30 @@ class PipelineWorkerTest {
 
             verifyNoInteractions(commands);
             verify(rows).finish(row, 3, FinalOutcome.NOT_PERMITTED, "step=save;dependency=referencedata;status=403");
+        }
+
+        @Test
+        void the_definitions_should_be_answered_by_the_deadline_less_the_write_reserve_and_the_idle_limit() {
+            savable(row, false);
+            when(commands.save(any(), any())).thenReturn(new CallResult.Accepted());
+            when(rows.release(row, 4)).thenReturn(true);
+
+            worker.run(row);
+
+            verify(definitions).definitions(PipelineFixtures.BULK, List.of("PARENT", "CHILD"), DAY, SUBMITTER,
+                    row.deadlineNanos() - RESERVE.toNanos() - IDLE.toNanos());
+        }
+
+        @Test
+        void reference_data_not_in_by_the_answer_by_time_should_back_off_with_no_command() {
+            definitionsRead(new QueryResult.Unavailable<>("failure=deadline"));
+            when(rows.backOff(any(), any(), any(), any(), anyBoolean())).thenReturn(true);
+
+            worker.run(row);
+
+            verifyNoInteractions(commands);
+            verify(rows).backOff(row, Duration.ofSeconds(5), Duration.ofMinutes(15),
+                    "step=save;dependency=referencedata;failure=deadline", true);
         }
 
         @Test

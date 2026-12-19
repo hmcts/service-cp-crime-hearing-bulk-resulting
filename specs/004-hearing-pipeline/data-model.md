@@ -121,8 +121,9 @@ same statement (003's `updatedAt`); 005 and 006 do the same.
 `;failure=<timeout|connection-refused|reset|send-window|unreadable|shared-flag-without-lines|permission-withdrawn>`
 (`send-window`: the write guard's own exception, a command not sent). `<name>` is `hearing`,
 `usersgroups` or, for the save's notepad definitions read, `referencedata`. The save also writes
-`step=save;dependency=referencedata;failure=<definition-missing|definition-mismatch|definition-prompt-missing|one-of-prompt|child-rule-missing>`
-with TECHNICAL_FAILURE (TEMPLATE_LINK), before any command is sent, and a command not sent because the
+`step=save;dependency=referencedata;failure=<definition-missing|definition-mismatch|definition-prompt-missing|one-of-prompt|hidden-address-prompt|child-rule-missing>`
+with TECHNICAL_FAILURE (TEMPLATE_LINK), before any command is sent; its back-off can carry
+`failure=deadline` (the notepad answers not in by the run's answer-by time) or `failure=interrupted`; and a command not sent because the
 pre-send check found too little time left writes `step=<step>;failure=pre-send-check` (no dependency).
 `permission-withdrawn` is written only with `step=read;dependency=usersgroups` (FR-018, FR-018b): the
 access re-check's row and every row its permission sweep withdraws carry the same detail. A back-off writes it

@@ -22,12 +22,17 @@ import java.net.ServerSocket;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterAll;
@@ -62,6 +67,7 @@ class NotepadDefinitionsClientTest {
     private static final LocalDate ON = LocalDate.of(2026, 12, 1);
     private static final Duration HOLD = Duration.ofMinutes(15);
     private static final int PARALLELISM = 10;
+    private static final Duration ANSWER_BY = Duration.ofSeconds(30);
     private static final UUID PARENT = UUID.fromString("20000000-0000-4000-8000-000000000001");
     private static final UUID CHILD = UUID.fromString("20000000-0000-4000-8000-000000000002");
     private static final UUID DATE_PROMPT = UUID.fromString("40000000-0000-4000-8000-000000000001");
@@ -221,6 +227,14 @@ class NotepadDefinitionsClientTest {
         }
 
         @Test
+        void a_canonical_uuid_in_either_case_should_be_read() {
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT.toString().toUpperCase(Locale.ROOT) + "\"}"));
+
+            assertThat(read()).isEqualTo(new QueryResult.Ok<>(Optional.of(new ResultDefinition(PARENT, null, List.of(),
+                    List.of()))));
+        }
+
+        @Test
         void a_hidden_choice_should_be_read_as_hidden() {
             answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
                     + DATE_PROMPT + "\", \"promptRef\": \"secret\", \"label\": \"Secret\", \"type\": \"TXT\","
@@ -243,6 +257,11 @@ class NotepadDefinitionsClientTest {
         @ParameterizedTest
         @ValueSource(strings = {"[]", "\"text\"",
             "{\"resultDefinitionId\": \"not-a-uuid\"}", "{\"resultDefinitionId\": \"\"}",
+            "{\"resultDefinitionId\": \"1-1-1-1-1\"}",
+            "{\"resultDefinitionId\": \"20000000-0000-4000-8000-00000000000g\"}",
+            "{\"resultDefinitionId\": \"{20000000-0000-4000-8000-000000000001}\"}",
+            "{\"resultDefinitionId\": \"20000000-0000-4000-8000-000000000001\","
+                + " \"childResultDefinitions\": [{\"code\": \"2-0-0-0-2\", \"ruleType\": \"optional\"}]}",
             "{\"resultDefinitionId\": \" \"}", "{\"resultDefinitionId\": 7}",
             "{\"resultDefinitionId\": \"20000000-0000-4000-8000-000000000001\", \"promptChoices\": [{\"code\":"
                 + " \"30000000-0000-4000-8000-000000000001\", \"type\": \"NAMEADDRESS\", \"children\": [{}]}]}",
@@ -317,65 +336,11 @@ class NotepadDefinitionsClientTest {
     }
 
     @Nested
-    class UnexpectedFailure {
-
-        /** A client whose first read ends in an exception the transport does not classify. */
-        private NotepadDefinitionsClient failingOnce(final AtomicInteger reads) {
-            return new NotepadDefinitionsClient(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(2),
-                    Duration.ofSeconds(5), observer, HOLD, ticker, PARALLELISM) {
-                @Override
-                public QueryResult<Optional<ResultDefinition>> definition(final String shortCode,
-                                                                          final LocalDate orderedDate,
-                                                                          final UUID submitterId) {
-                    if (reads.getAndIncrement() == 0) {
-                        sleep();
-                        throw new IllegalStateException("unexpected");
-                    }
-                    return new QueryResult.Ok<>(Optional.empty());
-                }
-            };
-        }
-
-        private static void sleep() {
-            try {
-                Thread.sleep(300);
-            } catch (final InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-            }
-        }
-
-        @Test
-        void an_unexpected_exception_should_never_leave_a_caller_waiting_and_should_not_be_held() {
-            final AtomicInteger reads = new AtomicInteger();
-            final NotepadDefinitionsClient failing = failingOnce(reads);
-
-            assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
-                try (ExecutorService pool = Executors.newFixedThreadPool(3)) {
-                    final List<CompletableFuture<QueryResult<Map<String, ResultDefinition>>>> asked = List.of(
-                            CompletableFuture.supplyAsync(() -> failing.definitions(BULK, List.of("BWTD"), ON,
-                                    SUBMITTER), pool),
-                            CompletableFuture.supplyAsync(() -> failing.definitions(BULK, List.of("BWTD"), ON,
-                                    SUBMITTER), pool),
-                            CompletableFuture.supplyAsync(() -> failing.definitions(BULK, List.of("BWTD"), ON,
-                                    SUBMITTER), pool));
-                    assertThat(asked).allSatisfy(each -> assertThat(each.get())
-                            .isEqualTo(new QueryResult.Unreadable<>()));
-                }
-                assertThat(failing.definitions(BULK, List.of("BWTD"), ON, SUBMITTER)).as("read again, not held")
-                        .isEqualTo(new QueryResult.Ok<>(Map.of()));
-                assertThat(failing.definitions(BULK, List.of("BWTD"), ON, SUBMITTER)).as("the usable answer held")
-                        .isEqualTo(new QueryResult.Ok<>(Map.of()));
-            });
-            assertThat(reads.get()).isEqualTo(2);
-        }
-    }
-
-    @Nested
     class HeldPerBatch {
 
         private QueryResult<Map<String, ResultDefinition>> definitions(final UUID bulkId,
                                                                        final List<String> shortCodes) {
-            return notepad.definitions(bulkId, shortCodes, ON, SUBMITTER);
+            return notepad.definitions(bulkId, shortCodes, ON, SUBMITTER, System.nanoTime() + ANSWER_BY.toNanos());
         }
 
         @Test
@@ -452,21 +417,11 @@ class NotepadDefinitionsClientTest {
         }
 
         @Test
-        void a_malformed_answer_asked_for_at_once_should_be_unreadable_for_every_caller_and_not_held() {
+        void a_malformed_answer_should_be_unreadable_and_not_held() {
             answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
-                    + ADDRESS_PROMPT + "\", \"type\": \"NAMEADDRESS\", \"children\": [{}]}]}").withFixedDelay(300));
+                    + ADDRESS_PROMPT + "\", \"type\": \"NAMEADDRESS\", \"children\": [{}]}]}"));
 
-            assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
-                try (ExecutorService pool = Executors.newFixedThreadPool(4)) {
-                    final List<CompletableFuture<QueryResult<Map<String, ResultDefinition>>>> asked = List.of(
-                            CompletableFuture.supplyAsync(() -> definitions(BULK, List.of("BWTD")), pool),
-                            CompletableFuture.supplyAsync(() -> definitions(BULK, List.of("BWTD")), pool),
-                            CompletableFuture.supplyAsync(() -> definitions(BULK, List.of("BWTD")), pool));
-
-                    assertThat(asked).allSatisfy(each -> assertThat(each.get())
-                            .isEqualTo(new QueryResult.Unreadable<>()));
-                }
-            });
+            assertThat(definitions(BULK, List.of("BWTD"))).isEqualTo(new QueryResult.Unreadable<>());
             answer(okJson(BODY));
 
             assertThat(definitions(BULK, List.of("BWTD"))).isEqualTo(new QueryResult.Ok<>(Map.of("BWTD", DEFINITION)));
@@ -475,51 +430,293 @@ class NotepadDefinitionsClientTest {
         }
 
         @Test
-        void the_short_codes_not_yet_held_should_be_read_in_parallel() {
-            final List<String> shortCodes = List.of("AAAA", "BBBB", "CCCC", "DDDD");
-            shortCodes.forEach(shortCode -> answer(shortCode, okJson(UNRESOLVED).withFixedDelay(1000)));
-
-            final long started = System.nanoTime();
-            assertThat(definitions(BULK, shortCodes)).isEqualTo(new QueryResult.Ok<>(Map.of()));
-
-            assertThat(Duration.ofNanos(System.nanoTime() - started)).as("about one read's time, not four")
-                    .isLessThan(Duration.ofMillis(3000));
-            assertThat(shortCodes).allSatisfy(shortCode -> assertThat(reads(shortCode)).isEqualTo(1));
-        }
-
-        @Test
-        void at_most_the_parallelism_should_be_read_at_once() {
-            notepad = client(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(5), 2);
-            final List<String> shortCodes = List.of("AAAA", "BBBB", "CCCC", "DDDD");
-            shortCodes.forEach(shortCode -> answer(shortCode, okJson(UNRESOLVED).withFixedDelay(500)));
-
-            final long started = System.nanoTime();
-            assertThat(definitions(BULK, shortCodes)).isEqualTo(new QueryResult.Ok<>(Map.of()));
-
-            assertThat(Duration.ofNanos(System.nanoTime() - started)).as("two rounds of two")
-                    .isGreaterThanOrEqualTo(Duration.ofMillis(950));
-        }
-
-        @Test
         void a_parallelism_below_1_should_be_refused() {
             assertThatThrownBy(() -> client(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(5), 0))
                     .isInstanceOf(IllegalArgumentException.class);
         }
 
-        @Test
-        void hearings_of_a_batch_asking_at_once_should_share_one_read() throws Exception {
-            answer(okJson(BODY).withFixedDelay(300));
-            try (ExecutorService pool = Executors.newFixedThreadPool(4)) {
-                final List<CompletableFuture<QueryResult<Map<String, ResultDefinition>>>> asked = List.of(
-                        CompletableFuture.supplyAsync(() -> definitions(BULK, List.of("BWTD")), pool),
-                        CompletableFuture.supplyAsync(() -> definitions(BULK, List.of("BWTD")), pool),
-                        CompletableFuture.supplyAsync(() -> definitions(BULK, List.of("BWTD")), pool),
-                        CompletableFuture.supplyAsync(() -> definitions(BULK, List.of("BWTD")), pool));
+    }
 
-                assertThat(asked).allSatisfy(each -> assertThat(each.get())
-                        .isEqualTo(new QueryResult.Ok<>(Map.of("BWTD", DEFINITION))));
+    /**
+     * Reads whose timing the test decides: each short code's read runs the script given for it, so overlap,
+     * order and failures are set by latches, never by sleeps or wall-clock bounds.
+     */
+    @Nested
+    class Concurrency {
+
+        private static final long WAIT_SECONDS = 10;
+        private static final Script NONE = () -> new QueryResult.Ok<>(Optional.empty());
+
+        private final Map<String, Script> scripts = new ConcurrentHashMap<>();
+        private final AtomicInteger inFlight = new AtomicInteger();
+        private final AtomicInteger peak = new AtomicInteger();
+        private final Map<String, AtomicInteger> calls = new ConcurrentHashMap<>();
+        private final List<Thread> readThreads = new CopyOnWriteArrayList<>();
+
+        /** What one short code's read does. */
+        @FunctionalInterface
+        private interface Script {
+            QueryResult<Optional<ResultDefinition>> run() throws InterruptedException;
+        }
+
+        private Scripted scripted(final int parallelism) {
+            return new Scripted(parallelism);
+        }
+
+        /** The client with its HTTP read replaced by the scripts. */
+        private final class Scripted extends NotepadDefinitionsClient {
+
+            private final AtomicInteger startFailures = new AtomicInteger();
+
+            Scripted(final int parallelism) {
+                super(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(2), Duration.ofSeconds(5), observer, HOLD, ticker,
+                        parallelism);
             }
-            assertThat(reads("BWTD")).isEqualTo(1);
+
+            @Override
+            public QueryResult<Optional<ResultDefinition>> definition(final String shortCode,
+                                                                      final LocalDate orderedDate,
+                                                                      final UUID submitterId) {
+                calls.computeIfAbsent(shortCode, code -> new AtomicInteger()).incrementAndGet();
+                peak.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
+                try {
+                    return scripts.getOrDefault(shortCode, NONE).run();
+                } catch (final InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                } finally {
+                    inFlight.decrementAndGet();
+                }
+            }
+
+            @Override
+            protected void start(final Runnable read) {
+                if (startFailures.getAndDecrement() > 0) {
+                    throw new OutOfMemoryError("synthetic: no thread");
+                }
+                final Thread thread = Thread.ofVirtual().unstarted(read);
+                readThreads.add(thread);
+                thread.start();
+            }
+
+            void failStarts(final int count) {
+                startFailures.set(count);
+            }
+        }
+
+        private static Script awaiting(final CountDownLatch started, final CountDownLatch release) {
+            return () -> {
+                started.countDown();
+                release.await();
+                return new QueryResult.Ok<>(Optional.empty());
+            };
+        }
+
+        private static long answerBy() {
+            return System.nanoTime() + ANSWER_BY.toNanos();
+        }
+
+        private int called(final String shortCode) {
+            return calls.getOrDefault(shortCode, new AtomicInteger()).get();
+        }
+
+        private static void await(final CountDownLatch latch) throws InterruptedException {
+            assertThat(latch.await(WAIT_SECONDS, TimeUnit.SECONDS)).as("reached in time").isTrue();
+        }
+
+        @Test
+        void callers_asking_at_once_should_share_one_read() throws Exception {
+            final CountDownLatch started = new CountDownLatch(1);
+            final CountDownLatch release = new CountDownLatch(1);
+            scripts.put("BWTD", awaiting(started, release));
+            final Scripted client = scripted(PARALLELISM);
+
+            try (ExecutorService pool = Executors.newFixedThreadPool(3)) {
+                final List<Future<QueryResult<Map<String, ResultDefinition>>>> asked = List.of(
+                        pool.submit(() -> client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy())),
+                        pool.submit(() -> client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy())),
+                        pool.submit(() -> client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy())));
+                await(started);
+                release.countDown();
+
+                assertThat(asked).allSatisfy(each -> assertThat(each.get(WAIT_SECONDS, TimeUnit.SECONDS))
+                        .isEqualTo(new QueryResult.Ok<>(Map.of())));
+            }
+            assertThat(called("BWTD")).isEqualTo(1);
+        }
+
+        @ParameterizedTest
+        @CsvSource({"10, 4", "2, 2"})
+        void the_reads_under_way_should_be_limited_across_the_instance(final int parallelism, final int expected)
+                throws Exception {
+            final CountDownLatch started = new CountDownLatch(expected);
+            final CountDownLatch release = new CountDownLatch(1);
+            List.of("AAAA", "BBBB", "CCCC", "DDDD").forEach(code -> scripts.put(code, awaiting(started, release)));
+            final Scripted client = scripted(parallelism);
+
+            try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+                final List<Future<QueryResult<Map<String, ResultDefinition>>>> asked = List.of(
+                        pool.submit(() -> client.definitions(BULK, List.of("AAAA", "BBBB"), ON, SUBMITTER, answerBy())),
+                        pool.submit(() -> client.definitions(OTHER_BULK, List.of("CCCC", "DDDD"), ON, SUBMITTER,
+                                answerBy())));
+                await(started);
+                assertThat(inFlight.get()).as("under way at once, both calls together").isEqualTo(expected);
+                release.countDown();
+
+                assertThat(asked).allSatisfy(each -> assertThat(each.get(WAIT_SECONDS, TimeUnit.SECONDS))
+                        .isEqualTo(new QueryResult.Ok<>(Map.of())));
+            }
+            assertThat(peak.get()).isEqualTo(expected);
+        }
+
+        @Test
+        void template_order_should_decide_whatever_order_the_reads_end_in() {
+            final CountDownLatch laterDone = new CountDownLatch(1);
+            scripts.put("LATER", () -> {
+                laterDone.countDown();
+                return new QueryResult.Refused<>(403);
+            });
+            scripts.put("ZZZZ", () -> {
+                laterDone.await();
+                return new QueryResult.Unavailable<>("status=503");
+            });
+
+            assertThat(scripted(PARALLELISM).definitions(BULK, List.of("BWTD", "ZZZZ", "LATER"), ON, SUBMITTER,
+                    answerBy())).isEqualTo(new QueryResult.Unavailable<>("status=503"));
+        }
+
+        @Test
+        void the_reads_a_call_started_should_be_waited_for_after_its_first_failure() {
+            final AtomicInteger ended = new AtomicInteger();
+            scripts.put("ZZZZ", () -> new QueryResult.Unavailable<>("status=503"));
+            scripts.put("LATER", () -> {
+                ended.incrementAndGet();
+                return new QueryResult.Ok<>(Optional.empty());
+            });
+            final Scripted client = scripted(PARALLELISM);
+
+            assertThat(client.definitions(BULK, List.of("ZZZZ", "LATER"), ON, SUBMITTER, answerBy()))
+                    .isEqualTo(new QueryResult.Unavailable<>("status=503"));
+            assertThat(ended.get()).as("the later read ended before the call returned").isEqualTo(1);
+            assertThat(client.definitions(BULK, List.of("LATER"), ON, SUBMITTER, answerBy()))
+                    .isEqualTo(new QueryResult.Ok<>(Map.of()));
+            assertThat(called("LATER")).as("and its usable answer held").isEqualTo(1);
+        }
+
+        @Test
+        void an_answer_not_in_by_the_answer_by_time_should_be_unavailable_and_held_for_the_next_run()
+                throws Exception {
+            final CountDownLatch started = new CountDownLatch(1);
+            final CountDownLatch release = new CountDownLatch(1);
+            scripts.put("BWTD", awaiting(started, release));
+            final Scripted client = scripted(PARALLELISM);
+
+            assertThat(client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, System.nanoTime()))
+                    .isEqualTo(new QueryResult.Unavailable<>("failure=deadline"));
+            await(started);
+            release.countDown();
+
+            assertThat(client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy()))
+                    .isEqualTo(new QueryResult.Ok<>(Map.of()));
+            assertThat(called("BWTD")).as("the read went on and its answer was held").isEqualTo(1);
+        }
+
+        @Test
+        void an_interrupted_wait_should_be_unavailable_and_keep_the_flag() throws Exception {
+            final CountDownLatch started = new CountDownLatch(1);
+            final CountDownLatch release = new CountDownLatch(1);
+            scripts.put("BWTD", awaiting(started, release));
+            final Scripted client = scripted(PARALLELISM);
+            final QueryResult<Map<String, ResultDefinition>> result;
+            final boolean flagKept;
+
+            Thread.currentThread().interrupt();
+            try {
+                result = client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy());
+            } finally {
+                flagKept = Thread.interrupted();
+            }
+            await(started);
+            release.countDown();
+
+            assertThat(result).isEqualTo(new QueryResult.Unavailable<>("failure=interrupted"));
+            assertThat(flagKept).isTrue();
+        }
+
+        @Test
+        void an_interrupted_read_should_be_unavailable_and_not_held() throws Exception {
+            final CountDownLatch started = new CountDownLatch(1);
+            final CountDownLatch release = new CountDownLatch(1);
+            scripts.put("AAAA", awaiting(started, release));
+            final Scripted client = scripted(1);
+
+            try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+                final Future<QueryResult<Map<String, ResultDefinition>>> asked = pool.submit(() -> client.definitions(
+                        BULK, List.of("AAAA", "BBBB"), ON, SUBMITTER, answerBy()));
+                await(started);
+                // AAAA holds the only permit, so BBBB's read is waiting for it; that wait is interrupted.
+                assertTimeoutPreemptively(Duration.ofSeconds(WAIT_SECONDS), () -> {
+                    while (readThreads.size() < 2) {
+                        Thread.onSpinWait();
+                    }
+                });
+                readThreads.get(1).interrupt();
+                release.countDown();
+
+                assertThat(asked.get(WAIT_SECONDS, TimeUnit.SECONDS))
+                        .isEqualTo(new QueryResult.Unavailable<>("failure=interrupted"));
+            }
+            assertThat(called("BBBB")).as("never read").isZero();
+            assertThat(client.definitions(BULK, List.of("BBBB"), ON, SUBMITTER, answerBy()))
+                    .isEqualTo(new QueryResult.Ok<>(Map.of()));
+            assertThat(called("BBBB")).as("not held, so read again").isEqualTo(1);
+        }
+
+        @Test
+        void an_unexpected_exception_should_be_unreadable_for_every_caller_and_not_held() throws Exception {
+            final CountDownLatch started = new CountDownLatch(1);
+            final CountDownLatch release = new CountDownLatch(1);
+            final AtomicInteger runs = new AtomicInteger();
+            scripts.put("BWTD", () -> {
+                if (runs.getAndIncrement() == 0) {
+                    started.countDown();
+                    release.await();
+                    throw new IllegalStateException("synthetic");
+                }
+                return new QueryResult.Ok<>(Optional.empty());
+            });
+            final Scripted client = scripted(PARALLELISM);
+
+            assertTimeoutPreemptively(Duration.ofSeconds(WAIT_SECONDS), () -> {
+                try (ExecutorService pool = Executors.newFixedThreadPool(3)) {
+                    final List<Future<QueryResult<Map<String, ResultDefinition>>>> asked = List.of(
+                            pool.submit(() -> client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy())),
+                            pool.submit(() -> client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy())));
+                    await(started);
+                    release.countDown();
+
+                    assertThat(asked).allSatisfy(each -> assertThat(each.get())
+                            .isEqualTo(new QueryResult.Unreadable<>()));
+                }
+            });
+            assertThat(client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy()))
+                    .isEqualTo(new QueryResult.Ok<>(Map.of()));
+            assertThat(called("BWTD")).as("read again, not held").isEqualTo(2);
+        }
+
+        @Test
+        void a_read_that_cannot_start_should_not_be_held_nor_leave_a_caller_waiting() {
+            final Scripted client = scripted(PARALLELISM);
+            client.failStarts(1);
+
+            assertTimeoutPreemptively(Duration.ofSeconds(WAIT_SECONDS), () -> {
+                assertThatThrownBy(() -> client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy()))
+                        .isInstanceOf(OutOfMemoryError.class);
+
+                assertThat(client.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, answerBy()))
+                        .isEqualTo(new QueryResult.Ok<>(Map.of()));
+            });
+            assertThat(called("BWTD")).isEqualTo(1);
         }
     }
 }
