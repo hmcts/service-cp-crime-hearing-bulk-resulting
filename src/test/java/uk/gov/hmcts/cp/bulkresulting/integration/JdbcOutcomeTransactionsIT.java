@@ -897,6 +897,74 @@ class JdbcOutcomeTransactionsIT {
         assertThat(failureCount(key)).isOne();
     }
 
+    @Test
+    void a_failure_counted_to_the_limit_on_a_row_whose_read_targets_cannot_be_read_should_stay_counted_and_logged() {
+        final UUID hearing = UUID.randomUUID();
+        atTheSave(hearing, "IN_PROGRESS", "");
+        jdbc.sql("UPDATE bulk_resulting_hearing SET read_targets = CAST(:t AS jsonb) WHERE hearing_id = :h")
+                .param("t", "[{\"caseId\": \"not-a-uuid\", \"defendants\": []}]").param("h", hearing).update();
+        final KeptEventKey key = keepSaved(hearing);
+        final JdbcKeptEventStore store = new JdbcKeptEventStore(jdbc, new TransactionTemplate(transactionManager),
+                Duration.ofMinutes(1), 1);
+        final List<ILoggingEvent> lines;
+
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+            assertThat(store.countFailure(key, Optional.empty())).isEqualTo("ERROR");
+            lines = capture.quietEvents();
+        }
+
+        assertThat(inbox(key)).containsEntry("state", "ERROR").containsEntry("reason", "FAILED_REPEATEDLY")
+                .containsEntry("failure_count", 1);
+        final List<ILoggingEvent> found = about(lines, key);
+        assertThat(found).as("the one line about the event, without the targets").hasSize(1);
+        assertThat(found.getFirst().getLevel()).isEqualTo(Level.WARN);
+        assertThat(found.getFirst().getFormattedMessage())
+                .isEqualTo("Kept event in ERROR: event=" + SAVED + ", reason=FAILED_REPEATEDLY");
+        assertThat(found.getFirst().getMDCPropertyMap()).containsEntry("hearingId", hearing.toString())
+                .containsEntry("batchRef", BATCH_REF.toString());
+    }
+
+    @Test
+    void a_failure_count_that_waits_past_its_lock_timeout_should_be_tried_again_and_counted_once() throws Exception {
+        final UUID hearing = UUID.randomUUID();
+        atTheSave(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepSaved(hearing);
+        final AtomicInteger retries = new AtomicInteger();
+        final CountDownLatch locked = new CountDownLatch(1);
+        final CountDownLatch released = new CountDownLatch(1);
+        final JdbcKeptEventStore store = new JdbcKeptEventStore(jdbc, new TransactionTemplate(transactionManager),
+                Duration.ofMinutes(1), 5, new NoOpTerminationPoints(),
+                new TransientLockRetry.Bounds(Duration.ofMillis(300), Duration.ofSeconds(10)),
+                new TransientLockRetry(retry -> {
+                    retries.incrementAndGet();
+                    // The other transaction lets go during the pause, after the first try's lock wait.
+                    released.countDown();
+                    Thread.sleep(200);
+                }));
+        try (ExecutorService other = Executors.newSingleThreadExecutor()) {
+            final Future<?> holding = other.submit(() -> new TransactionTemplate(transactionManager)
+                    .executeWithoutResult(status -> {
+                        jdbc.sql("SELECT 1 FROM bulk_event_inbox WHERE event_id = :e FOR UPDATE")
+                                .param("e", key.eventId()).query(Integer.class).single();
+                        locked.countDown();
+                        try {
+                            released.await(10, TimeUnit.SECONDS);
+                        } catch (final InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }));
+            assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+
+            assertThat(store.countFailure(key, Optional.empty())).isEqualTo("RECEIVED");
+            holding.get(10, TimeUnit.SECONDS);
+        } finally {
+            released.countDown();
+        }
+
+        assertThat(retries).as("one retry after the 55P03").hasValue(1);
+        assertThat(failureCount(key)).isOne();
+    }
+
     private Map<String, Object> inbox(final KeptEventKey key) {
         return jdbc.sql("SELECT state, reason, failure_count, next_apply_at, read_claim_token FROM bulk_event_inbox "
                 + "WHERE event_id = :e").param("e", key.eventId()).query().singleRow();

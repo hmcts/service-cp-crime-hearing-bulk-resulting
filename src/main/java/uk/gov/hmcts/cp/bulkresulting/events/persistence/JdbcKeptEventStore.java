@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.core.JacksonException;
 import uk.gov.hmcts.cp.bulkresulting.batch.ReadTargetsJson;
 import uk.gov.hmcts.cp.bulkresulting.events.KeptEvent;
 import uk.gov.hmcts.cp.bulkresulting.events.KeptEventKey;
@@ -21,6 +22,7 @@ import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpTerminationPoints;
 import uk.gov.hmcts.cp.bulkresulting.events.port.TerminationPoints;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
 
 /**
  * {@code bulk_event_inbox}. Stores only the ids, the correlation id's parts and the bounded payload
@@ -70,6 +72,7 @@ public class JdbcKeptEventStore implements KeptEventStore {
     private final int maxFailedApplications;
     private final TerminationPoints terminationPoints;
     private final TransientLockRetry.Bounds bounds;
+    private final TransientLockRetry retry;
 
     /**
      * Creates the store, with no termination points.
@@ -108,12 +111,32 @@ public class JdbcKeptEventStore implements KeptEventStore {
      * @param sweepInterval         how far a waiting or failed event's next application moves on
      * @param maxFailedApplications the failed applications that make an event ERROR
      * @param terminationPoints     told as the receipt and the failure count reach their named points
-     * @param bounds                the failure count's transaction's lock and idle-in-transaction timeouts
+     * @param bounds                the receipt's and the failure count's lock and idle-in-transaction timeouts
      */
     public JdbcKeptEventStore(final JdbcClient jdbcClient, final TransactionTemplate transactions,
                               final Duration sweepInterval, final int maxFailedApplications,
                               final TerminationPoints terminationPoints, final TransientLockRetry.Bounds bounds) {
+        this(jdbcClient, transactions, sweepInterval, maxFailedApplications, terminationPoints, bounds,
+                new TransientLockRetry(TransientLockRetry.JITTERED));
+    }
+
+    /**
+     * Creates the store with a given retry (its pause, for tests).
+     *
+     * @param jdbcClient            the JDBC client
+     * @param transactions          the transactions
+     * @param sweepInterval         how far a waiting or failed event's next application moves on
+     * @param maxFailedApplications the failed applications that make an event ERROR
+     * @param terminationPoints     told as the receipt and the failure count reach their named points
+     * @param bounds                the receipt's and the failure count's lock and idle-in-transaction timeouts
+     * @param retry                 runs the failure count's transaction again when it lost a lock
+     */
+    public JdbcKeptEventStore(final JdbcClient jdbcClient, final TransactionTemplate transactions,
+                              final Duration sweepInterval, final int maxFailedApplications,
+                              final TerminationPoints terminationPoints, final TransientLockRetry.Bounds bounds,
+                              final TransientLockRetry retry) {
         this.bounds = bounds;
+        this.retry = retry;
         this.jdbcClient = jdbcClient;
         this.transactions = transactions;
         this.sweepInterval = sweepInterval;
@@ -206,16 +229,18 @@ public class JdbcKeptEventStore implements KeptEventStore {
     }
 
     /**
-     * The count, in its own short transaction; an event it makes ERROR is logged once that commits, its
-     * row and batch read by the same statement. It leaves another application's live read claim alone:
-     * with a token it counts only while the event holds that token, with none only while the event is due
-     * (the test an application with no claim locks it by), so a wait, back-off or claim another
-     * application wrote since is left as it is.
+     * The count, in its own short transaction, run again by {@link TransientLockRetry} when it lost a lock;
+     * an event it makes ERROR is logged once that commits, its row and batch read by the same statement
+     * and their facts made into the line only after the commit, so a stored value the line cannot read
+     * never undoes the count. It leaves another application's live read claim alone: with a token it
+     * counts only while the event holds that token, with none only while the event is due (the test an
+     * application with no claim locks it by), so a wait, back-off or claim another application wrote since
+     * is left as it is.
      */
     @Override
     public String countFailure(final KeptEventKey key, final Optional<UUID> claimToken) {
         terminationPoints.reached(TerminationPoints.Point.BEFORE_FAILURE_COUNT);
-        final Optional<Counted> counted = transactions.execute(status -> {
+        final Optional<Counted> counted = retry.run(() -> transactions.execute(status -> {
             TransientLockRetry.bound(jdbcClient, bounds);
             return jdbcClient.sql(COUNT_FAILURE)
                 .param("max", maxFailedApplications)
@@ -224,9 +249,10 @@ public class JdbcKeptEventStore implements KeptEventStore {
                 .param(EVENT_ID, key.eventId())
                 .param(EVENT_NAME, key.eventName())
                 .query((rs, rowNum) -> new Counted(rs.getString("state"), rs.getString("correlation_id"),
-                        rs.getString("error_type"), rs.getString("error_code"), rowFacts(rs)))
+                        rs.getString("error_type"), rs.getString("error_code"), rs.getObject("batch_ref", UUID.class),
+                        rs.getString("status"), rs.getString("read_targets")))
                 .optional();
-        });
+        }));
         counted.filter(made -> ERROR.equals(made.state()))
                 .ifPresent(made -> failedRepeatedly(key, made).writeTo(LOGGER));
         return counted.map(Counted::state).orElseGet(() -> stillReceived(key) ? NOT_COUNTED : SETTLED);
@@ -244,17 +270,36 @@ public class JdbcKeptEventStore implements KeptEventStore {
                 .isPresent();
     }
 
-    /** The line of an event made ERROR by its failed applications. */
+    /** The line of an event made ERROR by its failed applications, its row's facts read after the count committed. */
     private static OutcomeLogLine failedRepeatedly(final KeptEventKey key, final Counted counted) {
         final OutcomeLogLine line = OutcomeLogLine.about(key.eventId(), key.eventName());
         final Optional<CorrelationId> id = CorrelationId.parse(counted.correlationId());
+        final OutcomeLogLine.RowFacts row = new OutcomeLogLine.RowFacts(counted.batchRef(), counted.status(),
+                targetsForTheLine(counted.readTargets()));
         if (id.isPresent()) {
-            line.command(id.get(), counted.row());
+            line.command(id.get(), row);
             OutcomeEventName.fromWireName(key.eventName()).ifPresent(name ->
                     line.hearingError(name, id.get(), counted.errorType(), counted.errorCode()));
         }
-        return line.statuses(counted.row().status(), counted.row().status())
+        return line.statuses(row.status(), row.status())
                 .warn(OutcomeLogLine.IN_ERROR, key.eventName(), FAILED_REPEATEDLY);
+    }
+
+    /**
+     * The row's read targets, for the line only. A stored value that cannot be read leaves them out of the
+     * line (an attendance's defendant position is then not shown); the count it follows has committed.
+     */
+    private static ReadTargets targetsForTheLine(final String stored) {
+        ReadTargets targets = null;
+        if (stored != null) {
+            try {
+                targets = ReadTargetsJson.parse(stored);
+            } catch (final JacksonException | IllegalArgumentException unreadable) {
+                LOGGER.warn("Kept event in ERROR logged without its row's read targets, which could not be read: "
+                        + "cause={}", unreadable.getClass().getSimpleName());
+            }
+        }
+        return targets;
     }
 
     @Override
@@ -271,15 +316,17 @@ public class JdbcKeptEventStore implements KeptEventStore {
     }
 
     /**
-     * A counted failure: the state it left the event in, and what its line needs.
+     * A counted failure: the state it left the event in, and what its line needs, as stored.
      *
      * @param state         the state
      * @param correlationId the kept correlation id
      * @param errorType     hearing's stored error type, or null
      * @param errorCode     hearing's stored error code, or null
-     * @param row           the row and batch facts
+     * @param batchRef      the batch's reference, or null
+     * @param status        the row's status, or null
+     * @param readTargets   the row's stored read targets, unparsed, or null
      */
-    private record Counted(String state, String correlationId, String errorType, String errorCode,
-                           OutcomeLogLine.RowFacts row) {
+    private record Counted(String state, String correlationId, String errorType, String errorCode, UUID batchRef,
+                           String status, String readTargets) {
     }
 }
