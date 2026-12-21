@@ -241,7 +241,7 @@ recorded; STE-42's waiting events carry on after deployment.
 
 **Goal**: the rejection rows of the outcome table (FR-012, FR-015, FR-017, FR-019 to FR-024).
 
-- [ ] T008 [US2] Red: `{test}/events/RejectionMappingTest.java`: every `(type, code, step)`: VERSION
+- [x] T008 [US2] Red: `{test}/events/RejectionMappingTest.java`: every `(type, code, step)`: VERSION
   "101"/"102" → park CONFLICT_PENDING; STATE "201"/"202"/"206" → NOT_ELIGIBLE
   SAVE_RESULTS_NOT_PERMITTED / SHARE_NOT_PERMITTED / HEARING_LOCKED; STATE "207" on a save →
   TECHNICAL_FAILURE UNRECOGNISED_HEARING_ERROR; on a share → the 207 rule; any other non-empty pair →
@@ -261,6 +261,36 @@ recorded; STE-42's waiting events carry on after deployment.
   WireMock journal (draft left in place); a failure injected into the roll-up rolls back the row,
   slot and ownership record, and the event stays RECEIVED and is counted (FR-020). Seams:
   `{main}/events/RejectionMapping.java`, `Decision.Settle`, `Decision.Park`
+  As written: `RejectionMappingTest` (every pair on each step; a STATE "207" on a share is left to rule 8
+  as `AllTargetsShared`; the failure detail is `step`, `attempt` and the short event name, plus the
+  stored `type` and `code` only for UNRECOGNISED_HEARING_ERROR, each when storable; the observer's pair
+  only for a mapped one; a non-rejection refused). `OutcomeRulesTest` `Rejections` (21). The
+  `RulesNotBuilt` pins are replaced as the header allows, each by the spec outcome for the same input:
+  the save's manage-results-failed becomes
+  `Rejections.judge_a_save_rejection_on_the_row_the_rules_not_built_pin_used_should_settle`
+  (NOT_ELIGIBLE SAVE_RESULTS_NOT_PERMITTED), and the share pin's manage-results-failed,
+  share-results-failed and results-validation-failed cases become
+  `Rejections.judge_a_share_rejection_on_the_row_the_rules_not_built_pin_used_should_be_command_not_sent`
+  (that row holds no share id in `share_correlation_ids`, so rule 5 applies); `RulesNotBuilt` keeps the
+  share success (T011) and adds a STATE "207" share pin (T013). `JdbcOutcomeTransactionsIT`: a settle
+  (slot freed, claim and due time cleared, batch rolled up, `finalChange` told with the mapped pair), a
+  park (step kept, slot freed, first and last UNCONFIRMED set, batch left open, `parked` told), an
+  expired-wait row's first UNCONFIRMED time kept by both, and both lost on a row since changed.
+  `OutcomeEventsIT` `Rejections` (17): every settle row of the table through the broker (a sibling row
+  of the batch and another batch's row each keep their slot; `inFlightCount` one lower), the two
+  VERSION parks, an expired-wait row settled, the last open row rolling the batch up to FAILED, a later
+  batch's outcome replacing the label (US2 sc 5), and a failure injected into the roll-up (a synthetic
+  `NOT VALID` check on `bulk_resulting`, dropped in `finally`) rolling everything back with the event
+  RECEIVED and counted, then applied by the sweep. Further seams: `JdbcOutcomeTransactions` takes
+  `OutcomeRollup` (wired in `OutcomeEventsConfiguration` with the pipeline's observer); the new
+  decisions recorded as nothing (a `default` case). Red (`./gradlew test --tests '*RejectionMappingTest' --tests
+  '*OutcomeRulesTest' --tests '*JdbcOutcomeTransactionsIT' --tests '*OutcomeEventsIT'
+  -Dtest.noFailFast=true`): 136 tests, 69 failed, every one on an assertion: `RejectionMappingTest` 27
+  (24 `AssertionFailedError`, the seam's `Park[null, null]`; 3 `Expecting code to raise a throwable`),
+  `OutcomeRulesTest$Rejections` 21 (`AssertionFailedError`, the rejection still
+  `Wait[RULE_NOT_BUILT]`), `JdbcOutcomeTransactionsIT` 4 (the row unchanged; `expected: LOST`),
+  `OutcomeEventsIT$Rejections` 17 (`ConditionTimeoutException`, the events still RECEIVED
+  `RULE_NOT_BUILT`); `SaveRules` 22 of 22 and `RulesNotBuilt` 2 of 2 passed
 - [ ] T009 [US2] Green: `RejectionMapping`; the rules; `JdbcOutcomeTransactions` settles (batch →
   slot → row → roll-up, in one transaction, slot release by 004's predicate) and parks (slot freed,
   not due, first/last UNCONFIRMED); `finalChange` and `parked` told in the transaction

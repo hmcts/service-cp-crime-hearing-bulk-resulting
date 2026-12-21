@@ -4,7 +4,7 @@ import java.util.UUID;
 
 /** What applying a kept event does (005 data-model, Rule order). */
 public sealed interface Decision permits Decision.Error, Decision.NoChange, Decision.Wait, Decision.ConfirmAttendance,
-        Decision.ConfirmSave, Decision.RecordOwnership {
+        Decision.ConfirmSave, Decision.RecordOwnership, Decision.Settle, Decision.Park {
 
     /**
      * ERROR, final.
@@ -58,5 +58,31 @@ public sealed interface Decision permits Decision.Error, Decision.NoChange, Deci
      * @param versionWritten the draft version the save wrote: the row's {@code version_read} + 1
      */
     record RecordOwnership(String reason, int rowVersion, int versionWritten) implements Decision {
+    }
+
+    /**
+     * A rejection moves the row to a final status (outcome table, rule 11; FR-012, FR-022, FR-023): the
+     * slot freed and the batch rolled up in the same change.
+     *
+     * @param rowVersion    the version judged
+     * @param status        the final status
+     * @param failureCode   the failure code
+     * @param failureDetail the bounded detail (data-model, {@code failure_detail})
+     * @param errorType     hearing's error type, only for a pair the outcome table maps, or null
+     * @param errorCode     hearing's error code, only for a pair the outcome table maps, or null
+     */
+    record Settle(int rowVersion, String status, String failureCode, String failureDetail, String errorType,
+                  String errorCode) implements Decision {
+    }
+
+    /**
+     * A rejection parks the row UNCONFIRMED with a park code, keeping its step (FR-015, FR-022): the slot
+     * freed, the row neither claimed nor due, its first and last UNCONFIRMED times recorded.
+     *
+     * @param rowVersion    the version judged
+     * @param failureCode   the park code
+     * @param failureDetail the bounded detail (data-model, {@code failure_detail})
+     */
+    record Park(int rowVersion, String failureCode, String failureDetail) implements Decision {
     }
 }

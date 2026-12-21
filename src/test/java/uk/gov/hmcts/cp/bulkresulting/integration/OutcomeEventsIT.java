@@ -30,6 +30,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -64,6 +66,9 @@ class OutcomeEventsIT {
 
     private static final String ATTENDANCE = "public.hearing.defendant-attendance-updated";
     private static final String SAVED = "public.hearing.draft-result-saved";
+    private static final String MANAGE = "public.hearing.manage-results-failed";
+    private static final String SHARE_FAILED = "public.hearing.share-results-failed";
+    private static final String VALIDATION = "public.hearing.results-validation-failed";
     private static final String COMMAND = "/hearing-command-api/command/api/rest/hearing/hearings";
     private static final Duration PATIENCE = Duration.ofSeconds(10);
 
@@ -609,4 +614,271 @@ class OutcomeEventsIT {
                             + "event_id = :e").param("e", eventId).query(String.class).optional().orElse(null))));
         }
     }
+
+    @Nested
+    @DisplayName("Rejections through the broker (SC-001; US2 sc 1 to 5; FR-012, FR-015, FR-019 to FR-024)")
+    class Rejections {
+
+        private static final UUID OTHER_BULK = UUID.fromString("b0000000-0000-4000-8000-000000000002");
+        private static final UUID OTHER_USER = UUID.fromString("77777777-7777-4777-8777-777777777778");
+        private static final LocalDate HEARING_DATE = LocalDate.of(2026, 12, 1);
+        private static final int SLOT = 3;
+        private static final int SIBLING_SLOT = 4;
+        private static final int OTHER_BATCH_SLOT = 5;
+        private static final String SAVE_STEP = "save";
+        private static final String IN_PROGRESS = "IN_PROGRESS";
+
+        /** A later batch, as 003 writes it, by the given user. */
+        private void laterBatch(final UUID bulkId, final UUID createdBy) {
+            jdbc.sql("""
+                            INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
+                                                        hearing_date, template, attendance_type, court_clerk, status,
+                                                        hearing_count, template_validation_mode, created_at)
+                            SELECT :b, :u, 'hash-2', court_centre_id, hearing_day, hearing_date, template,
+                                   attendance_type, court_clerk, 'IN_PROGRESS', 1, 'enforce',
+                                   created_at + interval '1 second'
+                            FROM bulk_resulting WHERE bulk_id = :first""")
+                    .param("b", bulkId).param("u", createdBy).param("first", PipelineRows.BULK).update();
+        }
+
+        private void otherRow(final UUID bulkId, final UUID hearing, final String status) {
+            jdbc.sql("""
+                            INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, step, attempt,
+                                                                next_attempt_at, failure_code)
+                            VALUES (:b, :h, :s, 'READ', 1, now() + interval '1 hour',
+                                    CASE WHEN :s = 'NOT_ELIGIBLE' THEN 'HEARING_LOCKED' END)""")
+                    .param("b", bulkId).param("h", hearing).param("s", status).update();
+        }
+
+        private void holdSlot(final UUID bulkId, final UUID hearing, final int slot) {
+            jdbc.sql("UPDATE bulk_inflight SET bulk_id = :b, hearing_id = :h, taken_at = now() WHERE token_id = :s")
+                    .param("b", bulkId).param("h", hearing).param("s", slot).update();
+            jdbc.sql("UPDATE bulk_resulting_hearing SET inflight_slot = :s WHERE bulk_id = :b AND hearing_id = :h")
+                    .param("s", slot).param("b", bulkId).param("h", hearing).update();
+        }
+
+        /** The row waiting on the step's command, as 004 records it at (b), claimed by a worker, holding a slot. */
+        private void waitingOnStep(final UUID hearing, final String step, final String status) {
+            final String share = PipelineRows.shareId(hearing);
+            if (SAVE_STEP.equals(step)) {
+                waitingOnSave(hearing, status, "share_correlation_ids = ARRAY['" + share + "']");
+            } else {
+                PipelineRows.row(jdbc, hearing, status, "SHARE_SENT", "command_correlation_id = '" + share
+                        + "', share_correlation_ids = ARRAY['" + share + "'], confirmed_defendant_ids = '{" + D1
+                        + "," + D2 + "}', version_read = 3, attempts = 1, step_started_at = now(), "
+                        + "next_attempt_at = now() + interval '1 minute'");
+            }
+            if (IN_PROGRESS.equals(status)) {
+                jdbc.sql("""
+                                UPDATE bulk_resulting_hearing
+                                   SET claim_owner = 'w', claim_token = gen_random_uuid(),
+                                       claim_expires_at = now() + interval '2 minutes',
+                                       claim_deadline_at = now() + interval '90 seconds'
+                                 WHERE hearing_id = :h""").param("h", hearing).update();
+                holdSlot(PipelineRows.BULK, hearing, SLOT);
+            }
+        }
+
+        private String correlation(final UUID hearing, final String step) {
+            return SAVE_STEP.equals(step) ? PipelineRows.saveId(hearing) : PipelineRows.shareId(hearing);
+        }
+
+        private String payload(final UUID hearing, final String name, final String type, final String code) {
+            return switch (name) {
+                case MANAGE -> (", \"hearingId\": \"%s\", \"error\": {\"type\": \"%s\", \"code\": \"%s\", "
+                        + "\"reason\": \"Synthetic free text\"}, \"info\": {\"hearingDay\": \"2026-12-01\", "
+                        + "\"lastUpdatedVersion\": 3}").formatted(hearing, type, code);
+                case VALIDATION -> (", \"hearingId\": \"%s\", \"hearingDay\": \"2026-12-01\", "
+                        + "\"rulesEvaluated\": [\"SYN-1\"]").formatted(hearing);
+                default -> savedPayload(hearing);
+            };
+        }
+
+        private Map<String, Object> slots() {
+            return jdbc.sql("""
+                            SELECT count(*) FILTER (WHERE token_id = 3 AND hearing_id IS NULL) AS slot_freed,
+                                   count(*) FILTER (WHERE token_id IN (4, 5) AND hearing_id IS NOT NULL) AS others_held
+                            FROM bulk_inflight""").query().singleRow();
+        }
+
+        private Map<String, Object> batch(final UUID bulkId) {
+            return jdbc.sql("""
+                            SELECT status, hearing_count, done_count, failed_count FROM bulk_resulting
+                            WHERE bulk_id = :b""").param("b", bulkId).query().singleRow();
+        }
+
+        private BatchSnapshot search(final UUID hearing) {
+            return batchState.snapshot(Set.of(hearing), HEARING_DATE, PipelineRows.USER);
+        }
+
+        private void applied(final UUID eventId) {
+            await().atMost(PATIENCE).until(() -> keptCount() == 1 && "APPLIED".equals(kept(eventId).get("state")));
+            assertThat(kept(eventId)).containsEntry("reason", "CHANGED");
+        }
+
+        @ParameterizedTest(name = "{0} {1} {2} {3}")
+        @CsvSource({
+            "save,  public.hearing.manage-results-failed, STATE, 201, NOT_ELIGIBLE, SAVE_RESULTS_NOT_PERMITTED, '', false",
+            "save,  public.hearing.manage-results-failed, STATE, 202, NOT_ELIGIBLE, SHARE_NOT_PERMITTED, '', false",
+            "save,  public.hearing.manage-results-failed, STATE, 206, NOT_ELIGIBLE, HEARING_LOCKED, '', false",
+            "share, public.hearing.manage-results-failed, STATE, 201, NOT_ELIGIBLE, SAVE_RESULTS_NOT_PERMITTED, '', false",
+            "share, public.hearing.manage-results-failed, STATE, 202, NOT_ELIGIBLE, SHARE_NOT_PERMITTED, '', false",
+            "share, public.hearing.manage-results-failed, STATE, 206, NOT_ELIGIBLE, HEARING_LOCKED, '', false",
+            "save,  public.hearing.manage-results-failed, STATE, 207, TECHNICAL_FAILURE, UNRECOGNISED_HEARING_ERROR, "
+                + "';type=STATE;code=207', true",
+            "share, public.hearing.manage-results-failed, STATE, 999, TECHNICAL_FAILURE, UNRECOGNISED_HEARING_ERROR, "
+                + "';type=STATE;code=999', true",
+            "save,  public.hearing.manage-results-failed, STATE, not storable!, TECHNICAL_FAILURE, "
+                + "UNRECOGNISED_HEARING_ERROR, ';type=STATE', true",
+            "share, public.hearing.share-results-failed, , , NOT_ELIGIBLE, SHARE_RESULTS_FAILED, '', false",
+            "share, public.hearing.results-validation-failed, , , VALIDATION_FAILED, RESULTS_VALIDATION_FAILED, '', true"})
+        void a_rejection_should_settle_the_row_free_only_its_slot_roll_the_batch_up_and_label_as_search_reads_it(
+                final String step, final String name, final String type, final String code, final String status,
+                final String failureCode, final String detailTail, final boolean labelled) {
+            final UUID hearing = UUID.randomUUID();
+            final UUID sibling = UUID.randomUUID();
+            final UUID elsewhere = UUID.randomUUID();
+            waitingOnStep(hearing, step, "IN_PROGRESS");
+            otherRow(PipelineRows.BULK, sibling, "IN_PROGRESS");
+            holdSlot(PipelineRows.BULK, sibling, SIBLING_SLOT);
+            laterBatch(OTHER_BULK, OTHER_USER);
+            otherRow(OTHER_BULK, elsewhere, "IN_PROGRESS");
+            holdSlot(OTHER_BULK, elsewhere, OTHER_BATCH_SLOT);
+            assertThat(search(hearing).inFlightCount()).isEqualTo(2);
+            final UUID eventId = UUID.randomUUID();
+
+            publish(eventId, name, correlation(hearing, step), payload(hearing, name, type, code));
+
+            applied(eventId);
+            final String event = name.substring(name.lastIndexOf('.') + 1);
+            final Map<String, Object> row = PipelineRows.read(jdbc, hearing);
+            assertThat(row).containsEntry("status", status).containsEntry("failure_code", failureCode)
+                    .containsEntry("failure_detail", "step=" + step + ";attempt=1;event=" + event + detailTail)
+                    .containsEntry("unclaimed", true).containsEntry("not_due", true)
+                    .containsEntry("command_correlation_id", correlation(hearing, step))
+                    .containsEntry("share_ids", PipelineRows.shareId(hearing));
+            assertThat(row.get("inflight_slot")).isNull();
+            assertThat(slots()).containsEntry("slot_freed", 1L).containsEntry("others_held", 2L);
+            assertThat(batch(PipelineRows.BULK)).containsEntry("status", "IN_PROGRESS").containsEntry("hearing_count", 2)
+                    .containsEntry("failed_count", 1);
+            final BatchSnapshot search = search(hearing);
+            assertThat(search.inFlight()).isEmpty();
+            assertThat(search.labelled().contains(hearing)).isEqualTo(labelled);
+            assertThat(search.inFlightCount()).as("one lower").isOne();
+            assertThat(WIREMOCK.findAll(postRequestedFor(urlPathMatching(".*")))).as("no hearing command").isEmpty();
+        }
+
+        @ParameterizedTest
+        @CsvSource({"save, 101", "share, 102"})
+        void a_version_conflict_should_park_the_row_keeping_its_step_free_its_slot_and_keep_it_hidden_and_counted(
+                final String step, final String code) {
+            final UUID hearing = UUID.randomUUID();
+            waitingOnStep(hearing, step, "IN_PROGRESS");
+            final Object stepBefore = PipelineRows.read(jdbc, hearing).get("step");
+            final UUID eventId = UUID.randomUUID();
+
+            publish(eventId, MANAGE, correlation(hearing, step), payload(hearing, MANAGE, "VERSION", code));
+
+            applied(eventId);
+            final Map<String, Object> row = PipelineRows.read(jdbc, hearing);
+            assertThat(row).containsEntry("status", "UNCONFIRMED").containsEntry("failure_code", "CONFLICT_PENDING")
+                    .containsEntry("failure_detail", "step=" + step + ";attempt=1;event=manage-results-failed")
+                    .containsEntry("step", stepBefore).containsEntry("unclaimed", true).containsEntry("not_due", true)
+                    .containsEntry("command_correlation_id", correlation(hearing, step))
+                    .containsEntry("share_ids", PipelineRows.shareId(hearing));
+            assertThat(row.get("inflight_slot")).isNull();
+            assertThat(slots()).containsEntry("slot_freed", 1L);
+            assertThat(jdbc.sql("""
+                            SELECT first_unconfirmed_at IS NOT NULL AND last_unconfirmed_at IS NOT NULL
+                            FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", hearing)
+                    .query(Boolean.class).single()).isTrue();
+            assertThat(batch(PipelineRows.BULK)).containsEntry("status", "IN_PROGRESS").containsEntry("failed_count", 0);
+            final BatchSnapshot search = search(hearing);
+            assertThat(search.inFlight()).containsExactly(hearing);
+            assertThat(search.labelled()).isEmpty();
+            assertThat(search.inFlightCount()).isOne();
+        }
+
+        @Test
+        void a_rejection_of_an_expired_wait_unconfirmed_row_should_settle_it_keeping_its_first_unconfirmed_time() {
+            final UUID hearing = UUID.randomUUID();
+            waitingOnStep(hearing, "share", "UNCONFIRMED");
+            jdbc.sql("""
+                            UPDATE bulk_resulting_hearing
+                               SET next_attempt_at = NULL, first_unconfirmed_at = TIMESTAMPTZ '2026-12-01 10:00:00+00',
+                                   last_unconfirmed_at = TIMESTAMPTZ '2026-12-01 10:00:00+00'
+                             WHERE hearing_id = :h""").param("h", hearing).update();
+            final UUID eventId = UUID.randomUUID();
+
+            publish(eventId, VALIDATION, PipelineRows.shareId(hearing), payload(hearing, VALIDATION, null, null));
+
+            applied(eventId);
+            assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "VALIDATION_FAILED");
+            assertThat(jdbc.sql("SELECT first_unconfirmed_at = TIMESTAMPTZ '2026-12-01 10:00:00+00' FROM "
+                    + "bulk_resulting_hearing WHERE hearing_id = :h").param("h", hearing).query(Boolean.class).single())
+                    .isTrue();
+            assertThat(batch(PipelineRows.BULK)).containsEntry("status", "FAILED").containsEntry("failed_count", 1);
+        }
+
+        @Test
+        void the_last_open_row_settled_should_roll_the_batch_up_to_failed_in_the_same_change() {
+            final UUID hearing = UUID.randomUUID();
+            waitingOnStep(hearing, "share", "IN_PROGRESS");
+            final UUID eventId = UUID.randomUUID();
+
+            publish(eventId, SHARE_FAILED, PipelineRows.shareId(hearing), payload(hearing, SHARE_FAILED, null, null));
+
+            applied(eventId);
+            assertThat(batch(PipelineRows.BULK)).containsEntry("status", "FAILED").containsEntry("hearing_count", 1)
+                    .containsEntry("done_count", 0).containsEntry("failed_count", 1);
+        }
+
+        @Test
+        void a_later_batchs_outcome_should_replace_the_label() {
+            final UUID hearing = UUID.randomUUID();
+            waitingOnStep(hearing, "share", "IN_PROGRESS");
+            final UUID eventId = UUID.randomUUID();
+            publish(eventId, MANAGE, PipelineRows.shareId(hearing), payload(hearing, MANAGE, "STATE", "999"));
+            applied(eventId);
+            assertThat(search(hearing).labelled()).containsExactly(hearing);
+
+            laterBatch(OTHER_BULK, PipelineRows.USER);
+            otherRow(OTHER_BULK, hearing, "NOT_ELIGIBLE");
+
+            assertThat(search(hearing).labelled()).isEmpty();
+            assertThat(batchState.snapshot(Set.of(hearing), HEARING_DATE, OTHER_USER).labelled()).isEmpty();
+        }
+
+        @Test
+        void a_failure_in_the_roll_up_should_roll_back_the_row_and_slot_and_leave_the_event_received_and_counted() {
+            final UUID hearing = UUID.randomUUID();
+            waitingOnStep(hearing, "share", "IN_PROGRESS");
+            final Map<String, Object> before = PipelineRows.read(jdbc, hearing);
+            final UUID eventId = UUID.randomUUID();
+            jdbc.sql("ALTER TABLE bulk_resulting ADD CONSTRAINT synthetic_rollup_failure CHECK (failed_count = 0) "
+                    + "NOT VALID").update();
+            try {
+                publish(eventId, SHARE_FAILED, PipelineRows.shareId(hearing), payload(hearing, SHARE_FAILED, null,
+                        null));
+
+                await().atMost(PATIENCE).until(() -> keptCount() == 1 && jdbc.sql(
+                                "SELECT failure_count FROM bulk_event_inbox WHERE event_id = :e").param("e", eventId)
+                        .query(Integer.class).single() == 1);
+            } finally {
+                jdbc.sql("ALTER TABLE bulk_resulting DROP CONSTRAINT synthetic_rollup_failure").update();
+            }
+            assertThat(kept(eventId)).containsEntry("state", "RECEIVED");
+            assertThat(PipelineRows.read(jdbc, hearing)).isEqualTo(before);
+            assertThat(slots()).containsEntry("slot_freed", 0L);
+            assertThat(owner(hearing)).isEmpty();
+            assertThat(batch(PipelineRows.BULK)).containsEntry("status", "IN_PROGRESS").containsEntry("failed_count", 0);
+
+            jdbc.sql("UPDATE bulk_event_inbox SET next_apply_at = now()").update();
+            sweep.run();
+
+            assertThat(kept(eventId)).containsEntry("state", "APPLIED").containsEntry("reason", "CHANGED");
+            assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "NOT_ELIGIBLE");
+        }
+    }
+
 }

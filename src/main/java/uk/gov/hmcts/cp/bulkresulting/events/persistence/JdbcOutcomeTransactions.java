@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
+import uk.gov.hmcts.cp.bulkresulting.batch.OutcomeRollup;
 import uk.gov.hmcts.cp.bulkresulting.batch.ReadTargetsJson;
 import uk.gov.hmcts.cp.bulkresulting.events.Decision;
 import uk.gov.hmcts.cp.bulkresulting.events.HearingRowState;
@@ -60,10 +61,11 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
      * @param sweepInterval how far a waiting event's next application moves on
      * @param observer      the telemetry hook, told of each confirmation in its transaction
      * @param clock         the clock a confirmation's time since its step started is measured on
+     * @param rollup        004's slot release and batch roll-up, in the applying transaction
      */
     public JdbcOutcomeTransactions(final JdbcClient jdbcClient, final TransactionTemplate transactions,
                                    final Duration sweepInterval, final OutcomeEventObserver observer,
-                                   final Clock clock) {
+                                   final Clock clock, final OutcomeRollup rollup) {
         this.jdbcClient = jdbcClient;
         this.transactions = transactions;
         this.sweepInterval = sweepInterval;
@@ -180,6 +182,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
             case Decision.ConfirmAttendance confirm -> confirmAttendance(key, confirm, event.correlationId(), row);
             case Decision.ConfirmSave confirm -> confirmSave(key, confirm, event.correlationId(), row);
             case Decision.RecordOwnership ownership -> recordOwnership(key, ownership, event.correlationId());
+            default -> Result.DONE;
         };
     }
 

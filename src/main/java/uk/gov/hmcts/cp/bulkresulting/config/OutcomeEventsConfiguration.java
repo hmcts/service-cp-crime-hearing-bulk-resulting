@@ -13,6 +13,7 @@ import org.springframework.jms.config.JmsListenerEndpointRegistry;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import uk.gov.hmcts.cp.bulkresulting.batch.OutcomeRollup;
 import uk.gov.hmcts.cp.bulkresulting.events.EventIntake;
 import uk.gov.hmcts.cp.bulkresulting.events.EventSweep;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeEventApplier;
@@ -25,6 +26,7 @@ import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcOutcomeTransactions;
 import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.OutcomeSource;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
 
 /**
  * Wires the outcome events (005) when {@code bulkresulting.events.enabled} is true: the subscription,
@@ -106,15 +108,18 @@ public class OutcomeEventsConfiguration {
      * @param store              the kept events
      * @param events             the settings
      * @param observer           the telemetry hook
+     * @param pipelineObserver   the pipeline's hook, told by 004's roll-up of a change to the batch
      * @return the applier
      */
     @Bean
     public OutcomeEventApplier outcomeEventApplier(final JdbcClient jdbcClient,
                                                    final PlatformTransactionManager transactionManager,
                                                    final KeptEventStore store, final OutcomeEventsProperties events,
-                                                   final OutcomeEventObserver observer) {
+                                                   final OutcomeEventObserver observer,
+                                                   final PipelineObserver pipelineObserver) {
         return new OutcomeEventApplier(new JdbcOutcomeTransactions(jdbcClient, new TransactionTemplate(transactionManager),
-                events.sweepInterval(), observer, Clock.systemUTC()), store, observer);
+                events.sweepInterval(), observer, Clock.systemUTC(), new OutcomeRollup(jdbcClient, pipelineObserver)),
+                store, observer);
     }
 
     /**

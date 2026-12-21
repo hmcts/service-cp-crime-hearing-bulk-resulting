@@ -42,6 +42,8 @@ import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpPipelineObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.StatusChange;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
 /**
@@ -59,6 +61,7 @@ class JdbcOutcomeTransactionsIT {
     private static final OffsetDateTime STARTED = OffsetDateTime.parse("2026-12-01T09:30:00Z");
     private static final OffsetDateTime FIRST_UNCONFIRMED = OffsetDateTime.parse("2026-12-01T09:00:00Z");
     private static final int SLOT = 3;
+    private static final String SAVE_DETAIL = "step=save;attempt=1;event=manage-results-failed";
 
     @Container
     @ServiceConnection
@@ -112,7 +115,7 @@ class JdbcOutcomeTransactionsIT {
         final List<HearingRowState> seen = new ArrayList<>();
         final JdbcOutcomeTransactions transactions = new JdbcOutcomeTransactions(jdbc,
                 new TransactionTemplate(transactionManager), Duration.ofMinutes(1), new NoOpOutcomeEventObserver(),
-                Clock.systemUTC());
+                Clock.systemUTC(), new OutcomeRollup(jdbc, new NoOpPipelineObserver()));
 
         final OutcomeTransactions.Result result = transactions.applyOnce(key, (event, row) -> {
             seen.add(row);
@@ -142,7 +145,7 @@ class JdbcOutcomeTransactionsIT {
         final List<HearingRowState> seen = new ArrayList<>();
 
         new JdbcOutcomeTransactions(jdbc, new TransactionTemplate(transactionManager), Duration.ofMinutes(1),
-                new NoOpOutcomeEventObserver(), Clock.systemUTC())
+                new NoOpOutcomeEventObserver(), Clock.systemUTC(), new OutcomeRollup(jdbc, new NoOpPipelineObserver()))
                 .applyOnce(key, (event, row) -> {
                     seen.add(row);
                     return new Decision.Wait(OutcomeRules.AWAITING_COMMAND);
@@ -201,7 +204,8 @@ class JdbcOutcomeTransactionsIT {
 
     private JdbcOutcomeTransactions observed(final OutcomeEventObserver observer) {
         return new JdbcOutcomeTransactions(jdbc, new TransactionTemplate(transactionManager), Duration.ofMinutes(1),
-                observer, Clock.fixed(STARTED.plusSeconds(75).toInstant(), ZoneOffset.UTC));
+                observer, Clock.fixed(STARTED.plusSeconds(75).toInstant(), ZoneOffset.UTC),
+                new OutcomeRollup(jdbc, new NoOpPipelineObserver()));
     }
 
     private int owners(final UUID hearing) {
@@ -292,6 +296,139 @@ class JdbcOutcomeTransactionsIT {
         assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("row_version", version);
         assertThat(jdbc.sql("SELECT state || ':' || reason FROM bulk_event_inbox WHERE event_id = :e")
                 .param("e", key.eventId()).query(String.class).single()).isEqualTo("APPLIED:ROW_FINAL");
+    }
+
+    /** A row waiting on its save, as 004 records it, with a share id recorded from an earlier try. */
+    private void atTheSave(final UUID hearing, final String status, final String extra) {
+        PipelineRows.row(jdbc, hearing, status, "DRAFT_SENT", "command_correlation_id = '"
+                + PipelineRows.saveId(hearing) + "', share_correlation_ids = ARRAY['" + shareId(hearing, 1) + "']"
+                + extra);
+    }
+
+    /** A row waiting on its save, claimed by a worker, due later. */
+    private void claimedAtTheSave(final UUID hearing, final String status, final String extra) {
+        atTheSave(hearing, status, ", claim_owner = 'w', claim_token = gen_random_uuid(), "
+                + "claim_expires_at = now() + interval '2 minutes', claim_deadline_at = now() + interval '90 seconds', "
+                + "next_attempt_at = now() + interval '1 minute'" + extra);
+    }
+
+    private Map<String, Object> unconfirmedTimes(final UUID hearing) {
+        return jdbc.sql("""
+                        SELECT first_unconfirmed_at = TIMESTAMPTZ '2026-12-01 09:00:00+00' AS first_kept,
+                               first_unconfirmed_at IS NOT NULL AS first_set,
+                               last_unconfirmed_at > now() - interval '1 minute' AS last_now
+                        FROM bulk_resulting_hearing WHERE hearing_id = :h""")
+                .param("h", hearing).query().singleRow();
+    }
+
+    private String eventState(final KeptEventKey key) {
+        return jdbc.sql("SELECT state || ':' || reason FROM bulk_event_inbox WHERE event_id = :e")
+                .param("e", key.eventId()).query(String.class).single();
+    }
+
+    @Test
+    void a_settle_should_free_the_slot_clear_the_claim_and_due_time_roll_the_batch_up_and_tell_the_observer() {
+        final UUID hearing = UUID.randomUUID();
+        claimedAtTheSave(hearing, "IN_PROGRESS", "");
+        holdSlot(hearing);
+        final KeptEventKey key = keepSaved(hearing);
+        final OutcomeEventObserver observer = mock(OutcomeEventObserver.class);
+
+        assertThat(observed(observer).applyOnce(key, (event, row) -> new Decision.Settle(row.rowVersion(),
+                "NOT_ELIGIBLE", "SAVE_RESULTS_NOT_PERMITTED", SAVE_DETAIL, "STATE", "201")))
+                .isEqualTo(OutcomeTransactions.Result.DONE);
+
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "NOT_ELIGIBLE")
+                .containsEntry("failure_code", "SAVE_RESULTS_NOT_PERMITTED").containsEntry("failure_detail", SAVE_DETAIL)
+                .containsEntry("step", "DRAFT_SENT").containsEntry("unclaimed", true).containsEntry("not_due", true)
+                .containsEntry("command_correlation_id", PipelineRows.saveId(hearing))
+                .containsEntry("share_ids", shareId(hearing, 1));
+        assertThat(PipelineRows.read(jdbc, hearing).get("inflight_slot")).isNull();
+        assertThat(jdbc.sql("SELECT count(*) FROM bulk_inflight WHERE hearing_id IS NOT NULL").query(Integer.class)
+                .single()).isZero();
+        assertThat(batch()).containsEntry("status", "FAILED").containsEntry("failed_count", 1);
+        assertThat(eventState(key)).isEqualTo("APPLIED:CHANGED");
+        verify(observer).finalChange(new StatusChange("event", new BulkRef(BULK, BATCH_REF), hearing, "IN_PROGRESS",
+                "NOT_ELIGIBLE", Step.DRAFT_SENT, 1, null, "SAVE_RESULTS_NOT_PERMITTED", SAVE_DETAIL), "STATE", "201");
+    }
+
+    @Test
+    void a_park_should_keep_the_step_free_the_slot_record_the_unconfirmed_times_and_leave_the_batch_open() {
+        final UUID hearing = UUID.randomUUID();
+        claimedAtTheSave(hearing, "IN_PROGRESS", "");
+        holdSlot(hearing);
+        final KeptEventKey key = keepSaved(hearing);
+        final OutcomeEventObserver observer = mock(OutcomeEventObserver.class);
+
+        assertThat(observed(observer).applyOnce(key, (event, row) -> new Decision.Park(row.rowVersion(),
+                "CONFLICT_PENDING", SAVE_DETAIL))).isEqualTo(OutcomeTransactions.Result.DONE);
+
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "UNCONFIRMED")
+                .containsEntry("failure_code", "CONFLICT_PENDING").containsEntry("failure_detail", SAVE_DETAIL)
+                .containsEntry("step", "DRAFT_SENT").containsEntry("unclaimed", true).containsEntry("not_due", true)
+                .containsEntry("command_correlation_id", PipelineRows.saveId(hearing))
+                .containsEntry("share_ids", shareId(hearing, 1));
+        assertThat(PipelineRows.read(jdbc, hearing).get("inflight_slot")).isNull();
+        assertThat(jdbc.sql("SELECT count(*) FROM bulk_inflight WHERE hearing_id IS NOT NULL").query(Integer.class)
+                .single()).isZero();
+        assertThat(unconfirmedTimes(hearing)).containsEntry("first_set", true).containsEntry("last_now", true);
+        assertThat(batch()).containsEntry("status", "IN_PROGRESS").containsEntry("failed_count", 0);
+        assertThat(eventState(key)).isEqualTo("APPLIED:CHANGED");
+        verify(observer).parked(new StatusChange("event", new BulkRef(BULK, BATCH_REF), hearing, "IN_PROGRESS",
+                "UNCONFIRMED", Step.DRAFT_SENT, 1, null, "CONFLICT_PENDING", SAVE_DETAIL));
+    }
+
+    @Test
+    void a_park_or_settle_of_an_expired_wait_unconfirmed_row_should_keep_its_first_unconfirmed_time() {
+        final UUID parked = UUID.randomUUID();
+        final UUID settled = UUID.randomUUID();
+        final String expiredWait = ", next_attempt_at = NULL, first_unconfirmed_at = TIMESTAMPTZ '"
+                + FIRST_UNCONFIRMED + "', last_unconfirmed_at = TIMESTAMPTZ '" + FIRST_UNCONFIRMED + "'";
+        atTheSave(parked, "UNCONFIRMED", expiredWait);
+        atTheSave(settled, "UNCONFIRMED", expiredWait);
+        final OutcomeEventObserver observer = mock(OutcomeEventObserver.class);
+
+        assertThat(observed(observer).applyOnce(keepSaved(parked), (event, row) -> new Decision.Park(row.rowVersion(),
+                "CONFLICT_PENDING", SAVE_DETAIL))).isEqualTo(OutcomeTransactions.Result.DONE);
+        assertThat(observed(observer).applyOnce(keepSaved(settled), (event, row) -> new Decision.Settle(
+                row.rowVersion(), "TECHNICAL_FAILURE", "UNRECOGNISED_HEARING_ERROR", SAVE_DETAIL, null, null)))
+                .isEqualTo(OutcomeTransactions.Result.DONE);
+
+        assertThat(unconfirmedTimes(parked)).containsEntry("first_kept", true).containsEntry("last_now", true);
+        assertThat(unconfirmedTimes(settled)).containsEntry("first_kept", true);
+        assertThat(PipelineRows.read(jdbc, parked)).containsEntry("status", "UNCONFIRMED")
+                .containsEntry("failure_code", "CONFLICT_PENDING");
+        assertThat(PipelineRows.read(jdbc, settled)).containsEntry("status", "TECHNICAL_FAILURE");
+        assertThat(batch()).containsEntry("status", "IN_PROGRESS").containsEntry("failed_count", 1);
+        verify(observer).parked(new StatusChange("event", new BulkRef(BULK, BATCH_REF), parked, "UNCONFIRMED",
+                "UNCONFIRMED", Step.DRAFT_SENT, 1, null, "CONFLICT_PENDING", SAVE_DETAIL));
+        verify(observer).finalChange(new StatusChange("event", new BulkRef(BULK, BATCH_REF), settled, "UNCONFIRMED",
+                "TECHNICAL_FAILURE", Step.DRAFT_SENT, 1, null, "UNRECOGNISED_HEARING_ERROR", SAVE_DETAIL), null, null);
+    }
+
+    @Test
+    void a_settle_or_park_judged_on_a_row_since_changed_should_be_lost_and_write_nothing() {
+        final UUID hearing = UUID.randomUUID();
+        claimedAtTheSave(hearing, "IN_PROGRESS", "");
+        holdSlot(hearing);
+        final Map<String, Object> before = PipelineRows.read(jdbc, hearing);
+        final KeptEventKey key = keepSaved(hearing);
+        final OutcomeEventObserver observer = mock(OutcomeEventObserver.class);
+        final JdbcOutcomeTransactions transactions = observed(observer);
+
+        assertThat(transactions.applyOnce(key, (event, row) -> new Decision.Settle(row.rowVersion() - 1,
+                "NOT_ELIGIBLE", "SAVE_RESULTS_NOT_PERMITTED", SAVE_DETAIL, "STATE", "201")))
+                .isEqualTo(OutcomeTransactions.Result.LOST);
+        assertThat(transactions.applyOnce(key, (event, row) -> new Decision.Park(row.rowVersion() - 1,
+                "CONFLICT_PENDING", SAVE_DETAIL))).isEqualTo(OutcomeTransactions.Result.LOST);
+
+        assertThat(PipelineRows.read(jdbc, hearing)).isEqualTo(before);
+        assertThat(jdbc.sql("SELECT count(*) FROM bulk_inflight WHERE hearing_id IS NOT NULL").query(Integer.class)
+                .single()).isOne();
+        assertThat(batch()).containsEntry("status", "IN_PROGRESS").containsEntry("failed_count", 0);
+        assertThat(jdbc.sql("SELECT state FROM bulk_event_inbox WHERE event_id = :e").param("e", key.eventId())
+                .query(String.class).single()).isEqualTo("RECEIVED");
+        verifyNoInteractions(observer);
     }
 
     private Map<String, Object> batch() {
