@@ -66,8 +66,8 @@ import uk.gov.hmcts.cp.bulkresulting.template.port.NotepadDefinitions;
  * goes through the Common Platform HTTP client as the submitter (its timeouts and FR-029's retries, the
  * caller's correlation id when sent), uncached, and reads what the checks compare, failing a 2xx that
  * misses 003's response checks as a bad response (502). An answer with no {@code resultDefinitionId}
- * is a definition that names none. That instance serves only this read, and the pipeline's instance
- * refuses it.</p>
+ * is a definition that names none. That instance serves only this read and refuses the pipeline's
+ * reads, and the pipeline's instance refuses it, each with an {@link IllegalStateException}.</p>
  */
 public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefinitions {
 
@@ -137,6 +137,7 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
     public QueryResult<Map<String, ResultDefinition>> definitions(final UUID bulkId, final List<String> shortCodes,
                                                                   final LocalDate on, final UUID submitterId,
                                                                   final long answerByNanos) {
+        requirePipeline();
         // Every short code not yet held starts reading at once; the answers are then taken in template order.
         final Map<Key, Pending> pending = new LinkedHashMap<>();
         shortCodes.stream().distinct().map(shortCode -> new Key(bulkId, shortCode, on))
@@ -172,6 +173,7 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
      */
     public QueryResult<Optional<ResultDefinition>> definition(final String shortCode, final LocalDate orderedDate,
                                                               final UUID submitterId) {
+        requirePipeline();
         return http.get(OPERATION, http.uri(PATH, query(shortCode, orderedDate)), TYPE, submitterId,
                 NotepadDefinitionsClient::read);
     }
@@ -194,6 +196,13 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
             return submitDefinition(body);
         } catch (final UnreadableAnswerException unreadable) {
             throw malformed();
+        }
+    }
+
+    /** Refuses a pipeline read on the submit's instance, which has no pipeline transport, hold or limit. */
+    private void requirePipeline() {
+        if (http == null) {
+            throw new IllegalStateException("The submit's notepad client serves no pipeline read");
         }
     }
 
