@@ -88,32 +88,63 @@ public class OutcomeEventApplier {
 
     /**
      * Up to five judgements; once the 207 read is made, each further one records with its answer. The
-     * read claim's token, once taken, is left in {@code claimHeld} for the failure count.
+     * read claim's token, once taken, is left in {@code claimHeld} for the failure count. An interrupt
+     * (the workers stopping) ends the judgements unsettled: none is begun after it, no claim is taken and
+     * a read's answer is not recorded, so the event stays RECEIVED and its claim, if taken, expires for
+     * the sweep.
      */
     private boolean judgeUpToTheLimit(final KeptEventKey key, final AtomicReference<UUID> claimHeld) {
-        Optional<Recording> recording = Optional.empty();
+        final AtomicReference<Recording> recording = new AtomicReference<>();
         boolean settled = false;
-        for (int judgement = 1; judgement <= MAX_JUDGEMENTS && !settled && !Thread.currentThread().isInterrupted();
-             judgement++) {
-            OutcomeTransactions.Result result;
-            if (recording.isPresent()) {
-                result = recordAnswer(key, recording.get());
-            } else {
-                result = transactions.applyOnce(key, OutcomeRules::judge);
-                if (result == OutcomeTransactions.Result.NEEDS_READ) {
-                    recording = transactions.claimForRead(key).map(claim -> {
-                        claimHeld.set(claim.token());
-                        return read(claim);
-                    });
-                    result = recording.isPresent() ? recordAnswer(key, recording.get()) : judgedAgainUnclaimed(key);
+        for (int judgement = 1; judgement <= MAX_JUDGEMENTS && !settled && !stopping(); judgement++) {
+            final Recording answered = recording.get();
+            final Optional<OutcomeTransactions.Result> result = answered == null
+                    ? judgeOrRead(key, claimHeld, recording) : Optional.of(recordAnswer(key, answered));
+            if (result.isPresent()) {
+                settled = result.get() != OutcomeTransactions.Result.LOST;
+                if (!settled) {
+                    observer.writeLost();
                 }
-            }
-            settled = result != OutcomeTransactions.Result.LOST;
-            if (!settled) {
-                observer.writeLost();
             }
         }
         return settled;
+    }
+
+    /** One judgement and, when it needs the 207 read, the claim, the read and the recording; empty once stopping. */
+    private Optional<OutcomeTransactions.Result> judgeOrRead(final KeptEventKey key,
+                                                             final AtomicReference<UUID> claimHeld,
+                                                             final AtomicReference<Recording> recording) {
+        final OutcomeTransactions.Result judged = transactions.applyOnce(key, OutcomeRules::judge);
+        Optional<OutcomeTransactions.Result> result = Optional.of(judged);
+        if (judged == OutcomeTransactions.Result.NEEDS_READ) {
+            result = stopping() ? Optional.empty() : claimReadAndRecord(key, claimHeld, recording);
+        }
+        return result;
+    }
+
+    /**
+     * The claim, the read under it and the recording of its answer; a refused claim is judged again. A read
+     * the interrupt ended (an answer of {@code Unavailable} made by the interrupt, not by hearing) is not
+     * recorded: empty.
+     */
+    private Optional<OutcomeTransactions.Result> claimReadAndRecord(final KeptEventKey key,
+                                                                    final AtomicReference<UUID> claimHeld,
+                                                                    final AtomicReference<Recording> recording) {
+        final Optional<SharedReadClaim> claim = transactions.claimForRead(key);
+        final Optional<OutcomeTransactions.Result> result;
+        if (claim.isPresent()) {
+            claimHeld.set(claim.get().token());
+            final Recording read = read(claim.get());
+            recording.set(read);
+            result = stopping() ? Optional.empty() : Optional.of(recordAnswer(key, read));
+        } else {
+            result = Optional.of(judgedAgainUnclaimed(key));
+        }
+        return result;
+    }
+
+    private static boolean stopping() {
+        return Thread.currentThread().isInterrupted();
     }
 
     /**

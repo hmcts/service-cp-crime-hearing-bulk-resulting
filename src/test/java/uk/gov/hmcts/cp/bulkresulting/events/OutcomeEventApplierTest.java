@@ -284,6 +284,49 @@ class OutcomeEventApplierTest {
         }
 
         @Test
+        void an_interrupt_before_the_claim_should_take_no_claim_make_no_read_and_count_nothing() {
+            when(transactions.applyOnce(eq(MANAGE), any())).thenAnswer(call -> {
+                Thread.currentThread().interrupt();
+                return Result.NEEDS_READ;
+            });
+
+            try {
+                new OutcomeEventApplier(transactions, store, observer, queries).apply(MANAGE);
+            } finally {
+                assertThat(Thread.interrupted()).as("the interrupt is kept").isTrue();
+            }
+
+            verify(transactions, times(1)).applyOnce(eq(MANAGE), any());
+            verify(transactions, never()).claimForRead(any());
+            verifyNoInteractions(queries);
+            verify(transactions, never()).recordWithAnswer(any(), any(), any());
+            verify(store, never()).countFailure(any(), any());
+        }
+
+        @Test
+        void a_read_ended_by_an_interrupt_should_not_be_recorded_and_its_claim_left_uncounted() {
+            when(transactions.applyOnce(eq(MANAGE), any())).thenReturn(Result.NEEDS_READ);
+            when(transactions.claimForRead(MANAGE)).thenReturn(Optional.of(CLAIM));
+            when(queries.shareResult(HEARING, DAY, SUBMITTER)).thenAnswer(call -> {
+                // As the HTTP client answers a read the workers' shutdownNow interrupted.
+                Thread.currentThread().interrupt();
+                return new QueryResult.Unavailable<>("failure=reset");
+            });
+
+            try {
+                new OutcomeEventApplier(transactions, store, observer, queries).apply(MANAGE);
+            } finally {
+                assertThat(Thread.interrupted()).as("the interrupt is kept").isTrue();
+            }
+
+            verify(queries, times(1)).shareResult(HEARING, DAY, SUBMITTER);
+            verify(transactions, never()).recordWithAnswer(any(), any(), any());
+            verify(transactions, times(1)).applyOnce(eq(MANAGE), any());
+            verify(store, never()).countFailure(any(), any());
+            verify(observer, never()).writeLost();
+        }
+
+        @Test
         void a_read_that_throws_should_be_counted_as_a_failed_application() {
             when(transactions.applyOnce(eq(MANAGE), any())).thenReturn(Result.NEEDS_READ);
             when(transactions.claimForRead(MANAGE)).thenReturn(Optional.of(CLAIM));
