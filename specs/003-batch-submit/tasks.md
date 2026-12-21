@@ -99,7 +99,7 @@ mapping: no answer after the retries â†’ 503 `DEPENDENCY_UNAVAILABLE`; 401/403 â
   Green (`./gradlew test --tests '*ListingClientTest' --tests '*ClientsTest' --tests '*HearingSearchIT'
   -Dtest.noFailFast=true`, with Checkstyle and PMD): 100 tests, 0 failed (the search's suites
   unchanged). A 2xx with no body is 502, as for the search
-- [ ] T008 [P] Red: result definitions by ids (template read 1, consumed read 6) in
+- [x] T008 [P] Red: result definitions by ids (template read 1, consumed read 6) in
   `ReferenceDataClientSubmitTest`: `result-definitions?on={date}&ids={a,b}` (distinct, comma kept),
   Accept `application/vnd.referencedata.query-result-definitions-by-ids+json`; entries read into
   `{main}/template/ResultDefinitionFacts.java` (`id`, `shortCode`, `label`, `level`, `category`,
@@ -107,7 +107,14 @@ mapping: no answer after the retries â†’ 503 `DEPENDENCY_UNAVAILABLE`; 401/403 â
   answer is absent from the map; each response check of row 6 â†’ 502; failure mapping as above.
   Seams: `{main}/template/port/ResultDefinitions.java`
   (`Map<UUID, ResultDefinitionFacts> on(LocalDate, Set<UUID>, CallerContext)`), the record, the
-  method returning an empty map
+  method returning an empty map. Red (`./gradlew test --tests '*ReferenceDataClientSubmitTest'
+  --tests '*ClientsTest' -Dtest.noFailFast=true`): 80 tests, 38 failed, each on an assertion in the
+  new group (`Expected size: 1 but was: 0` for the request; `Expecting actual: {} to contain only
+  following keys`; `Expecting actual not to be null` for each level; `Expecting code to raise a
+  throwable.` for the 32 malformed answers and failure statuses); no ids asking nothing and an answer
+  with no definition passed against the seam (pins); read 2's group and `ClientsTest` unchanged.
+  `level` is read into `ResultLevel`, `financial` kept as sent for the guard to judge, empty group
+  values dropped
 - [ ] T009 Green: `ReferenceDataClient.resultDefinitions`
 - [ ] T010 [P] Red: the notepad read for the submit (consumed read 7) in
   `{test}/cp/NotepadDefinitionsClientTest.java`, new nested group `SubmitRead`: sent through

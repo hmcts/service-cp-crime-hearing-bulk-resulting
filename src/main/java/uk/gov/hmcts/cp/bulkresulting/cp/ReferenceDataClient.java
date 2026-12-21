@@ -1,10 +1,12 @@
 package uk.gov.hmcts.cp.bulkresulting.cp;
 
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import tools.jackson.databind.JsonNode;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
@@ -12,6 +14,8 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Courts;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.CourtCentres;
+import uk.gov.hmcts.cp.bulkresulting.template.ResultDefinitionFacts;
+import uk.gov.hmcts.cp.bulkresulting.template.port.ResultDefinitions;
 
 /**
  * Reference data, as the calling user: an OU code's court centre id and courtroom names, from
@@ -19,7 +23,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.CourtCentres;
  * a court centre's OU code from {@code GET /organisation-units/{id}} (read 2), where a 404 or an
  * answer without {@code oucode} is absent and any other malformed answer is a bad response (502).
  */
-public class ReferenceDataClient implements Courts, CourtCentres {
+public class ReferenceDataClient implements Courts, CourtCentres, ResultDefinitions {
 
     /** Short name used in logs and errors. */
     public static final String DEPENDENCY = Courts.DEPENDENCY;
@@ -67,6 +71,19 @@ public class ReferenceDataClient implements Courts, CourtCentres {
     public Optional<String> ouCode(final UUID courtCentreId, final CallerContext caller) {
         return http.getJsonOrAbsent(DEPENDENCY, http.uri(UNIT_PATH, Map.of(), courtCentreId), UNIT_ACCEPT, caller)
                 .flatMap(ReferenceDataClient::toOuCode);
+    }
+
+    /**
+     * The result definitions valid on a date, by id (003 consumed read 6).
+     *
+     * @param on     the hearing date
+     * @param ids    the template's result definition ids
+     * @param caller the submitter
+     * @return the definitions by id
+     */
+    @Override
+    public Map<UUID, ResultDefinitionFacts> on(final LocalDate on, final Set<UUID> ids, final CallerContext caller) {
+        return Map.of();
     }
 
     /** An object whose {@code oucode}, absent or null meaning none, is otherwise a non-blank string (502). */
