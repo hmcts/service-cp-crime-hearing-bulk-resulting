@@ -479,6 +479,85 @@ class JdbcOutcomeTransactionsIT {
         verify(observer, never()).finalChange(any(), any(), any());
     }
 
+    private void finished(final String status, final int done, final int failed) {
+        jdbc.sql("UPDATE bulk_resulting SET status = :s, hearing_count = :n, done_count = :d, failed_count = :f "
+                + "WHERE bulk_id = :b").param("s", status).param("n", done + failed).param("d", done)
+                .param("f", failed).param("b", BULK).update();
+    }
+
+    @Test
+    void a_late_success_on_a_partial_batch_should_recount_every_row_and_complete_it() {
+        final UUID shared = UUID.randomUUID();
+        final UUID late = UUID.randomUUID();
+        atTheShare(shared, "SUCCESS", "");
+        atTheShare(late, "NOT_SHARED", ", failure_code = 'SYNTHETIC_GIVE_UP'");
+        finished("PARTIAL", 1, 1);
+        final OutcomeEventObserver observer = mock(OutcomeEventObserver.class);
+
+        assertThat(observed(observer).applyOnce(keepSuccess(late), (event, row) ->
+                new Decision.LateSuccess(row.rowVersion()))).isEqualTo(OutcomeTransactions.Result.DONE);
+
+        assertThat(PipelineRows.read(jdbc, late)).containsEntry("status", "SUCCESS");
+        assertThat(batch()).containsEntry("status", "COMPLETED").containsEntry("done_count", 2)
+                .containsEntry("failed_count", 0);
+    }
+
+    @Test
+    void a_late_success_on_a_partial_batch_with_another_row_still_failed_should_stay_partial_recounted() {
+        final UUID shared = UUID.randomUUID();
+        final UUID late = UUID.randomUUID();
+        final UUID failedRow = UUID.randomUUID();
+        atTheShare(shared, "SUCCESS", "");
+        atTheShare(late, "NOT_SHARED", ", failure_code = 'SYNTHETIC_GIVE_UP'");
+        atTheShare(failedRow, "TECHNICAL_FAILURE", ", failure_code = 'UNRECOGNISED_HEARING_ERROR'");
+        finished("PARTIAL", 1, 2);
+
+        assertThat(observed(mock(OutcomeEventObserver.class)).applyOnce(keepSuccess(late), (event, row) ->
+                new Decision.LateSuccess(row.rowVersion()))).isEqualTo(OutcomeTransactions.Result.DONE);
+
+        assertThat(PipelineRows.read(jdbc, failedRow)).containsEntry("status", "TECHNICAL_FAILURE");
+        assertThat(batch()).containsEntry("status", "PARTIAL").containsEntry("done_count", 2)
+                .containsEntry("failed_count", 1);
+    }
+
+    @Test
+    void a_late_success_on_a_completed_batch_should_keep_it_completed_with_its_counts_recomputed() {
+        final UUID shared = UUID.randomUUID();
+        final UUID late = UUID.randomUUID();
+        atTheShare(shared, "SUCCESS", "");
+        atTheShare(late, "SHARED_ELSEWHERE", "");
+        finished("COMPLETED", 2, 0);
+
+        assertThat(observed(mock(OutcomeEventObserver.class)).applyOnce(keepSuccess(late), (event, row) ->
+                new Decision.LateSuccess(row.rowVersion()))).isEqualTo(OutcomeTransactions.Result.DONE);
+
+        assertThat(PipelineRows.read(jdbc, late)).containsEntry("status", "SUCCESS");
+        assertThat(batch()).containsEntry("status", "COMPLETED").containsEntry("done_count", 2)
+                .containsEntry("failed_count", 0);
+    }
+
+    @Test
+    void a_late_success_on_an_expired_wait_unconfirmed_row_should_keep_its_first_time_and_close_the_batch() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "UNCONFIRMED", ", first_unconfirmed_at = TIMESTAMPTZ '" + FIRST_UNCONFIRMED
+                + "', last_unconfirmed_at = TIMESTAMPTZ '" + FIRST_UNCONFIRMED + "'");
+        final KeptEventKey key = keepSuccess(hearing);
+        final OutcomeEventObserver observer = mock(OutcomeEventObserver.class);
+
+        assertThat(observed(observer).applyOnce(key, (event, row) -> new Decision.LateSuccess(row.rowVersion())))
+                .isEqualTo(OutcomeTransactions.Result.DONE);
+
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "SUCCESS");
+        assertThat(PipelineRows.read(jdbc, hearing).get("failure_code")).isNull();
+        assertThat(unconfirmedTimes(hearing)).containsEntry("first_kept", true);
+        assertThat(batch()).containsEntry("status", "COMPLETED").containsEntry("done_count", 1)
+                .containsEntry("failed_count", 0);
+        assertThat(eventState(key)).isEqualTo("APPLIED:CHANGED");
+        verify(observer).lateSuccess(new StatusChange("event", new BulkRef(BULK, BATCH_REF), hearing, "UNCONFIRMED",
+                "SUCCESS", Step.SHARE_SENT, 1, null, null, null));
+        verify(observer, never()).finalChange(any(), any(), any());
+    }
+
     @Test
     void a_late_success_on_a_parked_row_should_keep_its_first_unconfirmed_time_and_close_the_batch() {
         final UUID hearing = UUID.randomUUID();
