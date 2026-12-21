@@ -431,7 +431,16 @@ tasks.md against the task that made it.
   (the defendant replaced by its position among the defendants read) or any command of a withheld
   batch. For a save or share of a batch whose bulkId is shown it would be the correlation id as
   received, which FR-025 forbids, so that line carries its parts instead. The message interpolates the
-  event's name and the kept event's bounded reason, as before.
+  event's name and the kept event's bounded reason, as before; the in-ERROR text is one constant,
+  `OutcomeLogLine.IN_ERROR`, for both stores. The applier's own `counted as failed` line stays WARN
+  below the limit and is INFO once the count makes the event ERROR, so an event ending ERROR has one
+  WARN line, the store's, which names it (FR-010). An event kept in ERROR at receipt has its row and
+  batch read by a second statement in the receipt's transaction; if that read fails the receipt rolls
+  back and the broker redelivers (fail closed, accepted). The logged `toStatus` of a confirmation is
+  worked out in Java (UNCONFIRMED becomes IN_PROGRESS) beside the same rule in the confirmation's SQL;
+  the confirmations do not return the status written. `Decision.Error` is built by no rule at
+  application today (events reach ERROR at receipt or by the failure count), and its arm is kept for
+  the exhaustive switch and pinned by `JdbcOutcomeTransactionsIT`.
 - **Open question for 007**: `finalChange` is told in the applying transaction before the roll-up,
   which may still fail and roll that transaction back (the roll-up failure cases show it), so a bean
   that records on the call would count a change that never committed. 007's bean either defers its
