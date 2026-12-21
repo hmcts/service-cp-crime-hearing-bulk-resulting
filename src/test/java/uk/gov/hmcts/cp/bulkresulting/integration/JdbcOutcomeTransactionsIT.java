@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -770,6 +771,55 @@ class JdbcOutcomeTransactionsIT {
         verify(observer).finalChange(new StatusChange("event", new BulkRef(BULK, BATCH_REF), hearing, "IN_PROGRESS",
                 "SHARED_ELSEWHERE", Step.SHARE_SENT, 1, null, null, null), null, null);
         assertThat(claim(key)).containsEntry("state", "APPLIED").containsEntry("reason", "CHANGED");
+    }
+
+    @Test
+    void a_shared_elsewhere_judged_on_a_row_since_changed_should_be_lost_keep_the_claim_and_write_nothing() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        holdSlot(hearing);
+        final Map<String, Object> before = PipelineRows.read(jdbc, hearing);
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        final OutcomeEventObserver observer = mock(OutcomeEventObserver.class);
+        final JdbcOutcomeTransactions transactions = observed(observer);
+        final UUID token = claimed(transactions, key);
+
+        assertThat(transactions.recordWithAnswer(key, token, (event, row) -> new Decision.SharedElsewhere(
+                row.rowVersion() - 1, UUID.fromString("99999999-9999-4999-8999-999999999991"),
+                LocalDate.of(2026, 11, 30)))).isEqualTo(OutcomeTransactions.Result.LOST);
+
+        assertThat(PipelineRows.read(jdbc, hearing)).isEqualTo(before);
+        assertThat(jdbc.sql("""
+                        SELECT shared_by IS NULL AND shared_at IS NULL AS unshared
+                        FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", hearing)
+                .query(Boolean.class).single()).as("no sharer or shared time written").isTrue();
+        assertThat(jdbc.sql("SELECT count(*) FROM bulk_inflight WHERE hearing_id = :h").param("h", hearing)
+                .query(Integer.class).single()).as("the slot still held").isOne();
+        assertThat(batch()).containsEntry("status", "IN_PROGRESS").containsEntry("done_count", 0);
+        assertThat(claim(key)).containsEntry("state", "RECEIVED").containsEntry("read_claim_token", token);
+        verifyNoInteractions(observer);
+    }
+
+    @Test
+    void a_recording_whose_judgement_asks_for_another_read_should_fail_and_write_nothing() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        holdSlot(hearing);
+        final Map<String, Object> before = PipelineRows.read(jdbc, hearing);
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        final OutcomeEventObserver observer = mock(OutcomeEventObserver.class);
+        final JdbcOutcomeTransactions transactions = observed(observer);
+        final UUID token = claimed(transactions, key);
+
+        assertThatThrownBy(() -> transactions.recordWithAnswer(key, token,
+                (event, row) -> new Decision.NeedsSharedRead(row.rowVersion())))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(PipelineRows.read(jdbc, hearing)).isEqualTo(before);
+        assertThat(batch()).containsEntry("status", "IN_PROGRESS").containsEntry("done_count", 0);
+        assertThat(claim(key)).containsEntry("state", "RECEIVED").containsEntry("reason", "READ_CLAIMED")
+                .containsEntry("read_claim_token", token);
+        verifyNoInteractions(observer);
     }
 
     private Map<String, Object> batch() {
