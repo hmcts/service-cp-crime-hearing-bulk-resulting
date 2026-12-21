@@ -1020,6 +1020,18 @@ recorded; STE-42's waiting events carry on after deployment.
   counted. Red with the rules unchanged: 2 failed (the two new cases). Full `./gradlew clean build
   jacocoTestReport -Dtest.noFailFast=true` (`86a019d`): exit 0, 1499 tests, 0 failed, 0 skipped;
   line 4073/4107, 99.2%; branch 1668/1759, 94.8%.
+  PR review, read claim on a settled row (21 Dec 2026): `applyOnce` judged a 207 as `NEEDS_READ`,
+  and if the share's success settled the row before `claimForRead`, the claim was still taken and
+  `get-share-result-v2` read for a final row. The claim's single statement now also needs the row
+  open (`HearingRowState.OPEN`, now public) and not parked ALL_TARGETS_SHARED_PENDING (rule 8's no-read
+  rows). With no claim taken the applier judges the event again (`ROW_FINAL` once the row is final);
+  a 207 that still needs the read is left to the claim's holder (skipped, nothing counted). plan.md "As
+  built" says so. Tests: `OutcomeEventApplierTest` (a refused claim judges again, no read, nothing
+  counted); `JdbcOutcomeTransactionsIT` (the row made SUCCESS between `applyOnce` and the claim: no
+  claim, no read (the queries mock untouched, the suite has no WireMock), APPLIED `ROW_FINAL`,
+  `failure_count` 0; claims refused on a final row and on an ALL_TARGETS_SHARED_PENDING park)
+  (`3aca4ec`). Full `./gradlew clean build jacocoTestReport -Dtest.noFailFast=true`: exit 0,
+  1502 tests, 0 failed, 0 skipped; line 4076/4110, 99.2%; branch 1673/1763, 94.9%.
 
 ## Not in this feature's build
 
