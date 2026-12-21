@@ -1032,6 +1032,20 @@ recorded; STE-42's waiting events carry on after deployment.
   `failure_count` 0; claims refused on a final row and on an ALL_TARGETS_SHARED_PENDING park)
   (`3aca4ec`). Full `./gradlew clean build jacocoTestReport -Dtest.noFailFast=true`: exit 0,
   1502 tests, 0 failed, 0 skipped; line 4076/4110, 99.2%; branch 1673/1763, 94.9%.
+  PR review, payload fields (21 Dec 2026): `EnvelopeReader` read the defendant id, error, info version
+  and `rulesEvaluated` from all six events, so a malformed field outside an event's row made a valid
+  event ERROR `MALFORMED_PAYLOAD`, and a draft-saved's defendant id was stored in
+  `payload_defendant_id`. Each event now reads only its row of data-model's Required payload fields
+  (switched on the name, as the hearing day was); fields not read are never parsed or stored. No rule
+  used the extra fields (`receiptCheck` compares the defendant only for an attendance id; the required
+  checks read only each event's own fields). `EnvelopeReaderTest`: a draft-saved carrying a non-UUID
+  defendant id, a numeric error code and other stray fields reads its hearing id only, not malformed; a
+  valid defendant id on a draft-saved is not kept; manage-results-failed reads error and `info` (and
+  `metaData` as before); success and share-results-failed read the hearing id only; a validation
+  failure ignores fields outside its row; an attendance still marks a malformed defendant id.
+  `OutcomePrivacyIT`: `payload_defendant_id` is NULL for the draft-saved and set for the attendance
+  (`3d30a59`). Full `./gradlew clean build jacocoTestReport -Dtest.noFailFast=true`: exit 0,
+  1509 tests, 0 failed, 0 skipped; line 4075/4109, 99.2%; branch 1672/1763, 94.8%.
 
 ## Not in this feature's build
 
