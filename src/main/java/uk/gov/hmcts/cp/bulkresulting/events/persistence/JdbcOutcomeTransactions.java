@@ -99,7 +99,10 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
      * The claim (005 plan.md, STATE "207"): only an event still RECEIVED and held by no live claim is
      * taken; it is left RECEIVED {@code READ_CLAIMED} with a new token and not due until the claim
      * expires, so neither the sweep nor another instance reads meanwhile, and an instance that stops
-     * during the read leaves the claim to expire.
+     * during the read leaves the claim to expire. The inner join to the batch finds its row: a claim
+     * follows only an {@code applyOnce} that read the hearing row joined to that batch ({@code single()},
+     * which throws when the batch is missing), and nothing deletes a batch row (the purge of old batch
+     * data is a later increment).
      */
     @Override
     public Optional<SharedReadClaim> claimForRead(final KeptEventKey key) {
