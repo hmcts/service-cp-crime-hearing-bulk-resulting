@@ -329,8 +329,9 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
 
     /**
      * A late success (rule 7, FR-016, FR-023): the batch locked, then the row's slot if it holds one, then
-     * the row's compare-and-set to SUCCESS whatever its status (failure, claim and due time cleared, the
-     * record of the commands sent and the UNCONFIRMED times kept), then the slot freed by 004's predicate
+     * the row's compare-and-set to SUCCESS whatever its status (failure, a SHARED_ELSEWHERE row's sharer
+     * and shared time, claim and due time cleared; the record of the commands sent and the UNCONFIRMED
+     * times kept), then the slot freed by 004's predicate
      * and the batch rolled up again by 004's rule, even when it is already COMPLETED, PARTIAL or FAILED;
      * the observer told of the late success in the transaction.
      */
@@ -340,7 +341,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
         final boolean changed = jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET status = 'SUCCESS', failure_code = NULL, failure_detail = NULL,
-                               claim_owner = NULL, claim_token = NULL, claim_expires_at = NULL,
+                               shared_by = NULL, shared_at = NULL, claim_owner = NULL, claim_token = NULL, claim_expires_at = NULL,
                                claim_deadline_at = NULL, next_attempt_at = NULL, inflight_slot = NULL,
                                row_version = row_version + 1, updated_at = now()
                          WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version""")
