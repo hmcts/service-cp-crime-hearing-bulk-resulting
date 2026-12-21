@@ -919,7 +919,10 @@ recorded; STE-42's waiting events carry on after deployment.
   (`e7847ba`; pins of built behaviour). Shown to bite: with the Java CASE and the late-success status
   drifted, `./gradlew test --tests '*JdbcOutcomeTransactionsIT' -Dtest.noFailFast=true`: 37 tests,
   2 failed (`expected: "IN_PROGRESS"`, was UNCONFIRMED; `expected: "SUCCESS"`, was SHARED); restored:
-  37 tests, 0 failed, Checkstyle and PMD on test sources clean
+  37 tests, 0 failed, Checkstyle and PMD on test sources clean. Full build on `a4fd6fa`
+  (`./gradlew build -Dtest.noFailFast=true`): exit 0; Checkstyle, PMD and the coverage gate green;
+  then `./gradlew jacocoTestReport` on the same commit: 202 result files, 1479 tests, 0 failed,
+  0 skipped; line 99.17% (4052 of 4086), branch 94.97% (1644 of 1731)
 - [ ] T025 Final phase gate over T002 to T024 and a full `./gradlew build`; push
   `dev/005-outcomes`; open the PR into `main`
 
