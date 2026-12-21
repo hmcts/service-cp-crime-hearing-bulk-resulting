@@ -995,6 +995,21 @@ recorded; STE-42's waiting events carry on after deployment.
   event is refused until due; a wait clears an expired claim (`5e8639a`). Full `./gradlew clean
   build jacocoTestReport -Dtest.noFailFast=true`: exit 0, 1492 tests, 0 failed, 0 skipped; line
   4068/4102, 99.2%; branch 1662/1751, 94.9%.
+  PR review refinements (21 Dec 2026). Rule 9 (`378c8fc`): only attempt 1 counts as an earlier
+  attempt (006 resumes a row at most once, so the resumed attempt is 2), as before; `waitingOnSave`
+  stays strict, so an earlier attempt's rejection never settles or parks the resend; the unpark applies
+  only to a draft-saved for attempt 1 on a row at DRAFT_SENT under this attempt's save id, UNCONFIRMED
+  CONFLICT_PENDING (never ALL_TARGETS_SHARED_PENDING or a park on another command), and a row stepped
+  back to READ for the resend is confirmed too; a same-attempt 101 then draft-saved stays `ROW_PARKED`
+  (US3 sc 5). Both orders pinned: the earlier success before the resend's 101 confirms and the 101 is
+  then `ROW_MOVED_ON`; after it, the parked row is confirmed. FR-015, US4 sc 4 and data-model rule 10
+  name the exception; the trade-off (a clerk's later save can leave an unparked row sending attendance
+  before its share is refused 102 and parks again; ownership stays exact, `first_unconfirmed_at` kept)
+  is in data-model and plan.md. Due check (`5eaa2c7`): a tokenless `Decision.Wait` clears
+  `read_claim_token` unconditionally; `JdbcOutcomeTransactionsIT` pins an event not yet due under a
+  live claim skipped with no token and recorded under its own token before the deadline. Full
+  `./gradlew clean build jacocoTestReport -Dtest.noFailFast=true`: exit 0, 1497 tests, 0 failed, 0
+  skipped; line 4072/4106, 99.2%; branch 1664/1755, 94.8%.
 
 ## Not in this feature's build
 
