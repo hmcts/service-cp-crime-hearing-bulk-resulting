@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -901,6 +902,117 @@ class JdbcOutcomeTransactionsIT {
                 .isEqualTo("Kept event in ERROR: event=" + SAVED + ", reason=FAILED_REPEATEDLY");
         assertThat(found.getFirst().getMDCPropertyMap()).containsOnlyKeys("eventId", "eventName")
                 .containsEntry("eventName", SAVED);
+    }
+
+    /** The one line an application that committed logs about its event. */
+    private static ILoggingEvent theLineOf(final KeptEventKey key, final Supplier<OutcomeTransactions.Result> applying) {
+        final List<ILoggingEvent> lines;
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+            assertThat(applying.get()).isEqualTo(OutcomeTransactions.Result.DONE);
+            lines = capture.quietEvents();
+        }
+        final List<ILoggingEvent> found = about(lines, key);
+        assertThat(found).as("one line about the event").hasSize(1);
+        return found.getFirst();
+    }
+
+    private Object storedStatus(final UUID hearing) {
+        return PipelineRows.read(jdbc, hearing).get("status");
+    }
+
+    private void assertLine(final ILoggingEvent line, final Level level, final String message, final String from,
+                            final String to) {
+        assertThat(line.getLevel()).isEqualTo(level);
+        assertThat(line.getFormattedMessage()).isEqualTo(message);
+        assertThat(line.getMDCPropertyMap()).containsEntry("fromStatus", from).containsEntry("toStatus", to);
+    }
+
+    @Test
+    void a_save_or_attendance_confirmation_on_an_unconfirmed_row_should_log_the_status_it_wrote() {
+        final UUID saving = UUID.randomUUID();
+        final UUID attending = UUID.randomUUID();
+        PipelineRows.row(jdbc, saving, "UNCONFIRMED", "DRAFT_SENT", "command_correlation_id = '"
+                + PipelineRows.saveId(saving) + "', next_attempt_at = NULL");
+        PipelineRows.row(jdbc, attending, "UNCONFIRMED", "ATTENDANCE_SENT", "pending_defendant_id = '" + D1
+                + "', next_attempt_at = NULL");
+        final JdbcOutcomeTransactions transactions = observed(mock(OutcomeEventObserver.class));
+        final KeptEventKey saved = keepSaved(saving);
+        final KeptEventKey attended = keepSaved(attending);
+
+        final ILoggingEvent saveLine = theLineOf(saved, () -> transactions.applyOnce(saved,
+                (event, row) -> new Decision.ConfirmSave(row.rowVersion(), 1)));
+        final ILoggingEvent attendanceLine = theLineOf(attended, () -> transactions.applyOnce(attended,
+                (event, row) -> new Decision.ConfirmAttendance(D1, row.rowVersion())));
+
+        final String applied = "Kept event applied: event=" + SAVED + ", reason=CHANGED";
+        assertLine(saveLine, Level.INFO, applied, "UNCONFIRMED", "IN_PROGRESS");
+        assertLine(attendanceLine, Level.INFO, applied, "UNCONFIRMED", "IN_PROGRESS");
+        assertThat(storedStatus(saving)).as("the save's toStatus is what was written")
+                .isEqualTo(saveLine.getMDCPropertyMap().get("toStatus"));
+        assertThat(storedStatus(attending)).as("the attendance's toStatus is what was written")
+                .isEqualTo(attendanceLine.getMDCPropertyMap().get("toStatus"));
+    }
+
+    @Test
+    void a_waiting_event_should_log_one_info_waiting_line_with_the_row_unchanged() {
+        final UUID hearing = UUID.randomUUID();
+        atTheSave(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepSaved(hearing);
+
+        final ILoggingEvent line = theLineOf(key, () -> observed(mock(OutcomeEventObserver.class)).applyOnce(key,
+                (event, row) -> new Decision.Wait(OutcomeRules.AWAITING_COMMAND)));
+
+        assertLine(line, Level.INFO, "Kept event waiting: event=" + SAVED + ", reason=" + OutcomeRules.AWAITING_COMMAND,
+                "IN_PROGRESS", "IN_PROGRESS");
+        assertThat(storedStatus(hearing)).isEqualTo("IN_PROGRESS");
+    }
+
+    @Test
+    void an_ownership_write_should_log_one_info_applied_line_with_its_reason_and_the_row_unchanged() {
+        final UUID hearing = UUID.randomUUID();
+        PipelineRows.row(jdbc, hearing, "NOT_SHARED", "DRAFT_SENT", "command_correlation_id = '"
+                + PipelineRows.saveId(hearing) + "'");
+        final KeptEventKey key = keepSaved(hearing);
+
+        final ILoggingEvent line = theLineOf(key, () -> observed(mock(OutcomeEventObserver.class)).applyOnce(key,
+                (event, row) -> new Decision.RecordOwnership(OutcomeRules.ROW_FINAL, row.rowVersion(), 5)));
+
+        assertLine(line, Level.INFO, "Kept event applied: event=" + SAVED + ", reason=" + OutcomeRules.ROW_FINAL,
+                "NOT_SHARED", "NOT_SHARED");
+        assertThat(storedStatus(hearing)).isEqualTo("NOT_SHARED");
+    }
+
+    @Test
+    void a_late_success_from_unconfirmed_should_log_success_as_stored() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "UNCONFIRMED", ", failure_code = 'CONFLICT_PENDING', first_unconfirmed_at = TIMESTAMPTZ '"
+                + FIRST_UNCONFIRMED + "'");
+        final KeptEventKey key = keepSuccess(hearing);
+
+        final ILoggingEvent line = theLineOf(key, () -> observed(mock(OutcomeEventObserver.class)).applyOnce(key,
+                (event, row) -> new Decision.LateSuccess(row.rowVersion())));
+
+        assertLine(line, Level.INFO, "Kept event applied: event=" + SUCCESS + ", reason=CHANGED", "UNCONFIRMED",
+                "SUCCESS");
+        assertThat(storedStatus(hearing)).isEqualTo(line.getMDCPropertyMap().get("toStatus"));
+    }
+
+    @Test
+    void a_shared_elsewhere_settle_should_log_shared_elsewhere_as_stored() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        holdSlot(hearing);
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        final JdbcOutcomeTransactions transactions = observed(mock(OutcomeEventObserver.class));
+        final UUID token = claimed(transactions, key);
+
+        final ILoggingEvent line = theLineOf(key, () -> transactions.recordWithAnswer(key, token,
+                (event, row) -> new Decision.SharedElsewhere(row.rowVersion(),
+                        UUID.fromString("99999999-9999-4999-8999-999999999991"), LocalDate.of(2026, 11, 30))));
+
+        assertLine(line, Level.INFO, "Kept event applied: event=" + MANAGE + ", reason=CHANGED", "IN_PROGRESS",
+                "SHARED_ELSEWHERE");
+        assertThat(storedStatus(hearing)).isEqualTo(line.getMDCPropertyMap().get("toStatus"));
     }
 
     private Map<String, Object> batch() {
