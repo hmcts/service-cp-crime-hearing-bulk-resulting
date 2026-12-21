@@ -252,6 +252,30 @@ class JdbcOutcomeTransactionsIT {
     }
 
     @Test
+    void a_lost_attendance_confirmation_should_not_tell_the_observer_and_should_be_judged_again() {
+        final UUID hearing = UUID.randomUUID();
+        PipelineRows.row(jdbc, hearing, "IN_PROGRESS", "ATTENDANCE_SENT", "pending_defendant_id = '" + D1
+                + "', step_started_at = TIMESTAMPTZ '" + STARTED + "'");
+        final Map<String, Object> before = PipelineRows.read(jdbc, hearing);
+        final KeptEventKey key = keepSaved(hearing);
+        final OutcomeEventObserver observer = mock(OutcomeEventObserver.class);
+        final JdbcOutcomeTransactions transactions = observed(observer);
+
+        assertThat(transactions.applyOnce(key, (event, row) -> new Decision.ConfirmAttendance(D1, row.rowVersion() - 1)))
+                .isEqualTo(OutcomeTransactions.Result.LOST);
+
+        verifyNoInteractions(observer);
+        assertThat(PipelineRows.read(jdbc, hearing)).isEqualTo(before);
+        assertThat(jdbc.sql("SELECT state FROM bulk_event_inbox WHERE event_id = :e").param("e", key.eventId())
+                .query(String.class).single()).isEqualTo("RECEIVED");
+
+        assertThat(transactions.applyOnce(key, (event, row) -> new Decision.ConfirmAttendance(D1, row.rowVersion())))
+                .as("judged again from a fresh read").isEqualTo(OutcomeTransactions.Result.DONE);
+        verify(observer).confirmationApplied(Step.ATTENDANCE_SENT, Duration.ofSeconds(75));
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("confirmed", D1.toString());
+    }
+
+    @Test
     void an_ownership_write_should_change_no_row_and_mark_the_event_applied_with_its_reason() {
         final UUID hearing = UUID.randomUUID();
         PipelineRows.row(jdbc, hearing, "NOT_SHARED", "DRAFT_SENT", "command_correlation_id = '"

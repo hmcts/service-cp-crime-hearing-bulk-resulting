@@ -226,6 +226,13 @@ correlation id makes it DRAFT_SAVED and due now, and writes the ownership record
   -Dtest.noFailFast=true` exit 0, 1236 tests, 0 failed; Checkstyle, PMD and the coverage gate passed;
   line 3672/3725, 98.6%; branch 1446/1554, 93.1%. (A run before it hung in one context's Flyway
   connection to Postgres and was stopped; the rerun is the one quoted.)
+  Gate round 3 LOW, closed before T008 as a pin: `JdbcOutcomeTransactionsIT`
+  `a_lost_attendance_confirmation_should_not_tell_the_observer_and_should_be_judged_again` (a
+  `ConfirmAttendance` at a stale row version is LOST, the observer told nothing, the row and the
+  event unchanged; judged again at the current version it is DONE and `confirmationApplied` is told
+  once). It passed on its first run (`./gradlew test --tests '*JdbcOutcomeTransactionsIT'`: 8 tests, 0
+  failed), being existing behaviour, and was shown to fail by moving `confirmAttendance`'s observer
+  call ahead of its compare-and-set check (1 failed, `NoInteractionsWanted`), then restored
 
 **Checkpoint**: a save is confirmed only by hearing's draft-saved, and only then is bulk's ownership
 recorded; STE-42's waiting events carry on after deployment.
