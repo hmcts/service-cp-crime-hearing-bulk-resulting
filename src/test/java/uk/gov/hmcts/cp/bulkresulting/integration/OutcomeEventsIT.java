@@ -269,6 +269,26 @@ class OutcomeEventsIT {
     }
 
     @Test
+    void a_share_answer_should_be_kept_waiting_for_its_rules_and_change_no_row() {
+        final UUID hearing = UUID.randomUUID();
+        PipelineRows.row(jdbc, hearing, "IN_PROGRESS", "SHARE_SENT", "command_correlation_id = '"
+                + PipelineRows.shareId(hearing) + "', share_correlation_ids = ARRAY['" + PipelineRows.shareId(hearing)
+                + "'], next_attempt_at = now() + interval '1 minute'");
+        final Object version = PipelineRows.read(jdbc, hearing).get("row_version");
+        final UUID success = UUID.randomUUID();
+
+        publish(success, "public.events.hearing.hearing-resulted-success", PipelineRows.shareId(hearing),
+                savedPayload(hearing));
+
+        await().atMost(PATIENCE).until(() -> keptCount() == 1 && "RULE_NOT_BUILT".equals(kept(success).get("reason")));
+        assertThat(kept(success)).containsEntry("state", "RECEIVED");
+        assertThat(jdbc.sql("SELECT failure_count FROM bulk_event_inbox WHERE event_id = :e").param("e", success)
+                .query(Integer.class).single()).isZero();
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("row_version", version)
+                .containsEntry("status", "IN_PROGRESS").containsEntry("step", "SHARE_SENT");
+    }
+
+    @Test
     void an_expired_wait_unconfirmed_row_should_be_confirmed_back_to_in_progress_keeping_its_first_time() {
         final UUID hearing = UUID.randomUUID();
         PipelineRows.row(jdbc, hearing, "UNCONFIRMED", "ATTENDANCE_SENT", "pending_defendant_id = '" + D1

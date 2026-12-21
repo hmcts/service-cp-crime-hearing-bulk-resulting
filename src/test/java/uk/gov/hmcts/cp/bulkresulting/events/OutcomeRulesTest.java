@@ -15,6 +15,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId.CommandStep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
@@ -315,6 +317,40 @@ class OutcomeRulesTest {
                     List.of(), save(1).value(), null, targets(), 7, List.of(), null, null, null, null, BATCH);
 
             assertThatThrownBy(() -> OutcomeRules.judge(saved(1), noVersion)).isInstanceOf(IllegalStateException.class);
+        }
+    }
+
+    @Nested
+    @DisplayName("Answers whose rules are not built yet (T009, T011, T013) wait, never applied")
+    class RulesNotBuilt {
+
+        private static final PayloadFields REJECTION = new PayloadFields(false, HEARING, null, null, "STATE", "201",
+                null, null);
+
+        private static HearingRowState sentRow(final Step step, final String commandId) {
+            return new HearingRowState("IN_PROGRESS", null, step, 1, null, List.of(), commandId, null, targets(), 7,
+                    List.of(), 3, null, null, null, BATCH);
+        }
+
+        @Test
+        void judge_a_save_rejection_should_wait_as_rule_not_built() {
+            final CorrelationId save = new CorrelationId(BULK, HEARING, DAY, 1, CommandStep.SAVE, null);
+            final KeptEvent rejection = new KeptEvent(UUID.randomUUID(), OutcomeEventName.MANAGE_RESULTS_FAILED, save,
+                    REJECTION);
+
+            assertThat(OutcomeRules.judge(rejection, sentRow(Step.DRAFT_SENT, save.value())))
+                    .isEqualTo(new Decision.Wait(OutcomeRules.RULE_NOT_BUILT));
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = OutcomeEventName.class, names = {"HEARING_RESULTED_SUCCESS", "MANAGE_RESULTS_FAILED",
+            "SHARE_RESULTS_FAILED", "RESULTS_VALIDATION_FAILED"})
+        void judge_a_share_answer_should_wait_as_rule_not_built(final OutcomeEventName name) {
+            final CorrelationId share = new CorrelationId(BULK, HEARING, DAY, 1, CommandStep.SHARE, null);
+            final KeptEvent answer = new KeptEvent(UUID.randomUUID(), name, share, REJECTION);
+
+            assertThat(OutcomeRules.judge(answer, sentRow(Step.SHARE_SENT, share.value())))
+                    .isEqualTo(new Decision.Wait(OutcomeRules.RULE_NOT_BUILT));
         }
     }
 
