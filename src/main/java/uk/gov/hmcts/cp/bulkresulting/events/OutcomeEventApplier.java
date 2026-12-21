@@ -26,6 +26,7 @@ public class OutcomeEventApplier {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(OutcomeEventApplier.class);
     private static final int MAX_JUDGEMENTS = 5;
+    private static final String COUNTED_AS_FAILED = "Kept event application counted as failed: event={}, state={}";
 
     private final OutcomeTransactions transactions;
     private final KeptEventStore store;
@@ -64,7 +65,12 @@ public class OutcomeEventApplier {
         }
         if (!settled) {
             final String state = store.countFailure(key);
-            LOGGER.warn("Kept event application counted as failed: event={}, state={}", key.eventName(), state);
+            if (KeptEventState.ERROR.name().equals(state)) {
+                // The store has written the one WARN line about an event made ERROR (FR-010).
+                LOGGER.info(COUNTED_AS_FAILED, key.eventName(), state);
+            } else {
+                LOGGER.warn(COUNTED_AS_FAILED, key.eventName(), state);
+            }
         }
     }
 
