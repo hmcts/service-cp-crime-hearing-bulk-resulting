@@ -541,6 +541,24 @@ class JdbcOutcomeTransactionsIT {
     }
 
     @Test
+    void a_late_success_on_a_shared_elsewhere_row_should_clear_who_shared_it_and_when() {
+        final UUID late = UUID.randomUUID();
+        atTheShare(late, "SHARED_ELSEWHERE", ", shared_by = 'c0000000-0000-4000-8000-000000000009', "
+                + "shared_at = TIMESTAMPTZ '2026-12-01 00:00:00+00'");
+        finished("COMPLETED", 1, 0);
+
+        assertThat(observed(mock(OutcomeEventObserver.class)).applyOnce(keepSuccess(late), (event, row) ->
+                new Decision.LateSuccess(row.rowVersion()))).isEqualTo(OutcomeTransactions.Result.DONE);
+
+        final Map<String, Object> shared = jdbc.sql("""
+                        SELECT status, shared_by IS NULL AS no_sharer, shared_at IS NULL AS no_time
+                        FROM bulk_resulting_hearing WHERE hearing_id = :h""")
+                .param("h", late).query().singleRow();
+        assertThat(shared).containsEntry("status", "SUCCESS").containsEntry("no_sharer", true)
+                .containsEntry("no_time", true);
+    }
+
+    @Test
     void a_late_success_on_an_expired_wait_unconfirmed_row_should_keep_its_first_time_and_close_the_batch() {
         final UUID hearing = UUID.randomUUID();
         atTheShare(hearing, "UNCONFIRMED", ", first_unconfirmed_at = TIMESTAMPTZ '" + FIRST_UNCONFIRMED
