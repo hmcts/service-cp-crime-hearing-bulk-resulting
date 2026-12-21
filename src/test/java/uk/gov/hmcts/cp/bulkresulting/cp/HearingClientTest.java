@@ -66,11 +66,11 @@ class HearingClientTest {
         wireMock.stubFor(get(urlPathEqualTo(PATH)).willReturn(okJson("{\"hearing\": " + hearing + "}")));
     }
 
-    private static String hearing(final String courtCentre, final String hearingDays) {
+    private static String hearingAt(final String courtCentre, final String hearingDays) {
         return "{\"id\": \"" + HEARING + "\", " + courtCentre + ", " + hearingDays + ", " + CASES + "}";
     }
 
-    private static String court(final String id) {
+    private static String courtCentre(final String id) {
         return "\"courtCentre\": {\"id\": " + id + ", \"name\": \"Synthetic Magistrates' Court\"}";
     }
 
@@ -96,7 +96,7 @@ class HearingClientTest {
 
         @Test
         void hearing_should_be_read_with_its_court_centre_and_each_sitting_days_date() {
-            answer(hearing(court("\"" + COURT + "\""),
+            answer(hearingAt(courtCentre("\"" + COURT + "\""),
                     days("\"2026-12-01T10:00:00.000Z\"", "\"2026-12-02T09:30:00Z\"", "\"2026-12-03\"")));
 
             final Optional<HearingFacts> facts = read();
@@ -117,7 +117,7 @@ class HearingClientTest {
 
         @Test
         void hearing_with_no_hearing_days_should_have_no_sitting_dates() {
-            answer(hearing(court("\"" + COURT + "\""), days()));
+            answer(hearingAt(courtCentre("\"" + COURT + "\""), days()));
 
             assertThat(read()).hasValueSatisfying(found -> assertThat(found.sittingDates()).isEmpty());
         }
@@ -132,7 +132,7 @@ class HearingClientTest {
         @ParameterizedTest
         @ValueSource(strings = {"null", "\"not-a-uuid\"", "42", "\"\""})
         void hearing_whose_court_centre_id_is_missing_or_not_a_uuid_should_fail(final String id) {
-            answer(hearing(court(id), days("\"2026-12-01T10:00:00.000Z\"")));
+            answer(hearingAt(courtCentre(id), days("\"2026-12-01T10:00:00.000Z\"")));
 
             assertMalformed();
         }
@@ -141,7 +141,7 @@ class HearingClientTest {
         @ValueSource(strings = {"\"courtCentre\": \"c0000000-0000-4000-8000-000000000001\"",
             "\"courtCentre\": {\"name\": \"Synthetic\"}"})
         void hearing_whose_court_centre_is_not_an_object_with_an_id_should_fail(final String courtCentre) {
-            answer(hearing(courtCentre, days("\"2026-12-01T10:00:00.000Z\"")));
+            answer(hearingAt(courtCentre, days("\"2026-12-01T10:00:00.000Z\"")));
 
             assertMalformed();
         }
@@ -150,7 +150,7 @@ class HearingClientTest {
         @ValueSource(strings = {"\"hearingDays\": {\"sittingDay\": \"2026-12-01T10:00:00.000Z\"}",
             "\"hearingDays\": \"2026-12-01\"", "\"hearingDays\": null", "\"notHearingDays\": []"})
         void hearing_whose_hearing_days_are_not_an_array_should_fail(final String hearingDays) {
-            answer(hearing(court("\"" + COURT + "\""), hearingDays));
+            answer(hearingAt(courtCentre("\"" + COURT + "\""), hearingDays));
 
             assertMalformed();
         }
@@ -160,14 +160,14 @@ class HearingClientTest {
             "\"Tuesday 1 December\"", "20261201", "null"})
         void hearing_with_a_sitting_day_under_ten_characters_or_not_starting_with_an_iso_date_should_fail(
                 final String sittingDay) {
-            answer(hearing(court("\"" + COURT + "\""), days("\"2026-12-01T10:00:00.000Z\"", sittingDay)));
+            answer(hearingAt(courtCentre("\"" + COURT + "\""), days("\"2026-12-01T10:00:00.000Z\"", sittingDay)));
 
             assertMalformed();
         }
 
         @Test
         void hearing_with_a_hearing_day_without_a_sitting_day_should_fail() {
-            answer(hearing(court("\"" + COURT + "\""), "\"hearingDays\": [{\"listingSequence\": 1}]"));
+            answer(hearingAt(courtCentre("\"" + COURT + "\""), "\"hearingDays\": [{\"listingSequence\": 1}]"));
 
             assertMalformed();
         }

@@ -74,7 +74,12 @@ mapping: no answer after the retries â†’ 503 `DEPENDENCY_UNAVAILABLE`; 401/403 â
   `Expecting code to raise a throwable.` for each of the 20 malformed answers); an empty
   `hearingDays` and a 404 passed against the seam (pins); the submit's unit tests, given the new
   components, 21/21 unchanged
-- [ ] T005 Green: `HearingClient` reads and checks them; existing callers of `HearingFacts` updated
+- [x] T005 Green: `HearingClient` reads and checks them; existing callers of `HearingFacts` updated.
+  Green (`./gradlew test --tests '*HearingClientTest' --tests '*StoredBatchSubmissionServiceTest'
+  --tests '*TelemetryReferenceTest' --tests '*BatchSubmitIT' -Dtest.noFailFast=true`, with
+  Checkstyle and PMD): 67 tests, 0 failed (`BatchSubmitIT`'s 23 unchanged: its stubs already carry
+  `courtCentre` and `hearingDays`). `hearingDays` absent or null is not an array (502), as the
+  response checks require it
 - [ ] T006 [P] Red: listed hearing ids for the submit (consumed read 5) in
   `{test}/cp/ListingClientTest.java`: query `allocated=true`, `jurisdictionType=MAGISTRATES`,
   `ouCode`, `startDate` = `endDate`, `businessType`, `useMaxPageSize=true`, no courtroom or session;
