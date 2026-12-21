@@ -292,6 +292,22 @@ class OutcomeEventsIT {
     }
 
     @Test
+    void an_answer_for_a_defendant_bulk_never_read_should_be_applied_as_not_an_answer_with_the_row_unchanged() {
+        final UUID hearing = UUID.randomUUID();
+        waitingOn(hearing, D1, "{}");
+        final Map<String, Object> before = PipelineRows.read(jdbc, hearing);
+        final UUID notRead = UUID.randomUUID();
+        final UUID stray = UUID.randomUUID();
+
+        publish(stray, ATTENDANCE, attendanceId(hearing, notRead), attendancePayload(hearing, notRead.toString()));
+
+        await().atMost(PATIENCE).until(() -> keptCount() == 1 && "APPLIED".equals(kept(stray).get("state")));
+        assertThat(kept(stray)).containsEntry("reason", "NOT_AN_ANSWER");
+        assertThat(failureCount(stray)).isZero();
+        assertThat(PipelineRows.read(jdbc, hearing)).isEqualTo(before);
+    }
+
+    @Test
     void an_answer_before_its_command_is_recorded_should_wait_then_apply_on_the_sweep() {
         final UUID hearing = UUID.randomUUID();
         waitingOn(hearing, D1, "{}");

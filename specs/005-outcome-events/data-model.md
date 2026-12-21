@@ -181,7 +181,7 @@ that may have reached hearing).
 |---|---|---|
 | 1 | Required field missing or malformed | ERROR `MALFORMED_PAYLOAD` |
 | 2 | Payload hearing id, hearing day or defendant disagrees with the correlation id | ERROR `PAYLOAD_MISMATCH` |
-| 3 | The event does not answer the step named (table below) | APPLIED `NOT_AN_ANSWER` |
+| 3 | The event does not answer the step named (table below), or is an attendance answer for a defendant not among the row's `read_targets` once the row is read (bulk sends attendance only for a defendant it read) | APPLIED `NOT_AN_ANSWER` |
 | 4 | Not recorded as sent, and the row is final or parked | APPLIED `ROW_FINAL` / `ROW_PARKED` |
 | 5 | Not recorded as sent, and the row has moved past the command (earlier attempt, or earlier in the attempt's order save → each defendant's attendance in the order of `read_targets` → share), or `command_correlation_id` is the command's but its step no longer shows it sent (004 rolled an unsent try back) | APPLIED `ROW_MOVED_ON` / `COMMAND_NOT_SENT` |
 | 6 | Not recorded as sent, otherwise | stays RECEIVED `AWAITING_COMMAND`; the sweep judges it again |

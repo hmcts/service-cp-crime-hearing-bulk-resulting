@@ -341,7 +341,10 @@ public final class OutcomeRules {
 
     private static Decision judgeAttendance(final CorrelationId id, final HearingRowState row) {
         final Decision decision;
-        if (recordedAsSent(id, row) && (row.isFinal() || row.isParked())) {
+        if (notReadDefendant(id, row)) {
+            // Rule 3: bulk sends attendance only for a defendant it read, so this answers none of its commands.
+            decision = new Decision.NoChange(NOT_AN_ANSWER);
+        } else if (recordedAsSent(id, row) && (row.isFinal() || row.isParked())) {
             decision = new Decision.NoChange(row.isFinal() ? ROW_FINAL : ROW_PARKED);
         } else if (recordedAsSent(id, row)) {
             decision = waitingOn(id, row) ? new Decision.ConfirmAttendance(id.defendantId(), row.rowVersion())
@@ -350,6 +353,11 @@ public final class OutcomeRules {
             decision = notRecorded(id, row);
         }
         return decision;
+    }
+
+    /** The row has been read and the answer's defendant is not among the defendants read. */
+    private static boolean notReadDefendant(final CorrelationId id, final HearingRowState row) {
+        return row.readTargets() != null && !row.readTargets().distinctDefendantIds().contains(id.defendantId());
     }
 
     /** 004's send boundary for an attendance: the current command at its sent step, or confirmed in this attempt. */
@@ -394,7 +402,9 @@ public final class OutcomeRules {
                 && row.readTargets() != null) {
             final List<UUID> order = row.readTargets().distinctDefendantIds();
             final UUID current = row.pendingDefendantId() == null ? lastConfirmed(row) : row.pendingDefendantId();
-            moved = current != null && order.indexOf(current) > order.indexOf(id.defendantId());
+            final int currentAt = current == null ? -1 : order.indexOf(current);
+            final int answerAt = order.indexOf(id.defendantId());
+            moved = currentAt >= 0 && answerAt >= 0 && currentAt > answerAt;
         } else {
             moved = false;
         }

@@ -121,6 +121,26 @@ class OutcomeRulesTest {
             assertThat(OutcomeRules.judge(saved, waitingOnD1())).isEqualTo(new Decision.NoChange(OutcomeRules.NOT_AN_ANSWER));
         }
 
+        @ParameterizedTest
+        @EnumSource(value = Step.class, names = {"DRAFT_SAVED", "ATTENDANCE_SENT", "SHARE_SENT"})
+        void an_answer_for_a_defendant_not_read_should_be_not_an_answer(final Step step) {
+            final UUID notRead = UUID.randomUUID();
+            final HearingRowState read = row("IN_PROGRESS", null, step, 1, step == Step.ATTENDANCE_SENT ? D1 : null,
+                    List.of(), step == Step.ATTENDANCE_SENT ? attendanceId(D1) : "x");
+
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, notRead)), read))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.NOT_AN_ANSWER));
+        }
+
+        @Test
+        void an_answer_for_any_defendant_before_the_read_should_follow_the_rules_as_before() {
+            final HearingRowState notYetRead = new HearingRowState("IN_PROGRESS", null, null, 1, null, List.of(), null,
+                    null, null, 7, List.of(), null, null, null, null, BATCH);
+
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, UUID.randomUUID())), notYetRead))
+                    .isEqualTo(new Decision.Wait(OutcomeRules.AWAITING_COMMAND));
+        }
+
         @Test
         void an_answer_before_the_command_is_recorded_should_wait() {
             final HearingRowState savedOnly = row("IN_PROGRESS", null, Step.DRAFT_SAVED, 1, null, List.of(), null);
