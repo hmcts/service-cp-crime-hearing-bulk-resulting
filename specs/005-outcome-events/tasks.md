@@ -771,7 +771,7 @@ recorded; STE-42's waiting events carry on after deployment.
 ## Phase 9: End to end
 
 - [x] T021 Red: `{test}/integration/BulkJourneyIT.java` (Testcontainers, embedded broker, WireMock,
-  submit enabled, dispatch on): `POST /batches` → the poller and worker read the hearing → save
+  submit enabled, dispatch `unguarded` until 006 supplies the expired-wait pair, then `on`): `POST /batches` → the poller and worker read the hearing → save
   (WireMock answers; the test publishes draft-saved with the correlation id the save command
   carried, taken from the WireMock journal) → attendance → attendance-updated → share →
   hearing-resulted-success → the row SUCCESS, the batch COMPLETED, the ownership record written, no
@@ -801,6 +801,16 @@ recorded; STE-42's waiting events carry on after deployment.
   `2f09c9a` (`./gradlew build -Dtest.noFailFast=true`): exit 0; Checkstyle, PMD and the coverage gate
   green; then `./gradlew jacocoTestReport` on the same commit: 199 result files, 1436 tests, 0 failed,
   0 skipped; line 99.02% (3923 of 3962), branch 94.80% (1585 of 1672)
+  Gate round 1 (test-only, no production change): the journey waits for the expected count of kept
+  events, every one APPLIED, before its next poll (`6d06161`; before, an empty inbox passed the wait,
+  racing delivery); every CP call of the journey, reads included, carries the submitter's `CJSCPPUID`
+  (`f435003`); the share's two successes are judged as an unordered pair, since their receipts can
+  share a timestamp (`419208e`); `OutcomePrivacyIT` keeps its appender attached until two polls
+  250 ms apart see no new line (`3c72c30`); display names on the privacy and journey cases
+  (`2835403`). Follow-up for 006: once it supplies the expired-wait pair, switch `BulkJourneyIT` to
+  `bulkresulting.pipeline.dispatch=on`. Full build on `2835403` (`./gradlew build
+  -Dtest.noFailFast=true`): exit 0; then `./gradlew jacocoTestReport` on the same commit: 199 result
+  files, 1436 tests, 0 failed, 0 skipped; line 99.02% (3923 of 3962), branch 94.80% (1585 of 1672)
 
 ## Phase 10: Polish
 
