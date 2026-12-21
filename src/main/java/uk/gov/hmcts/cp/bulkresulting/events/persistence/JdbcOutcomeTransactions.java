@@ -39,9 +39,10 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.StatusChange;
  * locked first ({@code FOR UPDATE SKIP LOCKED}, so another application of it is skipped, not waited
  * for), the row read and judged, the row written by compare-and-set (a confirmed save then writing
  * bulk's draft-ownership record; a final status from a rejection or a share success, and a late
- * success, with the batch locked first, the slot freed and the batch rolled up; a park with the slot
- * freed) and the event's state recorded. A lost
- * compare-and-set rolls the transaction back.
+ * success, and SHARED_ELSEWHERE from the STATE "207" read, with the batch locked first, the slot freed
+ * and the batch rolled up; a park with the slot freed) and the event's state recorded. A lost
+ * compare-and-set rolls the transaction back. A STATE "207" needing the day's shared results is claimed
+ * in its own short transaction and recorded, once read, only while the event still holds that claim.
  */
 public class JdbcOutcomeTransactions implements OutcomeTransactions {
 
@@ -91,8 +92,51 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
 
     @Override
     public Result applyOnce(final KeptEventKey key, final BiFunction<KeptEvent, HearingRowState, Decision> judge) {
+        return apply(key, Optional.empty(), judge);
+    }
+
+    /**
+     * The claim (005 plan.md, STATE "207"): only an event still RECEIVED and held by no live claim is
+     * taken; it is left RECEIVED {@code READ_CLAIMED} with a new token and not due until the claim
+     * expires, so neither the sweep nor another instance reads meanwhile, and an instance that stops
+     * during the read leaves the claim to expire.
+     */
+    @Override
+    public Optional<SharedReadClaim> claimForRead(final KeptEventKey key) {
+        final UUID token = UUID.randomUUID();
+        return transactions.execute(status -> jdbcClient.sql("""
+                        WITH claimed AS (
+                            UPDATE bulk_event_inbox
+                               SET read_claim_token = :token, reason = 'READ_CLAIMED',
+                                   next_apply_at = now() + :claimMillis * interval '1 millisecond'
+                             WHERE event_id = :eventId AND event_name = :eventName AND state = 'RECEIVED'
+                               AND (read_claim_token IS NULL OR next_apply_at <= now())
+                            RETURNING bulk_id, hearing_id)
+                        SELECT c.hearing_id, b.hearing_date, b.created_by
+                        FROM claimed c JOIN bulk_resulting b ON b.bulk_id = c.bulk_id""")
+                .param("token", token)
+                .param("claimMillis", readClaim.toMillis())
+                .param(EVENT_ID, key.eventId())
+                .param(EVENT_NAME, key.eventName())
+                .query((rs, rowNum) -> new SharedReadClaim(token, rs.getObject("hearing_id", UUID.class),
+                        rs.getObject("hearing_date", LocalDate.class), rs.getObject("created_by", UUID.class)))
+                .optional());
+    }
+
+    @Override
+    public Result recordWithAnswer(final KeptEventKey key, final UUID token,
+                                   final BiFunction<KeptEvent, HearingRowState, Decision> judge) {
+        final Result result = apply(key, Optional.of(token), judge);
+        if (result == Result.NEEDS_READ) {
+            throw new IllegalStateException("A STATE 207 judged with the read's answer needed another read");
+        }
+        return result;
+    }
+
+    private Result apply(final KeptEventKey key, final Optional<UUID> claimToken,
+                         final BiFunction<KeptEvent, HearingRowState, Decision> judge) {
         return transactions.execute(status -> {
-            final Optional<KeptEvent> event = lockEvent(key);
+            final Optional<KeptEvent> event = lockEvent(key, claimToken);
             Result result = Result.SKIPPED;
             if (event.isPresent()) {
                 final HearingRowState row = readRow(event.get().correlationId());
@@ -105,26 +149,18 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
         });
     }
 
-    @Override
-    public Optional<SharedReadClaim> claimForRead(final KeptEventKey key) {
-        return Optional.empty();
-    }
-
-    @Override
-    public Result recordWithAnswer(final KeptEventKey key, final UUID token,
-                                   final BiFunction<KeptEvent, HearingRowState, Decision> judge) {
-        return Result.SKIPPED;
-    }
-
-    private Optional<KeptEvent> lockEvent(final KeptEventKey key) {
+    /** The kept event, RECEIVED and, when recording a read's answer, still held by that claim. */
+    private Optional<KeptEvent> lockEvent(final KeptEventKey key, final Optional<UUID> claimToken) {
         return jdbcClient.sql("""
                         SELECT event_id, event_name, correlation_id, payload_hearing_id, payload_defendant_id,
                                payload_hearing_day, error_type, error_code, last_updated_version
                         FROM bulk_event_inbox
                         WHERE event_id = :eventId AND event_name = :eventName AND state = 'RECEIVED'
+                          AND (CAST(:token AS uuid) IS NULL OR read_claim_token = CAST(:token AS uuid))
                         FOR UPDATE SKIP LOCKED""")
                 .param(EVENT_ID, key.eventId())
                 .param(EVENT_NAME, key.eventName())
+                .param("token", claimToken.orElse(null))
                 .query((rs, rowNum) -> keptEvent(rs))
                 .optional();
     }
@@ -182,6 +218,8 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
         return json == null ? null : ReadTargetsJson.parse(json);
     }
 
+    // Every decision is named so a new one fails to compile; a needed read writes nothing, so its version is unused.
+    @SuppressWarnings("PMD.UnusedLocalVariable")
     private Result record(final KeptEventKey key, final Decision decision, final KeptEvent event,
                           final HearingRowState row) {
         return switch (decision) {
@@ -213,7 +251,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
             case Decision.Park park -> park(key, park, event.correlationId(), row);
             case Decision.LateSuccess late -> lateSuccess(key, late, event.correlationId(), row);
             case Decision.NeedsSharedRead needsRead -> Result.NEEDS_READ;
-            case Decision.SharedElsewhere sharedElsewhere -> Result.SKIPPED;
+            case Decision.SharedElsewhere shared -> sharedElsewhere(key, shared, event.correlationId(), row);
         };
     }
 
@@ -244,6 +282,41 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
         if (changed) {
             observer.finalChange(change(id, row, settle.status(), settle.failureCode(), settle.failureDetail()),
                     settle.errorType(), settle.errorCode());
+            rollup.freeSlotAndRollUp(id.bulkId(), id.hearingId(), heldSlot);
+            mark(key, APPLIED, CHANGED);
+            result = Result.DONE;
+        }
+        return result;
+    }
+
+    /**
+     * SHARED_ELSEWHERE from the STATE "207" read (rule 8, FR-018), as a final change: the batch locked, then
+     * the row's slot, then the row's compare-and-set (the sharer and the start of the shared day,
+     * Europe/London, as 004 writes them; failure, claim and due time cleared; the record of the commands
+     * sent and the UNCONFIRMED times kept), then the slot freed and the batch rolled up; the observer told
+     * in the transaction.
+     */
+    private Result sharedElsewhere(final KeptEventKey key, final Decision.SharedElsewhere shared,
+                                   final CorrelationId id, final HearingRowState row) {
+        final boolean heldSlot = rollup.lockBatchAndSlot(id.bulkId(), id.hearingId());
+        final boolean changed = jdbcClient.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET status = 'SHARED_ELSEWHERE', failure_code = NULL, failure_detail = NULL,
+                               shared_by = CAST(:sharedBy AS uuid),
+                               shared_at = CAST(:sharedOn AS date)::timestamp AT TIME ZONE 'Europe/London',
+                               claim_owner = NULL, claim_token = NULL, claim_expires_at = NULL,
+                               claim_deadline_at = NULL, next_attempt_at = NULL, inflight_slot = NULL,
+                               row_version = row_version + 1, updated_at = now()
+                         WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version""")
+                .param("sharedBy", shared.sharedBy())
+                .param("sharedOn", shared.sharedOn())
+                .param(BULK_ID, id.bulkId())
+                .param(HEARING_ID, id.hearingId())
+                .param(VERSION, shared.rowVersion())
+                .update() == 1;
+        Result result = Result.LOST;
+        if (changed) {
+            observer.finalChange(change(id, row, "SHARED_ELSEWHERE", null, null), null, null);
             rollup.freeSlotAndRollUp(id.bulkId(), id.hearingId(), heldSlot);
             mark(key, APPLIED, CHANGED);
             result = Result.DONE;

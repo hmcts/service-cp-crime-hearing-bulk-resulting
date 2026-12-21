@@ -70,6 +70,7 @@ class SharedReadIT {
     private static final UUID O2 = UUID.fromString("f0000000-0000-4000-8000-000000000002");
     private static final UUID CLERK = UUID.fromString("99999999-9999-4999-8999-999999999991");
     private static final int SLOT = 3;
+    private static final String IN_PROGRESS = "IN_PROGRESS";
     /** D1 with O1 under the first case, D2 with O2 under the second. */
     private static final String TWO_OFFENCES = """
             [{"caseId": "c0000000-0000-4000-8000-000000000001",
@@ -138,7 +139,7 @@ class SharedReadIT {
                 + "', share_correlation_ids = ARRAY['" + share + "'], confirmed_defendant_ids = '{" + D1 + "," + D2
                 + "}', read_targets = CAST('" + TWO_OFFENCES + "' AS jsonb), version_read = 3, "
                 + "next_attempt_at = now() + interval '1 minute'" + extra);
-        if ("IN_PROGRESS".equals(status)) {
+        if (IN_PROGRESS.equals(status)) {
             jdbc.sql("UPDATE bulk_inflight SET bulk_id = :b, hearing_id = :h, taken_at = now() WHERE token_id = :s")
                     .param("b", BULK).param("h", hearing).param("s", SLOT).update();
             jdbc.sql("UPDATE bulk_resulting_hearing SET inflight_slot = :s WHERE hearing_id = :h").param("s", SLOT)
@@ -215,7 +216,7 @@ class SharedReadIT {
     @Test
     void a_day_shared_with_this_batchs_lines_only_should_make_the_row_success() {
         final UUID hearing = UUID.randomUUID();
-        sentShare(hearing, "IN_PROGRESS", "");
+        sentShare(hearing, IN_PROGRESS, "");
         answers(hearing, lines(thisBatchs(hearing, O1), thisBatchs(hearing, O2)));
 
         apply207(hearing, "CHANGED");
@@ -230,7 +231,7 @@ class SharedReadIT {
     @Test
     void a_day_shared_with_this_batchs_lines_mixed_with_another_batchs_should_make_the_row_success() {
         final UUID hearing = UUID.randomUUID();
-        sentShare(hearing, "IN_PROGRESS", "");
+        sentShare(hearing, IN_PROGRESS, "");
         final String anotherBatchs = line(ResultLineIds.lineId(UUID.randomUUID(), hearing, O1, 0), O1, CLERK);
         answers(hearing, lines(anotherBatchs, thisBatchs(hearing, O1), others(O2)));
 
@@ -243,7 +244,7 @@ class SharedReadIT {
     @Test
     void a_day_shared_by_another_batch_only_should_be_shared_elsewhere_with_the_sharer_and_the_day() {
         final UUID hearing = UUID.randomUUID();
-        sentShare(hearing, "IN_PROGRESS", "");
+        sentShare(hearing, IN_PROGRESS, "");
         answers(hearing, lines(line(ResultLineIds.lineId(UUID.randomUUID(), hearing, O1, 0), O1, CLERK),
                 others(O2)));
 
@@ -259,7 +260,7 @@ class SharedReadIT {
     @Test
     void a_day_shared_on_only_some_offences_should_park_the_row_all_targets_shared() {
         final UUID hearing = UUID.randomUUID();
-        sentShare(hearing, "IN_PROGRESS", "");
+        sentShare(hearing, IN_PROGRESS, "");
         answers(hearing, lines(thisBatchs(hearing, O1)));
 
         apply207(hearing, "CHANGED");
@@ -274,7 +275,7 @@ class SharedReadIT {
     @Test
     void a_day_not_yet_shown_shared_should_park_the_row_all_targets_shared() {
         final UUID hearing = UUID.randomUUID();
-        sentShare(hearing, "IN_PROGRESS", "");
+        sentShare(hearing, IN_PROGRESS, "");
         answers(hearing, lines());
 
         apply207(hearing, "CHANGED");
@@ -299,7 +300,7 @@ class SharedReadIT {
     void a_failed_read_should_end_as_the_outcome_table_maps_its_status(final int status, final String rowStatus,
                                                                       final String failureCode, final String batch) {
         final UUID hearing = UUID.randomUUID();
-        sentShare(hearing, "IN_PROGRESS", "");
+        sentShare(hearing, IN_PROGRESS, "");
         WIREMOCK.stubFor(get(urlPathEqualTo(path(hearing))).willReturn(aResponse().withStatus(status)
                 .withBody(BODY_MARKER)));
 
@@ -315,7 +316,7 @@ class SharedReadIT {
     @Test
     void an_unreadable_2xx_should_park_the_row_all_targets_shared() {
         final UUID hearing = UUID.randomUUID();
-        sentShare(hearing, "IN_PROGRESS", "");
+        sentShare(hearing, IN_PROGRESS, "");
         WIREMOCK.stubFor(get(urlPathEqualTo(path(hearing))).willReturn(aResponse().withStatus(200)
                 .withHeader("Content-Type", SHARE_TYPE).withBody("not json")));
 
@@ -329,7 +330,7 @@ class SharedReadIT {
     @Test
     void a_read_timeout_should_park_the_row_all_targets_shared() {
         final UUID hearing = UUID.randomUUID();
-        sentShare(hearing, "IN_PROGRESS", "");
+        sentShare(hearing, IN_PROGRESS, "");
         WIREMOCK.stubFor(get(urlPathEqualTo(path(hearing))).willReturn(okJson(lines()).withFixedDelay(3_000)));
 
         apply207(hearing, "CHANGED");
@@ -341,7 +342,7 @@ class SharedReadIT {
     @Test
     void a_reset_connection_should_park_the_row_all_targets_shared() {
         final UUID hearing = UUID.randomUUID();
-        sentShare(hearing, "IN_PROGRESS", "");
+        sentShare(hearing, IN_PROGRESS, "");
         WIREMOCK.stubFor(get(urlPathEqualTo(path(hearing))).willReturn(aResponse()
                 .withFault(Fault.CONNECTION_RESET_BY_PEER)));
 
@@ -391,7 +392,7 @@ class SharedReadIT {
     @Test
     void the_read_should_be_made_once_under_the_claim_and_a_row_changed_meanwhile_judged_with_the_same_answer() {
         final UUID hearing = UUID.randomUUID();
-        sentShare(hearing, "IN_PROGRESS", "");
+        sentShare(hearing, IN_PROGRESS, "");
         WIREMOCK.stubFor(get(urlPathEqualTo(path(hearing))).willReturn(okJson(lines(thisBatchs(hearing, O1),
                 thisBatchs(hearing, O2))).withFixedDelay(1_500)));
         final int before = (Integer) row(hearing).get("row_version");
@@ -414,7 +415,7 @@ class SharedReadIT {
     @Test
     void a_failed_read_should_be_logged_once_without_its_body_or_the_submitter() {
         final UUID hearing = UUID.randomUUID();
-        sentShare(hearing, "IN_PROGRESS", "");
+        sentShare(hearing, IN_PROGRESS, "");
         WIREMOCK.stubFor(get(urlPathEqualTo(path(hearing))).willReturn(aResponse().withStatus(503)
                 .withBody(BODY_MARKER)));
         final UUID eventId = UUID.randomUUID();

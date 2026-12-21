@@ -491,11 +491,39 @@ recorded; STE-42's waiting events carry on after deployment.
   `OutcomeEventApplierTest$SharedRead` 6 (4 `WantedButNotInvoked`, 1 `VerificationInOrderFailure`, 1
   `AssertionFailedError`: no claim taken), `JdbcOutcomeTransactionsIT` 6 (`AssertionError`, no claim),
   `OutcomeEventsConfigurationTest` 2 (`AssertionError`, nothing thrown), `SharedReadIT` 23
-  (`ConditionTimeoutException` awaiting APPLIED, the events still RECEIVED `RULE_NOT_BUILT`)
-- [ ] T013 [US1] Green: the applier's 207 path — claim in one transaction (`read_claim_token`,
+  (`ConditionTimeoutException` awaiting APPLIED, the events still RECEIVED `RULE_NOT_BUILT`) (`8418099`)
+- [x] T013 [US1] Green: the applier's 207 path — claim in one transaction (`read_claim_token`,
   `next_apply_at` + `read-claim`), the read with no transaction open through 004's
   `HearingQueries.shareResult` and `SharedDayRule`, the outcome recorded only while the event is
   RECEIVED with that token
+  As built: `OutcomeRules` judges a share's STATE "207" by rule 8 once its share is recorded as sent (not
+  recorded, rules 4 to 6, as every other answer): a final row `ROW_FINAL`, an ALL_TARGETS_SHARED_PENDING
+  park `ROW_PARKED`, otherwise `NeedsSharedRead`; `judgeWithSharedRead` judges the same event with the
+  answer, through `{main}/events/SharedReadOutcome.java` (004's `SharedDayRule` over `read_targets`'
+  offences, a line this batch's by 004's `ResultLineIds` with the template line count, both unchanged;
+  `shared_by` the first shared line's sharer and the day the latest shared date, as `SharedDayRule` gives
+  them); 401/403 `NOT_PERMITTED` and other non-2xx 4xx/3xx `REQUEST_REJECTED` carry no hearing pair to
+  `finalChange` (the failure is the read's, not hearing's 207). `RejectionMapping.detail` (the detail
+  prefix, unchanged) is now public for it. The applier: `applyOnce` returns `NEEDS_READ` with nothing
+  written; `claimForRead` then takes the claim in its own short transaction (a new token, reason
+  `READ_CLAIMED`, `next_apply_at` = now + `read-claim`, only while RECEIVED and no live claim holds it,
+  returning hearing, the batch's hearing date and `created_by`); the read goes through 004's
+  `HearingQueries.shareResult` (its `HearingReadClient`: the pipeline's timeouts, no retry, the failed
+  call logged once by 004's `PipelineQueryHttp` without a body); `recordWithAnswer` applies only while the
+  event is RECEIVED with that token (a different token SKIPPED, nothing written), re-judging a lost
+  compare-and-set with the same answer, five judgements in all. Deviation from plan.md's wording ("the
+  judging transaction claims the event"): the claim is the next transaction after the judging one, so
+  the port need not return the token from `applyOnce`; the recording re-judges against the row as it then
+  stands, so a change in between is harmless. `JdbcOutcomeTransactions` writes `SharedElsewhere` as a
+  final change (batch, slot, compare-and-set with `shared_by` and `shared_at` as 004's `finishShared`
+  writes them, `finalChange`, slot freed, roll-up); SUCCESS, NOT_ELIGIBLE and TECHNICAL_FAILURE go
+  through T009's settle and the park through T009's park (ALL_TARGETS_SHARED_PENDING replacing
+  CONFLICT_PENDING). `OutcomeEventsConfiguration.requireReadClaim` refuses start-up unless
+  `read-claim` exceeds 004's connect plus read timeout. `RULE_NOT_BUILT` is no longer produced (the
+  constant kept for events stored with it). 004's send path, `BatchRollup`, `BatchLocks` and the
+  attendance rules are unchanged. Green (the red command): 170 tests, 0 failed; Checkstyle and PMD clean
+  (one `PMD.UnusedLocalVariable` on `record`, as 004's `ReadStep.use`: every decision is named so a new
+  one fails to compile, and a needed read writes nothing)
 
 ## Phase 7: User Stories 4 and 6 — pins across the new rules
 

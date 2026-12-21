@@ -1,10 +1,15 @@
 package uk.gov.hmcts.cp.bulkresulting.events;
 
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.QueryResult;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareLine;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
 
 /**
@@ -12,6 +17,10 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
  * compare-and-set is judged again from a fresh read, up to five times, then counted as a failed
  * application (FR-009). Any failure of the application is counted in a separate transaction; a
  * failure of that count is thrown.
+ *
+ * <p>A STATE "207" that needs the day's shared results (rule 8, FR-018) is claimed, read once through
+ * 004's {@link HearingQueries} as the batch's submitter with no transaction open, and recorded under the
+ * claim; a lost recording is judged again with the same answer, never read again.</p>
  */
 public class OutcomeEventApplier {
 
@@ -48,12 +57,7 @@ public class OutcomeEventApplier {
     public void apply(final KeptEventKey key) {
         boolean settled = false;
         try {
-            for (int judgement = 1; judgement <= MAX_JUDGEMENTS && !settled; judgement++) {
-                settled = transactions.applyOnce(key, OutcomeRules::judge) != OutcomeTransactions.Result.LOST;
-                if (!settled) {
-                    observer.writeLost();
-                }
-            }
+            settled = judgeUpToTheLimit(key);
         } catch (final RuntimeException failed) {
             LOGGER.warn("Kept event application failed: event={}, cause={}", key.eventName(),
                     failed.getClass().getSimpleName());
@@ -62,5 +66,43 @@ public class OutcomeEventApplier {
             final String state = store.countFailure(key);
             LOGGER.warn("Kept event application counted as failed: event={}, state={}", key.eventName(), state);
         }
+    }
+
+    /** Up to five judgements; once the 207 read is made, each further one records with its answer. */
+    private boolean judgeUpToTheLimit(final KeptEventKey key) {
+        Optional<Recording> recording = Optional.empty();
+        boolean settled = false;
+        for (int judgement = 1; judgement <= MAX_JUDGEMENTS && !settled; judgement++) {
+            OutcomeTransactions.Result result;
+            if (recording.isPresent()) {
+                result = record(key, recording.get());
+            } else {
+                result = transactions.applyOnce(key, OutcomeRules::judge);
+                if (result == OutcomeTransactions.Result.NEEDS_READ) {
+                    recording = transactions.claimForRead(key).map(this::read);
+                    result = recording.map(read -> record(key, read)).orElse(OutcomeTransactions.Result.SKIPPED);
+                }
+            }
+            settled = result != OutcomeTransactions.Result.LOST;
+            if (!settled) {
+                observer.writeLost();
+            }
+        }
+        return settled;
+    }
+
+    /** The read, as the submitter, with no transaction open (consumed-apis.md: one call per application). */
+    private Recording read(final SharedReadClaim claim) {
+        return new Recording(claim.token(), queries.shareResult(claim.hearingId(), claim.hearingDay(),
+                claim.submitterId()));
+    }
+
+    private OutcomeTransactions.Result record(final KeptEventKey key, final Recording recording) {
+        return transactions.recordWithAnswer(key, recording.token(),
+                (event, row) -> OutcomeRules.judgeWithSharedRead(event, row, recording.answer()));
+    }
+
+    /** A claim's token and the answer read under it. */
+    private record Recording(UUID token, QueryResult<List<ShareLine>> answer) {
     }
 }

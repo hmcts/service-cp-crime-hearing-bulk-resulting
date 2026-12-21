@@ -15,7 +15,7 @@ import org.springframework.validation.annotation.Validated;
  * @param sweepBatchSize        events per sweep
  * @param applierParallelism    not used in this slice (the sweep applies in turn)
  * @param redeliveryPauseCap    the longest pause before a message is thrown back
- * @param readClaim             not used in this slice (the STATE "207" read is not built)
+ * @param readClaim             how long a STATE "207" event is held for its shared-results read
  */
 @Validated
 @ConfigurationProperties("bulkresulting.events")

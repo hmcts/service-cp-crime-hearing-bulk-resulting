@@ -37,8 +37,7 @@ public final class RejectionMapping {
      */
     public static Outcome map(final OutcomeEventName name, final CorrelationId id, final String errorType,
                               final String errorCode) {
-        final String detail = "step=" + id.step().token() + ";attempt=" + id.attempt() + ";event="
-                + name.wireName().substring(name.wireName().lastIndexOf('.') + 1);
+        final String detail = detail(name, id);
         return switch (name) {
             case MANAGE_RESULTS_FAILED -> manageResultsFailed(id, errorType, errorCode, detail);
             case SHARE_RESULTS_FAILED -> new Settle(NOT_ELIGIBLE, "SHARE_RESULTS_FAILED", detail, null, null);
@@ -47,6 +46,18 @@ public final class RejectionMapping {
             case DRAFT_RESULT_SAVED, DEFENDANT_ATTENDANCE_UPDATED, HEARING_RESULTED_SUCCESS ->
                     throw new IllegalArgumentException("Not a rejection: " + name);
         };
+    }
+
+    /**
+     * The bounded failure detail every outcome of an answer starts with (data-model, {@code failure_detail}).
+     *
+     * @param name the event
+     * @param id   the correlation id, naming the step and attempt
+     * @return {@code step=..;attempt=..;event=..}, the event's short name
+     */
+    public static String detail(final OutcomeEventName name, final CorrelationId id) {
+        return "step=" + id.step().token() + ";attempt=" + id.attempt() + ";event="
+                + name.wireName().substring(name.wireName().lastIndexOf('.') + 1);
     }
 
     private static Outcome manageResultsFailed(final CorrelationId id, final String errorType, final String errorCode,

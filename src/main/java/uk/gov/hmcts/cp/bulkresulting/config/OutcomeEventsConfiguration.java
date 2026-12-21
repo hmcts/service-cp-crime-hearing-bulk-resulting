@@ -139,7 +139,10 @@ public class OutcomeEventsConfiguration {
      */
     /* default */ static void requireReadClaim(final Duration readClaim, final Duration connectTimeout,
                                                final Duration readTimeout) {
-        // Seam: checked from T013.
+        if (readClaim.compareTo(connectTimeout.plus(readTimeout)) <= 0) {
+            throw new IllegalStateException("bulkresulting.events.read-claim (BULK_EVENTS_READ_CLAIM) must be greater "
+                    + "than bulkresulting.pipeline.connect-timeout + bulkresulting.pipeline.read-timeout");
+        }
     }
 
     /**

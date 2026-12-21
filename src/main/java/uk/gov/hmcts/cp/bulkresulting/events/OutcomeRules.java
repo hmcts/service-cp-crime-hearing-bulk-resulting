@@ -11,10 +11,10 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareLine;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 
 /**
- * The rule order for a kept event (005 data-model), as far as it is built: the receipt checks, the
- * attendance rules, the share success and late success (rule 7), the save confirmation with bulk's
- * draft ownership (rule 9) and the rejection rows of the outcome table ({@link RejectionMapping}). A
- * share's STATE "207" (rule 8) still waits for its rule. Pure.
+ * The rule order for a kept event (005 data-model): the receipt checks, the attendance rules, the share
+ * success and late success (rule 7), a share's STATE "207" (rule 8: judged first with no read, then
+ * with the day's shared results, {@link SharedReadOutcome}), the save confirmation with bulk's draft
+ * ownership (rule 9) and the rejection rows of the outcome table ({@link RejectionMapping}). Pure.
  */
 public final class OutcomeRules {
 
@@ -37,9 +37,8 @@ public final class OutcomeRules {
     /** Rule 6. */
     public static final String AWAITING_COMMAND = "AWAITING_COMMAND";
     /**
-     * A share's STATE "207", whose rule is not built yet. Events already stored with it (a share success,
-     * a save's rejection or a share's other rejections included) are judged again by the sweep under the
-     * rules built since.
+     * Historic: the reason events waited with before their rules were built. No rule produces it now;
+     * events already stored with it are judged again by the sweep under the rules built since.
      */
     public static final String RULE_NOT_BUILT = "RULE_NOT_BUILT";
 
@@ -96,14 +95,19 @@ public final class OutcomeRules {
      * @return the decision
      */
     public static Decision judge(final KeptEvent event, final HearingRowState row) {
+        return judge(event, row, Optional.empty());
+    }
+
+    private static Decision judge(final KeptEvent event, final HearingRowState row,
+                                  final Optional<QueryResult<List<ShareLine>>> answer) {
         final CorrelationId id = event.correlationId();
         final Decision decision;
         if (event.name().answers(id.step())) {
             decision = switch (id.step()) {
                 case ATTENDANCE -> judgeAttendance(id, row);
                 case SAVE -> event.name() == OutcomeEventName.DRAFT_RESULT_SAVED ? judgeSave(id, row)
-                        : judgeRejection(event, row, saveRecordedAsSent(id, row), waitingOnSave(id, row));
-                case SHARE -> judgeShare(event, row);
+                        : judgeRejection(event, row, saveRecordedAsSent(id, row), waitingOnSave(id, row), answer);
+                case SHARE -> judgeShare(event, row, answer);
             };
         } else {
             decision = new Decision.NoChange(NOT_AN_ANSWER);
@@ -122,21 +126,22 @@ public final class OutcomeRules {
      */
     public static Decision judgeWithSharedRead(final KeptEvent event, final HearingRowState row,
                                                final QueryResult<List<ShareLine>> answer) {
-        return judge(event, row);
+        return judge(event, row, Optional.of(answer));
     }
 
     /**
      * A share's answer: a success by rule 7, a rejection by the outcome table. A share is recorded as sent
      * exactly when its id is in {@code share_correlation_ids}, in any attempt.
      */
-    private static Decision judgeShare(final KeptEvent event, final HearingRowState row) {
+    private static Decision judgeShare(final KeptEvent event, final HearingRowState row,
+                                       final Optional<QueryResult<List<ShareLine>>> answer) {
         final CorrelationId id = event.correlationId();
         final boolean recorded = row.shareCorrelationIds().contains(id.value());
         final Decision decision;
         if (event.name() == OutcomeEventName.HEARING_RESULTED_SUCCESS) {
             decision = recorded ? recordedSuccess(row) : notRecorded(id, row);
         } else {
-            decision = judgeRejection(event, row, recorded, waitingOnShare(id, row));
+            decision = judgeRejection(event, row, recorded, waitingOnShare(id, row), answer);
         }
         return decision;
     }
@@ -159,21 +164,42 @@ public final class OutcomeRules {
     }
 
     /**
-     * A rejection: rules 4 to 6 when its command is not recorded as sent; otherwise rule 10 (final or
-     * parked: no change), rule 11 (the row waiting on it: the outcome table) or rule 12 (moved on). A
-     * share's STATE "207" waits for the 207 rule (rule 8).
+     * A rejection: rules 4 to 6 when its command is not recorded as sent; a share's STATE "207" by rule 8;
+     * otherwise rule 10 (final or parked: no change), rule 11 (the row waiting on it: the outcome table) or
+     * rule 12 (moved on).
      */
     private static Decision judgeRejection(final KeptEvent event, final HearingRowState row, final boolean recorded,
-                                           final boolean waiting) {
+                                           final boolean waiting,
+                                           final Optional<QueryResult<List<ShareLine>>> answer) {
         final RejectionMapping.Outcome outcome = RejectionMapping.map(event.name(), event.correlationId(),
                 event.payload().errorType(), event.payload().errorCode());
         final Decision decision;
-        if (outcome instanceof RejectionMapping.AllTargetsShared) {
-            decision = new Decision.Wait(RULE_NOT_BUILT);
+        if (recorded && outcome instanceof RejectionMapping.AllTargetsShared) {
+            decision = allTargetsShared(event, row, answer);
         } else if (recorded) {
             decision = recordedRejection(outcome, row, waiting);
         } else {
             decision = notRecorded(event.correlationId(), row);
+        }
+        return decision;
+    }
+
+    /**
+     * Rule 8 (FR-018): a STATE "207" for a share the row recorded as sent, in any attempt. A final row, or
+     * one parked ALL_TARGETS_SHARED_PENDING, is left with no read; any other (IN_PROGRESS in the share's
+     * attempt or a later one, an expired wait, a CONFLICT_PENDING park) needs the day's shared results,
+     * then is settled or parked by them.
+     */
+    private static Decision allTargetsShared(final KeptEvent event, final HearingRowState row,
+                                             final Optional<QueryResult<List<ShareLine>>> answer) {
+        final Decision decision;
+        if (row.isFinal()) {
+            decision = new Decision.NoChange(ROW_FINAL);
+        } else if (row.isParked() && SharedReadOutcome.ALL_TARGETS_SHARED_PENDING.equals(row.failureCode())) {
+            decision = new Decision.NoChange(ROW_PARKED);
+        } else {
+            decision = answer.map(read -> SharedReadOutcome.decide(event, row, read))
+                    .orElseGet(() -> new Decision.NeedsSharedRead(row.rowVersion()));
         }
         return decision;
     }
