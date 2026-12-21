@@ -25,6 +25,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -245,6 +247,21 @@ class OutcomeEventApplierTest {
             verify(transactions, times(2)).applyOnce(eq(MANAGE), any());
             verifyNoInteractions(queries);
             verify(store, never()).countFailure(any(), any());
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = Result.class, names = {"NEEDS_READ", "SKIPPED", "LOST"})
+        void a_claim_refused_should_judge_once_more_only_and_leave_anything_but_a_change_settled(final Result again) {
+            when(transactions.applyOnce(eq(MANAGE), any())).thenReturn(Result.NEEDS_READ).thenReturn(again);
+            when(transactions.claimForRead(MANAGE)).thenReturn(Optional.empty());
+
+            new OutcomeEventApplier(transactions, store, observer, queries).apply(MANAGE);
+
+            verify(transactions, times(2)).applyOnce(eq(MANAGE), any());
+            verify(transactions).claimForRead(MANAGE);
+            verify(observer, never()).writeLost();
+            verify(store, never()).countFailure(any(), any());
+            verifyNoInteractions(queries);
         }
 
         @Test

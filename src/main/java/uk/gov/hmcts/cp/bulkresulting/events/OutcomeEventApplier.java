@@ -115,12 +115,13 @@ public class OutcomeEventApplier {
 
     /**
      * No claim was taken: the row may have settled since the event was judged (no read needed then), or
-     * another application holds the claim. Judged again; a 207 that still needs the read is left to that
-     * application (skipped, nothing counted).
+     * another application holds the claim. Judged again, once only; anything but an applied change (a 207
+     * that still needs the read, an event another application holds, a row that moved again) is left as
+     * it is for that application or the sweep: settled here, nothing counted, no lost write reported.
      */
     private OutcomeTransactions.Result judgedAgainUnclaimed(final KeptEventKey key) {
         final OutcomeTransactions.Result again = transactions.applyOnce(key, OutcomeRules::judge);
-        return again == OutcomeTransactions.Result.NEEDS_READ ? OutcomeTransactions.Result.SKIPPED : again;
+        return again == OutcomeTransactions.Result.DONE ? again : OutcomeTransactions.Result.SKIPPED;
     }
 
     /** The read, as the submitter, with no transaction open (consumed-apis.md: one call per application). */
