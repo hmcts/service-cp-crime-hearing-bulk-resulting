@@ -3,7 +3,9 @@ package uk.gov.hmcts.cp.bulkresulting.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
+import jakarta.jms.ConnectionFactory;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -11,6 +13,9 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.jms.config.SimpleJmsListenerEndpoint;
+import org.springframework.jms.connection.CachingConnectionFactory;
+import org.springframework.jms.listener.DefaultMessageListenerContainer;
 import org.springframework.mock.env.MockEnvironment;
 import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpOutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
@@ -19,6 +24,33 @@ class OutcomeEventsConfigurationTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(OutcomeEventsDefaultsAutoConfiguration.class));
+
+    private static ConnectionFactory listenedThrough(final ConnectionFactory given) {
+        final OutcomeEventsConfiguration configuration = new OutcomeEventsConfiguration(new MockEnvironment()
+                .withProperty("spring.artemis.broker-url", "tcp://broker:61616"));
+        final SimpleJmsListenerEndpoint endpoint = new SimpleJmsListenerEndpoint();
+        endpoint.setId("synthetic");
+        endpoint.setDestination("public.event");
+        endpoint.setMessageListener(message -> {
+        });
+        final DefaultMessageListenerContainer container = configuration.publicEventsContainerFactory(given)
+                .createListenerContainer(endpoint);
+        return container.getConnectionFactory();
+    }
+
+    @Test
+    void the_listener_should_take_the_target_of_a_caching_connection_factory() {
+        final ConnectionFactory target = mock(ConnectionFactory.class);
+
+        assertThat(listenedThrough(new CachingConnectionFactory(target))).isSameAs(target);
+    }
+
+    @Test
+    void the_listener_should_take_a_plain_connection_factory_unchanged() {
+        final ConnectionFactory plain = mock(ConnectionFactory.class);
+
+        assertThat(listenedThrough(plain)).isSameAs(plain);
+    }
 
     @Test
     void with_no_observer_of_its_own_the_context_should_hold_the_no_op_default() {

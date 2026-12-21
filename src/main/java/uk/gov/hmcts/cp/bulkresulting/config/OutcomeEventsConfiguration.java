@@ -4,6 +4,7 @@ import jakarta.jms.ConnectionFactory;
 import java.time.Clock;
 import java.time.Duration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.jms.ConnectionFactoryUnwrapper;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -70,15 +71,18 @@ public class OutcomeEventsConfiguration {
 
     /**
      * The listener container factory: topic, shared durable subscription with no client id,
-     * transacted, one consumer per instance, the sanitised error handler.
+     * transacted, one consumer per instance, the sanitised error handler. It takes Boot's Artemis
+     * connection factory unwrapped from Boot's caching factory, as Boot's own listener factory does: a
+     * listener container manages its own connection and sessions, and a cached session would outlive the
+     * container's transactions.
      *
-     * @param connectionFactory the broker connection
+     * @param connectionFactory the broker connection, possibly Boot's caching factory
      * @return the factory
      */
     @Bean
     public DefaultJmsListenerContainerFactory publicEventsContainerFactory(final ConnectionFactory connectionFactory) {
         final DefaultJmsListenerContainerFactory factory = new DefaultJmsListenerContainerFactory();
-        factory.setConnectionFactory(connectionFactory);
+        factory.setConnectionFactory(ConnectionFactoryUnwrapper.unwrapCaching(connectionFactory));
         factory.setPubSubDomain(true);
         factory.setSubscriptionDurable(true);
         factory.setSubscriptionShared(true);
