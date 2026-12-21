@@ -704,6 +704,9 @@ recorded; STE-42's waiting events carry on after deployment.
   As built: nothing. No case showed a gap, so no production code changed and 004's send path is
   untouched; the pins of T017 are this task's green (`./gradlew test --tests '*OutcomeConcurrencyIT'
   -Dtest.noFailFast=true checkstyleTest pmdTest`: 8 tests, 0 failed; Checkstyle and PMD clean)
+  (`6a1062d`). Full build on `6a1062d` (`./gradlew build -Dtest.noFailFast=true`): exit 0, 1429 tests,
+  0 failed, Checkstyle, PMD and the coverage gate green; JaCoCo report regenerated on that commit:
+  line 98.91% (3919 of 3962), branch 94.74% (1584 of 1672)
 - [ ] T019 Pins: `{test}/integration/OutcomePrivacyIT.java` (SC-007): fixtures with users' names and
   ids, `error.reason` text, validator messages, offence titles and a long or free-text
   `rulesEvaluated`, for all six events; every stored column, failure detail and captured log line
