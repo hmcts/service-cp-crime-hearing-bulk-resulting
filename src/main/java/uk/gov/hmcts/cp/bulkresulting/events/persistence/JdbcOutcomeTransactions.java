@@ -6,7 +6,6 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -16,8 +15,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
+import uk.gov.hmcts.cp.bulkresulting.batch.ReadTargetsJson;
 import uk.gov.hmcts.cp.bulkresulting.events.Decision;
 import uk.gov.hmcts.cp.bulkresulting.events.HearingRowState;
 import uk.gov.hmcts.cp.bulkresulting.events.KeptEvent;
@@ -39,7 +37,6 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 public class JdbcOutcomeTransactions implements OutcomeTransactions {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(JdbcOutcomeTransactions.class);
-    private static final JsonMapper MAPPER = JsonMapper.builder().build();
     private static final String EVENT_ID = "eventId";
     private static final String EVENT_NAME = "eventName";
 
@@ -139,27 +136,8 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                         rs.getInt("template_lines"), rs.getObject("batch_ref", UUID.class)));
     }
 
-    @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
     private static ReadTargets readTargets(final String json) {
-        ReadTargets targets = null;
-        if (json != null) {
-            final List<ReadTargets.CaseTargets> cases = new ArrayList<>();
-            for (final JsonNode caseNode : MAPPER.readTree(json)) {
-                final List<ReadTargets.DefendantTargets> defendants = new ArrayList<>();
-                for (final JsonNode defendant : caseNode.path("defendants")) {
-                    final List<UUID> offences = new ArrayList<>();
-                    defendant.path("offenceIds").forEach(offence -> offences.add(UUID.fromString(offence.asString())));
-                    final JsonNode master = defendant.path("masterDefendantId");
-                    defendants.add(new ReadTargets.DefendantTargets(
-                            UUID.fromString(defendant.path("defendantId").asString()),
-                            master.isString() ? UUID.fromString(master.asString()) : null, offences));
-                }
-                cases.add(new ReadTargets.CaseTargets(UUID.fromString(caseNode.path("caseId").asString()),
-                        defendants));
-            }
-            targets = new ReadTargets(cases);
-        }
-        return targets;
+        return json == null ? null : ReadTargetsJson.parse(json);
     }
 
     private Result record(final KeptEventKey key, final Decision decision, final KeptEvent event) {

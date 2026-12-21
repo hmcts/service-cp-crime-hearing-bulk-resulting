@@ -394,25 +394,11 @@ public class JdbcHearingRows implements HearingRows {
      * Reads {@code read_targets}; a row with a step has been read and always has one, so a missing or
      * malformed value is a store fault. A row not yet read has none and is given no targets.
      */
-    @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
     private static ReadTargets readTargets(final String json) {
         if (json == null) {
             throw new IllegalStateException("A row that has been read has no read targets");
         }
-        final List<ReadTargets.CaseTargets> cases = new ArrayList<>();
-        for (final JsonNode caseNode : MAPPER.readTree(json)) {
-            final List<ReadTargets.DefendantTargets> defendants = new ArrayList<>();
-            for (final JsonNode defendant : caseNode.path("defendants")) {
-                final List<UUID> offences = new ArrayList<>();
-                defendant.path("offenceIds").forEach(offence -> offences.add(UUID.fromString(offence.asString())));
-                final JsonNode master = defendant.path("masterDefendantId");
-                defendants.add(new ReadTargets.DefendantTargets(
-                        UUID.fromString(defendant.path("defendantId").asString()),
-                        master.isString() ? UUID.fromString(master.asString()) : null, offences));
-            }
-            cases.add(new ReadTargets.CaseTargets(UUID.fromString(caseNode.path("caseId").asString()), defendants));
-        }
-        return new ReadTargets(cases);
+        return ReadTargetsJson.parse(json);
     }
 
     @Override
