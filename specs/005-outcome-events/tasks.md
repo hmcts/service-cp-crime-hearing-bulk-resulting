@@ -119,7 +119,7 @@ sweep after deployment with no manual step (T006's backlog case).
 `bulk_draft_owner`. **Independent test**: a row waiting at its save; a draft-saved with the save's
 correlation id makes it DRAFT_SAVED and due now, and writes the ownership record.
 
-- [ ] T006 [US3] Red: `{test}/events/OutcomeRulesTest.java` group `Save`: "recorded as sent" for a
+- [x] T006 [US3] Red: `{test}/events/OutcomeRulesTest.java` group `Save`: "recorded as sent" for a
   save (command id at DRAFT_SENT whatever the status; confirmed earlier in the attempt; attempt 1's
   save once the row is in a later attempt); rule 9 writes ownership unless SUCCESS or
   SHARED_ELSEWHERE, then rules 10 to 12; row waiting → `ConfirmSave` (step DRAFT_SAVED, IN_PROGRESS,
@@ -139,6 +139,27 @@ correlation id makes it DRAFT_SAVED and due now, and writes the ownership record
   are applied by the next sweep with no manual step, each row DRAFT_SAVED with its ownership record,
   and the pipeline carries them on to attendance and share. Seams: `Decision.ConfirmSave`,
   `Decision.RecordOwnership` (no row change), `OutcomeRules` returning the existing wait
+  As written: the existing `RULE_NOT_BUILT` save assertions are replaced, as the header allows:
+  `OutcomeRulesTest.AttendanceRules.a_save_or_share_answer_should_wait_for_its_rules` becomes
+  `SaveRules.a_saves_late_draft_saved_after_the_row_moved_on_should_record_ownership_only` (attempt 1's save
+  on a row at its first attendance → `RecordOwnership(ROW_MOVED_ON)`), and
+  `OutcomeEventsIT.a_save_answer_should_be_kept_and_wait_for_its_rules_never_counted_as_failed`
+  becomes `a_saves_late_draft_saved_after_the_row_moved_on_should_record_ownership_only_never_counted_as_failed`
+  (APPLIED `ROW_MOVED_ON`, the ownership record at version 1, the row unchanged, no failure counted).
+  No other existing assertion changed. Also `{test}/integration/JdbcOutcomeTransactionsIT.java`:
+  `confirmationApplied` told the confirmed step (DRAFT_SENT, ATTENDANCE_SENT) and the time since
+  `step_started_at` (null when unset); a save confirmation or ownership write judged on a row since
+  changed is LOST and writes nothing; an ownership write leaves the row and marks the event APPLIED
+  with its reason. Further seams: `JdbcOutcomeTransactions` takes the observer and a `Clock` (its two
+  existing call sites in that suite pass the no-op observer); the new decisions recorded as nothing.
+  Red (`./gradlew test --tests '*OutcomeRulesTest' --tests '*OutcomeEventsIT' --tests
+  '*JdbcOutcomeTransactionsIT' -Dtest.noFailFast=true`): 50 tests, 22 failed: `OutcomeRulesTest$SaveRules`
+  11 (10 `AssertionFailedError`, the save still `Wait[reason=RULE_NOT_BUILT]`; 1 `Expecting code to
+  raise a throwable`), `JdbcOutcomeTransactionsIT` 3 (`Wanted but not invoked: confirmationApplied`;
+  `expected: LOST but was: DONE`; the ownership record empty), `OutcomeEventsIT` 8 (7
+  `ConditionTimeoutException` awaiting APPLIED, the events still RECEIVED `RULE_NOT_BUILT`; the
+  backlog's `Expecting … RECEIVED:RULE_NOT_BUILT:0 … to contain only APPLIED:CHANGED:0`); the
+  fail-closed case passed on its first run (a pin: no event, no record, hidden as in flight)
 - [ ] T007 [US3] Green: the save rules in `OutcomeRules`; `JdbcOutcomeTransactions` confirms the save
   by compare-and-set and upserts `bulk_draft_owner` (`ON CONFLICT … WHERE version_written <=`) in the
   same transaction, lock order kept; `confirmationApplied` told with `sinceSent`; `RULE_NOT_BUILT`

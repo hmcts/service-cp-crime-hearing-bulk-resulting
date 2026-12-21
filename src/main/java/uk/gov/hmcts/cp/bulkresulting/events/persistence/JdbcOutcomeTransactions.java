@@ -3,6 +3,7 @@ package uk.gov.hmcts.cp.bulkresulting.events.persistence;
 import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -23,6 +24,7 @@ import uk.gov.hmcts.cp.bulkresulting.events.KeptEventKey;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeBatchFacts;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeEventName;
 import uk.gov.hmcts.cp.bulkresulting.events.PayloadFields;
+import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
@@ -43,6 +45,8 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
     private final JdbcClient jdbcClient;
     private final TransactionTemplate transactions;
     private final Duration sweepInterval;
+    private final OutcomeEventObserver observer;
+    private final Clock clock;
 
     /**
      * Creates the adapter.
@@ -50,12 +54,17 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
      * @param jdbcClient    the JDBC client
      * @param transactions  the transactions
      * @param sweepInterval how far a waiting event's next application moves on
+     * @param observer      the telemetry hook, told of each confirmation in its transaction
+     * @param clock         the clock a confirmation's time since its step started is measured on
      */
     public JdbcOutcomeTransactions(final JdbcClient jdbcClient, final TransactionTemplate transactions,
-                                   final Duration sweepInterval) {
+                                   final Duration sweepInterval, final OutcomeEventObserver observer,
+                                   final Clock clock) {
         this.jdbcClient = jdbcClient;
         this.transactions = transactions;
         this.sweepInterval = sweepInterval;
+        this.observer = observer;
+        this.clock = clock;
     }
 
     @Override
@@ -164,6 +173,8 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                 yield Result.DONE;
             }
             case Decision.ConfirmAttendance confirm -> confirmAttendance(key, confirm, event.correlationId());
+            case Decision.ConfirmSave confirm -> Result.DONE;
+            case Decision.RecordOwnership ownership -> Result.DONE;
         };
     }
 

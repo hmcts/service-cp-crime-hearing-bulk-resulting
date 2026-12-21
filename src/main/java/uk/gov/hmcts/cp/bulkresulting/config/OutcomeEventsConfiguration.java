@@ -114,7 +114,7 @@ public class OutcomeEventsConfiguration {
                                                    final KeptEventStore store, final OutcomeEventsProperties events,
                                                    final OutcomeEventObserver observer) {
         return new OutcomeEventApplier(new JdbcOutcomeTransactions(jdbcClient, new TransactionTemplate(transactionManager),
-                events.sweepInterval()), store, observer);
+                events.sweepInterval(), observer, Clock.systemUTC()), store, observer);
     }
 
     /**

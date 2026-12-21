@@ -3,7 +3,8 @@ package uk.gov.hmcts.cp.bulkresulting.events;
 import java.util.UUID;
 
 /** What applying a kept event does (005 data-model, Rule order). */
-public sealed interface Decision permits Decision.Error, Decision.NoChange, Decision.Wait, Decision.ConfirmAttendance {
+public sealed interface Decision permits Decision.Error, Decision.NoChange, Decision.Wait, Decision.ConfirmAttendance,
+        Decision.ConfirmSave, Decision.RecordOwnership {
 
     /**
      * ERROR, final.
@@ -36,5 +37,26 @@ public sealed interface Decision permits Decision.Error, Decision.NoChange, Deci
      * @param rowVersion  the version judged
      */
     record ConfirmAttendance(UUID defendantId, int rowVersion) implements Decision {
+    }
+
+    /**
+     * The save is confirmed (outcome table, save; 004's row contract, "Save confirmed"), and bulk's
+     * ownership of the draft is recorded in the same change (rule 9, FR-014).
+     *
+     * @param rowVersion     the version judged
+     * @param versionWritten the draft version the save wrote: the row's {@code version_read} + 1
+     */
+    record ConfirmSave(int rowVersion, int versionWritten) implements Decision {
+    }
+
+    /**
+     * APPLIED with no row change, but bulk's ownership of the draft its save wrote is recorded (rule 9,
+     * then rule 10 or 12: FR-014).
+     *
+     * @param reason         the bounded reason the row is not changed
+     * @param rowVersion     the version judged; the record is written only while the row is still at it
+     * @param versionWritten the draft version the save wrote: the row's {@code version_read} + 1
+     */
+    record RecordOwnership(String reason, int rowVersion, int versionWritten) implements Decision {
     }
 }

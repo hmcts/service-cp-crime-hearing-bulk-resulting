@@ -1,14 +1,19 @@
 package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.BULK;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D1;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D2;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.USER;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -31,8 +36,11 @@ import uk.gov.hmcts.cp.bulkresulting.events.KeptEventKey;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeBatchFacts;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeRules;
 import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcOutcomeTransactions;
+import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpOutcomeEventObserver;
+import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpPipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
@@ -64,6 +72,7 @@ class JdbcOutcomeTransactionsIT {
     @BeforeEach
     void emptyStore() {
         PipelineRows.clear(jdbc);
+        jdbc.sql("DELETE FROM bulk_draft_owner").update();
         PipelineRows.batch(jdbc, "NOT_PRESENT");
         jdbc.sql("UPDATE bulk_resulting SET batch_ref = :r WHERE bulk_id = :b").param("r", BATCH_REF)
                 .param("b", BULK).update();
@@ -102,7 +111,8 @@ class JdbcOutcomeTransactionsIT {
         final KeptEventKey key = keepSaved(hearing);
         final List<HearingRowState> seen = new ArrayList<>();
         final JdbcOutcomeTransactions transactions = new JdbcOutcomeTransactions(jdbc,
-                new TransactionTemplate(transactionManager), Duration.ofMinutes(1));
+                new TransactionTemplate(transactionManager), Duration.ofMinutes(1), new NoOpOutcomeEventObserver(),
+                Clock.systemUTC());
 
         final OutcomeTransactions.Result result = transactions.applyOnce(key, (event, row) -> {
             seen.add(row);
@@ -131,7 +141,8 @@ class JdbcOutcomeTransactionsIT {
         final KeptEventKey key = keepSaved(hearing);
         final List<HearingRowState> seen = new ArrayList<>();
 
-        new JdbcOutcomeTransactions(jdbc, new TransactionTemplate(transactionManager), Duration.ofMinutes(1))
+        new JdbcOutcomeTransactions(jdbc, new TransactionTemplate(transactionManager), Duration.ofMinutes(1),
+                new NoOpOutcomeEventObserver(), Clock.systemUTC())
                 .applyOnce(key, (event, row) -> {
                     seen.add(row);
                     return new Decision.Wait(OutcomeRules.AWAITING_COMMAND);
@@ -186,6 +197,77 @@ class JdbcOutcomeTransactionsIT {
         assertThat(held).isFalse();
         assertThat(batch()).containsEntry("status", "FAILED").containsEntry("done_count", 0)
                 .containsEntry("failed_count", 1);
+    }
+
+    private JdbcOutcomeTransactions observed(final OutcomeEventObserver observer) {
+        return new JdbcOutcomeTransactions(jdbc, new TransactionTemplate(transactionManager), Duration.ofMinutes(1),
+                observer, Clock.fixed(STARTED.plusSeconds(75).toInstant(), ZoneOffset.UTC));
+    }
+
+    private int owners(final UUID hearing) {
+        return jdbc.sql("SELECT count(*) FROM bulk_draft_owner WHERE hearing_id = :h").param("h", hearing)
+                .query(Integer.class).single();
+    }
+
+    @Test
+    void each_confirmation_should_tell_the_observer_its_step_and_the_time_since_the_step_started() {
+        final UUID saving = UUID.randomUUID();
+        final UUID attending = UUID.randomUUID();
+        PipelineRows.row(jdbc, saving, "IN_PROGRESS", "DRAFT_SENT", "command_correlation_id = '"
+                + PipelineRows.saveId(saving) + "', step_started_at = TIMESTAMPTZ '" + STARTED + "'");
+        PipelineRows.row(jdbc, attending, "IN_PROGRESS", "ATTENDANCE_SENT", "pending_defendant_id = '" + D1 + "'");
+        final OutcomeEventObserver observer = mock(OutcomeEventObserver.class);
+        final JdbcOutcomeTransactions transactions = observed(observer);
+
+        assertThat(transactions.applyOnce(keepSaved(saving),
+                (event, row) -> new Decision.ConfirmSave(row.rowVersion(), 1))).isEqualTo(OutcomeTransactions.Result.DONE);
+        assertThat(transactions.applyOnce(keepSaved(attending),
+                (event, row) -> new Decision.ConfirmAttendance(D1, row.rowVersion())))
+                .isEqualTo(OutcomeTransactions.Result.DONE);
+
+        verify(observer).confirmationApplied(Step.DRAFT_SENT, Duration.ofSeconds(75));
+        verify(observer).confirmationApplied(Step.ATTENDANCE_SENT, null);
+        assertThat(owners(saving)).isOne();
+    }
+
+    @Test
+    void a_save_confirmation_or_ownership_write_judged_on_a_row_since_changed_should_be_lost_and_write_nothing() {
+        final UUID hearing = UUID.randomUUID();
+        PipelineRows.row(jdbc, hearing, "IN_PROGRESS", "DRAFT_SENT", "command_correlation_id = '"
+                + PipelineRows.saveId(hearing) + "'");
+        final KeptEventKey key = keepSaved(hearing);
+        final OutcomeEventObserver observer = mock(OutcomeEventObserver.class);
+        final JdbcOutcomeTransactions transactions = observed(observer);
+
+        assertThat(transactions.applyOnce(key, (event, row) -> new Decision.ConfirmSave(row.rowVersion() - 1, 1)))
+                .isEqualTo(OutcomeTransactions.Result.LOST);
+        assertThat(transactions.applyOnce(key, (event, row) -> new Decision.RecordOwnership(OutcomeRules.ROW_MOVED_ON,
+                row.rowVersion() - 1, 1))).isEqualTo(OutcomeTransactions.Result.LOST);
+
+        assertThat(owners(hearing)).isZero();
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("step", "DRAFT_SENT");
+        assertThat(jdbc.sql("SELECT state FROM bulk_event_inbox WHERE event_id = :e").param("e", key.eventId())
+                .query(String.class).single()).isEqualTo("RECEIVED");
+        verifyNoInteractions(observer);
+    }
+
+    @Test
+    void an_ownership_write_should_change_no_row_and_mark_the_event_applied_with_its_reason() {
+        final UUID hearing = UUID.randomUUID();
+        PipelineRows.row(jdbc, hearing, "NOT_SHARED", "DRAFT_SENT", "command_correlation_id = '"
+                + PipelineRows.saveId(hearing) + "'");
+        final Object version = PipelineRows.read(jdbc, hearing).get("row_version");
+        final KeptEventKey key = keepSaved(hearing);
+
+        assertThat(observed(mock(OutcomeEventObserver.class)).applyOnce(key, (event, row) ->
+                new Decision.RecordOwnership(OutcomeRules.ROW_FINAL, row.rowVersion(), 5)))
+                .isEqualTo(OutcomeTransactions.Result.DONE);
+
+        assertThat(jdbc.sql("SELECT version_written FROM bulk_draft_owner WHERE hearing_id = :h").param("h", hearing)
+                .query(Integer.class).list()).containsExactly(5);
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("row_version", version);
+        assertThat(jdbc.sql("SELECT state || ':' || reason FROM bulk_event_inbox WHERE event_id = :e")
+                .param("e", key.eventId()).query(String.class).single()).isEqualTo("APPLIED:ROW_FINAL");
     }
 
     private Map<String, Object> batch() {
