@@ -967,6 +967,21 @@ recorded; STE-42's waiting events carry on after deployment.
   '*OutcomeConcurrencyIT' --tests '*SharedReadIT' -Dtest.noFailFast=true`: 0 failed. Full `./gradlew
   clean build jacocoTestReport -Dtest.noFailFast=true`: exit 0, 1485 tests, 0 failed, 0 skipped;
   line 4055/4089, 99.2%; branch 1658/1747, 94.9%.
+  PR review, failure count and read claims (21 Dec 2026): `countFailure` matched any RECEIVED event
+  and cleared `read_claim_token`, so an instance whose 207 read claim had expired could wipe another
+  instance's live claim, count a failure and discard that instance's answer. The applier now passes the
+  claim token it held (`countFailure(key, claimToken)`): with a token the count applies only while the
+  event holds it; with none only while no live claim is held (`read_claim_token IS NULL OR
+  next_apply_at <= now()`, `claimForRead`'s test). A count that matches nothing on an event still
+  RECEIVED answers `NOT_COUNTED` (logged at INFO by the applier, nothing changed); one no longer
+  RECEIVED still answers `SETTLED`. plan.md's Transaction boundary line says so. Tests:
+  `OutcomeEventApplierTest` (the token passed after five lost recordings and after a read that
+  throws; `NOT_COUNTED` logs no "counted as failed" line); `JdbcOutcomeTransactionsIT` (A paused at
+  `BEFORE_FAILURE_COUNT` under an expired claim, B claims, A's count is `NOT_COUNTED`, B's recording
+  DONE with `failure_count` 0; no token against a live claim and then an expired one; a count under
+  the claim still held) (`fcfb511`). Full `./gradlew clean build jacocoTestReport
+  -Dtest.noFailFast=true`: exit 0, 1489 tests, 0 failed, 0 skipped; line 4068/4102, 99.2%; branch
+  1661/1751, 94.9%.
 
 ## Not in this feature's build
 
