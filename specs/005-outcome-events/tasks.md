@@ -1084,6 +1084,30 @@ recorded; STE-42's waiting events carry on after deployment.
 - [X] T025 follow-up: `SharedReadIT` shows a lost compare-and-set inside the recording's own transaction: a test-only pause point `BEFORE_RECORDING_COMPARE_AND_SET` (no-op in production) holds the recording after its row is read; the row is moved; the recording loses, rolls back with the claim held, and records again with the same answer — one read, the row SUCCESS at row_version + 2, the batch COMPLETED. The earlier test, which moves the row during the read, is renamed `…a_row_changed_during_the_read…`. Run 5 times, all green.
 - [X] T025 follow-up: test 35 (`OutcomeConcurrencyIT`) moves rows in 006's real lock order through 004's `OutcomeRollup`: the give-up locks the batch, the slot, then the row and rolls the batch up; the UNCONFIRMED move locks the slot then the row and frees the slot with no roll-up; a lost compare-and-set rolls back. The two held-back rows stay for deterministic coverage; a seventh row's give-up races its share success with no hold-back and no assertion on which wins (it ends SUCCESS; the batch `COMPLETED:7:7:0`). Run 5 times, all green.
 - [X] T025 follow-up (Sonar tidy-up): the failure count's SQL is a constant (`COUNT_FAILURE`), as the read claim's already is (`CLAIM_FOR_READ`), so no text block sits inside a transaction lambda; the private `record` methods are renamed `recordAnswer` (`OutcomeEventApplier`) and `recordDecision` (`JdbcOutcomeTransactions`). S4030 on `OutcomeEventsIT`'s collected attendances is a false positive (the list is read through its captured answers) and is left as it is.
+- [X] T025 follow-up: PR review, bounded applier (21 Dec 2026): `EventIntake` applied each kept event inline on the one
+  listener thread, so a STATE "207" read (up to 004's connect plus read timeout) held the pod's only
+  hearing-events consumer with its broker transaction open, against plan.md (Constraints; Applying).
+  A kept event with no receipt error is now handed, once its receipt has committed, to
+  `ApplierWorkers`: `applier-parallelism` threads over a queue of the new `applier-queue-capacity`
+  (`BULK_EVENTS_APPLIER_QUEUE_CAPACITY`, 1000, ≥ 1). A refused hand-off leaves the event RECEIVED for
+  the sweep (WARN at most once a minute, the event name only); a task's exception is logged with the
+  event name and class name only; an `Error` is not caught. The workers stop after the JMS listener
+  registry and drain for connect + read + 10 s. plan.md As built and the data model's Configuration say
+  so. Tests: `EventIntakeTest` (hand-off only for a kept event with no error, off the caller's
+  thread; a refused hand-off left for the sweep with its WARN rate; a task's exception logged
+  sanitised; an `Error` not caught); `ApplierWorkersTest` (worker threads, the bound, drain, interrupt
+  past the drain, phase below the registry's); `OutcomeEventsConfigurationTest` (the capacity bound
+  and refused at 0); `OutcomeConcurrencyIT` and `MigrationV4IT` deliver through `DirectIntake` (the
+  same beans, applied on the caller's thread); `OutcomeResilienceIT` holds the applier at
+  `DURING_APPLICATION` until the stop after the receipt, so the event is only RECEIVED at the stop and
+  the redelivery is dropped as a duplicate and swept once, and the stop after the application's commit
+  is proved by a duplicate delivery and a sweep; `OutcomeEventsIT`'s redelivery test waits for
+  APPLIED (`bf21776`). `OutcomeEventsIT`'s refused-batch test no longer waits a fixed second: the
+  other-day event and a marker go to the batch never changed, the refused-batch event to a second,
+  REFUSED batch, and both dropped ids are asserted absent once the marker is APPLIED (`177bb21`).
+  Full `./gradlew clean build jacocoTestReport -Dtest.noFailFast=true`: exit 0, 1543 tests, 0 failed,
+  0 skipped; line 4193/4231; branch 1722/1821. `OutcomeResilienceIT`, `OutcomeEventsIT`,
+  `OutcomeConcurrencyIT` and `SharedReadIT` run three times: 105 tests each run, 0 failed.
 
 ## Not in this feature's build
 
