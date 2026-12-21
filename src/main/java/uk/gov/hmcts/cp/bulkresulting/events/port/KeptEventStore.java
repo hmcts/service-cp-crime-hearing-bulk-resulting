@@ -29,8 +29,8 @@ public interface KeptEventStore {
      * Counts a failed application in its own transaction (FR-009): RECEIVED {@code APPLY_FAILED},
      * due one sweep interval on, or ERROR {@code FAILED_REPEATEDLY} at the limit. It counts only while
      * the application still holds the event: with a read claim token, only while the event holds that
-     * token; with none, only while no live read claim is held (no token, or its claim expired). Otherwise
-     * another application holds the event and nothing is changed.
+     * token; with none, only while the event is due (no live read claim, and no wait or back-off another
+     * application wrote since). Otherwise another application holds the event and nothing is changed.
      *
      * @param key        the event
      * @param claimToken the read claim token the failed application held, if any

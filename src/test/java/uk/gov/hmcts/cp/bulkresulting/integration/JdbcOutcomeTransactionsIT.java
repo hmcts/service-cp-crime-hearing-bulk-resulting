@@ -863,6 +863,45 @@ class JdbcOutcomeTransactionsIT {
         assertThat(failureCount(key)).isOne();
     }
 
+    @Test
+    void a_failure_count_with_no_claim_held_should_leave_a_wait_written_since_alone() {
+        final UUID hearing = UUID.randomUUID();
+        atTheSave(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepSaved(hearing);
+        final JdbcKeptEventStore store = new JdbcKeptEventStore(jdbc, new TransactionTemplate(transactionManager),
+                Duration.ofMinutes(1), 5);
+        // This application's failure rolled back; another then judged the event to wait on its command.
+        assertThat(observed(mock(OutcomeEventObserver.class)).applyOnce(key,
+                (event, row) -> new Decision.Wait(OutcomeRules.AWAITING_COMMAND)))
+                .isEqualTo(OutcomeTransactions.Result.DONE);
+        final Map<String, Object> waiting = inbox(key);
+
+        assertThat(store.countFailure(key, Optional.empty())).isEqualTo(KeptEventStore.NOT_COUNTED);
+
+        assertThat(inbox(key)).isEqualTo(waiting).containsEntry("reason", OutcomeRules.AWAITING_COMMAND)
+                .containsEntry("failure_count", 0).containsEntry("state", "RECEIVED");
+    }
+
+    @Test
+    void a_second_failure_count_with_no_claim_held_should_not_count_the_failure_again() {
+        final UUID hearing = UUID.randomUUID();
+        atTheSave(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepSaved(hearing);
+        final JdbcKeptEventStore store = new JdbcKeptEventStore(jdbc, new TransactionTemplate(transactionManager),
+                Duration.ofMinutes(1), 5);
+
+        assertThat(store.countFailure(key, Optional.empty())).isEqualTo("RECEIVED");
+        assertThat(store.countFailure(key, Optional.empty())).as("a stale count, the event backing off")
+                .isEqualTo(KeptEventStore.NOT_COUNTED);
+
+        assertThat(failureCount(key)).isOne();
+    }
+
+    private Map<String, Object> inbox(final KeptEventKey key) {
+        return jdbc.sql("SELECT state, reason, failure_count, next_apply_at, read_claim_token FROM bulk_event_inbox "
+                + "WHERE event_id = :e").param("e", key.eventId()).query().singleRow();
+    }
+
     private void notDueFor(final KeptEventKey key, final String interval) {
         jdbc.sql("UPDATE bulk_event_inbox SET reason = 'APPLY_FAILED', failure_count = 1, next_apply_at = now() + "
                         + "CAST(:i AS interval) WHERE event_id = :e").param("i", interval).param("e", key.eventId())

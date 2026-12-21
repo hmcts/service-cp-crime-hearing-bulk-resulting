@@ -39,8 +39,10 @@ public class JdbcKeptEventStore implements KeptEventStore {
     private static final String FAILED_REPEATEDLY = "FAILED_REPEATEDLY";
 
     /**
-     * Counts a failed application, fenced by the claim: with no token, only an event no live claim holds;
-     * with one, only the event still held by that claim. Returns the counted state and the log line's facts.
+     * Counts a failed application, fenced by the claim: with no token, only an event still due (as a
+     * tokenless application locks only a due event, that is its own rolled-back failure or an expired claim,
+     * never a live claim, nor a wait or back-off written since); with one, only the event still held by that
+     * claim. Returns the counted state and the log line's facts.
      */
     private static final String COUNT_FAILURE = """
             WITH counted AS (
@@ -53,8 +55,7 @@ public class JdbcKeptEventStore implements KeptEventStore {
                        read_claim_token = NULL,
                        next_apply_at = now() + :sweepMillis * interval '1 millisecond'
                  WHERE event_id = :eventId AND event_name = :eventName AND state = 'RECEIVED'
-                   AND ((CAST(:token AS uuid) IS NULL
-                         AND (read_claim_token IS NULL OR next_apply_at <= now()))
+                   AND ((CAST(:token AS uuid) IS NULL AND next_apply_at <= now())
                         OR read_claim_token = CAST(:token AS uuid))
                 RETURNING state, correlation_id, bulk_id, hearing_id, error_type, error_code)
             SELECT c.state, c.correlation_id, c.error_type, c.error_code, b.batch_ref, h.status,
@@ -207,8 +208,9 @@ public class JdbcKeptEventStore implements KeptEventStore {
     /**
      * The count, in its own short transaction; an event it makes ERROR is logged once that commits, its
      * row and batch read by the same statement. It leaves another application's live read claim alone:
-     * with a token it counts only while the event holds that token, with none only while no live claim
-     * is held (the test {@code claimForRead} makes).
+     * with a token it counts only while the event holds that token, with none only while the event is due
+     * (the test an application with no claim locks it by), so a wait, back-off or claim another
+     * application wrote since is left as it is.
      */
     @Override
     public String countFailure(final KeptEventKey key, final Optional<UUID> claimToken) {
