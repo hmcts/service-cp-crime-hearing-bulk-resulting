@@ -5,10 +5,13 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
-import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId.CommandStep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 
-/** The rule order for a kept event (005 data-model), as far as this slice builds it. Pure. */
+/**
+ * The rule order for a kept event (005 data-model), as far as it is built: the receipt checks, the
+ * attendance rules and the save confirmation with bulk's draft ownership (rule 9). A share answer, and
+ * a save's rejection, still wait for their rules. Pure.
+ */
 public final class OutcomeRules {
 
     /** Rule 1. */
@@ -27,8 +30,18 @@ public final class OutcomeRules {
     public static final String COMMAND_NOT_SENT = "COMMAND_NOT_SENT";
     /** Rule 6. */
     public static final String AWAITING_COMMAND = "AWAITING_COMMAND";
-    /** A save or share event: its rules are not built in this slice. */
+    /**
+     * A share answer or a save's rejection, whose rules are not built yet. Events already stored with it
+     * are judged again by the sweep under the rules built since.
+     */
     public static final String RULE_NOT_BUILT = "RULE_NOT_BUILT";
+
+    private static final String IN_PROGRESS = "IN_PROGRESS";
+    private static final String UNCONFIRMED = "UNCONFIRMED";
+    /** Rule 9: no ownership record is written for a row whose day is shared. */
+    private static final List<String> SHARED = List.of("SUCCESS", "SHARED_ELSEWHERE");
+    /** The steps that show the attempt's save confirmed. */
+    private static final List<Step> PAST_THE_SAVE = List.of(Step.DRAFT_SAVED, Step.ATTENDANCE_SENT, Step.SHARE_SENT);
 
     private OutcomeRules() {
     }
@@ -78,12 +91,69 @@ public final class OutcomeRules {
         final CorrelationId id = event.correlationId();
         final Decision decision;
         if (event.name().answers(id.step())) {
-            decision = id.step() == CommandStep.ATTENDANCE ? judgeAttendance(id, row)
-                    : new Decision.Wait(RULE_NOT_BUILT);
+            decision = switch (id.step()) {
+                case ATTENDANCE -> judgeAttendance(id, row);
+                case SAVE -> event.name() == OutcomeEventName.DRAFT_RESULT_SAVED ? judgeSave(id, row)
+                        : new Decision.Wait(RULE_NOT_BUILT);
+                case SHARE -> new Decision.Wait(RULE_NOT_BUILT);
+            };
         } else {
             decision = new Decision.NoChange(NOT_AN_ANSWER);
         }
         return decision;
+    }
+
+    /**
+     * A draft-saved: rules 4 to 6 when the save is not recorded as sent; otherwise rule 9 (ownership
+     * unless the row is SUCCESS or SHARED_ELSEWHERE), then rules 10 to 12.
+     */
+    private static Decision judgeSave(final CorrelationId id, final HearingRowState row) {
+        return saveRecordedAsSent(id, row) ? recordedSave(id, row) : notRecorded(id, row);
+    }
+
+    /** Rule 9, then rules 10 to 12, for a save recorded as sent. */
+    private static Decision recordedSave(final CorrelationId id, final HearingRowState row) {
+        final Decision decision;
+        if (SHARED.contains(row.status())) {
+            decision = new Decision.NoChange(ROW_FINAL);
+        } else if (row.isFinal() || row.isParked()) {
+            decision = new Decision.RecordOwnership(row.isFinal() ? ROW_FINAL : ROW_PARKED, row.rowVersion(),
+                    versionWritten(row));
+        } else if (waitingOnSave(id, row)) {
+            decision = new Decision.ConfirmSave(row.rowVersion(), versionWritten(row));
+        } else {
+            decision = new Decision.RecordOwnership(ROW_MOVED_ON, row.rowVersion(), versionWritten(row));
+        }
+        return decision;
+    }
+
+    /**
+     * 004's send boundary for a save: the current command at DRAFT_SENT whatever the status; confirmed
+     * earlier in its attempt; or attempt 1's save once the row is in a later attempt.
+     */
+    private static boolean saveRecordedAsSent(final CorrelationId id, final HearingRowState row) {
+        final boolean current = id.value().equals(row.commandCorrelationId()) && row.step() == Step.DRAFT_SENT;
+        final boolean confirmed = id.attempt() == row.attempt() && PAST_THE_SAVE.contains(row.step());
+        final boolean earlierAttempt = id.attempt() == 1 && row.attempt() > 1;
+        return current || confirmed || earlierAttempt;
+    }
+
+    /** Rule 11 for a save. */
+    private static boolean waitingOnSave(final CorrelationId id, final HearingRowState row) {
+        return waitingStatus(row) && row.step() == Step.DRAFT_SENT && id.value().equals(row.commandCorrelationId());
+    }
+
+    /** The draft version bulk's save wrote: the version read, plus one (data-model, bulk_draft_owner). */
+    private static int versionWritten(final HearingRowState row) {
+        if (row.versionRead() == null) {
+            throw new IllegalStateException("A row recording a save has no draft version read");
+        }
+        return row.versionRead() + 1;
+    }
+
+    /** IN_PROGRESS, or UNCONFIRMED with no park code (an expired wait, FR-017). */
+    private static boolean waitingStatus(final HearingRowState row) {
+        return IN_PROGRESS.equals(row.status()) || UNCONFIRMED.equals(row.status()) && row.failureCode() == null;
     }
 
     private static Decision judgeAttendance(final CorrelationId id, final HearingRowState row) {
@@ -124,8 +194,9 @@ public final class OutcomeRules {
     }
 
     /**
-     * Whether the row is past this attendance: an earlier attempt, or in this attempt at the share or
-     * at a defendant later in the order read.
+     * Whether the row is past this command, not recorded as sent: an earlier attempt, or in this attempt
+     * at the share or at a defendant later in the order read. A save not recorded as sent is in its
+     * attempt only before its (b), so only an earlier attempt is past it.
      */
     private static boolean movedPast(final CorrelationId id, final HearingRowState row) {
         final boolean moved;
@@ -152,9 +223,7 @@ public final class OutcomeRules {
 
     /** Rule 11 for an attendance. */
     private static boolean waitingOn(final CorrelationId id, final HearingRowState row) {
-        final boolean status = "IN_PROGRESS".equals(row.status()) || "UNCONFIRMED".equals(row.status())
-                && row.failureCode() == null;
-        return status && row.step() == Step.ATTENDANCE_SENT && Objects.equals(row.pendingDefendantId(), id.defendantId())
+        return waitingStatus(row) && row.step() == Step.ATTENDANCE_SENT && Objects.equals(row.pendingDefendantId(), id.defendantId())
                 && id.value().equals(row.commandCorrelationId());
     }
 }

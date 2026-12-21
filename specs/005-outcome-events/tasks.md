@@ -159,11 +159,25 @@ correlation id makes it DRAFT_SAVED and due now, and writes the ownership record
   `expected: LOST but was: DONE`; the ownership record empty), `OutcomeEventsIT` 8 (7
   `ConditionTimeoutException` awaiting APPLIED, the events still RECEIVED `RULE_NOT_BUILT`; the
   backlog's `Expecting … RECEIVED:RULE_NOT_BUILT:0 … to contain only APPLIED:CHANGED:0`); the
-  fail-closed case passed on its first run (a pin: no event, no record, hidden as in flight)
-- [ ] T007 [US3] Green: the save rules in `OutcomeRules`; `JdbcOutcomeTransactions` confirms the save
+  fail-closed case passed on its first run (a pin: no event, no record, hidden as in flight) (`ec003a2`)
+- [x] T007 [US3] Green: the save rules in `OutcomeRules`; `JdbcOutcomeTransactions` confirms the save
   by compare-and-set and upserts `bulk_draft_owner` (`ON CONFLICT … WHERE version_written <=`) in the
   same transaction, lock order kept; `confirmationApplied` told with `sinceSent`; `RULE_NOT_BUILT`
   no longer produced (the constant kept for rows already stored with it)
+  As built: a draft-saved is judged by rules 4 to 6 when its save is not recorded as sent (the
+  attendance's `notRecorded`, unchanged), otherwise rule 9 then 10 to 12: SUCCESS or SHARED_ELSEWHERE
+  `ROW_FINAL` with no record; final or parked `RecordOwnership(ROW_FINAL|ROW_PARKED)`; waiting
+  `ConfirmSave`; otherwise `RecordOwnership(ROW_MOVED_ON)`; version written = `version_read` + 1, a
+  recorded save with no version read a fault (counted, nothing written). `ConfirmSave` is 004's "Save
+  confirmed" compare-and-set (the attendance confirmation's columns, step DRAFT_SAVED), then the
+  upsert; `RecordOwnership` holds the row `FOR SHARE` at the version judged (a row changed since is a
+  lost compare-and-set, judged again) and upserts with no row change. `confirmationApplied` is told
+  the sent step (DRAFT_SENT or ATTENDANCE_SENT, so the attendance confirmation is told too) and the
+  time since `step_started_at` on an injected clock. Scope: `RULE_NOT_BUILT` is no longer produced for
+  a draft-saved; a save's rejection and every share answer still wait with it until T009, T011 and
+  T013 build their rules (the least change; nothing else judges them yet). Green (the red command):
+  50 tests, 0 failed. Full `./gradlew build -Dtest.noFailFast=true`: exit 0, 1217 tests, 0 failed;
+  Checkstyle, PMD and the coverage gate passed (line 3601/3666, 98.2%; branch 1394/1501, 92.9%)
 
 **Checkpoint**: a save is confirmed only by hearing's draft-saved, and only then is bulk's ownership
 recorded; STE-42's waiting events carry on after deployment.

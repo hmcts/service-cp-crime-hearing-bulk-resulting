@@ -33,14 +33,18 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 /**
  * One application in one transaction (005 data-model, Effects of a change): the kept event is
  * locked first ({@code FOR UPDATE SKIP LOCKED}, so another application of it is skipped, not waited
- * for), the row read and judged, the row written by compare-and-set and the event's state recorded.
- * A lost compare-and-set rolls the transaction back.
+ * for), the row read and judged, the row written by compare-and-set (a confirmed save then writing
+ * bulk's draft-ownership record) and the event's state recorded. A lost compare-and-set rolls the
+ * transaction back.
  */
 public class JdbcOutcomeTransactions implements OutcomeTransactions {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(JdbcOutcomeTransactions.class);
     private static final String EVENT_ID = "eventId";
     private static final String EVENT_NAME = "eventName";
+    private static final String BULK_ID = "bulkId";
+    private static final String HEARING_ID = "hearingId";
+    private static final String APPLIED = "APPLIED";
 
     private final JdbcClient jdbcClient;
     private final TransactionTemplate transactions;
@@ -74,7 +78,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
             Result result = Result.SKIPPED;
             if (event.isPresent()) {
                 final HearingRowState row = readRow(event.get().correlationId());
-                result = record(key, judge.apply(event.get(), row), event.get());
+                result = record(key, judge.apply(event.get(), row), event.get(), row);
                 if (result == Result.LOST) {
                     status.setRollbackOnly();
                 }
@@ -120,8 +124,8 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                                jsonb_array_length(b.template) AS template_lines, b.batch_ref
                         FROM bulk_resulting_hearing h JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
                         WHERE h.bulk_id = :bulkId AND h.hearing_id = :hearingId""")
-                .param("bulkId", id.bulkId())
-                .param("hearingId", id.hearingId())
+                .param(BULK_ID, id.bulkId())
+                .param(HEARING_ID, id.hearingId())
                 .query((rs, rowNum) -> rowState(rs))
                 .single();
     }
@@ -149,7 +153,8 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
         return json == null ? null : ReadTargetsJson.parse(json);
     }
 
-    private Result record(final KeptEventKey key, final Decision decision, final KeptEvent event) {
+    private Result record(final KeptEventKey key, final Decision decision, final KeptEvent event,
+                          final HearingRowState row) {
         return switch (decision) {
             case Decision.Error error -> {
                 mark(key, "ERROR", error.reason());
@@ -157,7 +162,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                 yield Result.DONE;
             }
             case Decision.NoChange noChange -> {
-                mark(key, "APPLIED", noChange.reason());
+                mark(key, APPLIED, noChange.reason());
                 yield Result.DONE;
             }
             case Decision.Wait wait -> {
@@ -172,15 +177,90 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                         .update();
                 yield Result.DONE;
             }
-            case Decision.ConfirmAttendance confirm -> confirmAttendance(key, confirm, event.correlationId());
-            case Decision.ConfirmSave confirm -> Result.DONE;
-            case Decision.RecordOwnership ownership -> Result.DONE;
+            case Decision.ConfirmAttendance confirm -> confirmAttendance(key, confirm, event.correlationId(), row);
+            case Decision.ConfirmSave confirm -> confirmSave(key, confirm, event.correlationId(), row);
+            case Decision.RecordOwnership ownership -> recordOwnership(key, ownership, event.correlationId());
         };
+    }
+
+    /**
+     * 004's row contract, "Save confirmed": one compare-and-set to DRAFT_SAVED, due now, the slot
+     * untouched; then bulk's ownership of the draft is recorded (FR-013, FR-014), in the same
+     * transaction and after the row (the lock order).
+     */
+    private Result confirmSave(final KeptEventKey key, final Decision.ConfirmSave confirm, final CorrelationId id,
+                               final HearingRowState row) {
+        final boolean changed = jdbcClient.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET step = 'DRAFT_SAVED', failure_code = NULL, failure_detail = NULL,
+                               claim_owner = NULL, claim_token = NULL, claim_expires_at = NULL,
+                               claim_deadline_at = NULL, attempts = 0, step_started_at = NULL,
+                               next_attempt_at = now(),
+                               status = CASE WHEN status = 'UNCONFIRMED' THEN 'IN_PROGRESS' ELSE status END,
+                               row_version = row_version + 1, updated_at = now()
+                         WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version""")
+                .param(BULK_ID, id.bulkId())
+                .param(HEARING_ID, id.hearingId())
+                .param("version", confirm.rowVersion())
+                .update() == 1;
+        Result result = Result.LOST;
+        if (changed) {
+            upsertOwnership(id, confirm.versionWritten());
+            observer.confirmationApplied(Step.DRAFT_SENT, sinceStepStarted(row));
+            mark(key, APPLIED, "CHANGED");
+            result = Result.DONE;
+        }
+        return result;
+    }
+
+    /**
+     * Rule 9 with no row change: the row is held {@code FOR SHARE} at the version judged, so a row
+     * changed since (to SUCCESS, say) is judged again rather than recorded on, then the ownership record
+     * is written and the event marked applied with the reason the row was left.
+     */
+    private Result recordOwnership(final KeptEventKey key, final Decision.RecordOwnership ownership,
+                                   final CorrelationId id) {
+        final boolean unchanged = jdbcClient.sql("""
+                        SELECT row_version FROM bulk_resulting_hearing
+                        WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version
+                        FOR SHARE""")
+                .param(BULK_ID, id.bulkId())
+                .param(HEARING_ID, id.hearingId())
+                .param("version", ownership.rowVersion())
+                .query(Integer.class)
+                .optional()
+                .isPresent();
+        Result result = Result.LOST;
+        if (unchanged) {
+            upsertOwnership(id, ownership.versionWritten());
+            mark(key, APPLIED, ownership.reason());
+            result = Result.DONE;
+        }
+        return result;
+    }
+
+    /** The draft-ownership record, never replacing one with a higher version (FR-014). */
+    private void upsertOwnership(final CorrelationId id, final int versionWritten) {
+        jdbcClient.sql("""
+                        INSERT INTO bulk_draft_owner (hearing_id, hearing_day, version_written, bulk_id)
+                        VALUES (:hearingId, :hearingDay, :versionWritten, :bulkId)
+                        ON CONFLICT (hearing_id, hearing_day) DO UPDATE
+                           SET version_written = EXCLUDED.version_written, bulk_id = EXCLUDED.bulk_id
+                         WHERE bulk_draft_owner.version_written <= EXCLUDED.version_written""")
+                .param(HEARING_ID, id.hearingId())
+                .param("hearingDay", id.hearingDay())
+                .param("versionWritten", versionWritten)
+                .param(BULK_ID, id.bulkId())
+                .update();
+    }
+
+    private Duration sinceStepStarted(final HearingRowState row) {
+        return row.stepStartedAt() == null ? null : Duration.between(row.stepStartedAt().toInstant(), clock.instant());
     }
 
     /** 004's row contract, "Attendance confirmed for D": one compare-and-set; the slot is untouched. */
     private Result confirmAttendance(final KeptEventKey key, final Decision.ConfirmAttendance confirm,
-                                     final CorrelationId id) {
+                                     final CorrelationId id, final HearingRowState row) {
         final boolean changed = jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET confirmed_defendant_ids = array_append(confirmed_defendant_ids, :defendantId),
@@ -192,13 +272,14 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                                row_version = row_version + 1, updated_at = now()
                          WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version""")
                 .param("defendantId", confirm.defendantId())
-                .param("bulkId", id.bulkId())
-                .param("hearingId", id.hearingId())
+                .param(BULK_ID, id.bulkId())
+                .param(HEARING_ID, id.hearingId())
                 .param("version", confirm.rowVersion())
                 .update() == 1;
         Result result = Result.LOST;
         if (changed) {
-            mark(key, "APPLIED", "CHANGED");
+            observer.confirmationApplied(Step.ATTENDANCE_SENT, sinceStepStarted(row));
+            mark(key, APPLIED, "CHANGED");
             result = Result.DONE;
         }
         return result;
