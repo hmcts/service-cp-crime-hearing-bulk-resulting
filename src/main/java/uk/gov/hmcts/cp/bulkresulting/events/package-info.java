@@ -9,9 +9,9 @@
  * judged first with no read and then with the day's shared results read once as the submitter under
  * a read claim (rule 8, FR-018, {@link uk.gov.hmcts.cp.bulkresulting.events.SharedReadOutcome}); the save
  * confirmed by hearing's draft-saved, with bulk's draft ownership recorded only then (rule 9, FR-013,
- * FR-014; a save whose draft-saved never comes records none, and an earlier attempt's late draft-saved
- * records none, so search fails closed); and the rejection rows of the outcome table
- * ({@link uk.gov.hmcts.cp.bulkresulting.events.RejectionMapping}, FR-012, FR-015): a final status with the
+ * FR-014; a save whose draft-saved never comes records none, so search fails closed; an earlier
+ * attempt's late draft-saved records it at the same version and confirms a resent save still waiting or
+ * parked); and the rejection rows of the outcome table ({@link uk.gov.hmcts.cp.bulkresulting.events.RejectionMapping}, FR-012, FR-015): a final status with the
  * slot freed and the batch rolled up through 004's rule, or a park as UNCONFIRMED.</p>
  *
  * <p>The applier writes by compare-and-set, judges again on a lost one, and counts failed applications

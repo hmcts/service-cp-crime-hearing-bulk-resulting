@@ -559,19 +559,38 @@ class OutcomeEventsIT {
         }
 
         @Test
-        void an_earlier_attempts_late_draft_saved_should_leave_the_later_attempts_save_waiting_and_record_no_ownership() {
+        void an_earlier_attempts_late_draft_saved_should_confirm_the_resent_save_and_record_ownership() {
             final UUID hearing = UUID.randomUUID();
             final String attemptTwoSave = PipelineRows.BULK + ":" + hearing + ":" + PipelineRows.DAY + ":2:save";
             waitingOnSave(hearing, "IN_PROGRESS", "attempt = 2, command_correlation_id = '" + attemptTwoSave + "'");
-            final Map<String, Object> before = PipelineRows.read(jdbc, hearing);
             final UUID eventId = UUID.randomUUID();
 
             publish(eventId, SAVED, PipelineRows.saveId(hearing), savedPayload(hearing));
 
             await().atMost(PATIENCE).until(() -> keptCount() == 1 && "APPLIED".equals(kept(eventId).get("state")));
-            assertThat(kept(eventId)).containsEntry("reason", "ROW_MOVED_ON");
-            assertThat(PipelineRows.read(jdbc, hearing)).isEqualTo(before);
-            assertThat(owner(hearing)).isEmpty();
+            assertThat(kept(eventId)).containsEntry("reason", "CHANGED");
+            assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "IN_PROGRESS")
+                    .containsEntry("step", "DRAFT_SAVED").containsEntry("due", true)
+                    .containsEntry("command_correlation_id", attemptTwoSave);
+            assertThat(owner(hearing)).containsExactly(Map.of("version_written", 4, "bulk_id", PipelineRows.BULK));
+        }
+
+        @Test
+        void an_earlier_attempts_late_draft_saved_should_confirm_a_resent_save_parked_on_a_version_conflict() {
+            final UUID hearing = UUID.randomUUID();
+            final String attemptTwoSave = PipelineRows.BULK + ":" + hearing + ":" + PipelineRows.DAY + ":2:save";
+            waitingOnSave(hearing, "UNCONFIRMED", "attempt = 2, command_correlation_id = '" + attemptTwoSave
+                    + "', failure_code = 'CONFLICT_PENDING'");
+            final UUID eventId = UUID.randomUUID();
+
+            publish(eventId, SAVED, PipelineRows.saveId(hearing), savedPayload(hearing));
+
+            await().atMost(PATIENCE).until(() -> keptCount() == 1 && "APPLIED".equals(kept(eventId).get("state")));
+            assertThat(kept(eventId)).containsEntry("reason", "CHANGED");
+            final Map<String, Object> row = PipelineRows.read(jdbc, hearing);
+            assertThat(row).containsEntry("status", "IN_PROGRESS").containsEntry("step", "DRAFT_SAVED");
+            assertThat(row.get("failure_code")).isNull();
+            assertThat(owner(hearing)).containsExactly(Map.of("version_written", 4, "bulk_id", PipelineRows.BULK));
         }
 
         @Test
