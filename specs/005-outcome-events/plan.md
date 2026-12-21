@@ -377,6 +377,77 @@ resume, give-up) per 004's row contract, on one batch, with two instances; asser
 no deadlock, counts equal to the rows, and an answer for defendant 1 judged while the row moved to
 defendant 2 leaves the row unchanged. The same run with 006's own job is 006's joint test.
 
+## As built
+
+Decisions taken while building, and where the build differs from the wording above. Each is in
+tasks.md against the task that made it.
+
+- **Draft ownership** (decided 19 Dec 2026). Recorded only once hearing's draft-saved confirms bulk's
+  own save (rule 9). This feature is the only writer of `bulk_draft_owner`; 004's resume claim and
+  006 read it. A save applied whose draft-saved never arrives records nothing: the row goes
+  UNCONFIRMED (006) and stays hidden from bulk search while its draft is unrecorded (fail closed). No
+  looser "version and line ids match" rule is added.
+- **An earlier attempt's late draft-saved records no ownership** (decided 21 Dec 2026, fail closed).
+  Judged once the row is in a later attempt, it would have recorded the row's current `version_read`
+  + 1, which each attempt's read rewrites, so the record could name a draft a user saved since and let
+  it through search. It writes no record and changes no row (`ROW_FINAL`, `ROW_PARKED` or
+  `ROW_MOVED_ON` as the row stands); data-model rule 9 and FR-014 say so.
+- **A late success clears `shared_by` and `shared_at`** (decided 21 Dec 2026). A late success on a
+  SHARED_ELSEWHERE row makes it SUCCESS with no sharer and no shared time (data-model's row updated).
+- **The public roll-up entry `OutcomeRollup`** (`batch`). 004's `BatchRollup` stays package-private
+  and unchanged; `OutcomeRollup` locks the batch, then the row's slot (through `BatchLocks`, the same
+  SQL and order as 004's `finalMove`), and after the caller's compare-and-set frees the slot and rolls
+  the batch up by 004's rule, unbounded (the applying transaction has no claim deadline). 004's send
+  path is untouched.
+- **The observer default and `OTHER_EVENT`**. `OutcomeEventObserver` has every method of 007's
+  hook-calls.md as a no-op default; `NoOpOutcomeEventObserver` is bound by
+  `OutcomeEventsDefaultsAutoConfiguration` under `@ConditionalOnMissingBean`, so 007's bean replaces
+  it. `messageReceived` is told a bounded name: one of the six, else `EventIntake.OTHER_EVENT`
+  (`other`), as 007's tag expects.
+- **The read claim is taken in its own short transaction, after judging** (a deviation from the
+  wording of STATE "207" above, where the judging transaction takes it). `applyOnce` judges, writes
+  nothing and returns `NEEDS_READ`; `claimForRead` then claims in a short transaction of its own, only
+  while the event is RECEIVED and no live claim holds it. The effect the plan wants is kept: no
+  transaction spans the read, one read per claim, and the recording re-judges the row as it then
+  stands, only while the event still holds that claim's token.
+- **The receipt is kept in its own short transaction** (it was an auto-committed insert), so the
+  `BEFORE_RECEIPT_COMMIT` point exists; an event kept in ERROR has its row and batch read in that
+  transaction for its log line, and only such an event.
+- **The `TerminationPoints` port**, with a no-op default (`NoOpTerminationPoints`, bound under
+  `@ConditionalOnMissingBean`), names six points: `BEFORE_RECEIPT_COMMIT`,
+  `AFTER_RECEIPT_BEFORE_ACKNOWLEDGEMENT`, `DURING_APPLICATION`, `AFTER_SHARED_READ`,
+  `AFTER_APPLICATION_COMMIT` and `BEFORE_FAILURE_COUNT`. Production binds the no-op; only
+  `OutcomeResilienceIT` supplies a bean, which stops the instance at the named point.
+- **The read-claim start-up check**. `OutcomeEventsConfiguration.requireReadClaim` refuses start-up
+  unless `bulkresulting.events.read-claim` exceeds 004's connect plus read timeout, so a claim outlasts
+  one read.
+- **Logging** (FR-010, FR-025). Each outcome is logged once, after its transaction commits, by
+  `OutcomeLogLine`: `Kept event applied` or `Kept event waiting` at INFO, `Kept event in ERROR` at WARN
+  (at receipt, from the rules, or `FAILED_REPEATEDLY` at the limit). The MDC holds `eventName`,
+  `eventId`, `bulkId` (or `batchRef` alone where it is withheld), `hearingId`, `step`, `attempt`,
+  `commandRef`, `fromStatus`, `toStatus`, `failureCode`, and `hearingErrorType` and `hearingErrorCode`
+  only for a mapped pair. `commandRef` (004 FR-043; 004 has not built a `CommandRef` type, so its form is
+  built here) is written only where it differs from the correlation id as received: an attendance
+  (the defendant replaced by its position among the defendants read) or any command of a withheld
+  batch. For a save or share of a batch whose bulkId is shown it would be the correlation id as
+  received, which FR-025 forbids, so that line carries its parts instead. The message interpolates the
+  event's name and the kept event's bounded reason, as before.
+- **Open question for 007**: `finalChange` is told in the applying transaction before the roll-up,
+  which may still fail and roll that transaction back (the roll-up failure cases show it), so a bean
+  that records on the call would count a change that never committed. 007's bean either defers its
+  work to after commit (a transaction synchronisation) or the call moves after the roll-up; not
+  decided here, and nothing of 007 is built.
+- **`BulkJourneyIT` runs with `bulkresulting.pipeline.dispatch=unguarded`** until 006 supplies the
+  expired-wait pair (`on` refuses start-up while 004's default pair is in place); it waits for this
+  feature's outcome source to be active before the first poll, the half of `on`'s guard 005 owns. Once
+  006 lands, switch it to `on`.
+- **US2 sc 6 waits on 002's T038**. Production search binds `NoBulkDraftVersions` (every draft hides)
+  until 002 binds `JdbcBulkDraftVersions`; this branch's label checks use hearings with no draft, and
+  002's `SearchDraftIT` asserts the scenario once T038 lands, reading the ownership record written here.
+- **quickstart.md checked against the built behaviour** (T024): the local compose stack has no broker
+  (run one of your own), the event body is given inline (there is no fixture file), the tests wait for
+  the subscription to be active (there is no probe barrier), and the expected log line is named.
+
 ## Open points
 
 - **Migration owner for the ownership table and VALIDATION_FAILED** (settled). Both are created by

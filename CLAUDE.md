@@ -154,8 +154,9 @@ Features, in order (constitution 1.2.0, Increments):
    planned; next: `/speckit-tasks`.
 4. `004-hearing-pipeline` — per-hearing pipeline: save draft, attendance, share, as the submitter.
    Specified and planned; next: `/speckit-tasks`.
-5. `005-outcome-events` — learn each step's outcome from hearing's public events. Specified and
-   planned; next: `/speckit-tasks`.
+5. `005-outcome-events` — learn each step's outcome from hearing's public events. Tasked; T001 to
+   T024 built on its branch (`dev/005-outcomes`). Open: US2 sc 6 (waits on 002's T038), the final
+   phase gate and PR (T025), and `BulkJourneyIT` to dispatch `on` once 006 supplies its pair.
 6. `006-reconcile` — reconcile: waits, give-up and unconfirmed hearings. Specified and planned;
    next: `/speckit-tasks`.
 7. `007-observability` — observability, alerting and operability. Specified and planned; next:

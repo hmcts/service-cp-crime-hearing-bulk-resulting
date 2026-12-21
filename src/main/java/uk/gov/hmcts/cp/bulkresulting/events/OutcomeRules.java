@@ -15,6 +15,10 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
  * success and late success (rule 7), a share's STATE "207" (rule 8: judged first with no read, then
  * with the day's shared results, {@link SharedReadOutcome}), the save confirmation with bulk's draft
  * ownership (rule 9) and the rejection rows of the outcome table ({@link RejectionMapping}). Pure.
+ *
+ * <p>Every rule of the data model's rule order and every row of the outcome table is built: no kept
+ * event waits for a rule any more. {@link #RULE_NOT_BUILT} stays only as the historic reason of events
+ * stored before these rules, which the sweep judges again under them.</p>
  */
 public final class OutcomeRules {
 

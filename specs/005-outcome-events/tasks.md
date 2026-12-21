@@ -868,11 +868,25 @@ recorded; STE-42's waiting events carry on after deployment.
   ending ERROR has exactly one line naming it. Green (`./gradlew test --tests '*OutcomeEventsIT' --tests
   '*OutcomePrivacyIT' --tests '*OutcomeResilienceIT' --tests '*JdbcOutcomeTransactionsIT' --tests
   '*SharedReadIT' -Dtest.noFailFast=true checkstyleMain pmdMain checkstyleTest pmdTest`): 125 tests, 0
-  failed; Checkstyle and PMD clean
-- [ ] T024 Docs: `events/package-info.java` and `OutcomeRules` javadoc (rules 7 to 9 and the outcome
+  failed; Checkstyle and PMD clean (`5d752a1`)
+- [x] T024 Docs: `events/package-info.java` and `OutcomeRules` javadoc (rules 7 to 9 and the outcome
   table built; `RULE_NOT_BUILT` kept only as a historic reason); plan.md "as built" notes (the
   ownership decision, the public roll-up entry, the observer default, US2 sc 6 waiting on 002's
   T038); `quickstart.md` checked against the built behaviour; `CLAUDE.md` feature summary
+  As written: `events/package-info.java` describes the whole rule order as built, the logging and the
+  observer, with `RULE_NOT_BUILT` historic; `OutcomeRules`' class javadoc says every rule and table row
+  is built; `events/persistence/package-info.java` names `OutcomeLogLine`. plan.md gains "As built":
+  the ownership decision (19 Dec 2026); an earlier attempt's late draft-saved recording no ownership
+  (fail closed, 21 Dec 2026); a late success clearing `shared_by` and `shared_at` (21 Dec 2026);
+  `OutcomeRollup`; the observer default and `OTHER_EVENT`; the read claim in its own short transaction
+  after judging (a deviation from the plan's wording); the receipt in its own transaction; the
+  `TerminationPoints` port and its no-op default; the read-claim start-up check; the logging as built,
+  `commandRef` included; the open question for 007 (`finalChange` told before a roll-up that may roll
+  back); `BulkJourneyIT` on `dispatch=unguarded` until 006; US2 sc 6 waiting on 002's T038.
+  `quickstart.md` checked against the build and corrected: the compose stack has no broker (run one
+  locally), the event body inline (no fixture file exists), the tests wait for the subscription to be
+  active (no probe barrier), the suites to run and the expected log line named. `CLAUDE.md`'s feature
+  list says 005 is built on its branch to T024, with what is open
 - [ ] T025 Final phase gate over T002 to T024 and a full `./gradlew build`; push
   `dev/005-outcomes`; open the PR into `main`
 
