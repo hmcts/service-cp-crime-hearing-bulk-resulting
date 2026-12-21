@@ -318,6 +318,12 @@ class OutcomeRulesTest {
 
             assertThatThrownBy(() -> OutcomeRules.judge(saved(1), noVersion)).isInstanceOf(IllegalStateException.class);
         }
+
+        @Test
+        void judge_a_later_attempts_save_once_the_row_is_in_a_still_later_attempt_should_be_moved_on() {
+            assertThat(OutcomeRules.judge(saved(2), saveRow("IN_PROGRESS", null, Step.DRAFT_SAVED, 3, null)))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_MOVED_ON));
+        }
     }
 
     @Nested
