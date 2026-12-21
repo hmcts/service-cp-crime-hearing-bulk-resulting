@@ -64,7 +64,7 @@ public class HearingClient implements Hearings {
                 }
             }
         }
-        return new HearingFacts(hearingId, caseIds, personIds);
+        return new HearingFacts(hearingId, null, List.of(), caseIds, personIds);
     }
 
     /** A field absent or null is empty; present, it must be an array (consumed read 3), otherwise 502. */

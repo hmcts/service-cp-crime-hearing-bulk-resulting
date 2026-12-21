@@ -63,11 +63,17 @@ mapping: no answer after the retries → 503 `DEPENDENCY_UNAVAILABLE`; 401/403 �
   (`./gradlew test --tests '*ReferenceDataClientSubmitTest' --tests '*ClientsTest'
   -Dtest.noFailFast=true`): 40 tests, 0 failed (18 + the search's 22 unchanged). A null `oucode` and
   a 2xx with no body are read as absent, as a missing one is
-- [ ] T004 [P] Red: hearing facts for the court checks (consumed read 3) in
+- [x] T004 [P] Red: hearing facts for the court checks (consumed read 3) in
   `{test}/cp/HearingClientTest.java`: `courtCentre.id` and every `hearingDays[].sittingDay`'s first
   ten characters read into `HearingFacts` (`courtCentreId`, `sittingDates`); `courtCentre.id` missing
   or not a UUID, `hearingDays` not an array, a `sittingDay` under ten characters or not starting with
-  an ISO date → 502. Seams: the two new `HearingFacts` components, filled with null/empty
+  an ISO date → 502. Seams: the two new `HearingFacts` components, filled with null/empty. Red
+  (`./gradlew test --tests '*HearingClientTest' --tests '*StoredBatchSubmissionServiceTest'
+  --tests '*TelemetryReferenceTest' -Dtest.noFailFast=true`): 44 tests, 21 failed, each on an
+  assertion in `HearingClientTest` (`expected: c0000000-0000-4000-8000-000000000001 but was: null`;
+  `Expecting code to raise a throwable.` for each of the 20 malformed answers); an empty
+  `hearingDays` and a 404 passed against the seam (pins); the submit's unit tests, given the new
+  components, 21/21 unchanged
 - [ ] T005 Green: `HearingClient` reads and checks them; existing callers of `HearingFacts` updated
 - [ ] T006 [P] Red: listed hearing ids for the submit (consumed read 5) in
   `{test}/cp/ListingClientTest.java`: query `allocated=true`, `jurisdictionType=MAGISTRATES`,

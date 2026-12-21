@@ -60,9 +60,9 @@ class StoredBatchSubmissionServiceTest {
 
     private void hearingsFound() {
         when(hearings.hearing(eq(H1), any())).thenReturn(Optional.of(
-                new HearingFacts(H1, List.of(CASE1), Set.of(DEFENDANT))));
+                new HearingFacts(H1, COURT, List.of(DAY), List.of(CASE1), Set.of(DEFENDANT))));
         when(hearings.hearing(eq(H2), any())).thenReturn(Optional.of(
-                new HearingFacts(H2, List.of(CASE2, CASE1), Set.of())));
+                new HearingFacts(H2, COURT, List.of(DAY), List.of(CASE2, CASE1), Set.of())));
     }
 
     @Nested
