@@ -44,6 +44,9 @@ public class OutcomeEventsConfiguration {
 
     private static final String NATIVE = "native";
 
+    /** Added to one read's connect and read timeouts for the workers' drain at shutdown. */
+    /* default */ static final Duration DRAIN_MARGIN = Duration.ofSeconds(10);
+
     /**
      * Refuses start-up when the events are enabled against a native broker without a broker URL, so
      * the service never falls back to a broker on localhost (005 data model: no default).
@@ -156,18 +159,35 @@ public class OutcomeEventsConfiguration {
     }
 
     /**
-     * The intake.
+     * The applier's workers: {@code applier-parallelism} threads and a queue of {@code
+     * applier-queue-capacity}. A stop drains for one hearing read's timeouts plus {@link #DRAIN_MARGIN}.
+     *
+     * @param events   the settings
+     * @param pipeline 004's settings, whose timeouts bound the read an application may be making
+     * @return the workers
+     */
+    @Bean
+    public ApplierWorkers applierWorkers(final OutcomeEventsProperties events, final PipelineProperties pipeline) {
+        return new ApplierWorkers(events.applierParallelism(), events.applierQueueCapacity(),
+                pipeline.connectTimeout().plus(pipeline.readTimeout()).plus(DRAIN_MARGIN));
+    }
+
+    /**
+     * The intake, handing each kept event to the applier's workers.
      *
      * @param jdbcClient the JDBC client
      * @param store      the kept events
      * @param applier    the applier
      * @param observer   the telemetry hook
+     * @param workers    the applier's workers
      * @return the intake
      */
     @Bean
     public EventIntake eventIntake(final JdbcClient jdbcClient, final KeptEventStore store,
-                                   final OutcomeEventApplier applier, final OutcomeEventObserver observer) {
-        return new EventIntake(new JdbcIntakeLookup(jdbcClient), store, applier, observer, Clock.systemUTC());
+                                   final OutcomeEventApplier applier, final OutcomeEventObserver observer,
+                                   final ApplierWorkers workers) {
+        return new EventIntake(new JdbcIntakeLookup(jdbcClient), store, applier, observer, Clock.systemUTC(),
+                workers::execute);
     }
 
     /**

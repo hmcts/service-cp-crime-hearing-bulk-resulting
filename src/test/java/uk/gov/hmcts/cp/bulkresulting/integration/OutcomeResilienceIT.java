@@ -207,12 +207,22 @@ class OutcomeResilienceIT {
     private static final class StopAt implements TerminationPoints {
 
         private final Point point;
+        private final Point held;
         private final CountDownLatch stopped = new CountDownLatch(1);
         private final AtomicBoolean fired = new AtomicBoolean();
         private volatile Runnable stopListening = () -> {};
 
         StopAt(final Point point) {
+            this(point, null);
+        }
+
+        /**
+         * Stops at {@code point}; a thread reaching {@code held} first waits there until the stop, then stops
+         * too, so what it was doing never commits (an applier worker overtaken by the process ending).
+         */
+        StopAt(final Point point, final Point held) {
             this.point = point;
+            this.held = held;
         }
 
         @Override
@@ -221,6 +231,14 @@ class OutcomeResilienceIT {
                 stopListening.run();
                 stopped.countDown();
                 throw new InstanceStopped(point);
+            }
+            if (reached == held && held != null) {
+                try {
+                    stopped.await(PATIENCE.toSeconds(), TimeUnit.SECONDS);
+                } catch (final InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new InstanceStopped(held);
             }
         }
 
@@ -426,12 +444,14 @@ class OutcomeResilienceIT {
         }
 
         @Test
-        void stopped_after_the_receipt_and_before_the_acknowledgement_the_redelivery_should_change_nothing()
+        void stopped_after_the_receipt_before_the_acknowledgement_the_duplicate_should_be_dropped_and_swept_once()
                 throws Exception {
             final UUID hearing = UUID.randomUUID();
             sentSave(hearing);
             final int before = version(hearing);
-            final StopAt stop = new StopAt(Point.AFTER_RECEIPT_BEFORE_ACKNOWLEDGEMENT);
+            // The applier worker is held in its application until the listener stops, then stops too: nothing
+            // it wrote commits, so at the stop the event is only received.
+            final StopAt stop = new StopAt(Point.AFTER_RECEIPT_BEFORE_ACKNOWLEDGEMENT, Point.DURING_APPLICATION);
             final Instance first = start(stop);
             final UUID eventId = UUID.randomUUID();
 
@@ -439,16 +459,21 @@ class OutcomeResilienceIT {
 
             assertThat(stop.awaitStopped()).as("the instance stopped before the acknowledgement").isTrue();
             first.close();
-            assertThat(kept(eventId)).containsEntry(STATE, APPLIED).containsEntry("reason", "CHANGED");
+            assertThat(kept(eventId)).as("durably received, not applied").containsEntry(STATE, RECEIVED)
+                    .containsEntry("failure_count", 0);
+            assertThat(version(hearing)).isEqualTo(before);
+            assertThat(owner(hearing)).isEmpty();
             assertThat(broker.waiting()).as("the message is redelivered").isEqualTo(1);
 
             final Instance restarted = start();
             awaitAcknowledged();
+            assertThat(keptCount()).as("the redelivery dropped as a duplicate").isOne();
             allDue();
             restarted.sweep();
 
             assertThat(keptCount()).isOne();
-            assertThat(kept(eventId)).containsEntry(STATE, APPLIED).containsEntry("failure_count", 0);
+            assertThat(kept(eventId)).containsEntry(STATE, APPLIED).containsEntry("reason", "CHANGED")
+                    .containsEntry("failure_count", 0);
             assertThat(row(hearing)).containsEntry("step", "DRAFT_SAVED").containsEntry("row_version", before + 1);
             assertThat(owner(hearing)).containsExactly(Map.of("version_written", 4, "bulk_id", BULK));
         }
@@ -533,9 +558,11 @@ class OutcomeResilienceIT {
             first.close();
             assertThat(kept(eventId)).containsEntry(STATE, APPLIED);
             sharedOnce(hearing, before);
-            assertThat(broker.waiting()).as("the message is redelivered").isEqualTo(1);
 
+            // The message is acknowledged once handed to the applier, so a duplicate is delivered on purpose.
             final Instance restarted = start();
+            awaitAcknowledged();
+            publish(eventId, SUCCESS, PipelineRows.shareId(hearing), hearingPayload(hearing));
             awaitAcknowledged();
             jdbc.sql("UPDATE bulk_event_inbox SET next_apply_at = now()").update();
             restarted.sweep();

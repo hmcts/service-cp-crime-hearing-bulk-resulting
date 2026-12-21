@@ -257,7 +257,7 @@ class OutcomeEventsIT {
         waitingOn(hearing, D1, "{}");
         final UUID eventId = UUID.randomUUID();
         publish(eventId, ATTENDANCE, attendanceId(hearing, D1), attendancePayload(hearing, D1.toString()));
-        await().atMost(PATIENCE).until(() -> keptCount() == 1);
+        await().atMost(PATIENCE).until(() -> keptCount() == 1 && "APPLIED".equals(kept(eventId).get("state")));
         final Object version = PipelineRows.read(jdbc, hearing).get("row_version");
 
         publish(eventId, ATTENDANCE, attendanceId(hearing, D1), attendancePayload(hearing, D1.toString()));

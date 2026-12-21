@@ -13,7 +13,7 @@ public interface TerminationPoints {
     enum Point {
         /** The kept event written, its transaction not yet committed. */
         BEFORE_RECEIPT_COMMIT,
-        /** The receipt committed (and applied, when applied inline), the message not yet acknowledged. */
+        /** The receipt committed and handed to the applier, the message not yet acknowledged. */
         AFTER_RECEIPT_BEFORE_ACKNOWLEDGEMENT,
         /** An application's writes made, its transaction not yet committed. */
         DURING_APPLICATION,

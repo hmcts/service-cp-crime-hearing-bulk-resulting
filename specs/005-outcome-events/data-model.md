@@ -319,6 +319,7 @@ change. A REFUSED batch is never read past intake and never rolled up.
 | `bulkresulting.events.max-failed-applications` | `BULK_EVENTS_MAX_FAILED_APPLICATIONS` | `5` | ≥ 1 |
 | `bulkresulting.events.sweep-batch-size` | `BULK_EVENTS_SWEEP_BATCH_SIZE` | `100` | ≥ 1 |
 | `bulkresulting.events.applier-parallelism` | `BULK_EVENTS_APPLIER_PARALLELISM` | `4` | ≥ 1 |
+| `bulkresulting.events.applier-queue-capacity` | `BULK_EVENTS_APPLIER_QUEUE_CAPACITY` | `1000` | ≥ 1; a kept event handed over when the queue is full is left to the sweep |
 | `bulkresulting.events.redelivery-pause-cap` | `BULK_EVENTS_REDELIVERY_PAUSE_CAP` | `30s` | positive |
 | `bulkresulting.events.read-claim` | `BULK_EVENTS_READ_CLAIM` | `1m` | greater than 004's connect plus read timeout |
 | `bulkresulting.events.lock-timeout` | `BULK_EVENTS_LOCK_TIMEOUT` | `2s` | at least 1ms; each of 005's transactions' transaction-local `lock_timeout` |

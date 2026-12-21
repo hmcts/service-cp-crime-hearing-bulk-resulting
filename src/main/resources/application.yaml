@@ -151,6 +151,7 @@ bulkresulting:
     sweep-batch-size: ${BULK_EVENTS_SWEEP_BATCH_SIZE:100}
     redelivery-pause-cap: ${BULK_EVENTS_REDELIVERY_PAUSE_CAP:30s}
     applier-parallelism: ${BULK_EVENTS_APPLIER_PARALLELISM:4}
+    applier-queue-capacity: ${BULK_EVENTS_APPLIER_QUEUE_CAPACITY:1000}
     read-claim: ${BULK_EVENTS_READ_CLAIM:1m}
     lock-timeout: ${BULK_EVENTS_LOCK_TIMEOUT:2s}
     idle-in-transaction-timeout: ${BULK_EVENTS_IDLE_IN_TRANSACTION_TIMEOUT:10s}

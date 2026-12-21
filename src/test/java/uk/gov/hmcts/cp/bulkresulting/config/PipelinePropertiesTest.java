@@ -63,19 +63,19 @@ class PipelinePropertiesTest {
 
     @Test
     void the_events_settings_should_refuse_non_positive_durations() {
-        assertThatThrownBy(() -> new OutcomeEventsProperties(false, Duration.ZERO, 5, 100, 4, Duration.ofSeconds(30),
+        assertThatThrownBy(() -> new OutcomeEventsProperties(false, Duration.ZERO, 5, 100, 4, 1000, Duration.ofSeconds(30),
                 Duration.ofMinutes(1), Duration.ofSeconds(2), Duration.ofSeconds(10)))
                 .hasMessageContaining("bulkresulting.events.sweep-interval");
-        assertThatThrownBy(() -> new OutcomeEventsProperties(false, Duration.ofMinutes(1), 5, 100, 4, Duration.ZERO,
+        assertThatThrownBy(() -> new OutcomeEventsProperties(false, Duration.ofMinutes(1), 5, 100, 4, 1000, Duration.ZERO,
                 Duration.ofMinutes(1), Duration.ofSeconds(2), Duration.ofSeconds(10)))
                 .hasMessageContaining("bulkresulting.events.redelivery-pause-cap");
-        assertThatThrownBy(() -> new OutcomeEventsProperties(false, Duration.ofMinutes(1), 5, 100, 4,
+        assertThatThrownBy(() -> new OutcomeEventsProperties(false, Duration.ofMinutes(1), 5, 100, 4, 1000,
                 Duration.ofSeconds(30), Duration.ofMinutes(1), Duration.ofNanos(999_999), Duration.ofSeconds(10)))
                 .hasMessageContaining("bulkresulting.events.lock-timeout");
-        assertThatThrownBy(() -> new OutcomeEventsProperties(false, Duration.ofMinutes(1), 5, 100, 4,
+        assertThatThrownBy(() -> new OutcomeEventsProperties(false, Duration.ofMinutes(1), 5, 100, 4, 1000,
                 Duration.ofSeconds(30), Duration.ofMinutes(1), Duration.ZERO, Duration.ofSeconds(10)))
                 .hasMessageContaining("bulkresulting.events.lock-timeout");
-        assertThatThrownBy(() -> new OutcomeEventsProperties(false, Duration.ofMinutes(1), 5, 100, 4,
+        assertThatThrownBy(() -> new OutcomeEventsProperties(false, Duration.ofMinutes(1), 5, 100, 4, 1000,
                 Duration.ofSeconds(30), Duration.ofMinutes(1), Duration.ofSeconds(2), Duration.ofNanos(1)))
                 .hasMessageContaining("bulkresulting.events.idle-in-transaction-timeout");
     }

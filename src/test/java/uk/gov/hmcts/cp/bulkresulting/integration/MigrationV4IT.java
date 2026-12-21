@@ -19,16 +19,17 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import uk.gov.hmcts.cp.bulkresulting.events.EventIntake;
 import uk.gov.hmcts.cp.bulkresulting.events.KeptEventState;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeEventName;
 import uk.gov.hmcts.cp.bulkresulting.events.jms.EnvelopeReader;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId.CommandStep;
+import uk.gov.hmcts.cp.bulkresulting.support.DirectIntake;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
 /**
@@ -64,7 +65,7 @@ class MigrationV4IT {
     @Autowired
     private JdbcClient jdbc;
     @Autowired
-    private EventIntake intake;
+    private ApplicationContext context;
 
     @BeforeEach
     void reset() {
@@ -123,9 +124,9 @@ class MigrationV4IT {
         assertThat(values(client, "bulk_resulting_hearing_status_check")).containsAll(WRITTEN_BY_005);
     }
 
-    /** Takes an event as the subscription would: through the service's intake, applied inline. */
+    /** Takes an event as the subscription would: through the service's intake, applied on this thread. */
     private boolean deliver(final String name, final String correlation, final String payload) {
-        return intake.accept(EnvelopeReader.read("""
+        return DirectIntake.of(context).accept(EnvelopeReader.read("""
                 {"_metadata": {"id": "%s", "name": "%s", "correlation": {"client": "%s"}}, %s}"""
                 .formatted(UUID.randomUUID(), name, correlation, payload)));
     }

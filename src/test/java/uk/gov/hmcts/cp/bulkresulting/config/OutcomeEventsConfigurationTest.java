@@ -12,7 +12,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.validation.autoconfigure.ValidationAutoConfiguration;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.jms.config.SimpleJmsListenerEndpoint;
 import org.springframework.jms.connection.CachingConnectionFactory;
 import org.springframework.jms.listener.DefaultMessageListenerContainer;
@@ -98,6 +101,28 @@ class OutcomeEventsConfigurationTest {
         assertThatThrownBy(() -> OutcomeEventsConfiguration.requireReadClaim(Duration.parse(claim),
                 Duration.ofSeconds(2), Duration.ofSeconds(15)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("bulkresulting.events.read-claim");
+    }
+
+    @Test
+    void the_applier_queue_capacity_should_be_bound_and_refused_when_not_positive() {
+        final ApplicationContextRunner properties = new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(ValidationAutoConfiguration.class))
+                .withUserConfiguration(EventsProperties.class)
+                .withPropertyValues("bulkresulting.events.sweep-interval=1m",
+                        "bulkresulting.events.max-failed-applications=5", "bulkresulting.events.sweep-batch-size=100",
+                        "bulkresulting.events.applier-parallelism=4", "bulkresulting.events.redelivery-pause-cap=30s",
+                        "bulkresulting.events.read-claim=1m", "bulkresulting.events.lock-timeout=2s",
+                        "bulkresulting.events.idle-in-transaction-timeout=10s");
+
+        properties.withPropertyValues("bulkresulting.events.applier-queue-capacity=1000").run(context ->
+                assertThat(context.getBean(OutcomeEventsProperties.class).applierQueueCapacity()).isEqualTo(1000));
+        properties.withPropertyValues("bulkresulting.events.applier-queue-capacity=0").run(context ->
+                assertThat(context).hasFailed().getFailure().rootCause().hasMessageContaining("applierQueueCapacity"));
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableConfigurationProperties(OutcomeEventsProperties.class)
+    static class EventsProperties {
     }
 
     @Test

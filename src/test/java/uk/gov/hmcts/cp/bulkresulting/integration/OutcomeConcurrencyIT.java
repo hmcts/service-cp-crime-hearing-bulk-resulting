@@ -46,6 +46,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -59,7 +60,6 @@ import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
 import uk.gov.hmcts.cp.bulkresulting.batch.OutcomeRollup;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.NotepadDefinitionsClient;
-import uk.gov.hmcts.cp.bulkresulting.events.EventIntake;
 import uk.gov.hmcts.cp.bulkresulting.events.jms.EnvelopeReader;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PermissionSweep;
@@ -71,6 +71,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpPipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.UnreachableUnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitDecision;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
+import uk.gov.hmcts.cp.bulkresulting.support.DirectIntake;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
@@ -133,7 +134,7 @@ class OutcomeConcurrencyIT {
     @Autowired
     private ReadStep readStep;
     @Autowired
-    private EventIntake intake;
+    private ApplicationContext context;
 
     @BeforeAll
     static void startWireMock() {
@@ -254,9 +255,9 @@ class OutcomeConcurrencyIT {
 
     // ---------------------------------------------------------------- outcomes and rows
 
-    /** Takes an event as the subscription would: through the service's intake, applied inline. */
+    /** Takes an event as the subscription would: through the service's intake, applied on this thread. */
     private boolean deliver(final UUID eventId, final String name, final String correlation, final String payload) {
-        return intake.accept(EnvelopeReader.read("""
+        return DirectIntake.of(context).accept(EnvelopeReader.read("""
                 {"_metadata": {"id": "%s", "name": "%s", "correlation": {"client": "%s"}}%s}"""
                 .formatted(eventId, name, correlation, payload)));
     }

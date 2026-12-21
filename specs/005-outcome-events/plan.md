@@ -461,6 +461,22 @@ tasks.md against the task that made it.
   shared-elsewhere lines each have their level, message and statuses pinned. `Decision.Error` is built by no rule at
   application today (events reach ERROR at receipt or by the failure count), and its arm is kept for
   the exhaustive switch and pinned by `JdbcOutcomeTransactionsIT`.
+- **The bounded applier** (21 Dec 2026, PR review). `EventIntake` hands a kept event with no receipt
+  error to `ApplierWorkers` once its receipt has committed, and returns, so the listener thread
+  acknowledges without waiting on the application or its STATE "207" read. The workers are
+  `applier-parallelism` threads (default 4) over a bounded queue of `applier-queue-capacity`
+  (`BULK_EVENTS_APPLIER_QUEUE_CAPACITY`, default 1000, ≥ 1). A hand-off they refuse (queue full, or
+  stopping) leaves the event RECEIVED and due for the sweep, with one WARN a minute naming the event
+  only (DEBUG between); an application that throws is logged at WARN with the event name and the
+  exception's class name only. The sweep keeps its own scheduled thread beside the workers, so an
+  instance runs up to `applier-parallelism` + 1 applications at once. Events for one row may now be
+  applied in parallel and in any order; `FOR UPDATE SKIP LOCKED`, the row's compare-and-set and
+  re-judging already cover that, and no ordering is added. On shutdown the workers, a `SmartLifecycle`
+  one phase below the JMS listener registry, stop after the listener: they take no more and drain for
+  004's connect plus read timeout plus 10 s while the data source and the HTTP client are still there;
+  anything not applied stays RECEIVED for the sweep. Application lag (publication to the application's
+  commit) is now distinct from intake lag (publication to the receipt, what `messageReceived` is told):
+  it adds the queue wait, and the sweep interval for an event the workers refused.
 - **Open question for 007**: `finalChange` is told in the applying transaction before the roll-up,
   which may still fail and roll that transaction back (the roll-up failure cases show it), so a bean
   that records on the call would count a change that never committed. 007's bean either defers its
