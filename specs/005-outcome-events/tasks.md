@@ -78,6 +78,10 @@ sweep after deployment with no manual step (T006's backlog case).
   auto-configuration (004's pattern) and the observer must exist whatever the events setting; the
   envelope reads `_metadata.createdAt` for the lag. Green: 34 tests, 0 failed; `OutcomeEventsIT` 10
   tests, 0 failed with the default bean; Checkstyle and PMD clean (`c3e2ac4`)
+  Gate round 1 fix: the event name told to `messageReceived` is bounded (one of the six wire names,
+  else `other`, as 007's `bulk.events.received` tag expects). Red (`./gradlew test --tests
+  '*EventIntakeTest'`): 6 tests, 1 failed, `ArgumentsAreDifferent` (the raw name was told) (`a0f9226`);
+  green: 6 tests, 0 failed (`17eb1a2`); full build green, 1196 tests, 0 failed
 - [x] T004 Red: `{test}/integration/JdbcOutcomeTransactionsIT.java` (Testcontainers): the row as the
   applying transaction reads it carries `share_correlation_ids`, `version_read`, `inflight_slot`,
   `step_started_at`, `first_unconfirmed_at` and `read_targets` with each defendant's offence ids; the
