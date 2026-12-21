@@ -191,11 +191,9 @@ public class JdbcKeptEventStore implements KeptEventStore {
                 .query((rs, rowNum) -> new Counted(rs.getString("state"), rs.getString("correlation_id"),
                         rs.getString("error_type"), rs.getString("error_code"), rowFacts(rs)))
                 .optional());
-        final String state = counted.map(Counted::state).orElse("SETTLED");
-        if (ERROR.equals(state)) {
-            failedRepeatedly(key, counted.get()).writeTo(LOGGER);
-        }
-        return state;
+        counted.filter(made -> ERROR.equals(made.state()))
+                .ifPresent(made -> failedRepeatedly(key, made).writeTo(LOGGER));
+        return counted.map(Counted::state).orElse("SETTLED");
     }
 
     /** The line of an event made ERROR by its failed applications. */
