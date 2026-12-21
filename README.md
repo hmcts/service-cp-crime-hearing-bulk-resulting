@@ -41,6 +41,7 @@ The hearing date may be any date, past or future: there is no date-range restric
 |---|---|---|
 | `CP_BASE_URL` | `http://localhost:8080` | Host of the internal gateway to the Common Platform context APIs |
 | `SPRING_DATASOURCE_URL` / `_USERNAME` / `_PASSWORD` | local compose values | The batch store |
+| `BULK_DB_MAX_POOL_SIZE` | `20` | Most database connections in the pool (Hikari's `maximum-pool-size`), shared by the pipeline workers, the outcome events' applier, sweep and listener, and the requests |
 | `SERVER_PORT` | `4550` | HTTP port |
 | `SERVER_SERVLET_CONTEXT_PATH` | `/bulkresulting` | Context path |
 | `BULK_MAX_BATCH_SIZE` | `100` | Published by `GET /config` |
