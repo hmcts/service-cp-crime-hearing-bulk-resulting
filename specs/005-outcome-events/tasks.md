@@ -1066,6 +1066,19 @@ recorded; STE-42's waiting events carry on after deployment.
   through the broker, the row unchanged, `failure_count` 0) (`b77de9e`). Full `./gradlew clean
   build jacocoTestReport -Dtest.noFailFast=true`: exit 0, 1516 tests, 0 failed, 0 skipped; line
   4080/4114; branch 1681/1773.
+  Review refinements to the read claim, null step and payload fields (21 Dec 2026). Read claim
+  (`53de3b8`): the row test written in the claim's statement excluded an expired-wait UNCONFIRMED row
+  (a NULL `failure_code` made `NOT (... AND failure_code = ...)` NULL); it is now a second statement in
+  the claim's short transaction, `IS NOT DISTINCT FROM`, locking the hearing row `FOR SHARE` after the
+  kept event (the lock order), so a share success not yet committed is waited for and seen; with the
+  row settled the claim is rolled back and nothing taken. A CONFLICT_PENDING park still gets its read.
+  `JdbcOutcomeTransactionsIT`: claims taken on an expired wait and a CONFLICT_PENDING park; a claim
+  racing an uncommitted share success waits on the row lock and takes nothing. Null step and payload
+  (`6958765`): `OutcomeEventsIT`'s null-step case now records the send and sweeps, both events
+  APPLIED with `failure_count` 0 and the record at version 4; a draft-saved carrying a malformed
+  `defendantId` is kept, confirms the save and stores no defendant. Full `./gradlew clean build
+  jacocoTestReport -Dtest.noFailFast=true`: exit 0, 1519 tests, 0 failed, 0 skipped; line 4090/4124;
+  branch 1691/1783.
 
 ## Not in this feature's build
 
