@@ -542,6 +542,35 @@ class OutcomeEventsIT {
         }
 
         @Test
+        void a_failure_in_the_ownership_write_should_roll_back_the_confirmation_and_leave_the_event_received() {
+            final UUID hearing = UUID.randomUUID();
+            waitingOnSave(hearing, "IN_PROGRESS", "");
+            final Map<String, Object> before = PipelineRows.read(jdbc, hearing);
+            final UUID eventId = UUID.randomUUID();
+            jdbc.sql("ALTER TABLE bulk_draft_owner ADD CONSTRAINT synthetic_owner_failure CHECK (version_written < 0) "
+                    + "NOT VALID").update();
+            try {
+                publish(eventId, SAVED, PipelineRows.saveId(hearing), savedPayload(hearing));
+
+                await().atMost(PATIENCE).until(() -> keptCount() == 1 && jdbc.sql(
+                                "SELECT failure_count FROM bulk_event_inbox WHERE event_id = :e").param("e", eventId)
+                        .query(Integer.class).single() == 1);
+            } finally {
+                jdbc.sql("ALTER TABLE bulk_draft_owner DROP CONSTRAINT synthetic_owner_failure").update();
+            }
+            assertThat(kept(eventId)).containsEntry("state", "RECEIVED");
+            assertThat(PipelineRows.read(jdbc, hearing)).as("the row's compare-and-set rolled back").isEqualTo(before);
+            assertThat(owner(hearing)).isEmpty();
+
+            jdbc.sql("UPDATE bulk_event_inbox SET next_apply_at = now()").update();
+            sweep.run();
+
+            assertThat(kept(eventId)).containsEntry("state", "APPLIED").containsEntry("reason", "CHANGED");
+            assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("step", "DRAFT_SAVED");
+            assertThat(owner(hearing)).containsExactly(Map.of("version_written", 4, "bulk_id", PipelineRows.BULK));
+        }
+
+        @Test
         void a_save_whose_draft_saved_never_arrives_should_record_no_ownership_and_stay_hidden() {
             final UUID hearing = UUID.randomUUID();
             waitingOnSave(hearing, "UNCONFIRMED", "next_attempt_at = NULL, first_unconfirmed_at = now(), "
