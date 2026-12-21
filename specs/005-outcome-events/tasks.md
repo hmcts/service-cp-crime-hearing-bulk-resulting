@@ -100,7 +100,7 @@ sweep after deployment with no manual step (T006's backlog case).
   `BatchRollup` itself unchanged. Not yet called by the applier (T007, T009 and T011 call it). Green
   (same command, with `OutcomeEventsIT`): 29 tests, 0 failed. Full `./gradlew build
   -Dtest.noFailFast=true`: exit 0, 1195 tests, 0 failed; Checkstyle, PMD and the coverage gate passed
-  (report: line 98.2%, branch 92.9%)
+  (report: line 98.2%, branch 92.9%) (`9e68d70`)
 
 ## Phase 3: User Story 3 — a confirmed save moves the hearing on, and records bulk's ownership (P1)
 
