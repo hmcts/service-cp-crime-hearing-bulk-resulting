@@ -318,6 +318,24 @@ recorded; STE-42's waiting events carry on after deployment.
   (results and report left in `build/`): 186 result files, 1303 tests, 0 failed, 0 skipped; Checkstyle,
   PMD and the coverage gate passed; line 3765/3815, 98.7%; branch 1520/1618, 93.9% (the report holds
   `RejectionMapping` and `recordedRejection`)
+  Gate round 1, pins of existing behaviour (each passed on its first run and was shown to fail under a
+  mutation, then the code restored): `OutcomeRulesTest$Rejections`
+  `judge_an_answer_not_recorded_on_a_row_at_its_attempts_share_under_another_command_should_be_moved_on`
+  (a share rejection and an attendance not recorded as sent, the row at its attempt's share under
+  another command: `ROW_MOVED_ON`; fails with `movedPast`'s share branch made false) and
+  `OutcomeRulesTest$AttendanceRules`
+  `judge_an_answer_not_recorded_with_no_defendant_pending_should_follow_the_last_confirmed_in_the_order_read`
+  (no defendant pending: moved on before the last confirmed defendant, waiting after it or when none is
+  confirmed; fails with `lastConfirmed` returning null) (`bffa47c`; `./gradlew test --tests
+  '*OutcomeRulesTest'`: 61 tests, 0 failed; mutated, 2 failed on assertions). FR-020's ownership
+  record: no applied path writes the ownership record and rolls the batch up in one transaction (a
+  settle writes no ownership; a save confirmation and an ownership write roll nothing up), so the
+  roll-up injection's empty ownership check holds trivially; `OutcomeEventsIT$SaveConfirmed`
+  `a_failure_in_the_ownership_write_should_roll_back_the_confirmation_and_leave_the_event_received`
+  proves it where it is written (a synthetic `NOT VALID` check on `bulk_draft_owner`, dropped in
+  `finally`: the row unchanged, no record, the event RECEIVED and counted, then applied by the sweep;
+  fails when the write's failure is contained by a savepoint) (`9c04ed9`; `./gradlew test --tests
+  '*OutcomeEventsIT'`: 39 tests, 0 failed)
 
 ## Phase 5: User Story 1 — a bulk-shared hearing is recorded as shared (P1)
 
