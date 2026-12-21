@@ -504,6 +504,22 @@ class OutcomeEventsIT {
         }
 
         @Test
+        void an_earlier_attempts_late_draft_saved_should_leave_the_later_attempts_save_waiting_and_record_no_ownership() {
+            final UUID hearing = UUID.randomUUID();
+            final String attemptTwoSave = PipelineRows.BULK + ":" + hearing + ":" + PipelineRows.DAY + ":2:save";
+            waitingOnSave(hearing, "IN_PROGRESS", "attempt = 2, command_correlation_id = '" + attemptTwoSave + "'");
+            final Map<String, Object> before = PipelineRows.read(jdbc, hearing);
+            final UUID eventId = UUID.randomUUID();
+
+            publish(eventId, SAVED, PipelineRows.saveId(hearing), savedPayload(hearing));
+
+            await().atMost(PATIENCE).until(() -> keptCount() == 1 && "APPLIED".equals(kept(eventId).get("state")));
+            assertThat(kept(eventId)).containsEntry("reason", "ROW_MOVED_ON");
+            assertThat(PipelineRows.read(jdbc, hearing)).isEqualTo(before);
+            assertThat(owner(hearing)).isEmpty();
+        }
+
+        @Test
         void a_draft_saved_for_a_recorded_save_with_no_version_read_should_be_counted_and_write_nothing() {
             final UUID hearing = UUID.randomUUID();
             waitingOnSave(hearing, "IN_PROGRESS", "version_read = NULL");

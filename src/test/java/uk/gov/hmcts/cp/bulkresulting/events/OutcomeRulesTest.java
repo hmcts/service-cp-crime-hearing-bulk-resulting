@@ -302,9 +302,27 @@ class OutcomeRulesTest {
         }
 
         @Test
-        void judge_attempt_ones_save_once_the_row_is_in_a_later_attempt_should_record_ownership_only() {
+        void judge_attempt_ones_save_once_the_row_is_in_a_later_attempt_should_change_nothing_and_record_no_ownership() {
             assertThat(OutcomeRules.judge(saved(1), saveRow("IN_PROGRESS", null, Step.DRAFT_SAVED, 2, null)))
-                    .isEqualTo(new Decision.RecordOwnership(OutcomeRules.ROW_MOVED_ON, 7, VERSION_WRITTEN));
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_MOVED_ON));
+        }
+
+        @Test
+        void judge_attempt_ones_save_on_a_row_waiting_on_attempt_twos_save_should_not_confirm_or_record_ownership() {
+            assertThat(OutcomeRules.judge(saved(1), saveRow("IN_PROGRESS", null, Step.DRAFT_SENT, 2, save(2).value())))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_MOVED_ON));
+        }
+
+        @Test
+        void judge_attempt_ones_save_once_a_later_attempt_went_final_should_record_no_ownership() {
+            assertThat(OutcomeRules.judge(saved(1), saveRow("NOT_SHARED", null, Step.DRAFT_SENT, 2, save(2).value())))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_FINAL));
+        }
+
+        @Test
+        void judge_attempt_ones_save_once_a_later_attempt_was_parked_should_record_no_ownership() {
+            assertThat(OutcomeRules.judge(saved(1), saveRow("UNCONFIRMED", "CONFLICT_PENDING", Step.DRAFT_SENT, 2,
+                    save(2).value()))).isEqualTo(new Decision.NoChange(OutcomeRules.ROW_PARKED));
         }
 
         @Test
