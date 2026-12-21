@@ -228,6 +228,13 @@ class ReferenceDataClientSubmitTest {
         }
 
         @Test
+        void validOn_should_leave_out_a_definition_that_was_not_asked_for() {
+            answer(definitions(entry(WDN, ""), entry(UNKNOWN, "")));
+
+            assertThat(read()).containsOnlyKeys(WDN);
+        }
+
+        @Test
         void validOn_with_no_ids_should_ask_nothing() {
             assertThat(client.validOn(ON, Set.of(), CALLER)).isEmpty();
             wireMock.verify(0, getRequestedFor(urlPathEqualTo(PATH)));
