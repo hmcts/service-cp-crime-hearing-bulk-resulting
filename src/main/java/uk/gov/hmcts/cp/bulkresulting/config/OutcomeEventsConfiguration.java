@@ -26,6 +26,7 @@ import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcKeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcOutcomeTransactions;
 import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
+import uk.gov.hmcts.cp.bulkresulting.events.port.TerminationPoints;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.OutcomeSource;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
@@ -93,13 +94,15 @@ public class OutcomeEventsConfiguration {
      * @param jdbcClient         the JDBC client
      * @param transactionManager the transaction manager
      * @param events             the settings
+     * @param terminationPoints  told at the receipt's and the failure count's named points (no-op in production)
      * @return the store
      */
     @Bean
     public KeptEventStore keptEventStore(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager,
-                                         final OutcomeEventsProperties events) {
+                                         final OutcomeEventsProperties events,
+                                         final TerminationPoints terminationPoints) {
         return new JdbcKeptEventStore(jdbcClient, new TransactionTemplate(transactionManager), events.sweepInterval(),
-                events.maxFailedApplications());
+                events.maxFailedApplications(), terminationPoints);
     }
 
     /**
@@ -113,6 +116,7 @@ public class OutcomeEventsConfiguration {
      * @param pipelineObserver   the pipeline's hook, told by 004's roll-up of a change to the batch
      * @param queries            004's hearing queries, as the submitter, for the STATE "207" read
      * @param pipeline           004's settings, whose timeouts the read claim must outlast
+     * @param terminationPoints  told at an application's named points (no-op in production)
      * @return the applier
      */
     @Bean
@@ -122,11 +126,13 @@ public class OutcomeEventsConfiguration {
                                                    final KeptEventStore store, final OutcomeEventsProperties events,
                                                    final OutcomeEventObserver observer,
                                                    final PipelineObserver pipelineObserver,
-                                                   final HearingQueries queries, final PipelineProperties pipeline) {
+                                                   final HearingQueries queries, final PipelineProperties pipeline,
+                                                   final TerminationPoints terminationPoints) {
         requireReadClaim(events.readClaim(), pipeline.connectTimeout(), pipeline.readTimeout());
         return new OutcomeEventApplier(new JdbcOutcomeTransactions(jdbcClient, new TransactionTemplate(transactionManager),
-                events.sweepInterval(), events.readClaim(), observer, Clock.systemUTC(),
-                new OutcomeRollup(jdbcClient, pipelineObserver)), store, observer, queries);
+                new JdbcOutcomeTransactions.Timings(events.sweepInterval(), events.readClaim()), observer,
+                Clock.systemUTC(), new OutcomeRollup(jdbcClient, pipelineObserver), terminationPoints), store, observer,
+                queries);
     }
 
     /**
@@ -163,13 +169,16 @@ public class OutcomeEventsConfiguration {
     /**
      * The listener.
      *
-     * @param intake the intake
-     * @param events the settings
+     * @param intake            the intake
+     * @param events            the settings
+     * @param terminationPoints told before a message is acknowledged (no-op in production)
      * @return the listener
      */
     @Bean
-    public HearingOutcomeListener hearingOutcomeListener(final EventIntake intake, final OutcomeEventsProperties events) {
-        return new HearingOutcomeListener(intake, new HearingOutcomeListener.RedeliveryPause(events.redeliveryPauseCap()));
+    public HearingOutcomeListener hearingOutcomeListener(final EventIntake intake, final OutcomeEventsProperties events,
+                                                         final TerminationPoints terminationPoints) {
+        return new HearingOutcomeListener(intake, new HearingOutcomeListener.RedeliveryPause(events.redeliveryPauseCap()),
+                terminationPoints);
     }
 
     /**

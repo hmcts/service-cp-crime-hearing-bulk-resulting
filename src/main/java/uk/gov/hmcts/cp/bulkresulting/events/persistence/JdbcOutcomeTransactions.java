@@ -26,8 +26,10 @@ import uk.gov.hmcts.cp.bulkresulting.events.OutcomeBatchFacts;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeEventName;
 import uk.gov.hmcts.cp.bulkresulting.events.PayloadFields;
 import uk.gov.hmcts.cp.bulkresulting.events.SharedReadClaim;
+import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpTerminationPoints;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
+import uk.gov.hmcts.cp.bulkresulting.events.port.TerminationPoints;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
@@ -66,9 +68,10 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
     private final OutcomeEventObserver observer;
     private final Clock clock;
     private final OutcomeRollup rollup;
+    private final TerminationPoints terminationPoints;
 
     /**
-     * Creates the adapter.
+     * Creates the adapter, with no termination points.
      *
      * @param jdbcClient    the JDBC client
      * @param transactions  the transactions
@@ -81,13 +84,41 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
     public JdbcOutcomeTransactions(final JdbcClient jdbcClient, final TransactionTemplate transactions,
                                    final Duration sweepInterval, final Duration readClaim,
                                    final OutcomeEventObserver observer, final Clock clock, final OutcomeRollup rollup) {
+        this(jdbcClient, transactions, new Timings(sweepInterval, readClaim), observer, clock, rollup,
+                new NoOpTerminationPoints());
+    }
+
+    /**
+     * Creates the adapter.
+     *
+     * @param jdbcClient        the JDBC client
+     * @param transactions      the transactions
+     * @param timings           the sweep interval and the read claim
+     * @param observer          the telemetry hook, told of each confirmation in its transaction
+     * @param clock             the clock a confirmation's time since its step started is measured on
+     * @param rollup            004's slot release and batch roll-up, in the applying transaction
+     * @param terminationPoints told as an application reaches its named points
+     */
+    public JdbcOutcomeTransactions(final JdbcClient jdbcClient, final TransactionTemplate transactions,
+                                   final Timings timings, final OutcomeEventObserver observer, final Clock clock,
+                                   final OutcomeRollup rollup, final TerminationPoints terminationPoints) {
         this.jdbcClient = jdbcClient;
         this.transactions = transactions;
-        this.sweepInterval = sweepInterval;
-        this.readClaim = readClaim;
+        this.sweepInterval = timings.sweepInterval();
+        this.readClaim = timings.readClaim();
         this.observer = observer;
         this.clock = clock;
         this.rollup = rollup;
+        this.terminationPoints = terminationPoints;
+    }
+
+    /**
+     * The application's timings.
+     *
+     * @param sweepInterval how far a waiting event's next application moves on
+     * @param readClaim     how long a claim for the STATE "207" read holds the event
+     */
+    public record Timings(Duration sweepInterval, Duration readClaim) {
     }
 
     @Override

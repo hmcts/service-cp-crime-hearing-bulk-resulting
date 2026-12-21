@@ -12,6 +12,8 @@ import uk.gov.hmcts.cp.bulkresulting.events.KeptEvent;
 import uk.gov.hmcts.cp.bulkresulting.events.KeptEventKey;
 import uk.gov.hmcts.cp.bulkresulting.events.PayloadFields;
 import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
+import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpTerminationPoints;
+import uk.gov.hmcts.cp.bulkresulting.events.port.TerminationPoints;
 
 /**
  * {@code bulk_event_inbox}. Stores only the ids, the correlation id's parts and the bounded payload
@@ -29,9 +31,10 @@ public class JdbcKeptEventStore implements KeptEventStore {
     private final TransactionTemplate transactions;
     private final Duration sweepInterval;
     private final int maxFailedApplications;
+    private final TerminationPoints terminationPoints;
 
     /**
-     * Creates the store.
+     * Creates the store, with no termination points.
      *
      * @param jdbcClient            the JDBC client
      * @param transactions          the transactions
@@ -40,10 +43,26 @@ public class JdbcKeptEventStore implements KeptEventStore {
      */
     public JdbcKeptEventStore(final JdbcClient jdbcClient, final TransactionTemplate transactions,
                               final Duration sweepInterval, final int maxFailedApplications) {
+        this(jdbcClient, transactions, sweepInterval, maxFailedApplications, new NoOpTerminationPoints());
+    }
+
+    /**
+     * Creates the store.
+     *
+     * @param jdbcClient            the JDBC client
+     * @param transactions          the transactions
+     * @param sweepInterval         how far a waiting or failed event's next application moves on
+     * @param maxFailedApplications the failed applications that make an event ERROR
+     * @param terminationPoints     told as the receipt and the failure count reach their named points
+     */
+    public JdbcKeptEventStore(final JdbcClient jdbcClient, final TransactionTemplate transactions,
+                              final Duration sweepInterval, final int maxFailedApplications,
+                              final TerminationPoints terminationPoints) {
         this.jdbcClient = jdbcClient;
         this.transactions = transactions;
         this.sweepInterval = sweepInterval;
         this.maxFailedApplications = maxFailedApplications;
+        this.terminationPoints = terminationPoints;
     }
 
     @Override

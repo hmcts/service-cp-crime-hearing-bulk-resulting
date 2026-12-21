@@ -586,7 +586,7 @@ recorded; STE-42's waiting events carry on after deployment.
 
 ## Phase 8: Resilience, concurrency, privacy and migration (plan.md's test table)
 
-- [ ] T015 [US4] Red: `{test}/integration/OutcomeResilienceIT.java` (Testcontainers, embedded broker,
+- [x] T015 [US4] Red: `{test}/integration/OutcomeResilienceIT.java` (Testcontainers, embedded broker,
   WireMock): the termination points of plan.md (before the receipt commits; after it and before the
   acknowledgement; during application before commit; after the 207 read before the recording commit;
   just after the application commits; after a failed application rolls back and before the count),
@@ -600,6 +600,40 @@ recorded; STE-42's waiting events carry on after deployment.
   waiting events, then an applicable one applied in the next run); an unreadable message
   dead-lettered after 5 deliveries (US5 sc 3). Seams: the termination hooks (test-only beans the
   adapters call at each named point; no-op in production)
+  As written: `OutcomeResilienceIT` (15; Testcontainers PostgreSQL, WireMock, and
+  `{test}/support/EmbeddedBroker.java`: an Artemis broker over TCP outside every instance, security
+  off, 5 deliveries then `DLQ`, the subscription provisioned as each environment's broker configuration
+  does). Each instance is a whole application context of the service on the one database and broker;
+  the suite's `TerminationPoints` bean stops the instance's listener and throws an `Error` out of the
+  point it names (past every catch of the service, so an open transaction rolls back and nothing after
+  the point happens), the context is closed, and a new context is the restarted instance. `Termination`
+  (7): before the receipt commits (nothing stored, the message redelivered, the restart applies it
+  once); after the receipt and before the acknowledgement (stored and applied once, the redelivery
+  acknowledged with no effect, a sweep repeats nothing, the ownership record written once); during the
+  application, for a share success and a draft-saved (RECEIVED, nothing counted, row, slot, ownership
+  record and batch unchanged; the restart's sweep applies it once); after the STATE "207" read before
+  its recording commits (RECEIVED `READ_CLAIMED`, uncounted, not taken while the claim holds, then,
+  the claim expired, read once more and applied once); just after the application commits (no
+  redelivery or sweep repeats it); after a failed application rolls back and before its count (not
+  counted, retried and applied once). Pins (8, green on their first run): an event that cannot be stored
+  dead-lettered after 5 deliveries with nothing stored, a replay applied once and a second copy changing
+  nothing (US4 sc 2); an unreadable message dead-lettered after 5 deliveries, each log line naming only
+  its `CPPNAME` and class names, never the body (US5 sc 3); the subscriber stopped mid-batch, three
+  answers published meanwhile, all applied once on restart and the batch COMPLETED (US4 sc 3, SC-004);
+  a first-rollout backlog on a freshly provisioned subscription drained once through two instances; two
+  instances each taking an event once (6 events, 2 consumers); the failure count surviving a restart
+  (3 on the first instance, 2 on the restarted one), ERROR `FAILED_REPEATEDLY` at exactly the fifth with
+  one `Kept event in ERROR` line and the row, slot and batch unchanged (US4 sc 7); the STATE "207" claim
+  with two instances (the read held by a WireMock transformer while both instances' appliers and sweeps
+  try: one read, applied once); sweep fairness (batch size 3, four waiting events ahead of an applicable
+  one: applied by the second run). Seams: `{main}/events/port/TerminationPoints.java` (the six points,
+  a no-op default) and `NoOpTerminationPoints`, the default bean in
+  `OutcomeEventsDefaultsAutoConfiguration` (`@ConditionalOnMissingBean`); `JdbcKeptEventStore`,
+  `JdbcOutcomeTransactions` (its sweep interval and read claim now one `Timings` record) and
+  `HearingOutcomeListener` taking the hook (their earlier constructors kept, with the no-op), called
+  nowhere yet. Red (`./gradlew test --tests '*OutcomeResilienceIT' -Dtest.noFailFast=true`): 15 tests,
+  7 failed, every one of `Termination` on an assertion (`AssertionFailedError`: the instance never
+  stopped at its point, no call site); the 8 pins passed
 - [ ] T016 [US4] Green: whatever the resilience cases show missing (the hooks' call sites in
   `JdbcKeptEventStore`, `JdbcOutcomeTransactions` and the listener at least)
 - [ ] T017 [US4] Red: `{test}/integration/OutcomeConcurrencyIT.java` (joint with 004's poller and
