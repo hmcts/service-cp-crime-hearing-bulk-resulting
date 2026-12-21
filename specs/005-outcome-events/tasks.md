@@ -1,0 +1,277 @@
+# Tasks: Hearing outcome events for bulk resulting (the save, share and rejection outcomes)
+
+**Input**: `specs/005-outcome-events/` — spec.md, plan.md, data-model.md, contracts/hearing-public-events.md,
+contracts/consumed-apis.md; 004's row contract (`specs/004-hearing-pipeline/contracts/row-contract.md`)
+**Branch**: `dev/005-outcomes`, from `main` at `c56890a` (PR #32 merged; `./gradlew build` green in
+the worktree, 2m 48s)
+**Tests**: mandatory (constitution Principle II). Every behaviour task is a pair: a **red** test task
+that lands its compile-safe seams so the recorded red run is a failing assertion, never a compile
+error; then a **green** task quoting the green run. A task that only pins code already built says so
+and records its first run as green. Tick a task with its commit SHA once its test passes in a full
+`./gradlew build`.
+
+**Paths**: `{main}` = `src/main/java/uk/gov/hmcts/cp/bulkresulting`,
+`{test}` = `src/test/java/uk/gov/hmcts/cp/bulkresulting`.
+
+**Built** (commit `b0b30b8`, PR #32), kept as done:
+- [x] Subscription, envelope reading, listener, error handler and outcome source (FR-001, FR-002, FR-006) (`b0b30b8`)
+- [x] Intake: foreign drop with no read, one lookup, keep with `ON CONFLICT DO NOTHING` (FR-003, FR-004, FR-005, FR-007, FR-008) (`b0b30b8`)
+- [x] V4: `bulk_event_inbox`, `first_unconfirmed_at`, `last_unconfirmed_at` (`b0b30b8`)
+- [x] Rules 1 to 3 (receipt checks, step check) and the attendance rules 4 to 6 and 10 to 12 (`b0b30b8`)
+- [x] The applier's compare-and-set, re-judging on a lost one, failure counting to ERROR, and the sweep (FR-009) (`b0b30b8`)
+
+Today a save or share event is kept as RECEIVED with reason `RULE_NOT_BUILT` and re-judged by every
+sweep. This feature replaces that wait with the rules below, so those events are applied by the next
+sweep after deployment with no manual step (T006's backlog case).
+
+**Decisions taken for this task list** (recorded in plan.md by T024):
+- Draft ownership (decided 19 Dec 2026): recorded only once hearing's draft-saved confirms bulk's own
+  save. This feature is the only writer of `bulk_draft_owner`; 004's resume claim and 006 read it.
+  A save hearing applied whose draft-saved never arrives records no ownership: the row goes
+  UNCONFIRMED (006) and stays hidden from bulk search while its draft is unrecorded (fail closed).
+  No looser "version and line ids match" rule is added.
+- 004's roll-up is reached through a public entry in `batch` (today `BatchRollup` is package-private);
+  its rule and SQL are unchanged, and 004's send path is not touched.
+- The existing `OutcomeRulesTest` and `OutcomeEventsIT` cases that assert `RULE_NOT_BUILT` for a save
+  answer pin behaviour this feature's spec replaces (FR-012, FR-013); they are changed to the spec's
+  outcome in the task that builds it, and the change is named in that task's tick. No other existing
+  assertion changes.
+- Decision names follow plan.md where it names them (`Park`, `Settle`, `LateSuccess`,
+  `NeedsSharedRead`); the save confirmation is `ConfirmSave`, beside the built `ConfirmAttendance`.
+- **US2 sc 6 waits on 002**: production search binds `NoBulkDraftVersions` (every draft hides) until
+  002's T035 to T038 bind `JdbcBulkDraftVersions`. Until then a hearing carrying bulk's draft is
+  hidden, so this branch's label checks use hearings with no draft (draft read stubbed empty), and
+  US2 sc 6 is asserted by 002's `SearchDraftIT` once T038 lands, reading the ownership record this
+  feature writes (T006).
+- Joint suites write rows as 004 and 006 write them, per 004's row contract (plan.md, Test approach);
+  no 006 code is built here.
+
+## Phase 1: Setup
+
+- [ ] T001 Record the baseline in this file's header (done above: `c56890a`, full build green)
+
+## Phase 2: Foundational (blocks every story)
+
+- [ ] T002 Red: `{test}/config/OutcomeEventsConfigurationTest.java`: with no bean of its own the
+  context holds the no-op `OutcomeEventObserver`; a supplied bean replaces it
+  (`@ConditionalOnMissingBean`). Seams: `{main}/events/port/OutcomeEventObserver.java` with every
+  method of 007's hook-calls.md as a default no-op (`messageReceived(eventName, kept, lag)`,
+  `writeLost()`, `finalChange(StatusChange, errorType, errorCode)`, `lateSuccess(StatusChange)`,
+  `parked(StatusChange)`, `confirmationApplied(step, sinceSent)`), `NoOpOutcomeEventObserver`
+- [ ] T003 Green: `NoOpOutcomeEventObserver` wired `@ConditionalOnMissingBean` in
+  `{main}/config/OutcomeEventsConfiguration.java`; the intake calls `messageReceived` and the applier
+  `writeLost` (no change to what they decide)
+- [ ] T004 Red: `{test}/integration/JdbcOutcomeTransactionsIT.java` (Testcontainers): the row as the
+  applying transaction reads it carries `share_correlation_ids`, `version_read`, `inflight_slot`,
+  `step_started_at`, `first_unconfirmed_at` and `read_targets` with each defendant's offence ids; the
+  batch facts (`created_by`, `hearing_date`, status, template line count, `batch_ref`). Seams: the new
+  `HearingRowState` components and `{main}/events/OutcomeBatchFacts.java`, filled with nulls/empties
+- [ ] T005 Green: `JdbcOutcomeTransactions` reads them; `{main}/batch/` gains a public roll-up entry
+  over `BatchRollup.freeSlotAndRollUp` with 004's lock order and rule unchanged
+
+## Phase 3: User Story 3 — a confirmed save moves the hearing on, and records bulk's ownership (P1)
+
+**Goal**: rule 9 and the save row of the outcome table; FR-013, FR-014, FR-017; the only writer of
+`bulk_draft_owner`. **Independent test**: a row waiting at its save; a draft-saved with the save's
+correlation id makes it DRAFT_SAVED and due now, and writes the ownership record.
+
+- [ ] T006 [US3] Red: `{test}/events/OutcomeRulesTest.java` group `Save`: "recorded as sent" for a
+  save (command id at DRAFT_SENT whatever the status; confirmed earlier in the attempt; attempt 1's
+  save once the row is in a later attempt); rule 9 writes ownership unless SUCCESS or
+  SHARED_ELSEWHERE, then rules 10 to 12; row waiting → `ConfirmSave` (step DRAFT_SAVED, IN_PROGRESS,
+  due now, failure and claim cleared, `attempts` 0, `step_started_at` NULL, version written =
+  `version_read` + 1); NOT_SHARED + late draft-saved → ownership only, row unchanged (US3 sc 5);
+  expired-wait UNCONFIRMED (no park code) → IN_PROGRESS with no slot, first UNCONFIRMED time kept
+  (US3 sc 3, FR-017); a confirmed save's second draft-saved → ownership again, no row change; not
+  recorded → rules 4 to 6, an early draft-saved applied once the row records the save (US3 sc 6). The
+  existing `RULE_NOT_BUILT` save assertion changes to the spec's outcome.
+  `{test}/integration/OutcomeEventsIT.java` group `SaveConfirmed`: through the broker, the row
+  DRAFT_SAVED and due, `bulk_draft_owner` holding hearing, day, version and batch, the next poll
+  sending the first attendance (WireMock journal); a record with a higher version never replaced;
+  a worker's write at the row version it claimed, made after the confirmation, loses its
+  compare-and-set and writes nothing (FR-013); a save applied with no draft-saved ever arriving: no
+  ownership record, and the hearing stays hidden from bulk search (fail closed); **backlog**: six kept
+  draft-saved events seeded RECEIVED `RULE_NOT_BUILT` on six DRAFT_SENT rows (as STE-42 holds them)
+  are applied by the next sweep with no manual step, each row DRAFT_SAVED with its ownership record,
+  and the pipeline carries them on to attendance and share. Seams: `Decision.ConfirmSave`,
+  `Decision.RecordOwnership` (no row change), `OutcomeRules` returning the existing wait
+- [ ] T007 [US3] Green: the save rules in `OutcomeRules`; `JdbcOutcomeTransactions` confirms the save
+  by compare-and-set and upserts `bulk_draft_owner` (`ON CONFLICT … WHERE version_written <=`) in the
+  same transaction, lock order kept; `confirmationApplied` told with `sinceSent`; `RULE_NOT_BUILT`
+  no longer produced (the constant kept for rows already stored with it)
+
+**Checkpoint**: a save is confirmed only by hearing's draft-saved, and only then is bulk's ownership
+recorded; STE-42's waiting events carry on after deployment.
+
+## Phase 4: User Story 2 — rejections are recorded and labelled (P1)
+
+**Goal**: the rejection rows of the outcome table (FR-012, FR-015, FR-017, FR-019 to FR-024).
+
+- [ ] T008 [US2] Red: `{test}/events/RejectionMappingTest.java`: every `(type, code, step)`: VERSION
+  "101"/"102" → park CONFLICT_PENDING; STATE "201"/"202"/"206" → NOT_ELIGIBLE
+  SAVE_RESULTS_NOT_PERMITTED / SHARE_NOT_PERMITTED / HEARING_LOCKED; STATE "207" on a save →
+  TECHNICAL_FAILURE UNRECOGNISED_HEARING_ERROR; on a share → the 207 rule; any other non-empty pair →
+  TECHNICAL_FAILURE UNRECOGNISED_HEARING_ERROR with type and code in the detail when storable and
+  without them otherwise; share-results-failed → NOT_ELIGIBLE SHARE_RESULTS_FAILED;
+  results-validation-failed → VALIDATION_FAILED RESULTS_VALIDATION_FAILED. `OutcomeRulesTest` group
+  `Rejections`: rules 4 to 6 and 10 to 12 for save and share rejections; a park keeps the step and
+  sets first/last UNCONFIRMED; a rejection on an expired-wait UNCONFIRMED row settles or parks it,
+  keeping its first UNCONFIRMED time (FR-017); draft-saved and VERSION "101" for one save in both
+  orders change the row once and write the ownership record either way (US3 sc 5); final or parked
+  rows unchanged by every other answer (US4 sc 4). `OutcomeEventsIT` group `Rejections` (SC-001):
+  each row through the broker in the shape hearing sends it — status, failure code and detail, slot
+  freed (and only this batch's), row neither claimed nor due, `command_correlation_id` and
+  `share_correlation_ids` unchanged (FR-021), batch rolled up in the same change, the label and
+  in-flight count as 002's search reads them for a hearing with no draft (US2 sc 1 to 4), a later
+  batch's outcome replacing the label (US2 sc 5), VALIDATION_FAILED with no hearing command in the
+  WireMock journal (draft left in place); a failure injected into the roll-up rolls back the row,
+  slot and ownership record, and the event stays RECEIVED and is counted (FR-020). Seams:
+  `{main}/events/RejectionMapping.java`, `Decision.Settle`, `Decision.Park`
+- [ ] T009 [US2] Green: `RejectionMapping`; the rules; `JdbcOutcomeTransactions` settles (batch →
+  slot → row → roll-up, in one transaction, slot release by 004's predicate) and parks (slot freed,
+  not due, first/last UNCONFIRMED); `finalChange` and `parked` told in the transaction
+
+## Phase 5: User Story 1 — a bulk-shared hearing is recorded as shared (P1)
+
+**Goal**: rule 7, FR-016, FR-023's late success.
+
+- [ ] T010 [US1] Red: `OutcomeRulesTest` group `ShareSuccess`: recorded share = id in
+  `share_correlation_ids` (any attempt); SUCCESS from IN_PROGRESS, UNCONFIRMED, each park, NOT_SHARED
+  and every failure status, failure cleared; `ALREADY_RECORDED` on SUCCESS; an id not in the array:
+  rule 4 (final/parked), 5 (`COMMAND_NOT_SENT` for a rolled-back share) or 6 (wait); a waiting early
+  success applied once the row records the share, or APPLIED with no change once the row goes final
+  first (US1 sc 7). `OutcomeEventsIT` group `ShareSuccess`: an empty-payload success → SUCCESS, slot
+  freed, `inFlightCount` one lower, no search lists it (US1 sc 1); the second success of one share
+  (the `{hearingId}` one) changes nothing (US4 sc 1); a late success on a NOT_SHARED row from an
+  earlier attempt's kept share id, and a FAILED batch becoming COMPLETED on it (US1 sc 2, US6 sc 2);
+  batch 1's late success after batch 2 took the hearing and the same slot number leaves batch 2's
+  row, slot and count unchanged (US1 sc 3). Seam: `Decision.LateSuccess`
+- [ ] T011 [US1] Green: the share-success rule; `JdbcOutcomeTransactions` records SUCCESS (slot freed
+  if held, roll-up recomputed whatever the batch's status, `lateSuccess` told when the row was not
+  IN_PROGRESS)
+
+## Phase 6: User Story 1 — STATE "207" (P1)
+
+**Goal**: rule 8, FR-018, FR-026, the 207 rule of data-model.md, consumed-apis.md's one read.
+
+- [ ] T012 [US1] Red: `OutcomeRulesTest` group `AllTargetsShared`: judged first with no read (final,
+  or parked ALL_TARGETS_SHARED_PENDING → no change); otherwise a read is needed, including a resumed
+  row and a CONFLICT_PENDING park (US1 sc 6); with the answer: every `read_targets` offence shared and
+  one of this batch's lines (`ResultLineIds` with the template line count) → SUCCESS; none of this
+  batch's → SHARED_ELSEWHERE with `shared_by`, `shared_at` (start of day, Europe/London); partly or
+  nothing shared, or a failure that may pass → park ALL_TARGETS_SHARED_PENDING replacing
+  CONFLICT_PENDING; 401/403 → NOT_ELIGIBLE NOT_PERMITTED; another 4xx → TECHNICAL_FAILURE
+  REQUEST_REJECTED; 207 and VERSION "102" for one share in either order end the same (SC-006).
+  `{test}/integration/SharedReadIT.java` (WireMock + Testcontainers + broker): path
+  `/hearing-query-api/query/api/rest/hearing/hearings/{id}/{day}/share-results`, Accept
+  `application/vnd.hearing.get-share-result-v2+json`, `CJSCPPUID` = the batch's `created_by`, no
+  correlation id, the pipeline's timeouts; each row of consumed-apis.md's outcome table (this batch's
+  lines; mixed; others only; partly; none; 401, 403; 400, 404, 409, 415; timeout, reset, 408, 429,
+  5xx, unreadable 2xx); a final row makes no read (empty journal); one read per application under the
+  read claim; a lost compare-and-set re-judged with the same answer and no second read; the failed
+  read logged once without a body. Seams: `Decision.NeedsSharedRead`,
+  `OutcomeTransactions.claimForRead` and `recordWithAnswer(key, token, …)`
+- [ ] T013 [US1] Green: the applier's 207 path — claim in one transaction (`read_claim_token`,
+  `next_apply_at` + `read-claim`), the read with no transaction open through 004's
+  `HearingQueries.shareResult` and `SharedDayRule`, the outcome recorded only while the event is
+  RECEIVED with that token
+
+## Phase 7: User Stories 4 and 6 — pins across the new rules
+
+- [ ] T014 [US6] `OutcomeEventsIT` group `Rollup`: a batch of 5 with 1 NOT_TAKEN ending SUCCESS,
+  SHARED_ELSEWHERE, NOT_ELIGIBLE and VALIDATION_FAILED → PARTIAL 2 done, 2 not done, 1 not taken
+  (US6 sc 1); one row UNCONFIRMED keeps IN_PROGRESS (sc 2); a REFUSED batch's event dropped at intake
+  (sc 3); redeliveries of the new outcomes change nothing twice (US4 sc 1). Red only if a gap is
+  found; otherwise recorded as pins
+
+## Phase 8: Resilience, concurrency, privacy and migration (plan.md's test table)
+
+- [ ] T015 [US4] Red: `{test}/integration/OutcomeResilienceIT.java` (Testcontainers, embedded broker,
+  WireMock): the termination points of plan.md (before the receipt commits; after it and before the
+  acknowledgement; during application before commit; after the 207 read before the recording commit;
+  just after the application commits; after a failed application rolls back and before the count),
+  each by stopping the context at a hook, then restarting: each event applied once and the row, slot,
+  ownership record and batch counts changed once (US4 sc 6, SC-003); dead-letter replay applied once
+  (US4 sc 2); the subscriber stopped mid-batch with events published meanwhile, then started: every
+  answer applied once and the batch completes (US4 sc 3, SC-004, a first-rollout backlog included);
+  the failure count surviving a restart and ERROR at exactly the fifth with one WARN line (US4 sc 7);
+  two instances each taking an event once; the 207 read claim with two instances (one read) and
+  expiring after an instance stops during the read; sweep fairness (more than one run's worth of
+  waiting events, then an applicable one applied in the next run); an unreadable message
+  dead-lettered after 5 deliveries (US5 sc 3). Seams: the termination hooks (test-only beans the
+  adapters call at each named point; no-op in production)
+- [ ] T016 [US4] Green: whatever the resilience cases show missing (the hooks' call sites in
+  `JdbcKeptEventStore`, `JdbcOutcomeTransactions` and the listener at least)
+- [ ] T017 [US4] Red: `{test}/integration/OutcomeConcurrencyIT.java` (joint with 004's poller and
+  workers against WireMock; rows moved as 006 writes them per 004's row contract, with SQL, no 006
+  code): test 35 (no lost change, no deadlock, counts equal to the rows, an answer for defendant 1
+  judged while the row moved to defendant 2 leaves it unchanged; US4 sc 5, FR-021); US3 sc 4 and
+  SC-008 (a worker paused after its pre-send check: the request goes out once and its call result
+  loses; paused before the check: nothing sent); US1 sc 6 (a resumed attempt's worker paused after
+  its check, the earlier attempt's success or 207 applied: exactly that one request, no further
+  command); the save confirmed after one not-sent rollback (`attempts` 1), applied while UNCONFIRMED:
+  `attempts` 0, next claim sends the first attendance. Seams: the worker pause latches (test beans)
+- [ ] T018 [US4] Green: whatever the concurrency cases show missing; 004's send path changes only if
+  a case proves 004's own row contract unmet, and then stop and ask
+- [ ] T019 Pins: `{test}/integration/OutcomePrivacyIT.java` (SC-007): fixtures with users' names and
+  ids, `error.reason` text, validator messages, offence titles and a long or free-text
+  `rulesEvaluated`, for all six events; every stored column, failure detail and captured log line
+  asserted (the defendant id only in `correlation_id`, `defendant_id` and `payload_defendant_id`;
+  `shared_by` never logged). Red only if a gap is found
+- [ ] T020 Pins: `{test}/integration/MigrationV4IT.java`: V4 over V3 with rows present; V1 to V4
+  from empty, then a VALIDATION_FAILED outcome and a confirmed-save ownership write; the previous
+  release's queries run against V4 (Principle VIII)
+
+## Phase 9: End to end
+
+- [ ] T021 Red: `{test}/integration/BulkJourneyIT.java` (Testcontainers, embedded broker, WireMock,
+  submit enabled, dispatch on): `POST /batches` → the poller and worker read the hearing → save
+  (WireMock answers; the test publishes draft-saved with the correlation id the save command
+  carried, taken from the WireMock journal) → attendance → attendance-updated → share →
+  hearing-resulted-success → the row SUCCESS, the batch COMPLETED, the ownership record written, no
+  slot held, the hearing gone from search. Red only if a gap is found between the slices; otherwise
+  recorded as a pin
+
+## Phase 10: Polish
+
+- [ ] T022 Red: `OutcomeEventsIT` group `Logging`: an event ending ERROR is logged once at WARN with
+  event id and name, bulkId (or `batchRef` when withheld) and hearing id (FR-010; today only the name
+  and reason are logged); each outcome's line carries the FR-025 fields (event name and id, bulkId or
+  `batchRef`, hearing id, attempt, step, command reference, statuses, failure code, hearing's type
+  and code only for a mapped pair, an unmapped pair as UNRECOGNISED_HEARING_ERROR) and never the
+  correlation id as received, a user id or name, `error.reason` text or a defendant id;
+  `failure_detail` holds only the fixed keys; no hearing command path is called by any 005 suite
+  (FR-026)
+- [ ] T023 Green: the log lines and MDC fields in `JdbcKeptEventStore` and `JdbcOutcomeTransactions`
+- [ ] T024 Docs: `events/package-info.java` and `OutcomeRules` javadoc (rules 7 to 9 and the outcome
+  table built; `RULE_NOT_BUILT` kept only as a historic reason); plan.md "as built" notes (the
+  ownership decision, the public roll-up entry, the observer default, US2 sc 6 waiting on 002's
+  T038); `quickstart.md` checked against the built behaviour; `CLAUDE.md` feature summary
+- [ ] T025 Final phase gate over T002 to T024 and a full `./gradlew build`; push
+  `dev/005-outcomes`; open the PR into `main`
+
+## Not in this feature's build
+
+- SC-002 (three batches of 100 and the busy hour) is a performance test outside the build (plan.md).
+- US2 sc 6 is asserted by 002's `SearchDraftIT` once 002's T038 binds the ownership reader.
+
+## Dependencies and execution order
+
+- Phase 2 blocks everything. Phases 3, 4 and 5 each need Phase 2; their green tasks touch the same
+  `OutcomeRules` and `JdbcOutcomeTransactions`, so they land in order. Phase 6 needs Phases 4 and 5
+  (it settles and parks through their writes). Phase 7 needs 3 to 6. Phase 8 needs 3 to 6 (T017 also
+  needs 004's poller and worker, on `main`). Phase 9 needs 3 to 6. Phase 10 last.
+- `BULK_EVENTS_ENABLED` and 004's dispatch stay as they are in each environment; nothing here turns
+  them on.
+
+## Parallel examples
+
+- T006 and T008 (different rule groups and fixtures) can be written together once Phase 2 is in.
+- T019 and T020 (independent pins) alongside Phase 8's red tasks.
+
+## Implementation strategy
+
+One sole committer in the worktree, task by task in this order, each phase closed by
+`.claude/workflows/phase-gate.js` (code-reviewer, qa, spec-validator) until every verdict passes.
+MVP: Phases 2 and 3 (the save confirmation and the ownership record), which unblock the six STE-42
+rows and 002's ownership reader.
