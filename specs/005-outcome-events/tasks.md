@@ -105,6 +105,13 @@ sweep after deployment with no manual step (T006's backlog case).
   (same command, with `OutcomeEventsIT`): 29 tests, 0 failed. Full `./gradlew build
   -Dtest.noFailFast=true`: exit 0, 1195 tests, 0 failed; Checkstyle, PMD and the coverage gate passed
   (report: line 98.2%, branch 92.9%) (`9e68d70`)
+  Gate round 1 refactors, touching 004's `JdbcHearingRows` without changing its behaviour:
+  `e63b072` moves the `read_targets` parse into `{main}/batch/ReadTargetsJson.java`, shared with
+  `JdbcOutcomeTransactions` (the private `readTargets` keeps its null check and the parse is the same
+  code); `2c424e9` moves `finalMove`'s two lock queries into `{main}/batch/BatchLocks.java`, used by
+  `finalMove` and `OutcomeRollup` (the same SQL in the same order, batch then slot, with
+  `bounds.next()` still between the two locks). 004's send path and `BatchRollup` are unchanged. No
+  test changed; full `./gradlew build -Dtest.noFailFast=true` on `84e0bdf`: exit 0, 1196 tests, 0 failed
 
 ## Phase 3: User Story 3 — a confirmed save moves the hearing on, and records bulk's ownership (P1)
 
