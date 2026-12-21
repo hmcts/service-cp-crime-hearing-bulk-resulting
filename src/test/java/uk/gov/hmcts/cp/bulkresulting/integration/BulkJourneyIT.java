@@ -276,8 +276,12 @@ class BulkJourneyIT {
                 .as("the ownership record").containsExactly(DAY + ":" + (versionRead + 1) + ":" + bulkId);
         assertThat(jdbc.sql("SELECT count(*) FROM bulk_inflight WHERE hearing_id IS NOT NULL").query(Integer.class)
                 .single()).as("no slot held").isZero();
-        assertThat(jdbc.sql("SELECT string_agg(reason, ',' ORDER BY received_at) FROM bulk_event_inbox")
-                .query(String.class).single()).isEqualTo("CHANGED,CHANGED,CHANGED,CHANGED,ALREADY_RECORDED");
+        final List<String> reasons = jdbc.sql("SELECT reason FROM bulk_event_inbox ORDER BY received_at, event_id")
+                .query(String.class).list();
+        assertThat(reasons.subList(0, 3)).as("the save and both attendances, each applied before the next")
+                .containsExactly("CHANGED", "CHANGED", "CHANGED");
+        assertThat(reasons.subList(3, 5)).as("the share's two successes, published back to back")
+                .containsExactlyInAnyOrder("CHANGED", "ALREADY_RECORDED");
         final JsonNode after = search();
         assertThat(listed(after)).as("gone from search, hearing's read model still unshared")
                 .doesNotContain(HEARING.toString());
