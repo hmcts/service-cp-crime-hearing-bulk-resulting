@@ -552,11 +552,33 @@ recorded; STE-42's waiting events carry on after deployment.
 
 ## Phase 7: User Stories 4 and 6 — pins across the new rules
 
-- [ ] T014 [US6] `OutcomeEventsIT` group `Rollup`: a batch of 5 with 1 NOT_TAKEN ending SUCCESS,
+- [x] T014 [US6] `OutcomeEventsIT` group `Rollup`: a batch of 5 with 1 NOT_TAKEN ending SUCCESS,
   SHARED_ELSEWHERE, NOT_ELIGIBLE and VALIDATION_FAILED → PARTIAL 2 done, 2 not done, 1 not taken
   (US6 sc 1); one row UNCONFIRMED keeps IN_PROGRESS (sc 2); a REFUSED batch's event dropped at intake
   (sc 3); redeliveries of the new outcomes change nothing twice (US4 sc 1). Red only if a gap is
   found; otherwise recorded as pins
+  As built (no gap found, so pins; no production change): `OutcomeEventsIT$Rollup` (4), every outcome
+  through the broker and 004's roll-up reached through `OutcomeRollup` (`BatchRollup`'s rule and SQL
+  unchanged): a batch of 5 (1 NOT_TAKEN, 4 shares recorded as sent, each holding a slot) settled by a
+  share success, a STATE "207" read as shared by another batch only, a share-results-failed and a
+  results-validation-failed: IN_PROGRESS 2 done, 1 failed, 1 not taken while one row is open, then
+  PARTIAL 5 hearings, 2 done, 2 failed, 1 not taken, every slot freed, one shared-results read and no
+  hearing command (US6 sc 1); a VERSION "102" park applied before the other row's success leaves the
+  batch IN_PROGRESS, 1 done (US6 sc 2; the late success half of sc 2 is `ShareSuccess`'s
+  `a_late_success_from_an_earlier_attempts_share_...`); a REFUSED batch, as 003 writes it (its NOT_TAKEN
+  row naming the holder), named by a draft-saved, a success, a STATE "207", a STATE "206", a
+  share-results-failed and a results-validation-failed: none kept (only the later marker for the holding
+  batch), the batch and its row unchanged, no ownership record and no read (US6 sc 3); the same five
+  new outcomes (save confirmation, success, SHARED_ELSEWHERE, NOT_ELIGIBLE, VALIDATION_FAILED) delivered
+  again with their event ids: the rows, kept events, batch counts and ownership record unchanged and the
+  shared-results read made once (US4 sc 1). Pin run (`./gradlew test --tests '*OutcomeEventsIT'
+  -Dtest.noFailFast=true`): 49 tests, 0 failed (`Rollup` 4, green on the first run). Shown to fail under
+  temporary mutations, reverted before the commit (`./gradlew test --tests '*OutcomeEventsIT$Rollup'
+  -Dtest.noFailFast=true`): `BatchRollup` counting only SUCCESS as done and UNCONFIRMED as not open, and
+  `JdbcIntakeLookup` without `b.status <> 'REFUSED'`: 4 tests, 4 failed, every one on an assertion
+  (sc 1 and US4 sc 1 `done_count` 1, expected 2; sc 2 status PARTIAL, expected IN_PROGRESS; sc 3 7
+  kept, expected 1); `JdbcKeptEventStore`'s `ON CONFLICT ... DO NOTHING` turned into an update putting
+  the event back to RECEIVED: the redelivery pin failed on its kept events (`AssertionFailedError`)
 
 ## Phase 8: Resilience, concurrency, privacy and migration (plan.md's test table)
 
