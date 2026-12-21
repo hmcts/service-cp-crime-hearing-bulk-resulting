@@ -11,6 +11,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,6 +28,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
@@ -86,6 +91,40 @@ class OutcomeEventApplierTest {
 
         applier.apply(KEY);
         assertThatThrownBy(() -> applier.apply(KEY)).isInstanceOf(IllegalStateException.class);
+    }
+
+    private static List<ILoggingEvent> countedLines(final Runnable work) {
+        final Logger logger = (Logger) LoggerFactory.getLogger(OutcomeEventApplier.class);
+        final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            work.run();
+        } finally {
+            logger.detachAppender(appender);
+        }
+        return appender.list.stream().filter(line -> line.getFormattedMessage().contains("counted as failed"))
+                .toList();
+    }
+
+    @Test
+    void a_failure_counted_below_the_limit_should_be_logged_at_warn() {
+        when(transactions.applyOnce(eq(KEY), any())).thenThrow(new IllegalStateException("database"));
+        when(store.countFailure(KEY)).thenReturn("RECEIVED");
+        final OutcomeEventApplier applier = new OutcomeEventApplier(transactions, store, observer, queries);
+
+        assertThat(countedLines(() -> applier.apply(KEY))).singleElement()
+                .extracting(ILoggingEvent::getLevel).isEqualTo(Level.WARN);
+    }
+
+    @Test
+    void a_failure_counted_to_the_limit_should_be_logged_at_info_the_store_writing_the_one_warn_line() {
+        when(transactions.applyOnce(eq(KEY), any())).thenThrow(new IllegalStateException("database"));
+        when(store.countFailure(KEY)).thenReturn("ERROR");
+        final OutcomeEventApplier applier = new OutcomeEventApplier(transactions, store, observer, queries);
+
+        assertThat(countedLines(() -> applier.apply(KEY))).singleElement()
+                .extracting(ILoggingEvent::getLevel).isEqualTo(Level.INFO);
     }
 
     @Nested
