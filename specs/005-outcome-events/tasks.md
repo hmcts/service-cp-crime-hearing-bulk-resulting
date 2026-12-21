@@ -48,7 +48,8 @@ sweep after deployment with no manual step (T006's backlog case).
 
 ## Phase 1: Setup
 
-- [ ] T001 Record the baseline in this file's header (done above: `c56890a`, full build green)
+- [x] T001 Record the baseline in this file's header (done above: `c56890a`, full build green). The
+  task list itself landed as `fcf2469` (docs only), the base of this range (`fcf2469`)
 
 ## Phase 2: Foundational (blocks every story)
 
