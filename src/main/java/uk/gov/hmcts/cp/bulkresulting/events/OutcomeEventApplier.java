@@ -3,6 +3,7 @@ package uk.gov.hmcts.cp.bulkresulting.events;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
@@ -57,15 +58,20 @@ public class OutcomeEventApplier {
     @SuppressWarnings("PMD.AvoidCatchingGenericException")
     public void apply(final KeptEventKey key) {
         boolean settled = false;
+        final AtomicReference<UUID> claimHeld = new AtomicReference<>();
         try {
-            settled = judgeUpToTheLimit(key);
+            settled = judgeUpToTheLimit(key, claimHeld);
         } catch (final RuntimeException failed) {
             LOGGER.warn("Kept event application failed: event={}, cause={}", key.eventName(),
                     failed.getClass().getSimpleName());
         }
         if (!settled) {
-            final String state = store.countFailure(key);
-            if (KeptEventState.ERROR.name().equals(state)) {
+            final String state = store.countFailure(key, Optional.ofNullable(claimHeld.get()));
+            if (KeptEventStore.NOT_COUNTED.equals(state)) {
+                // Another application holds the event (a live read claim): its outcome is that one's.
+                LOGGER.info("Kept event failure not counted, another application holds it: event={}",
+                        key.eventName());
+            } else if (KeptEventState.ERROR.name().equals(state)) {
                 // The store has written the one WARN line about an event made ERROR (FR-010).
                 LOGGER.info(COUNTED_AS_FAILED, key.eventName(), state);
             } else {
@@ -74,8 +80,11 @@ public class OutcomeEventApplier {
         }
     }
 
-    /** Up to five judgements; once the 207 read is made, each further one records with its answer. */
-    private boolean judgeUpToTheLimit(final KeptEventKey key) {
+    /**
+     * Up to five judgements; once the 207 read is made, each further one records with its answer. The
+     * read claim's token, once taken, is left in {@code claimHeld} for the failure count.
+     */
+    private boolean judgeUpToTheLimit(final KeptEventKey key, final AtomicReference<UUID> claimHeld) {
         Optional<Recording> recording = Optional.empty();
         boolean settled = false;
         for (int judgement = 1; judgement <= MAX_JUDGEMENTS && !settled; judgement++) {
@@ -85,7 +94,10 @@ public class OutcomeEventApplier {
             } else {
                 result = transactions.applyOnce(key, OutcomeRules::judge);
                 if (result == OutcomeTransactions.Result.NEEDS_READ) {
-                    recording = transactions.claimForRead(key).map(this::read);
+                    recording = transactions.claimForRead(key).map(claim -> {
+                        claimHeld.set(claim.token());
+                        return read(claim);
+                    });
                     result = recording.map(read -> record(key, read)).orElse(OutcomeTransactions.Result.SKIPPED);
                 }
             }

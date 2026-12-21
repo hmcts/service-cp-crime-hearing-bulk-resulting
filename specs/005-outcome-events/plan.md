@@ -92,7 +92,7 @@ Flyway: **V4**.
   date, `bulkId`, template line count) and the writes: `record(Decision)` (slot, row
   compare-and-set, ownership record, roll-up, through 004's `pipeline.port` ports `InflightSlots`,
   `HearingRows`, `DraftOwners` and `BatchRollup`), `markApplied(reason)`, `keepWaiting(reason)` and
-  `claimForRead()`. `KeptEventStore.countFailure(eventKey, kind)` runs in its own transaction. The
+  `claimForRead()`. `KeptEventStore.countFailure(eventKey, claimToken)` runs in its own transaction, counting only while the read claim it held (or, with none, no live claim) still holds the event. The
   JDBC adapter implements both with a `TransactionTemplate`; the core imports neither JDBC nor
   Spring transaction types.
 - **Applying** (FR-009 to FR-019). After the receipt commits, the event key is handed to a bounded

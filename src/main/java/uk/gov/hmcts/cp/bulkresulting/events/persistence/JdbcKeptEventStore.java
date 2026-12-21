@@ -162,10 +162,12 @@ public class JdbcKeptEventStore implements KeptEventStore {
 
     /**
      * The count, in its own short transaction; an event it makes ERROR is logged once that commits, its
-     * row and batch read by the same statement.
+     * row and batch read by the same statement. It leaves another application's live read claim alone:
+     * with a token it counts only while the event holds that token, with none only while no live claim
+     * is held (the test {@code claimForRead} makes).
      */
     @Override
-    public String countFailure(final KeptEventKey key) {
+    public String countFailure(final KeptEventKey key, final Optional<UUID> claimToken) {
         terminationPoints.reached(TerminationPoints.Point.BEFORE_FAILURE_COUNT);
         final Optional<Counted> counted = transactions.execute(status -> jdbcClient.sql("""
                         WITH counted AS (
@@ -178,6 +180,9 @@ public class JdbcKeptEventStore implements KeptEventStore {
                                    read_claim_token = NULL,
                                    next_apply_at = now() + :sweepMillis * interval '1 millisecond'
                              WHERE event_id = :eventId AND event_name = :eventName AND state = 'RECEIVED'
+                               AND ((CAST(:token AS uuid) IS NULL
+                                     AND (read_claim_token IS NULL OR next_apply_at <= now()))
+                                    OR read_claim_token = CAST(:token AS uuid))
                             RETURNING state, correlation_id, bulk_id, hearing_id, error_type, error_code)
                         SELECT c.state, c.correlation_id, c.error_type, c.error_code, b.batch_ref, h.status,
                                h.read_targets::text AS read_targets
@@ -186,6 +191,7 @@ public class JdbcKeptEventStore implements KeptEventStore {
                         LEFT JOIN bulk_resulting_hearing h ON h.bulk_id = c.bulk_id AND h.hearing_id = c.hearing_id""")
                 .param("max", maxFailedApplications)
                 .param("sweepMillis", sweepInterval.toMillis())
+                .param("token", claimToken.orElse(null))
                 .param(EVENT_ID, key.eventId())
                 .param(EVENT_NAME, key.eventName())
                 .query((rs, rowNum) -> new Counted(rs.getString("state"), rs.getString("correlation_id"),
@@ -193,7 +199,19 @@ public class JdbcKeptEventStore implements KeptEventStore {
                 .optional());
         counted.filter(made -> ERROR.equals(made.state()))
                 .ifPresent(made -> failedRepeatedly(key, made).writeTo(LOGGER));
-        return counted.map(Counted::state).orElse("SETTLED");
+        return counted.map(Counted::state).orElseGet(() -> stillReceived(key) ? NOT_COUNTED : "SETTLED");
+    }
+
+    /** Whether the event is still RECEIVED: a count that matched nothing then left another application's claim. */
+    private boolean stillReceived(final KeptEventKey key) {
+        return jdbcClient.sql("""
+                        SELECT 1 FROM bulk_event_inbox
+                        WHERE event_id = :eventId AND event_name = :eventName AND state = 'RECEIVED'""")
+                .param(EVENT_ID, key.eventId())
+                .param(EVENT_NAME, key.eventName())
+                .query(Integer.class)
+                .optional()
+                .isPresent();
     }
 
     /** The line of an event made ERROR by its failed applications. */

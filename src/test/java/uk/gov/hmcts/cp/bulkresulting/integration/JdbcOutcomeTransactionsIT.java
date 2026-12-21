@@ -24,6 +24,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,9 +50,11 @@ import uk.gov.hmcts.cp.bulkresulting.events.OutcomeRules;
 import uk.gov.hmcts.cp.bulkresulting.events.SharedReadClaim;
 import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcKeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcOutcomeTransactions;
+import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpOutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
+import uk.gov.hmcts.cp.bulkresulting.events.port.TerminationPoints;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpPipelineObserver;
@@ -752,6 +759,100 @@ class JdbcOutcomeTransactionsIT {
         assertThat(claim(key)).containsEntry("state", "RECEIVED").containsEntry("read_claim_token", token);
     }
 
+    /** Holds the failure count at its termination point until released, as a paused instance would. */
+    private static final class PausedBeforeCount implements TerminationPoints {
+
+        private final CountDownLatch pointReached = new CountDownLatch(1);
+        private final CountDownLatch released = new CountDownLatch(1);
+
+        @Override
+        public void reached(final Point point) {
+            if (point == Point.BEFORE_FAILURE_COUNT) {
+                pointReached.countDown();
+                try {
+                    released.await(30, TimeUnit.SECONDS);
+                } catch (final InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+
+    private int failureCount(final KeptEventKey key) {
+        return jdbc.sql("SELECT failure_count FROM bulk_event_inbox WHERE event_id = :e").param("e", key.eventId())
+                .query(Integer.class).single();
+    }
+
+    @Test
+    void a_failure_count_under_an_expired_claim_should_leave_the_live_claim_taken_since_and_its_recording_alone()
+            throws Exception {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        holdSlot(hearing);
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        final JdbcOutcomeTransactions transactions = observed(mock(OutcomeEventObserver.class));
+        final UUID expired = claimed(transactions, key);
+        final PausedBeforeCount paused = new PausedBeforeCount();
+        final JdbcKeptEventStore storeOfA = new JdbcKeptEventStore(jdbc, new TransactionTemplate(transactionManager),
+                Duration.ofMinutes(1), 5, paused);
+        try (ExecutorService instanceA = Executors.newSingleThreadExecutor()) {
+            final Future<String> countOfA = instanceA.submit(() -> storeOfA.countFailure(key, Optional.of(expired)));
+            assertThat(paused.pointReached.await(10, TimeUnit.SECONDS)).as("A paused before its count").isTrue();
+            jdbc.sql("UPDATE bulk_event_inbox SET next_apply_at = now() - interval '1 second' WHERE event_id = :e")
+                    .param("e", key.eventId()).update();
+            final UUID live = claimed(transactions, key);
+
+            paused.released.countDown();
+
+            assertThat(countOfA.get(10, TimeUnit.SECONDS)).isEqualTo(KeptEventStore.NOT_COUNTED);
+            assertThat(claim(key)).containsEntry("state", "RECEIVED").containsEntry("read_claim_token", live);
+            assertThat(failureCount(key)).isZero();
+            assertThat(transactions.recordWithAnswer(key, live, (event, row) -> new Decision.Park(row.rowVersion(),
+                    "ALL_TARGETS_SHARED_PENDING", "step=share;attempt=1;event=manage-results-failed")))
+                    .isEqualTo(OutcomeTransactions.Result.DONE);
+        } finally {
+            paused.released.countDown();
+        }
+        assertThat(claim(key)).containsEntry("state", "APPLIED").containsEntry("reason", "CHANGED");
+        assertThat(failureCount(key)).isZero();
+    }
+
+    @Test
+    void a_failure_count_with_no_claim_held_should_count_only_when_no_live_claim_is_held() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        final JdbcOutcomeTransactions transactions = observed(mock(OutcomeEventObserver.class));
+        final JdbcKeptEventStore store = new JdbcKeptEventStore(jdbc, new TransactionTemplate(transactionManager),
+                Duration.ofMinutes(1), 5);
+        final UUID live = claimed(transactions, key);
+
+        assertThat(store.countFailure(key, Optional.empty())).as("another application's live claim")
+                .isEqualTo(KeptEventStore.NOT_COUNTED);
+        assertThat(claim(key)).containsEntry("read_claim_token", live);
+        assertThat(failureCount(key)).isZero();
+
+        jdbc.sql("UPDATE bulk_event_inbox SET next_apply_at = now() - interval '1 second' WHERE event_id = :e")
+                .param("e", key.eventId()).update();
+        assertThat(store.countFailure(key, Optional.empty())).as("the claim expired").isEqualTo("RECEIVED");
+        assertThat(claim(key)).containsEntry("read_claim_token", null);
+        assertThat(failureCount(key)).isOne();
+    }
+
+    @Test
+    void a_failure_count_under_the_claim_still_held_should_count_and_clear_it() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        final JdbcKeptEventStore store = new JdbcKeptEventStore(jdbc, new TransactionTemplate(transactionManager),
+                Duration.ofMinutes(1), 5);
+        final UUID held = claimed(observed(mock(OutcomeEventObserver.class)), key);
+
+        assertThat(store.countFailure(key, Optional.of(held))).isEqualTo("RECEIVED");
+        assertThat(claim(key)).containsEntry("read_claim_token", null).containsEntry("reason", "APPLY_FAILED");
+        assertThat(failureCount(key)).isOne();
+    }
+
     @Test
     void a_recording_judged_on_a_row_since_changed_should_be_lost_and_keep_the_claim() {
         final UUID hearing = UUID.randomUUID();
@@ -891,7 +992,7 @@ class JdbcOutcomeTransactionsIT {
         final List<ILoggingEvent> lines;
 
         try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
-            assertThat(store.countFailure(key)).isEqualTo("ERROR");
+            assertThat(store.countFailure(key, Optional.empty())).isEqualTo("ERROR");
             lines = capture.quietEvents();
         }
 

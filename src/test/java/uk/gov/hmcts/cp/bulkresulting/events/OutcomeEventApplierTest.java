@@ -60,7 +60,7 @@ class OutcomeEventApplierTest {
         new OutcomeEventApplier(transactions, store, observer, queries).apply(KEY);
 
         verify(transactions, times(2)).applyOnce(eq(KEY), any());
-        verify(store, never()).countFailure(any());
+        verify(store, never()).countFailure(any(), any());
     }
 
     @Test
@@ -80,13 +80,13 @@ class OutcomeEventApplierTest {
         new OutcomeEventApplier(transactions, store, observer, queries).apply(KEY);
 
         verify(transactions, times(5)).applyOnce(eq(KEY), any());
-        verify(store).countFailure(KEY);
+        verify(store).countFailure(KEY, Optional.empty());
     }
 
     @Test
     void a_failed_application_should_be_counted_and_a_failed_count_thrown() {
         when(transactions.applyOnce(eq(KEY), any())).thenThrow(new IllegalStateException("database"));
-        when(store.countFailure(KEY)).thenReturn("RECEIVED").thenThrow(new IllegalStateException("database"));
+        when(store.countFailure(KEY, Optional.empty())).thenReturn("RECEIVED").thenThrow(new IllegalStateException("database"));
         final OutcomeEventApplier applier = new OutcomeEventApplier(transactions, store, observer, queries);
 
         applier.apply(KEY);
@@ -110,7 +110,7 @@ class OutcomeEventApplierTest {
     @Test
     void a_failure_counted_below_the_limit_should_be_logged_at_warn() {
         when(transactions.applyOnce(eq(KEY), any())).thenThrow(new IllegalStateException("database"));
-        when(store.countFailure(KEY)).thenReturn("RECEIVED");
+        when(store.countFailure(KEY, Optional.empty())).thenReturn("RECEIVED");
         final OutcomeEventApplier applier = new OutcomeEventApplier(transactions, store, observer, queries);
 
         assertThat(countedLines(() -> applier.apply(KEY))).singleElement()
@@ -120,11 +120,20 @@ class OutcomeEventApplierTest {
     @Test
     void a_failure_counted_to_the_limit_should_be_logged_at_info_the_store_writing_the_one_warn_line() {
         when(transactions.applyOnce(eq(KEY), any())).thenThrow(new IllegalStateException("database"));
-        when(store.countFailure(KEY)).thenReturn("ERROR");
+        when(store.countFailure(KEY, Optional.empty())).thenReturn("ERROR");
         final OutcomeEventApplier applier = new OutcomeEventApplier(transactions, store, observer, queries);
 
         assertThat(countedLines(() -> applier.apply(KEY))).singleElement()
                 .extracting(ILoggingEvent::getLevel).isEqualTo(Level.INFO);
+    }
+
+    @Test
+    void a_failure_another_application_holds_should_be_logged_at_info_as_not_counted() {
+        when(transactions.applyOnce(eq(KEY), any())).thenThrow(new IllegalStateException("database"));
+        when(store.countFailure(KEY, Optional.empty())).thenReturn(KeptEventStore.NOT_COUNTED);
+        final OutcomeEventApplier applier = new OutcomeEventApplier(transactions, store, observer, queries);
+
+        assertThat(countedLines(() -> applier.apply(KEY))).isEmpty();
     }
 
     @Nested
@@ -154,7 +163,7 @@ class OutcomeEventApplierTest {
             order.verify(transactions).claimForRead(MANAGE);
             order.verify(queries).shareResult(HEARING, DAY, SUBMITTER);
             order.verify(transactions).recordWithAnswer(eq(MANAGE), eq(TOKEN), any());
-            verify(store, never()).countFailure(any());
+            verify(store, never()).countFailure(any(), any());
         }
 
         @Test
@@ -196,7 +205,7 @@ class OutcomeEventApplierTest {
             verify(transactions, times(1)).applyOnce(eq(MANAGE), any());
             verify(transactions, times(2)).recordWithAnswer(eq(MANAGE), eq(TOKEN), any());
             verify(observer, times(1)).writeLost();
-            verify(store, never()).countFailure(any());
+            verify(store, never()).countFailure(any(), any());
         }
 
         @Test
@@ -210,7 +219,7 @@ class OutcomeEventApplierTest {
 
             verify(queries, times(1)).shareResult(any(), any(), any());
             verify(transactions, times(5)).recordWithAnswer(eq(MANAGE), eq(TOKEN), any());
-            verify(store).countFailure(MANAGE);
+            verify(store).countFailure(MANAGE, Optional.of(TOKEN));
         }
 
         @Test
@@ -223,7 +232,7 @@ class OutcomeEventApplierTest {
             verify(transactions).claimForRead(MANAGE);
             verifyNoInteractions(queries);
             verify(transactions, never()).recordWithAnswer(any(), any(), any());
-            verify(store, never()).countFailure(any());
+            verify(store, never()).countFailure(any(), any());
         }
 
         @Test
@@ -234,7 +243,7 @@ class OutcomeEventApplierTest {
 
             new OutcomeEventApplier(transactions, store, observer, queries).apply(MANAGE);
 
-            verify(store).countFailure(MANAGE);
+            verify(store).countFailure(MANAGE, Optional.of(TOKEN));
             verify(transactions, never()).recordWithAnswer(any(), any(), any());
         }
     }
