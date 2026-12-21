@@ -871,6 +871,16 @@ class OutcomeRulesTest {
         }
 
         @Test
+        void judge_with_an_answer_on_a_recorded_share_row_with_no_targets_read_should_fail() {
+            final HearingRowState noTargets = new HearingRowState("IN_PROGRESS", null, Step.SHARE_SENT, 1, null,
+                    List.of(D1, D2), share(1).value(), null, null, 7, List.of(share(1).value()), 3, null, null, null,
+                    TWO_LINES);
+
+            assertThatThrownBy(() -> withAnswer(noTargets, lines(thisBatchs(O1), thisBatchs(O2))))
+                    .isInstanceOf(IllegalStateException.class);
+        }
+
+        @Test
         void judge_with_this_batchs_lines_on_every_offence_should_settle_success() {
             assertThat(withAnswer(waitingOnShare(), lines(thisBatchs(O1), thisBatchs(O2))))
                     .isEqualTo(new Decision.Settle(7, "SUCCESS", null, null, null, null));
