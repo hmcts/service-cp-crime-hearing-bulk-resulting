@@ -1,23 +1,33 @@
 package uk.gov.hmcts.cp.bulkresulting.events.persistence;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
+import uk.gov.hmcts.cp.bulkresulting.batch.ReadTargetsJson;
 import uk.gov.hmcts.cp.bulkresulting.events.KeptEvent;
 import uk.gov.hmcts.cp.bulkresulting.events.KeptEventKey;
+import uk.gov.hmcts.cp.bulkresulting.events.OutcomeEventName;
 import uk.gov.hmcts.cp.bulkresulting.events.PayloadFields;
 import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpTerminationPoints;
 import uk.gov.hmcts.cp.bulkresulting.events.port.TerminationPoints;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
 
 /**
  * {@code bulk_event_inbox}. Stores only the ids, the correlation id's parts and the bounded payload
- * fields 005's data model names; never the payload, a name or free text (FR-008).
+ * fields 005's data model names; never the payload, a name or free text (FR-008). An event that ends
+ * ERROR, at receipt or at the limit of failed applications, is logged once at WARN once that is
+ * committed, with its ids, its batch (the {@code batchRef} where the bulkId is withheld), hearing, step,
+ * attempt and statuses in the MDC (FR-010, FR-025).
  */
 public class JdbcKeptEventStore implements KeptEventStore {
 
@@ -26,6 +36,8 @@ public class JdbcKeptEventStore implements KeptEventStore {
     private static final String EVENT_ID = "eventId";
     private static final String EVENT_NAME = "eventName";
     private static final String ERROR = "ERROR";
+    private static final String IN_ERROR = "Kept event in ERROR: event={}, reason={}";
+    private static final String FAILED_REPEATEDLY = "FAILED_REPEATEDLY";
 
     private final JdbcClient jdbcClient;
     private final TransactionTemplate transactions;
@@ -65,19 +77,30 @@ public class JdbcKeptEventStore implements KeptEventStore {
         this.terminationPoints = terminationPoints;
     }
 
+    /**
+     * The receipt, in its own short transaction: the termination point reached before it commits. An
+     * event kept in ERROR has its row and batch read in that transaction for its line, written after.
+     */
     @Override
     public boolean keep(final KeptEvent event, final String errorReason) {
-        final boolean kept = Boolean.TRUE.equals(transactions.execute(status -> insert(event, errorReason)));
-        if (kept && errorReason != null) {
-            LOGGER.warn("Kept event in ERROR: event={}, reason={}", event.name().wireName(), errorReason);
+        final AtomicReference<OutcomeLogLine> line = new AtomicReference<>();
+        final boolean kept = Boolean.TRUE.equals(transactions.execute(status -> {
+            final boolean inserted = insert(event, errorReason);
+            if (inserted && errorReason != null) {
+                line.set(inError(event, errorReason));
+            }
+            terminationPoints.reached(TerminationPoints.Point.BEFORE_RECEIPT_COMMIT);
+            return inserted;
+        }));
+        if (line.get() != null) {
+            line.get().writeTo(LOGGER);
         }
         return kept;
     }
 
-    /** The receipt, in its own short transaction: the termination point reached before it commits. */
     private boolean insert(final KeptEvent event, final String errorReason) {
         final PayloadFields payload = event.payload();
-        final boolean kept = jdbcClient.sql("""
+        return jdbcClient.sql("""
                         INSERT INTO bulk_event_inbox (event_id, event_name, correlation_id, bulk_id, hearing_id,
                                                       hearing_day, attempt, step, defendant_id, payload_hearing_id,
                                                       payload_defendant_id, payload_hearing_day, error_type,
@@ -105,42 +128,88 @@ public class JdbcKeptEventStore implements KeptEventStore {
                 .param("lastUpdatedVersion", payload.lastUpdatedVersion())
                 .param("rulesEvaluated", payload.rulesEvaluated() == null ? null
                         : payload.rulesEvaluated().toArray(new String[0]))
-                .param("state", errorReason == null ? "RECEIVED" : "ERROR")
+                .param("state", errorReason == null ? "RECEIVED" : ERROR)
                 .param("reason", errorReason)
                 .update() == 1;
-        terminationPoints.reached(TerminationPoints.Point.BEFORE_RECEIPT_COMMIT);
-        return kept;
+    }
+
+    /** The line of an event kept in ERROR at receipt; its row and batch are read only for it. */
+    private OutcomeLogLine inError(final KeptEvent event, final String errorReason) {
+        final CorrelationId id = event.correlationId();
+        final OutcomeLogLine.RowFacts row = jdbcClient.sql("""
+                        SELECT b.batch_ref, h.status, h.read_targets::text AS read_targets
+                        FROM bulk_resulting_hearing h JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
+                        WHERE h.bulk_id = :bulkId AND h.hearing_id = :hearingId""")
+                .param("bulkId", id.bulkId())
+                .param("hearingId", id.hearingId())
+                .query((rs, rowNum) -> rowFacts(rs))
+                .optional()
+                .orElse(OutcomeLogLine.RowFacts.NONE);
+        return OutcomeLogLine.about(event.eventId(), event.name().wireName()).command(id, row)
+                .statuses(row.status(), row.status())
+                .hearingError(event.name(), id, event.payload().errorType(), event.payload().errorCode())
+                .warn(IN_ERROR, event.name().wireName(), errorReason);
+    }
+
+    private static OutcomeLogLine.RowFacts rowFacts(final ResultSet rs) throws SQLException {
+        final String targets = rs.getString("read_targets");
+        return new OutcomeLogLine.RowFacts(rs.getObject("batch_ref", UUID.class), rs.getString("status"),
+                targets == null ? null : ReadTargetsJson.parse(targets));
     }
 
     private static String bounded(final String code) {
         return code != null && BOUNDED_CODE.matcher(code).matches() ? code : null;
     }
 
+    /**
+     * The count, in its own short transaction; an event it makes ERROR is logged once that commits, its
+     * row and batch read by the same statement.
+     */
     @Override
     public String countFailure(final KeptEventKey key) {
         terminationPoints.reached(TerminationPoints.Point.BEFORE_FAILURE_COUNT);
-        final String state = transactions.execute(status -> jdbcClient.sql("""
-                        UPDATE bulk_event_inbox
-                           SET failure_count = failure_count + 1,
-                               state = CASE WHEN failure_count + 1 >= :max THEN 'ERROR' ELSE 'RECEIVED' END,
-                               reason = CASE WHEN failure_count + 1 >= :max THEN 'FAILED_REPEATEDLY'
-                                             ELSE 'APPLY_FAILED' END,
-                               applied_at = CASE WHEN failure_count + 1 >= :max THEN now() END,
-                               read_claim_token = NULL,
-                               next_apply_at = now() + :sweepMillis * interval '1 millisecond'
-                         WHERE event_id = :eventId AND event_name = :eventName AND state = 'RECEIVED'
-                        RETURNING state""")
+        final Optional<Counted> counted = transactions.execute(status -> jdbcClient.sql("""
+                        WITH counted AS (
+                            UPDATE bulk_event_inbox
+                               SET failure_count = failure_count + 1,
+                                   state = CASE WHEN failure_count + 1 >= :max THEN 'ERROR' ELSE 'RECEIVED' END,
+                                   reason = CASE WHEN failure_count + 1 >= :max THEN 'FAILED_REPEATEDLY'
+                                                 ELSE 'APPLY_FAILED' END,
+                                   applied_at = CASE WHEN failure_count + 1 >= :max THEN now() END,
+                                   read_claim_token = NULL,
+                                   next_apply_at = now() + :sweepMillis * interval '1 millisecond'
+                             WHERE event_id = :eventId AND event_name = :eventName AND state = 'RECEIVED'
+                            RETURNING state, correlation_id, bulk_id, hearing_id, error_type, error_code)
+                        SELECT c.state, c.correlation_id, c.error_type, c.error_code, b.batch_ref, h.status,
+                               h.read_targets::text AS read_targets
+                        FROM counted c
+                        LEFT JOIN bulk_resulting b ON b.bulk_id = c.bulk_id
+                        LEFT JOIN bulk_resulting_hearing h ON h.bulk_id = c.bulk_id AND h.hearing_id = c.hearing_id""")
                 .param("max", maxFailedApplications)
                 .param("sweepMillis", sweepInterval.toMillis())
                 .param(EVENT_ID, key.eventId())
                 .param(EVENT_NAME, key.eventName())
-                .query(String.class)
-                .optional()
-                .orElse("SETTLED"));
+                .query((rs, rowNum) -> new Counted(rs.getString("state"), rs.getString("correlation_id"),
+                        rs.getString("error_type"), rs.getString("error_code"), rowFacts(rs)))
+                .optional());
+        final String state = counted.map(Counted::state).orElse("SETTLED");
         if (ERROR.equals(state)) {
-            LOGGER.warn("Kept event in ERROR: event={}, reason=FAILED_REPEATEDLY", key.eventName());
+            failedRepeatedly(key, counted.get()).writeTo(LOGGER);
         }
         return state;
+    }
+
+    /** The line of an event made ERROR by its failed applications. */
+    private static OutcomeLogLine failedRepeatedly(final KeptEventKey key, final Counted counted) {
+        final OutcomeLogLine line = OutcomeLogLine.about(key.eventId(), key.eventName());
+        final Optional<CorrelationId> id = CorrelationId.parse(counted.correlationId());
+        if (id.isPresent()) {
+            line.command(id.get(), counted.row());
+            OutcomeEventName.fromWireName(key.eventName()).ifPresent(name ->
+                    line.hearingError(name, id.get(), counted.errorType(), counted.errorCode()));
+        }
+        return line.statuses(counted.row().status(), counted.row().status())
+                .warn(IN_ERROR, key.eventName(), FAILED_REPEATEDLY);
     }
 
     @Override
@@ -154,5 +223,18 @@ public class JdbcKeptEventStore implements KeptEventStore {
                 .query((rs, rowNum) -> new KeptEventKey(rs.getObject("event_id", UUID.class),
                         rs.getString("event_name")))
                 .list();
+    }
+
+    /**
+     * A counted failure: the state it left the event in, and what its line needs.
+     *
+     * @param state         the state
+     * @param correlationId the kept correlation id
+     * @param errorType     hearing's stored error type, or null
+     * @param errorCode     hearing's stored error code, or null
+     * @param row           the row and batch facts
+     */
+    private record Counted(String state, String correlationId, String errorType, String errorCode,
+                           OutcomeLogLine.RowFacts row) {
     }
 }

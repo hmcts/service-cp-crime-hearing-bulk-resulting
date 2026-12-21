@@ -843,8 +843,32 @@ recorded; STE-42's waiting events carry on after deployment.
   strengthening: before, it read the test thread's empty MDC). Red (`./gradlew test --tests
   '*OutcomeEventsIT' --tests '*OutcomePrivacyIT' -Dtest.noFailFast=true`): 56 tests, 4 failed, each
   `AssertionError` `[one line about the event] Expected size: 1 but was: 0` (no line carries the
-  event's id); every other case of both suites passed. Checkstyle and PMD on the tests clean
-- [ ] T023 Green: the log lines and MDC fields in `JdbcKeptEventStore` and `JdbcOutcomeTransactions`
+  event's id); every other case of both suites passed. Checkstyle and PMD on the tests clean (`e734386`)
+- [x] T023 Green: the log lines and MDC fields in `JdbcKeptEventStore` and `JdbcOutcomeTransactions`
+  As built: `events/persistence/OutcomeLogLine` (package-private) puts a line's fields in the MDC for
+  that line only, spelt as 007's telemetry.md names them, and puts back what the MDC held. Fields:
+  `eventName`, `eventId`; `bulkId`, or `batchRef` alone where the batch's `batch_ref` is set (003
+  FR-033a); `hearingId`, `step` (the correlation id's token), `attempt`; `commandRef` (004 FR-043:
+  the bulkId replaced by the `batchRef` where withheld, an attendance's defendant by its position, from
+  1, among the row's read defendants), written only where it differs from the correlation id as received
+  (an attendance, or any command of a withheld batch): for a save or share of a batch whose bulkId is
+  shown it would be the correlation id as received, which FR-025 forbids, so that line carries the
+  parts instead; `fromStatus`, `toStatus` (equal when the row is unchanged); `failureCode` (the one
+  written); `hearingErrorType`, `hearingErrorCode` only for a pair the outcome table maps
+  (`RejectionMapping.isMappedPair`: VERSION 101 or 102, STATE 201, 202 or 206, STATE 207 on a share), an
+  unmapped pair showing only as `failureCode` UNRECOGNISED_HEARING_ERROR. Every line is written once its
+  transaction commits, never for a rolled-back one: `JdbcOutcomeTransactions` keeps the decision that
+  committed and writes `Kept event applied` (INFO), `Kept event waiting` (INFO) or `Kept event in ERROR`
+  (WARN), the message interpolating only the event's name and the bounded reason, before the
+  `AFTER_APPLICATION_COMMIT` termination point; `JdbcKeptEventStore` writes `Kept event in ERROR` (WARN)
+  for an event kept in ERROR at receipt (its row and batch read in the receipt's transaction, only for
+  such an event, so a RECEIVED receipt reads nothing more) and for one made ERROR `FAILED_REPEATEDLY` (the
+  count's `UPDATE … RETURNING` joined to the row and batch in the same statement). The applier's own
+  lines (an application failed, a failure counted) are unchanged and carry no `eventId`, so an event
+  ending ERROR has exactly one line naming it. Green (`./gradlew test --tests '*OutcomeEventsIT' --tests
+  '*OutcomePrivacyIT' --tests '*OutcomeResilienceIT' --tests '*JdbcOutcomeTransactionsIT' --tests
+  '*SharedReadIT' -Dtest.noFailFast=true checkstyleMain pmdMain checkstyleTest pmdTest`): 125 tests, 0
+  failed; Checkstyle and PMD clean
 - [ ] T024 Docs: `events/package-info.java` and `OutcomeRules` javadoc (rules 7 to 9 and the outcome
   table built; `RULE_NOT_BUILT` kept only as a historic reason); plan.md "as built" notes (the
   ownership decision, the public roll-up entry, the observer default, US2 sc 6 waiting on 002's

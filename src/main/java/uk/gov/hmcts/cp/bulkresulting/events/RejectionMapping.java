@@ -49,6 +49,24 @@ public final class RejectionMapping {
     }
 
     /**
+     * Whether hearing's error type and code are a pair the outcome table maps (FR-012): VERSION 101 or
+     * 102, STATE 201, 202 or 206, or STATE 207 on a share; only such a pair is logged (FR-025).
+     *
+     * @param name      the event
+     * @param id        the correlation id, naming the step
+     * @param errorType hearing's {@code error.type}, or null
+     * @param errorCode hearing's {@code error.code}, or null
+     * @return true for a mapped pair of a manage-results-failed
+     */
+    public static boolean isMappedPair(final OutcomeEventName name, final CorrelationId id, final String errorType,
+                                       final String errorCode) {
+        return name == OutcomeEventName.MANAGE_RESULTS_FAILED && errorCode != null
+                && (VERSION.equals(errorType) && VERSION_CONFLICTS.contains(errorCode)
+                || STATE.equals(errorType) && NOT_ELIGIBLE_STATES.containsKey(errorCode)
+                || STATE.equals(errorType) && ALL_TARGETS_SHARED.equals(errorCode) && id.step() == CommandStep.SHARE);
+    }
+
+    /**
      * The bounded failure detail every outcome of an answer starts with (data-model, {@code failure_detail}).
      *
      * @param name the event

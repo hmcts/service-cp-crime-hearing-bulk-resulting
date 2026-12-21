@@ -11,6 +11,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,6 +46,10 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.StatusChange;
  * and the batch rolled up; a park with the slot freed) and the event's state recorded. A lost
  * compare-and-set rolls the transaction back. A STATE "207" needing the day's shared results is claimed
  * in its own short transaction and recorded, once read, only while the event still holds that claim.
+ * Each application that commits is logged once after its commit, with the event, batch (the
+ * {@code batchRef} where the bulkId is withheld), hearing, step, attempt, command reference, statuses,
+ * failure code and hearing's mapped error type and code in the MDC (FR-010, FR-025): at WARN when the
+ * event ends ERROR, otherwise at INFO.
  */
 public class JdbcOutcomeTransactions implements OutcomeTransactions {
 
@@ -60,6 +65,9 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
     private static final String UNCONFIRMED = "UNCONFIRMED";
     /** The writer 007's hooks name for this feature's changes. */
     private static final String WRITER = "event";
+    private static final String IN_ERROR = "Kept event in ERROR: event={}, reason={}";
+    private static final String APPLIED_LINE = "Kept event applied: event={}, reason={}";
+    private static final String WAITING_LINE = "Kept event waiting: event={}, reason={}";
 
     private final JdbcClient jdbcClient;
     private final TransactionTemplate transactions;
@@ -169,15 +177,18 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
 
     private Result apply(final KeptEventKey key, final Optional<UUID> claimToken,
                          final BiFunction<KeptEvent, HearingRowState, Decision> judge) {
+        final AtomicReference<OutcomeLogLine> line = new AtomicReference<>();
         final Result applied = transactions.execute(status -> {
             final Optional<KeptEvent> event = lockEvent(key, claimToken);
             Result result = Result.SKIPPED;
             if (event.isPresent()) {
                 final HearingRowState row = readRow(event.get().correlationId());
-                result = record(key, judge.apply(event.get(), row), event.get(), row);
+                final Decision decision = judge.apply(event.get(), row);
+                result = record(key, decision, event.get(), row);
                 if (result == Result.LOST) {
                     status.setRollbackOnly();
                 } else if (result == Result.DONE) {
+                    line.set(logLine(decision, event.get(), row));
                     terminationPoints.reached(claimToken.isPresent() ? TerminationPoints.Point.AFTER_SHARED_READ
                             : TerminationPoints.Point.DURING_APPLICATION);
                 }
@@ -185,9 +196,48 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
             return result;
         });
         if (applied == Result.DONE) {
+            line.get().writeTo(LOGGER);
             terminationPoints.reached(TerminationPoints.Point.AFTER_APPLICATION_COMMIT);
         }
         return applied;
+    }
+
+    /**
+     * The line of an application that committed: the row's status before and after, the failure code
+     * written and, for a mapped pair only, hearing's error type and code (FR-025).
+     */
+    // Every decision is named so a new one fails to compile; some need nothing of their own for the line.
+    @SuppressWarnings("PMD.UnusedLocalVariable")
+    private static OutcomeLogLine logLine(final Decision decision, final KeptEvent event, final HearingRowState row) {
+        final CorrelationId id = event.correlationId();
+        final String eventName = event.name().wireName();
+        final OutcomeLogLine line = OutcomeLogLine.about(event.eventId(), eventName)
+                .command(id, new OutcomeLogLine.RowFacts(row.batch().batchRef(), row.status(), row.readTargets()))
+                .hearingError(event.name(), id, event.payload().errorType(), event.payload().errorCode());
+        final String unchanged = row.status();
+        final String confirmed = UNCONFIRMED.equals(unchanged) ? "IN_PROGRESS" : unchanged;
+        return switch (decision) {
+            case Decision.Error error -> line.statuses(unchanged, unchanged).warn(IN_ERROR, eventName, error.reason());
+            case Decision.NoChange noChange -> line.statuses(unchanged, unchanged)
+                    .info(APPLIED_LINE, eventName, noChange.reason());
+            case Decision.Wait wait -> line.statuses(unchanged, unchanged).info(WAITING_LINE, eventName, wait.reason());
+            case Decision.RecordOwnership ownership -> line.statuses(unchanged, unchanged)
+                    .info(APPLIED_LINE, eventName, ownership.reason());
+            case Decision.ConfirmAttendance confirm -> line.statuses(unchanged, confirmed)
+                    .info(APPLIED_LINE, eventName, CHANGED);
+            case Decision.ConfirmSave confirm -> line.statuses(unchanged, confirmed)
+                    .info(APPLIED_LINE, eventName, CHANGED);
+            case Decision.Settle settle -> line.statuses(unchanged, settle.status()).failureCode(settle.failureCode())
+                    .info(APPLIED_LINE, eventName, CHANGED);
+            case Decision.Park park -> line.statuses(unchanged, UNCONFIRMED).failureCode(park.failureCode())
+                    .info(APPLIED_LINE, eventName, CHANGED);
+            case Decision.LateSuccess late -> line.statuses(unchanged, "SUCCESS")
+                    .info(APPLIED_LINE, eventName, CHANGED);
+            case Decision.SharedElsewhere shared -> line.statuses(unchanged, "SHARED_ELSEWHERE")
+                    .info(APPLIED_LINE, eventName, CHANGED);
+            case Decision.NeedsSharedRead needsRead ->
+                    throw new IllegalStateException("A needed read is not an application that committed");
+        };
     }
 
     /** The kept event, RECEIVED and, when recording a read's answer, still held by that claim. */
@@ -266,7 +316,6 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
         return switch (decision) {
             case Decision.Error error -> {
                 mark(key, "ERROR", error.reason());
-                LOGGER.warn("Kept event in ERROR: event={}, reason={}", key.eventName(), error.reason());
                 yield Result.DONE;
             }
             case Decision.NoChange noChange -> {
