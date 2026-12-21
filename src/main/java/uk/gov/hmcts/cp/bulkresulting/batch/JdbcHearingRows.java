@@ -584,13 +584,9 @@ public class JdbcHearingRows implements HearingRows {
         return underClaim(row, false, bounds -> {
             final UUID bulkId = row.ref().bulkId();
             final UUID hearingId = row.ref().hearingId();
-            jdbcClient.sql("SELECT bulk_id FROM bulk_resulting WHERE bulk_id = :bulkId FOR UPDATE")
-                    .param(BULK_ID, bulkId).query(UUID.class).single();
+            BatchLocks.lockBatch(jdbcClient, bulkId);
             bounds.next();
-            final boolean heldSlot = jdbcClient.sql("""
-                            SELECT token_id FROM bulk_inflight
-                            WHERE bulk_id = :bulkId AND hearing_id = :hearingId FOR UPDATE""")
-                    .param(BULK_ID, bulkId).param(HEARING_ID, hearingId).query(Integer.class).optional().isPresent();
+            final boolean heldSlot = BatchLocks.lockSlot(jdbcClient, bulkId, hearingId);
             JdbcClient.StatementSpec update = jdbcClient.sql("UPDATE bulk_resulting_hearing SET " + set + """
 
                             next_attempt_at = NULL, inflight_slot = NULL, updated_at = now(),

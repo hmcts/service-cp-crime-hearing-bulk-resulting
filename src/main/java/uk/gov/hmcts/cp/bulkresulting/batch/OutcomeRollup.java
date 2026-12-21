@@ -34,12 +34,8 @@ public class OutcomeRollup {
      * @return whether the row holds a slot, now locked
      */
     public boolean lockBatchAndSlot(final UUID bulkId, final UUID hearingId) {
-        jdbcClient.sql("SELECT bulk_id FROM bulk_resulting WHERE bulk_id = :bulkId FOR UPDATE")
-                .param("bulkId", bulkId).query(UUID.class).single();
-        return jdbcClient.sql("""
-                        SELECT token_id FROM bulk_inflight
-                        WHERE bulk_id = :bulkId AND hearing_id = :hearingId FOR UPDATE""")
-                .param("bulkId", bulkId).param("hearingId", hearingId).query(Integer.class).optional().isPresent();
+        BatchLocks.lockBatch(jdbcClient, bulkId);
+        return BatchLocks.lockSlot(jdbcClient, bulkId, hearingId);
     }
 
     /**
