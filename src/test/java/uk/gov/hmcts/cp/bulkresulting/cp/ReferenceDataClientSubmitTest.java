@@ -186,11 +186,11 @@ class ReferenceDataClientSubmitTest {
         }
 
         private Map<UUID, ResultDefinitionFacts> read() {
-            return client.on(ON, new LinkedHashSet<>(List.of(WDN, FINE)), CALLER);
+            return client.validOn(ON, new LinkedHashSet<>(List.of(WDN, FINE)), CALLER);
         }
 
         @Test
-        void on_should_ask_for_the_distinct_ids_on_the_date_as_the_submitter_with_the_exact_media_type() {
+        void validOn_should_ask_for_the_distinct_ids_on_the_date_as_the_submitter_with_the_exact_media_type() {
             answer(definitions());
 
             read();
@@ -206,11 +206,11 @@ class ReferenceDataClientSubmitTest {
         }
 
         @Test
-        void on_should_read_each_definition_and_leave_out_an_id_with_none_on_the_date() {
+        void validOn_should_read_each_definition_and_leave_out_an_id_with_none_on_the_date() {
             answer(definitions(entry(WDN, ", \"financial\": \"N\", \"resultDefinitionGroup\": \" Enforcement ,BulkResulting,\""
                     + ", \"excludedFromResults\": true"), entry(FINE, "")));
 
-            final Map<UUID, ResultDefinitionFacts> facts = client.on(ON, Set.of(WDN, FINE, UNKNOWN), CALLER);
+            final Map<UUID, ResultDefinitionFacts> facts = client.validOn(ON, Set.of(WDN, FINE, UNKNOWN), CALLER);
 
             assertThat(facts).containsOnlyKeys(WDN, FINE);
             assertThat(facts.get(WDN)).isEqualTo(new ResultDefinitionFacts(WDN, "WDN", "Synthetic withdrawn",
@@ -221,20 +221,20 @@ class ReferenceDataClientSubmitTest {
 
         @ParameterizedTest
         @CsvSource({"C, CASE", "D, DEFENDANT", "O, OFFENCE"})
-        void on_should_read_each_level(final String level, final ResultLevel expected) {
+        void validOn_should_read_each_level(final String level, final ResultLevel expected) {
             answer(definitions(entry(WDN, "").replace("\"level\": \"O\"", "\"level\": \"" + level + "\"")));
 
             assertThat(read().get(WDN)).extracting(ResultDefinitionFacts::level).isEqualTo(expected);
         }
 
         @Test
-        void on_with_no_ids_should_ask_nothing() {
-            assertThat(client.on(ON, Set.of(), CALLER)).isEmpty();
+        void validOn_with_no_ids_should_ask_nothing() {
+            assertThat(client.validOn(ON, Set.of(), CALLER)).isEmpty();
             wireMock.verify(0, getRequestedFor(urlPathEqualTo(PATH)));
         }
 
         @Test
-        void on_with_no_definition_on_the_date_should_be_empty() {
+        void validOn_with_no_definition_on_the_date_should_be_empty() {
             answer(definitions());
 
             assertThat(read()).isEmpty();
@@ -246,7 +246,7 @@ class ReferenceDataClientSubmitTest {
             "{\"resultDefinitions\": [{\"shortCode\": \"WDN\", \"label\": \"L\", \"level\": \"O\", \"category\": \"F\"}]}",
             "{\"resultDefinitions\": [{\"id\": \"not-a-uuid\", \"shortCode\": \"WDN\", \"label\": \"L\", \"level\": \"O\","
                 + " \"category\": \"F\"}]}"})
-        void on_with_no_definitions_array_or_an_entry_without_an_object_and_uuid_id_should_fail(final String body) {
+        void validOn_with_no_definitions_array_or_an_entry_without_an_object_and_uuid_id_should_fail(final String body) {
             answer(body);
 
             assertFailure(this::read, CpDependencyException.Kind.BAD_RESPONSE);
@@ -257,7 +257,7 @@ class ReferenceDataClientSubmitTest {
             "\"shortCode\": \"WDN\", |", "\"label\": \"Synthetic withdrawn\"|\"label\": 7",
             "\"label\": \"Synthetic withdrawn\", |", "\"level\": \"O\"|\"level\": \"X\"", "\"level\": \"O\"|\"level\": \"o\"",
             "\"level\": \"O\", |", "\"category\": \"F\"|\"category\": null", "\"category\": \"F\", |"})
-        void on_with_a_required_field_missing_or_wrong_should_fail(final String change) {
+        void validOn_with_a_required_field_missing_or_wrong_should_fail(final String change) {
             final String[] parts = change.split("\\|", -1);
             answer(definitions(entry(WDN, "").replace(parts[0], parts[1])));
 
@@ -267,14 +267,14 @@ class ReferenceDataClientSubmitTest {
         @ParameterizedTest
         @ValueSource(strings = {", \"financial\": true", ", \"financial\": 1", ", \"resultDefinitionGroup\": [\"BulkResulting\"]",
             ", \"excludedFromResults\": \"true\"", ", \"excludedFromResults\": 0"})
-        void on_with_an_optional_field_of_the_wrong_type_should_fail(final String extra) {
+        void validOn_with_an_optional_field_of_the_wrong_type_should_fail(final String extra) {
             answer(definitions(entry(WDN, extra)));
 
             assertFailure(this::read, CpDependencyException.Kind.BAD_RESPONSE);
         }
 
         @Test
-        void on_with_optional_fields_null_should_read_them_as_absent() {
+        void validOn_with_optional_fields_null_should_read_them_as_absent() {
             answer(definitions(entry(WDN, ", \"financial\": null, \"resultDefinitionGroup\": null,"
                     + " \"excludedFromResults\": null")));
 
@@ -284,7 +284,7 @@ class ReferenceDataClientSubmitTest {
 
         @ParameterizedTest
         @ValueSource(ints = {401, 403})
-        void on_refused_should_be_access_denied(final int status) {
+        void validOn_refused_should_be_access_denied(final int status) {
             wireMock.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(status)));
 
             assertFailure(this::read, CpDependencyException.Kind.ACCESS_DENIED);
@@ -292,7 +292,7 @@ class ReferenceDataClientSubmitTest {
 
         @ParameterizedTest
         @ValueSource(ints = {408, 429, 503, 504})
-        void on_with_no_answer_after_the_retries_should_be_unavailable(final int status) {
+        void validOn_with_no_answer_after_the_retries_should_be_unavailable(final int status) {
             wireMock.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(status)));
 
             assertFailure(this::read, CpDependencyException.Kind.UNAVAILABLE);
@@ -300,7 +300,7 @@ class ReferenceDataClientSubmitTest {
         }
 
         @Test
-        void on_with_a_reset_connection_after_the_retries_should_be_unavailable() {
+        void validOn_with_a_reset_connection_after_the_retries_should_be_unavailable() {
             wireMock.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
 
             assertFailure(this::read, CpDependencyException.Kind.UNAVAILABLE);
@@ -309,14 +309,14 @@ class ReferenceDataClientSubmitTest {
 
         @ParameterizedTest
         @ValueSource(ints = {404, 500})
-        void on_with_any_other_error_should_fail(final int status) {
+        void validOn_with_any_other_error_should_fail(final int status) {
             wireMock.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(status)));
 
             assertFailure(this::read, CpDependencyException.Kind.BAD_RESPONSE);
         }
 
         @Test
-        void on_with_no_body_should_fail() {
+        void validOn_with_no_body_should_fail() {
             wireMock.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(200)));
 
             assertFailure(this::read, CpDependencyException.Kind.BAD_RESPONSE);

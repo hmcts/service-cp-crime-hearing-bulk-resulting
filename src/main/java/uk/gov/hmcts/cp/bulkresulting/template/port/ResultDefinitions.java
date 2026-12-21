@@ -23,5 +23,5 @@ public interface ResultDefinitions {
      * @return the definitions by id; an id with no definition on the date is absent
      * @throws CpDependencyException when no usable answer arrives
      */
-    Map<UUID, ResultDefinitionFacts> on(LocalDate on, Set<UUID> ids, CallerContext caller);
+    Map<UUID, ResultDefinitionFacts> validOn(LocalDate on, Set<UUID> ids, CallerContext caller);
 }

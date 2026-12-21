@@ -115,7 +115,10 @@ mapping: no answer after the retries â†’ 503 `DEPENDENCY_UNAVAILABLE`; 401/403 â
   with no definition passed against the seam (pins); read 2's group and `ClientsTest` unchanged.
   `level` is read into `ResultLevel`, `financial` kept as sent for the guard to judge, empty group
   values dropped
-- [ ] T009 Green: `ReferenceDataClient.resultDefinitions`
+- [x] T009 Green: `ReferenceDataClient.resultDefinitions`. Built as the port's method, named
+  `validOn` rather than `on` (PMD `ShortMethodName`; no suppression); the ids sent sorted, so the
+  query is stable; no ids asks nothing. Green (`./gradlew test --tests '*ReferenceDataClientSubmitTest'
+  --tests '*ClientsTest' -Dtest.noFailFast=true`, with Checkstyle and PMD): 80 tests, 0 failed
 - [ ] T010 [P] Red: the notepad read for the submit (consumed read 7) in
   `{test}/cp/NotepadDefinitionsClientTest.java`, new nested group `SubmitRead`: sent through
   `CpHttpClient` with the correlation id when present and retried as FR-029 allows;
