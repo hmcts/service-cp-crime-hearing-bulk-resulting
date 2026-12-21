@@ -47,7 +47,7 @@ never block a later purge of batches.
 | `inflight_slot` | SMALLINT | null, FK `bulk_inflight (token_id)` | Slot held. Cleared in the same transaction as every release of that slot, by any writer (004, 005, 006) |
 | `command_correlation_id` | TEXT | null | Correlation id of the current command (`bulkId:hearingId:hearingDay:attempt:step[:defendantId]`) |
 | `share_correlation_ids` | TEXT[] | NOT NULL `'{}'` | Every share id that may have reached hearing, all attempts: appended (if absent) by the share's (b), removed only by that share's not-sent rollback, otherwise never cleared, final rows included (late success, 005 FR-016) |
-| `confirmed_defendant_ids` | UUID[] | NOT NULL `'{}'` | Attendance confirmed in this attempt (written by 005, cleared by 006 at resume) |
+| `confirmed_defendant_ids` | UUID[] | NOT NULL `'{}'` | Attendance confirmed (written by 005; kept across 006's resume, so a resumed attempt sends attendance only for the defendants not yet confirmed) |
 | `repeat_used_correlation_id` | TEXT | null | Attendance-repeat marker |
 | `read_targets` | JSONB | null | `[{caseId, defendants:[{defendantId, masterDefendantId, offenceIds:[…]}]}]`, hearing's order; ids only |
 | `recheck_passed_at` | TIMESTAMPTZ | null | When the access re-check passed |
@@ -108,7 +108,7 @@ pass frees a slot no live row records.
 | PENDING (unclaimed, no slot) | TECHNICAL_FAILURE | Template pass: the batch's template links are broken | TEMPLATE_LINK |
 | IN_PROGRESS | SUCCESS / SHARED_ELSEWHERE | Read finds the day shared | none |
 | IN_PROGRESS | NOT_ELIGIBLE | Read checks; partly shared day; 401/403 | MULTI_DAY, WRONG_DATE, WRONG_COURT, HAS_APPLICATION, NO_OFFENCES, PARTLY_SHARED, NOT_PERMITTED |
-| IN_PROGRESS | DRAFT_IN_PROGRESS | Someone else's draft (compressed form included); a resumed attempt's claim finding no ownership record for this batch at L + 1 (default of plan.md's FR-028 point) | none |
+| IN_PROGRESS | DRAFT_IN_PROGRESS | Someone else's draft (compressed form included); a resumed attempt's claim finding no ownership record for this batch at L + 1 (default of plan.md's FR-028 point; never a save resend at READ) | none |
 | IN_PROGRESS | TECHNICAL_FAILURE | Rejected, unreadable, budget spent; at the save, a result definition or definition prompt (or a child's rule type) missing on the hearing date | REQUEST_REJECTED, UNREADABLE_RESPONSE, DEPENDENCY_UNAVAILABLE, TEMPLATE_LINK |
 
 UNCONFIRMED is written only through 006's `UnconfirmedMove` bean (row-contract.md), never by 004's
@@ -135,7 +135,8 @@ roll-up; `share_correlation_ids`, `command_correlation_id`, `attempt` and `step`
 
 NULL (not read) → READ → DRAFT_SENT → (005) DRAFT_SAVED → ATTENDANCE_SENT (per defendant, with
 `pending_defendant_id`) → SHARE_SENT. ATTENDANCE_SENT with no `pending_defendant_id` means the
-last defendant was confirmed.
+last defendant was confirmed. 006's resume sets DRAFT_SAVED, or ATTENDANCE_SENT with no defendant
+awaited when any defendant is confirmed; its save resend sets READ.
 
 ## Batch roll-up (FR-014)
 
@@ -150,7 +151,8 @@ NOT_TAKEN excluded. Once no row is PENDING, IN_PROGRESS or UNCONFIRMED, with tak
 
 Which branch applies is the open point in plan.md (Spec NEEDS CLARIFICATION, FR-028), stated
 identically in 002 and 006. **Default**: in the claim transaction of a resumed attempt's first
-command the record is read `FOR SHARE`; it must name this `bulk_id` with `version_written` = L + 1
+command (at DRAFT_SAVED, or at ATTENDANCE_SENT with no defendant awaited; never a save resend at
+READ, which has no ownership yet) the record is read `FOR SHARE`; it must name this `bulk_id` with `version_written` = L + 1
 (written by 005 from hearing's correlated draft-saved), otherwise the row becomes DRAFT_IN_PROGRESS
 and nothing is sent; nothing is written here. **Alternative** (a version and line-id match is
 enough), with the same rule 005 uses:
