@@ -426,19 +426,27 @@ class OutcomeEventsIT {
     void an_event_for_a_refused_batch_or_another_day_should_be_dropped() {
         final UUID hearing = UUID.randomUUID();
         waitingOn(hearing, D1, "{}");
-        final String otherDay = PipelineRows.BULK + ":" + hearing + ":2026-12-02:1:att:" + D1;
-
-        publish(UUID.randomUUID(), ATTENDANCE, otherDay, ", \"hearingId\": \"" + hearing + "\", \"defendantId\": \""
-                + D1 + "\"");
-        jdbc.sql("UPDATE bulk_resulting SET status = 'REFUSED'").update();
-        publish(UUID.randomUUID(), ATTENDANCE, attendanceId(hearing, D1), attendancePayload(hearing, D1.toString()));
-        await().pollDelay(Duration.ofSeconds(1)).atMost(PATIENCE).until(() -> keptCount() == 0);
-        jdbc.sql("UPDATE bulk_resulting SET status = 'IN_PROGRESS'").update();
+        final UUID refusedHearing = UUID.randomUUID();
+        laterBatch(OTHER_BULK, OTHER_USER);
+        otherRow(OTHER_BULK, refusedHearing, "IN_PROGRESS");
+        jdbc.sql("UPDATE bulk_resulting SET status = 'REFUSED' WHERE bulk_id = :b").param("b", OTHER_BULK).update();
+        final UUID forAnotherDay = UUID.randomUUID();
+        final UUID forTheRefusedBatch = UUID.randomUUID();
         final UUID marker = UUID.randomUUID();
+
+        publish(forAnotherDay, ATTENDANCE, PipelineRows.BULK + ":" + hearing + ":2026-12-02:1:att:" + D1,
+                ", \"hearingId\": \"" + hearing + "\", \"defendantId\": \"" + D1 + "\"");
+        publish(forTheRefusedBatch, ATTENDANCE, OTHER_BULK + ":" + refusedHearing + ":" + PipelineRows.DAY + ":1:att:"
+                + D1, attendancePayload(refusedHearing, D1.toString()));
+        // The marker goes through the same listener after both, on the batch that is never changed.
         publish(marker, ATTENDANCE, attendanceId(hearing, D1), attendancePayload(hearing, D1.toString()));
 
-        await().atMost(PATIENCE).until(() -> keptCount() == 1);
-        assertThat(kept(marker)).containsEntry("state", "APPLIED");
+        await().atMost(PATIENCE).until(() -> keptCount() >= 1 && jdbc.sql(
+                "SELECT count(*) FROM bulk_event_inbox WHERE event_id = :e AND state = 'APPLIED'")
+                .param("e", marker).query(Integer.class).single() == 1);
+        assertThat(jdbc.sql("SELECT event_id FROM bulk_event_inbox").query(UUID.class).list())
+                .as("only the marker kept").containsExactly(marker)
+                .doesNotContain(forAnotherDay, forTheRefusedBatch);
     }
 
     /** A row waiting on its save, as 004 records it at the save's (b). */
