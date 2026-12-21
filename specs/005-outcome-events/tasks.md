@@ -209,6 +209,23 @@ correlation id makes it DRAFT_SAVED and due now, and writes the ownership record
   (docs only since `cd50122`; these are the results and report left in `build/`): exit 0, 1232 tests,
   0 failed; line 3661/3714, 98.6%; branch 1439/1546, 93.1% (one branch more than the run before, a
   branch reached only under some thread timings)
+  Gate round 3, decided 21 Dec 2026 (fail closed): the code-reviewer showed that an earlier attempt's
+  draft-saved, judged once the row is in a later attempt, recorded ownership at the row's current
+  `version_read` + 1. Each attempt's read rewrites that column, so the record could name a draft
+  saved since by a user and let it through search. Such a draft-saved now writes no record and
+  changes no row: `ROW_FINAL`, `ROW_PARKED` or `ROW_MOVED_ON` as the row stands. data-model rule 9
+  and FR-014 say so (`c9b13bb`). Red (`ad7fd76`): `OutcomeRulesTest` `SaveRules` attempt 1's save on
+  a row in attempt 2 that has moved on, that waits on attempt 2's save (qa's untested
+  correlation-id branch of `waitingOnSave`), that is final, or that is parked; `OutcomeEventsIT`
+  `an_earlier_attempts_late_draft_saved_should_leave_the_later_attempts_save_waiting_and_record_no_ownership`.
+  5 failed (each `RecordOwnership[…, versionWritten=4]` where `NoChange` was expected; the IT's
+  ownership record not empty). The round-1 test
+  `judge_attempt_ones_save_once_the_row_is_in_a_later_attempt_should_record_ownership_only`, written
+  in this range, now asserts the decided outcome under the name `…_should_change_nothing_and_record_no_ownership`.
+  Green (`b3cb99c`): the red command passes; full `./gradlew build jacocoTestReport
+  -Dtest.noFailFast=true` exit 0, 1236 tests, 0 failed; Checkstyle, PMD and the coverage gate passed;
+  line 3672/3725, 98.6%; branch 1446/1554, 93.1%. (A run before it hung in one context's Flyway
+  connection to Postgres and was stopped; the rerun is the one quoted.)
 
 **Checkpoint**: a save is confirmed only by hearing's draft-saved, and only then is bulk's ownership
 recorded; STE-42's waiting events carry on after deployment.
