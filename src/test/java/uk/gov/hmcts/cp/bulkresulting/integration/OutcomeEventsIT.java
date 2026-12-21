@@ -602,6 +602,33 @@ class OutcomeEventsIT {
             assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("step", null)
                     .containsEntry("status", "IN_PROGRESS");
             assertThat(owner(hearing)).isEmpty();
+
+            jdbc.sql("UPDATE bulk_resulting_hearing SET step = 'DRAFT_SENT', command_correlation_id = :id, "
+                    + "version_read = 3 WHERE hearing_id = :h").param("id", PipelineRows.saveId(hearing))
+                    .param("h", hearing).update();
+            jdbc.sql("UPDATE bulk_event_inbox SET next_apply_at = now()").update();
+            sweep.run();
+
+            assertThat(kept(saved)).containsEntry("state", "APPLIED");
+            assertThat(kept(refused)).containsEntry("state", "APPLIED");
+            assertThat(failureCount(saved)).isZero();
+            assertThat(failureCount(refused)).isZero();
+            assertThat(owner(hearing)).containsExactly(Map.of("version_written", 4, "bulk_id", PipelineRows.BULK));
+        }
+
+        @Test
+        void a_draft_saved_carrying_a_malformed_defendant_id_should_be_kept_and_confirm_the_save() {
+            final UUID hearing = UUID.randomUUID();
+            waitingOnSave(hearing, "IN_PROGRESS", "");
+            final UUID eventId = UUID.randomUUID();
+
+            publish(eventId, SAVED, PipelineRows.saveId(hearing), ", \"hearingId\": \"%s\", \"defendantId\": \"not-a-uuid\""
+                    .formatted(hearing));
+
+            await().atMost(PATIENCE).until(() -> keptCount() == 1 && "APPLIED".equals(kept(eventId).get("state")));
+            assertThat(kept(eventId)).containsEntry("reason", "CHANGED");
+            assertThat(jdbc.sql("SELECT payload_defendant_id IS NULL FROM bulk_event_inbox WHERE event_id = :e")
+                    .param("e", eventId).query(Boolean.class).single()).isTrue();
         }
 
         @Test
