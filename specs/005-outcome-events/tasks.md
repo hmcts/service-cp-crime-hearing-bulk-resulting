@@ -177,7 +177,20 @@ correlation id makes it DRAFT_SAVED and due now, and writes the ownership record
   a draft-saved; a save's rejection and every share answer still wait with it until T009, T011 and
   T013 build their rules (the least change; nothing else judges them yet). Green (the red command):
   50 tests, 0 failed. Full `./gradlew build -Dtest.noFailFast=true`: exit 0, 1217 tests, 0 failed;
-  Checkstyle, PMD and the coverage gate passed (line 3601/3666, 98.2%; branch 1394/1501, 92.9%) (`06e1809`)
+  Checkstyle, PMD and the coverage gate passed. Coverage, regenerated on `06e1809` in CI order
+  (`./gradlew jacocoTestReport check`; the report holds `judgeSave`, `recordedSave`, `confirmSave`,
+  `recordOwnership` and `upsertOwnership`): line 3649/3714, 98.2%; branch 1435/1546, 92.8%. The
+  figures first quoted here (line 3601/3666, branch 1394/1501) came from a report written before
+  T007's classes and were T005's (`06e1809`)
+  Gate round 1 pins (each passed on its first run, being existing behaviour; each was shown to fail
+  by turning the rule it pins into `NoChange`, 6 failed, then restored): `OutcomeRulesTest`
+  `RulesNotBuilt` (a save's manage-results-failed and each of the four share answers stay
+  `Wait[RULE_NOT_BUILT]`; T009, T011 and T013 replace these with their spec outcomes) and
+  `OutcomeEventsIT` `a_share_answer_should_be_kept_waiting_for_its_rules_and_change_no_row`
+  (`be40aca`); `SaveRules` attempt 2's draft-saved on a row in attempt 3 is `NoChange[ROW_MOVED_ON]`
+  (only attempt 1's save is recorded as sent in a later attempt, data-model rule order) (`5922aa2`).
+  Full `./gradlew build -Dtest.noFailFast=true` on `4d0f2fa`: exit 0, 1224 tests, 0 failed; line
+  3651/3714, 98.3%; branch 1437/1546, 92.9%
 
 **Checkpoint**: a save is confirmed only by hearing's draft-saved, and only then is bulk's ownership
 recorded; STE-42's waiting events carry on after deployment.
