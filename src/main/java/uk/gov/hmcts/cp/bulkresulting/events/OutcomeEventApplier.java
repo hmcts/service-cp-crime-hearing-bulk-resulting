@@ -65,7 +65,10 @@ public class OutcomeEventApplier {
             LOGGER.warn("Kept event application failed: event={}, cause={}", key.eventName(),
                     failed.getClass().getSimpleName());
         }
-        if (!settled) {
+        if (!settled && Thread.currentThread().isInterrupted()) {
+            // Stopping: nothing more is tried or counted; the event stays RECEIVED for the sweep.
+            LOGGER.info("Kept event application interrupted, left for the sweep: event={}", key.eventName());
+        } else if (!settled) {
             final String state = store.countFailure(key, Optional.ofNullable(claimHeld.get()));
             if (KeptEventStore.NOT_COUNTED.equals(state)) {
                 // Another application holds the event (a live read claim): its outcome is that one's.
@@ -87,7 +90,8 @@ public class OutcomeEventApplier {
     private boolean judgeUpToTheLimit(final KeptEventKey key, final AtomicReference<UUID> claimHeld) {
         Optional<Recording> recording = Optional.empty();
         boolean settled = false;
-        for (int judgement = 1; judgement <= MAX_JUDGEMENTS && !settled; judgement++) {
+        for (int judgement = 1; judgement <= MAX_JUDGEMENTS && !settled && !Thread.currentThread().isInterrupted();
+             judgement++) {
             OutcomeTransactions.Result result;
             if (recording.isPresent()) {
                 result = record(key, recording.get());

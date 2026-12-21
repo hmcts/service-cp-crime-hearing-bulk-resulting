@@ -11,11 +11,11 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.cp.bulkresulting.batch.OutcomeRollup;
 import uk.gov.hmcts.cp.bulkresulting.batch.ReadTargetsJson;
@@ -94,6 +94,8 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
     private final TransactionTemplate transactions;
     private final Duration sweepInterval;
     private final Duration readClaim;
+    private final TransientLockRetry.Bounds bounds;
+    private final TransientLockRetry retry;
     private final OutcomeEventObserver observer;
     private final Clock clock;
     private final OutcomeRollup rollup;
@@ -131,10 +133,33 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
     public JdbcOutcomeTransactions(final JdbcClient jdbcClient, final TransactionTemplate transactions,
                                    final Timings timings, final OutcomeEventObserver observer, final Clock clock,
                                    final OutcomeRollup rollup, final TerminationPoints terminationPoints) {
+        this(jdbcClient, transactions, timings, observer, clock, rollup, terminationPoints,
+                new TransientLockRetry(TransientLockRetry.JITTERED));
+    }
+
+    /**
+     * Creates the adapter with a given retry (its pause, for tests).
+     *
+     * @param jdbcClient        the JDBC client
+     * @param transactions      the transactions
+     * @param timings           the sweep interval, the read claim and the transaction bounds
+     * @param observer          the telemetry hook, told of each confirmation in its transaction
+     * @param clock             the clock a confirmation's time since its step started is measured on
+     * @param rollup            004's slot release and batch roll-up, in the applying transaction
+     * @param terminationPoints told as an application reaches its named points
+     * @param retry             runs a transaction again when it lost a lock
+     */
+    @SuppressWarnings("checkstyle:ParameterNumber")
+    public JdbcOutcomeTransactions(final JdbcClient jdbcClient, final TransactionTemplate transactions,
+                                   final Timings timings, final OutcomeEventObserver observer, final Clock clock,
+                                   final OutcomeRollup rollup, final TerminationPoints terminationPoints,
+                                   final TransientLockRetry retry) {
         this.jdbcClient = jdbcClient;
         this.transactions = transactions;
         this.sweepInterval = timings.sweepInterval();
         this.readClaim = timings.readClaim();
+        this.bounds = timings.bounds();
+        this.retry = retry;
         this.observer = observer;
         this.clock = clock;
         this.rollup = rollup;
@@ -146,8 +171,19 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
      *
      * @param sweepInterval how far a waiting event's next application moves on
      * @param readClaim     how long a claim for the STATE "207" read holds the event
+     * @param bounds        each applying transaction's {@code lock_timeout} and idle-in-transaction timeout
      */
-    public record Timings(Duration sweepInterval, Duration readClaim) {
+    public record Timings(Duration sweepInterval, Duration readClaim, TransientLockRetry.Bounds bounds) {
+
+        /**
+         * Timings with the default transaction bounds.
+         *
+         * @param sweepInterval how far a waiting event's next application moves on
+         * @param readClaim     how long a claim for the STATE "207" read holds the event
+         */
+        public Timings(final Duration sweepInterval, final Duration readClaim) {
+            this(sweepInterval, readClaim, TransientLockRetry.Bounds.DEFAULTS);
+        }
     }
 
     @Override
@@ -168,7 +204,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
     @Override
     public Optional<SharedReadClaim> claimForRead(final KeptEventKey key) {
         final UUID token = UUID.randomUUID();
-        return transactions.execute(status -> jdbcClient.sql(CLAIM_FOR_READ)
+        return inTransaction(status -> jdbcClient.sql(CLAIM_FOR_READ)
                 .param("token", token)
                 .param("open", HearingRowState.OPEN)
                 .param("claimMillis", readClaim.toMillis())
@@ -191,29 +227,45 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
 
     private Result apply(final KeptEventKey key, final Optional<UUID> claimToken,
                          final BiFunction<KeptEvent, HearingRowState, Decision> judge) {
-        final AtomicReference<OutcomeLogLine> line = new AtomicReference<>();
-        final Result applied = transactions.execute(status -> {
+        final Applied applied = inTransaction(status -> {
             final Optional<KeptEvent> event = lockEvent(key, claimToken);
-            Result result = Result.SKIPPED;
+            Applied attempt = new Applied(Result.SKIPPED, null);
             if (event.isPresent()) {
                 final HearingRowState row = readRow(event.get().correlationId());
                 final Decision decision = judge.apply(event.get(), row);
-                result = record(key, decision, event.get(), row);
+                final Result result = record(key, decision, event.get(), row);
+                attempt = new Applied(result, null);
                 if (result == Result.LOST) {
                     status.setRollbackOnly();
                 } else if (result == Result.DONE) {
-                    line.set(logLine(decision, event.get(), row));
+                    attempt = new Applied(result, logLine(decision, event.get(), row));
                     terminationPoints.reached(claimToken.isPresent() ? TerminationPoints.Point.AFTER_SHARED_READ
                             : TerminationPoints.Point.DURING_APPLICATION);
                 }
             }
-            return result;
+            return attempt;
         });
-        if (applied == Result.DONE) {
-            line.get().writeTo(LOGGER);
+        if (applied.result() == Result.DONE) {
+            applied.line().writeTo(LOGGER);
             terminationPoints.reached(TerminationPoints.Point.AFTER_APPLICATION_COMMIT);
         }
-        return applied;
+        return applied.result();
+    }
+
+    /**
+     * One applying transaction, its {@code lock_timeout} and idle-in-transaction timeout set first, run again by {@link TransientLockRetry}
+     * when it lost a lock. Each try builds its answer afresh; only the committed try's answer is returned,
+     * and what reports a committed outcome (the log line, {@code AFTER_APPLICATION_COMMIT}) runs after it.
+     */
+    private <T> T inTransaction(final TransactionCallback<T> work) {
+        return retry.run(() -> transactions.execute(status -> {
+            TransientLockRetry.bound(jdbcClient, bounds);
+            return work.doInTransaction(status);
+        }));
+    }
+
+    /** A try's answer: its result and, when it applied the event, its line. */
+    private record Applied(Result result, OutcomeLogLine line) {
     }
 
     /**

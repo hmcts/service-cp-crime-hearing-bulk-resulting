@@ -100,7 +100,11 @@ Flyway: **V4**.
   table are in [data-model.md](data-model.md). Lock order: kept event → batch (final changes only)
   → slot → hearing row → ownership record (004's order, kept event first). The hearing row changes
   by compare-and-set on `row_version`; a lost one is re-read and judged again (up to 5 times). A
-  deadlock or serialisation failure is retried (3 times) before counting. Every change clears the
+  deadlock or serialisation failure is retried (3 times), and a lock wait past the transaction's
+  `lock_timeout` (2 s, `bulkresulting.events.lock-timeout`) once, before counting. Each of 005's
+  transactions (the application, the read claim, the recording with the read's answer and the failure
+  count) sets `lock_timeout` and `idle_in_transaction_session_timeout` (10 s,
+  `bulkresulting.events.idle-in-transaction-timeout`) transaction-local, in one statement, first. Every change clears the
   claim, so a confirmation leaves the row due now and unclaimed, and the worker that held it loses
   its own compare-and-set and writes nothing (004 row contract).
 - **The send boundary with 004** (FR-013, SC-008, US1 sc 6, US3 sc 4). 004's row contract (Send
@@ -504,6 +508,19 @@ tasks.md against the task that made it.
   of its own and waits until the row records the command or goes final (before 006 lands, a row
   whose answer never comes may never go final).
 - **Access rule** on `hearing.get-share-result-v2` must admit the bulk submitter (cross-team).
+- **Lock and idle bounds, no statement timeout** (decided 21 Dec 2026). Each of 005's transactions
+  sets `lock_timeout` (2 s) and `idle_in_transaction_session_timeout` (10 s) transaction-local,
+  in one `set_config` statement run first; a value under 1 ms is refused at start-up, as PostgreSQL
+  would read `0ms` as no timeout. Unlike 004's worker, 005 sets no `statement_timeout`: it has no
+  claim deadline to keep, its statements are short single-row changes, and the 207 read runs outside
+  any transaction. The idle bound frees the batch and slot locks a frozen instance would otherwise hold
+  against 004 and 006. A transaction that loses a lock is run again whole (`TransientLockRetry`,
+  classified by the SQLSTATE on the cause chain): 40P01 and 40001 up to 3 times, 55P03 at most once,
+  after a short jittered pause; an interrupted pause stops with the last failure. Each try builds its
+  answer and log line afresh, and the log line and `AFTER_APPLICATION_COMMIT` follow the committed
+  try only. The observer calls stay inside the change's transaction, as 007's hook contract requires
+  (its meters are buffered until commit and its rows written under a savepoint), so a rolled-back try
+  leaves nothing of them. An interrupted application is left RECEIVED for the sweep, not counted.
 
 ## Complexity Tracking
 

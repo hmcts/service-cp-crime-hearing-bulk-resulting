@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.BULK;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D1;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D2;
@@ -29,6 +31,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,11 +56,14 @@ import uk.gov.hmcts.cp.bulkresulting.events.OutcomeRules;
 import uk.gov.hmcts.cp.bulkresulting.events.SharedReadClaim;
 import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcKeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcOutcomeTransactions;
+import uk.gov.hmcts.cp.bulkresulting.events.persistence.TransientLockRetry;
 import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpOutcomeEventObserver;
+import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpTerminationPoints;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
 import uk.gov.hmcts.cp.bulkresulting.events.port.TerminationPoints;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.QueryResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpPipelineObserver;
@@ -991,6 +997,79 @@ class JdbcOutcomeTransactionsIT {
 
         assertThat(transactions.claimForRead(keepAllTargetsShared(expired))).isPresent();
         assertThat(transactions.claimForRead(keepAllTargetsShared(conflict))).isPresent();
+    }
+
+    @Test
+    void an_applying_transaction_should_carry_its_lock_and_idle_timeouts_and_no_statement_timeout() {
+        final UUID hearing = UUID.randomUUID();
+        atTheSave(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepSaved(hearing);
+        final JdbcOutcomeTransactions transactions = new JdbcOutcomeTransactions(jdbc,
+                new TransactionTemplate(transactionManager), new JdbcOutcomeTransactions.Timings(Duration.ofMinutes(1),
+                Duration.ofMinutes(1), new TransientLockRetry.Bounds(Duration.ofMillis(1500), Duration.ofSeconds(7))),
+                new NoOpOutcomeEventObserver(), Clock.systemUTC(), new OutcomeRollup(jdbc, new NoOpPipelineObserver()),
+                new NoOpTerminationPoints());
+        final List<String> settings = new ArrayList<>();
+
+        transactions.applyOnce(key, (event, row) -> {
+            settings.add(jdbc.sql("SELECT current_setting('lock_timeout') || ' ' "
+                    + "|| current_setting('idle_in_transaction_session_timeout') || ' ' "
+                    + "|| current_setting('statement_timeout')").query(String.class).single());
+            return new Decision.NoChange(OutcomeRules.ROW_MOVED_ON);
+        });
+
+        assertThat(settings).containsExactly("1500ms 7s 0");
+        assertThat(jdbc.sql("SELECT current_setting('lock_timeout')").query(String.class).single())
+                .as("transaction-local").isEqualTo("0");
+    }
+
+    @Test
+    void a_recording_that_waits_past_its_lock_timeout_should_be_tried_again_and_applied_with_one_read()
+            throws Exception {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        holdSlot(hearing);
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        final AtomicInteger retries = new AtomicInteger();
+        final JdbcOutcomeTransactions transactions = new JdbcOutcomeTransactions(jdbc,
+                new TransactionTemplate(transactionManager), new JdbcOutcomeTransactions.Timings(Duration.ofMinutes(1),
+                Duration.ofMinutes(1), new TransientLockRetry.Bounds(Duration.ofMillis(300), Duration.ofSeconds(10))),
+                new NoOpOutcomeEventObserver(), Clock.systemUTC(), new OutcomeRollup(jdbc, new NoOpPipelineObserver()),
+                new NoOpTerminationPoints(), new TransientLockRetry(retry -> {
+                    retries.incrementAndGet();
+                    Thread.sleep(400);
+                }));
+        final HearingQueries queries = mock(HearingQueries.class);
+        final CountDownLatch locked = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        try (ExecutorService other = Executors.newSingleThreadExecutor()) {
+            when(queries.shareResult(any(), any(), any())).thenAnswer(call -> {
+                other.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                    jdbc.sql("SELECT 1 FROM bulk_resulting_hearing WHERE hearing_id = :h FOR UPDATE")
+                            .param("h", hearing).query(Integer.class).single();
+                    locked.countDown();
+                    try {
+                        // Held past the first try's 300 ms lock wait, released before the retry after its pause.
+                        release.await(500, TimeUnit.MILLISECONDS);
+                    } catch (final InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                }));
+                assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+                return new QueryResult.Ok<>(List.of());
+            });
+            final KeptEventStore store = new JdbcKeptEventStore(jdbc, new TransactionTemplate(transactionManager),
+                    Duration.ofMinutes(1), 5);
+
+            new OutcomeEventApplier(transactions, store, new NoOpOutcomeEventObserver(), queries).apply(key);
+        } finally {
+            release.countDown();
+        }
+
+        verify(queries, times(1)).shareResult(any(), any(), any());
+        assertThat(retries).as("one retry after the 55P03").hasValue(1);
+        assertThat(claim(key)).containsEntry("state", "APPLIED").containsEntry("reason", "CHANGED");
+        assertThat(failureCount(key)).isZero();
     }
 
     @Test

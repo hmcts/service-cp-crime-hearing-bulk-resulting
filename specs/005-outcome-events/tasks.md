@@ -1079,6 +1079,7 @@ recorded; STE-42's waiting events carry on after deployment.
   `defendantId` is kept, confirms the save and stores no defendant. Full `./gradlew clean build
   jacocoTestReport -Dtest.noFailFast=true`: exit 0, 1519 tests, 0 failed, 0 skipped; line 4090/4124;
   branch 1691/1783.
+- [X] T025 follow-up: an applying transaction that loses a lock is run again whole — a deadlock (40P01) or serialisation failure (40001) up to 3 times, a lock wait past `lock_timeout` (55P03) once — classified by the SQLSTATE on the cause chain (`TransientLockRetry`). Each of 005's transactions, the failure count's included, sets `lock_timeout` (`bulkresulting.events.lock-timeout`, 2s) and `idle_in_transaction_session_timeout` (`bulkresulting.events.idle-in-transaction-timeout`, 10s) transaction-local in one statement, each at least 1ms; no `statement_timeout` (plan.md, As built). Each try's result and log line are built afresh; observer calls stay in the transaction (007 hook contract). Tests: `TransientLockRetryTest`; `JdbcOutcomeTransactionsIT` (the settings inside an application, a real 55P03 retried once and applied with one read and no failure counted); `PipelinePropertiesTest`.
 
 ## Not in this feature's build
 

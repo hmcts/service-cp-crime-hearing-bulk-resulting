@@ -43,6 +43,7 @@ public class JdbcKeptEventStore implements KeptEventStore {
     private final Duration sweepInterval;
     private final int maxFailedApplications;
     private final TerminationPoints terminationPoints;
+    private final TransientLockRetry.Bounds bounds;
 
     /**
      * Creates the store, with no termination points.
@@ -58,7 +59,7 @@ public class JdbcKeptEventStore implements KeptEventStore {
     }
 
     /**
-     * Creates the store.
+     * Creates the store with the default lock timeout.
      *
      * @param jdbcClient            the JDBC client
      * @param transactions          the transactions
@@ -69,6 +70,24 @@ public class JdbcKeptEventStore implements KeptEventStore {
     public JdbcKeptEventStore(final JdbcClient jdbcClient, final TransactionTemplate transactions,
                               final Duration sweepInterval, final int maxFailedApplications,
                               final TerminationPoints terminationPoints) {
+        this(jdbcClient, transactions, sweepInterval, maxFailedApplications, terminationPoints,
+                TransientLockRetry.Bounds.DEFAULTS);
+    }
+
+    /**
+     * Creates the store.
+     *
+     * @param jdbcClient            the JDBC client
+     * @param transactions          the transactions
+     * @param sweepInterval         how far a waiting or failed event's next application moves on
+     * @param maxFailedApplications the failed applications that make an event ERROR
+     * @param terminationPoints     told as the receipt and the failure count reach their named points
+     * @param bounds                the failure count's transaction's lock and idle-in-transaction timeouts
+     */
+    public JdbcKeptEventStore(final JdbcClient jdbcClient, final TransactionTemplate transactions,
+                              final Duration sweepInterval, final int maxFailedApplications,
+                              final TerminationPoints terminationPoints, final TransientLockRetry.Bounds bounds) {
+        this.bounds = bounds;
         this.jdbcClient = jdbcClient;
         this.transactions = transactions;
         this.sweepInterval = sweepInterval;
@@ -169,7 +188,9 @@ public class JdbcKeptEventStore implements KeptEventStore {
     @Override
     public String countFailure(final KeptEventKey key, final Optional<UUID> claimToken) {
         terminationPoints.reached(TerminationPoints.Point.BEFORE_FAILURE_COUNT);
-        final Optional<Counted> counted = transactions.execute(status -> jdbcClient.sql("""
+        final Optional<Counted> counted = transactions.execute(status -> {
+            TransientLockRetry.bound(jdbcClient, bounds);
+            return jdbcClient.sql("""
                         WITH counted AS (
                             UPDATE bulk_event_inbox
                                SET failure_count = failure_count + 1,
@@ -196,7 +217,8 @@ public class JdbcKeptEventStore implements KeptEventStore {
                 .param(EVENT_NAME, key.eventName())
                 .query((rs, rowNum) -> new Counted(rs.getString("state"), rs.getString("correlation_id"),
                         rs.getString("error_type"), rs.getString("error_code"), rowFacts(rs)))
-                .optional());
+                .optional();
+        });
         counted.filter(made -> ERROR.equals(made.state()))
                 .ifPresent(made -> failedRepeatedly(key, made).writeTo(LOGGER));
         return counted.map(Counted::state).orElseGet(() -> stillReceived(key) ? NOT_COUNTED : "SETTLED");

@@ -321,6 +321,8 @@ change. A REFUSED batch is never read past intake and never rolled up.
 | `bulkresulting.events.applier-parallelism` | `BULK_EVENTS_APPLIER_PARALLELISM` | `4` | ≥ 1 |
 | `bulkresulting.events.redelivery-pause-cap` | `BULK_EVENTS_REDELIVERY_PAUSE_CAP` | `30s` | positive |
 | `bulkresulting.events.read-claim` | `BULK_EVENTS_READ_CLAIM` | `1m` | greater than 004's connect plus read timeout |
+| `bulkresulting.events.lock-timeout` | `BULK_EVENTS_LOCK_TIMEOUT` | `2s` | at least 1ms; each of 005's transactions' transaction-local `lock_timeout` |
+| `bulkresulting.events.idle-in-transaction-timeout` | `BULK_EVENTS_IDLE_IN_TRANSACTION_TIMEOUT` | `10s` | at least 1ms; each of 005's transactions' transaction-local `idle_in_transaction_session_timeout` |
 | `spring.artemis.broker-url`, `.user`, `.password` | `ARTEMIS_BROKER_URL`, `ARTEMIS_USER`, `ARTEMIS_PASSWORD` | none | set in each environment from Key Vault through the CSI driver; required only when the listener is enabled. With `bulkresulting.events.enabled` true and `spring.artemis.mode` native, a blank broker URL refuses start-up, naming the setting |
 
 The topic (`public.event`), subscription name and selector are constants in code, pinned by a test,

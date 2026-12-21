@@ -106,7 +106,7 @@ public class OutcomeEventsConfiguration {
                                          final OutcomeEventsProperties events,
                                          final TerminationPoints terminationPoints) {
         return new JdbcKeptEventStore(jdbcClient, new TransactionTemplate(transactionManager), events.sweepInterval(),
-                events.maxFailedApplications(), terminationPoints);
+                events.maxFailedApplications(), terminationPoints, events.transactionBounds());
     }
 
     /**
@@ -134,7 +134,7 @@ public class OutcomeEventsConfiguration {
                                                    final TerminationPoints terminationPoints) {
         requireReadClaim(events.readClaim(), pipeline.connectTimeout(), pipeline.readTimeout());
         return new OutcomeEventApplier(new JdbcOutcomeTransactions(jdbcClient, new TransactionTemplate(transactionManager),
-                new JdbcOutcomeTransactions.Timings(events.sweepInterval(), events.readClaim()), observer,
+                new JdbcOutcomeTransactions.Timings(events.sweepInterval(), events.readClaim(), events.transactionBounds()), observer,
                 Clock.systemUTC(), new OutcomeRollup(jdbcClient, pipelineObserver), terminationPoints), store, observer,
                 queries);
     }

@@ -152,6 +152,8 @@ bulkresulting:
     redelivery-pause-cap: ${BULK_EVENTS_REDELIVERY_PAUSE_CAP:30s}
     applier-parallelism: ${BULK_EVENTS_APPLIER_PARALLELISM:4}
     read-claim: ${BULK_EVENTS_READ_CLAIM:1m}
+    lock-timeout: ${BULK_EVENTS_LOCK_TIMEOUT:2s}
+    idle-in-transaction-timeout: ${BULK_EVENTS_IDLE_IN_TRANSACTION_TIMEOUT:10s}
 
 logging:
   level:
