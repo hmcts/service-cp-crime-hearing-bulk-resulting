@@ -2,6 +2,7 @@ package uk.gov.hmcts.cp.bulkresulting.cp;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +34,11 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.BulkListings;
  * {@code results}, a {@code pageCount} that is not a whole number, or a negative count is a bad
  * response (502). A bad body arrives on a 2xx answer whose exact code the HTTP client does not
  * pass on, so such a failure is reported with status 200.
+ *
+ * <p>For the submit (003 consumed read 5), {@link #listed} reads every {@code hearings[].id} of one
+ * business type, with or without a hearing day, and no courtroom or session: {@code results} and
+ * {@code pageCount} must be whole numbers and each entry must carry a UUID {@code id}, or the answer
+ * is a bad response (502); the answer is truncated exactly when {@code pageCount} is above 1.</p>
  */
 public class ListingClient implements CandidateSource, BulkListings {
 
@@ -90,7 +96,45 @@ public class ListingClient implements CandidateSource, BulkListings {
     @Override
     public ListedHearings listed(final String ouCode, final LocalDate date, final String businessType,
                                  final CallerContext caller) {
-        return new ListedHearings(Set.of(), false);
+        final Map<String, Object> params = new LinkedHashMap<>();
+        params.put("allocated", true);
+        params.put("jurisdictionType", "MAGISTRATES");
+        params.put("ouCode", ouCode);
+        params.put("startDate", date.toString());
+        params.put("endDate", date.toString());
+        params.put("businessType", businessType);
+        params.put("useMaxPageSize", true);
+        return http.getJson(DEPENDENCY, http.uri(PATH, params), ACCEPT, caller)
+                .map(ListingClient::toListed)
+                .orElseThrow(() -> badResponse("listing answered with no body"));
+    }
+
+    /**
+     * Every {@code hearings[].id}; truncated exactly when {@code pageCount} is above 1. Listing's
+     * {@code results} may exceed the entries returned (it drops hearings the user may not view after
+     * paging), which is not truncation, so it is checked but not compared.
+     */
+    private static ListedHearings toListed(final JsonNode body) {
+        if (!body.isObject()) {
+            throw badResponse("listing answered with a body that is not an object");
+        }
+        if (!isWholeNumber(body.get("results")) || !isWholeNumber(body.get("pageCount"))) {
+            throw badResponse("listing answered without whole-number results and page count");
+        }
+        final JsonNode hearings = body.get("hearings");
+        if (hearings != null && !hearings.isNull() && !hearings.isArray()) {
+            throw badResponse("listing answered with hearings that are not an array");
+        }
+        final Set<UUID> ids = new HashSet<>();
+        for (final JsonNode hearing : JsonFields.array(body, "hearings")) {
+            ids.add(JsonFields.uuid(hearing, "id")
+                    .orElseThrow(() -> badResponse("listing answered with a hearing without a valid id")));
+        }
+        return new ListedHearings(ids, body.get("pageCount").asLong() > 1);
+    }
+
+    private static boolean isWholeNumber(final JsonNode value) {
+        return value != null && value.isIntegralNumber() && value.canConvertToLong();
     }
 
     private static CpDependencyException badResponse(final String message) {

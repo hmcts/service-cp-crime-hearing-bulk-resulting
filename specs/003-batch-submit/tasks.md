@@ -95,7 +95,10 @@ mapping: no answer after the retries â†’ 503 `DEPENDENCY_UNAVAILABLE`; 401/403 â
   size: 2 but was: 0`; `Expecting value to be true but was false` for `pageCount` 2; `Expecting code
   to raise a throwable.` for the 16 malformed answers); the three answers with no hearings passed
   against the seam (pins); the search's `ClientsTest` 22/22 unchanged
-- [ ] T007 Green: `ListingClient.listed` (the search's candidate mapping and its cap untouched)
+- [x] T007 Green: `ListingClient.listed` (the search's candidate mapping and its cap untouched).
+  Green (`./gradlew test --tests '*ListingClientTest' --tests '*ClientsTest' --tests '*HearingSearchIT'
+  -Dtest.noFailFast=true`, with Checkstyle and PMD): 100 tests, 0 failed (the search's suites
+  unchanged). A 2xx with no body is 502, as for the search
 - [ ] T008 [P] Red: result definitions by ids (template read 1, consumed read 6) in
   `ReferenceDataClientSubmitTest`: `result-definitions?on={date}&ids={a,b}` (distinct, comma kept),
   Accept `application/vnd.referencedata.query-result-definitions-by-ids+json`; entries read into
