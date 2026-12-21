@@ -438,7 +438,10 @@ tasks.md against the task that made it.
   batch read by a second statement in the receipt's transaction; if that read fails the receipt rolls
   back and the broker redelivers (fail closed, accepted). The logged `toStatus` of a confirmation is
   worked out in Java (UNCONFIRMED becomes IN_PROGRESS) beside the same rule in the confirmation's SQL;
-  the confirmations do not return the status written. `Decision.Error` is built by no rule at
+  the confirmations do not return the status written. `JdbcOutcomeTransactionsIT` pins the two
+  copies together: a save and an attendance confirmed on an UNCONFIRMED row log `toStatus`
+  IN_PROGRESS, equal to the status stored, and the waiting, ownership, late-success and
+  shared-elsewhere lines each have their level, message and statuses pinned. `Decision.Error` is built by no rule at
   application today (events reach ERROR at receipt or by the failure count), and its arm is kept for
   the exhaustive switch and pinned by `JdbcOutcomeTransactionsIT`.
 - **Open question for 007**: `finalChange` is told in the applying transaction before the roll-up,

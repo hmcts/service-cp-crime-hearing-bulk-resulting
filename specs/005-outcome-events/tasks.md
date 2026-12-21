@@ -912,6 +912,14 @@ recorded; STE-42's waiting events carry on after deployment.
   (`./gradlew build -Dtest.noFailFast=true`): exit 0; then `./gradlew jacocoTestReport` on the same
   commit: 202 result files, 1474 tests, 0 failed, 0 skipped; line 99.17% (4052 of 4086), branch
   94.97% (1644 of 1731)
+  Gate round 2 remediation (T022 to T024): `JdbcOutcomeTransactionsIT` pins the Java copy of the
+  confirmations' CASE (a save and an attendance confirmed on an UNCONFIRMED row log `fromStatus`
+  UNCONFIRMED and `toStatus` IN_PROGRESS, equal to the stored status) and the waiting, ownership,
+  late-success and shared-elsewhere lines' level, message and statuses against the stored row
+  (`e7847ba`; pins of built behaviour). Shown to bite: with the Java CASE and the late-success status
+  drifted, `./gradlew test --tests '*JdbcOutcomeTransactionsIT' -Dtest.noFailFast=true`: 37 tests,
+  2 failed (`expected: "IN_PROGRESS"`, was UNCONFIRMED; `expected: "SUCCESS"`, was SHARED); restored:
+  37 tests, 0 failed, Checkstyle and PMD on test sources clean
 - [ ] T025 Final phase gate over T002 to T024 and a full `./gradlew build`; push
   `dev/005-outcomes`; open the PR into `main`
 
