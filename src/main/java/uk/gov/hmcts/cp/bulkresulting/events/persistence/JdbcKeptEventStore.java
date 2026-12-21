@@ -67,6 +67,15 @@ public class JdbcKeptEventStore implements KeptEventStore {
 
     @Override
     public boolean keep(final KeptEvent event, final String errorReason) {
+        final boolean kept = Boolean.TRUE.equals(transactions.execute(status -> insert(event, errorReason)));
+        if (kept && errorReason != null) {
+            LOGGER.warn("Kept event in ERROR: event={}, reason={}", event.name().wireName(), errorReason);
+        }
+        return kept;
+    }
+
+    /** The receipt, in its own short transaction: the termination point reached before it commits. */
+    private boolean insert(final KeptEvent event, final String errorReason) {
         final PayloadFields payload = event.payload();
         final boolean kept = jdbcClient.sql("""
                         INSERT INTO bulk_event_inbox (event_id, event_name, correlation_id, bulk_id, hearing_id,
@@ -99,9 +108,7 @@ public class JdbcKeptEventStore implements KeptEventStore {
                 .param("state", errorReason == null ? "RECEIVED" : "ERROR")
                 .param("reason", errorReason)
                 .update() == 1;
-        if (kept && errorReason != null) {
-            LOGGER.warn("Kept event in ERROR: event={}, reason={}", event.name().wireName(), errorReason);
-        }
+        terminationPoints.reached(TerminationPoints.Point.BEFORE_RECEIPT_COMMIT);
         return kept;
     }
 
@@ -111,6 +118,7 @@ public class JdbcKeptEventStore implements KeptEventStore {
 
     @Override
     public String countFailure(final KeptEventKey key) {
+        terminationPoints.reached(TerminationPoints.Point.BEFORE_FAILURE_COUNT);
         final String state = transactions.execute(status -> jdbcClient.sql("""
                         UPDATE bulk_event_inbox
                            SET failure_count = failure_count + 1,

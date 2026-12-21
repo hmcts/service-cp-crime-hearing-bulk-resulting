@@ -75,6 +75,7 @@ public class HearingOutcomeListener {
             pause.before(message.getIntProperty("JMSXDeliveryCount"));
             throw new ListenerFailureException(eventName, notKept);
         }
+        terminationPoints.reached(TerminationPoints.Point.AFTER_RECEIPT_BEFORE_ACKNOWLEDGEMENT);
     }
 
     /** Waits min(2^deliveryCount s, cap) before a failed message is thrown back to the broker. */

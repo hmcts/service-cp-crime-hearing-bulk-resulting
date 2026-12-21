@@ -169,7 +169,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
 
     private Result apply(final KeptEventKey key, final Optional<UUID> claimToken,
                          final BiFunction<KeptEvent, HearingRowState, Decision> judge) {
-        return transactions.execute(status -> {
+        final Result applied = transactions.execute(status -> {
             final Optional<KeptEvent> event = lockEvent(key, claimToken);
             Result result = Result.SKIPPED;
             if (event.isPresent()) {
@@ -177,10 +177,17 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                 result = record(key, judge.apply(event.get(), row), event.get(), row);
                 if (result == Result.LOST) {
                     status.setRollbackOnly();
+                } else if (result == Result.DONE) {
+                    terminationPoints.reached(claimToken.isPresent() ? TerminationPoints.Point.AFTER_SHARED_READ
+                            : TerminationPoints.Point.DURING_APPLICATION);
                 }
             }
             return result;
         });
+        if (applied == Result.DONE) {
+            terminationPoints.reached(TerminationPoints.Point.AFTER_APPLICATION_COMMIT);
+        }
+        return applied;
     }
 
     /** The kept event, RECEIVED and, when recording a read's answer, still held by that claim. */

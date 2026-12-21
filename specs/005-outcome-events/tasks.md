@@ -633,9 +633,34 @@ recorded; STE-42's waiting events carry on after deployment.
   `HearingOutcomeListener` taking the hook (their earlier constructors kept, with the no-op), called
   nowhere yet. Red (`./gradlew test --tests '*OutcomeResilienceIT' -Dtest.noFailFast=true`): 15 tests,
   7 failed, every one of `Termination` on an assertion (`AssertionFailedError`: the instance never
-  stopped at its point, no call site); the 8 pins passed
-- [ ] T016 [US4] Green: whatever the resilience cases show missing (the hooks' call sites in
+  stopped at its point, no call site); the 8 pins passed (`4d97414`)
+- [x] T016 [US4] Green: whatever the resilience cases show missing (the hooks' call sites in
   `JdbcKeptEventStore`, `JdbcOutcomeTransactions` and the listener at least)
+  As built: the call sites. `JdbcKeptEventStore.keep` writes the receipt in its own short transaction
+  (plan.md, Intake: "inserted ... in a short transaction"; it was an auto-committed insert) and tells
+  `BEFORE_RECEIPT_COMMIT` after the insert, before the commit; `countFailure` tells
+  `BEFORE_FAILURE_COUNT` before its transaction. `JdbcOutcomeTransactions` tells `DURING_APPLICATION`
+  (or `AFTER_SHARED_READ` when recording under a read claim) after an application's writes, before its
+  commit, and `AFTER_APPLICATION_COMMIT` once one has committed. The listener tells
+  `AFTER_RECEIPT_BEFORE_ACKNOWLEDGEMENT` once the intake has returned. Nothing else changed: what is
+  decided and written is the same, and production's bean does nothing at any point. The receipt's
+  transaction is the one gap the suite found: with the call alone after the auto-committed insert, the
+  first case failed (`./gradlew test --tests '*OutcomeResilienceIT$Termination.stopped_before_the_receipt*'`:
+  `AssertionFailedError`, 1 event stored, expected 0), reverted before the commit. Green (`./gradlew test
+  --tests '*OutcomeResilienceIT' --tests '*OutcomeEventsIT' --tests '*SharedReadIT' --tests
+  '*JdbcOutcomeTransactionsIT' -Dtest.noFailFast=true`): 118 tests, 0 failed (`OutcomeResilienceIT` 15,
+  `OutcomeEventsIT` 49, `SharedReadIT` 24, `JdbcOutcomeTransactionsIT` 30); Checkstyle and PMD clean.
+  The 8 pins shown to fail under temporary mutations, each reverted before the commit (`./gradlew test
+  --tests '*OutcomeResilienceIT' -Dtest.noFailFast=true` and single-method runs): the listener container
+  not durable (the stopped subscriber: 4 messages waiting, expected 3; the first-rollout backlog never
+  applied, `ConditionTimeoutException`); `countFailure` making ERROR above the limit (failure count 6,
+  expected 5); `claimForRead` taking a claim whatever holds it (the event applied while the first read
+  was held, expected RECEIVED); a wait leaving `next_apply_at` where it was (the applicable event still
+  RECEIVED after the second run); an unreadable envelope acknowledged (never dead-lettered,
+  `ConditionTimeoutException`); a duplicate receipt put back to RECEIVED (the replay's second copy
+  applied again: reason `ALREADY_RECORDED`, expected `CHANGED`); a fixed client id on the container
+  factory (the second instance refused by the broker: 2 consumers never reached,
+  `ConditionTimeoutException`)
 - [ ] T017 [US4] Red: `{test}/integration/OutcomeConcurrencyIT.java` (joint with 004's poller and
   workers against WireMock; rows moved as 006 writes them per 004's row contract, with SQL, no 006
   code): test 35 (no lost change, no deadlock, counts equal to the rows, an answer for defendant 1
