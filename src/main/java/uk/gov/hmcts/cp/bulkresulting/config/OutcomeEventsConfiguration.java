@@ -13,6 +13,7 @@ import org.springframework.jms.annotation.EnableJms;
 import org.springframework.jms.config.DefaultJmsListenerContainerFactory;
 import org.springframework.jms.config.JmsListenerEndpointRegistry;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.cp.bulkresulting.batch.OutcomeRollup;
@@ -43,6 +44,13 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
 public class OutcomeEventsConfiguration {
 
     private static final String NATIVE = "native";
+
+    /**
+     * The bean name of the sweep's own scheduler. With virtual threads on, Boot's scheduler runs every
+     * fixed-delay task on its one scheduler thread, one after another, so a sweep held in STATE "207"
+     * reads would hold back 004's pipeline poller; the sweep is scheduled on this one instead.
+     */
+    public static final String SWEEP_SCHEDULER = "outcomeEventSweepScheduler";
 
     /** Added to one read's connect and read timeouts for the workers' drain at shutdown. */
     /* default */ static final Duration DRAIN_MARGIN = Duration.ofSeconds(10);
@@ -217,7 +225,23 @@ public class OutcomeEventsConfiguration {
     }
 
     /**
-     * The sweep, scheduled every sweep interval.
+     * The sweep's scheduler: one platform thread of its own. Not a default candidate, so Boot's scheduler
+     * stays in place for every other scheduled task (the pipeline poller among them) and only the sweep,
+     * naming it, runs here. Stopped with the context, interrupting a sweep under way, whose application
+     * then leaves its event RECEIVED for the next sweep.
+     *
+     * @return the scheduler
+     */
+    @Bean(name = SWEEP_SCHEDULER, defaultCandidate = false)
+    public ThreadPoolTaskScheduler outcomeEventSweepScheduler() {
+        final ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(1);
+        scheduler.setThreadNamePrefix("outcome-sweep-");
+        return scheduler;
+    }
+
+    /**
+     * The sweep, scheduled every sweep interval on its own scheduler.
      *
      * @param store   the kept events
      * @param applier the applier
@@ -239,8 +263,8 @@ public class OutcomeEventsConfiguration {
             this.sweep = sweep;
         }
 
-        /** One sweep. */
-        @Scheduled(fixedDelayString = "${bulkresulting.events.sweep-interval}")
+        /** One sweep, on the sweep's own scheduler. */
+        @Scheduled(fixedDelayString = "${bulkresulting.events.sweep-interval}", scheduler = SWEEP_SCHEDULER)
         public void run() {
             sweep.sweep();
         }
