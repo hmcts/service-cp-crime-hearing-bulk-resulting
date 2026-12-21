@@ -186,7 +186,7 @@ that may have reached hearing).
 | 6 | Not recorded as sent, otherwise | stays RECEIVED `AWAITING_COMMAND`; the sweep judges it again |
 | 7 | Share success for a recorded share | SUCCESS (FR-016) unless already SUCCESS (`ALREADY_RECORDED`) |
 | 8 | STATE "207" for a recorded share | the 207 rule (below) |
-| 9 | Draft-saved for the recorded save | write the ownership record unless the row is SUCCESS or SHARED_ELSEWHERE, then rules 10 to 12 |
+| 9 | Draft-saved for the recorded save | write the ownership record unless the row is SUCCESS or SHARED_ELSEWHERE, or the save is from an attempt earlier than the row's (no record; the row's reason as rules 10 and 12), then rules 10 to 12 |
 | 10 | Row final or parked | APPLIED `ROW_FINAL` / `ROW_PARKED`, no row change |
 | 11 | Row waiting on this command: IN_PROGRESS, or UNCONFIRMED with no park code; step is the command's sent step (for attendance, `pending_defendant_id` is this defendant); `command_correlation_id` is the command's | apply the outcome table |
 | 12 | Otherwise (answer already recorded, row moved on) | APPLIED `ROW_MOVED_ON` |
@@ -290,6 +290,11 @@ ON CONFLICT (hearing_id, hearing_day) DO UPDATE
 ```
 
 `version_written` = the row's `version_read` + 1 (the save's version).
+
+An earlier attempt's draft-saved, answered once the row is in a later attempt, writes no record: that
+attempt's read has rewritten `version_read`, so it no longer names the version the earlier save wrote,
+and recording it could mark a draft saved since as bulk's own. The hearing stays hidden (fail closed;
+decided 21 Dec 2026).
 
 ## `bulk_resulting` (batch)
 
