@@ -739,9 +739,34 @@ recorded; STE-42's waiting events carry on after deployment.
   (2 of 3 failed: the free-text `rulesEvaluated` stored, expected 0; the body marker in a log line); the
   ERROR line also logging the correlation id (1 failed: a defendant id and a correlation id in a log
   line). No gap, so no production change
-- [ ] T020 Pins: `{test}/integration/MigrationV4IT.java`: V4 over V3 with rows present; V1 to V4
+- [x] T020 Pins: `{test}/integration/MigrationV4IT.java`: V4 over V3 with rows present; V1 to V4
   from empty, then a VALIDATION_FAILED outcome and a confirmed-save ownership write; the previous
   release's queries run against V4 (Principle VIII)
+  As written: `MigrationV4IT` (3; `@SpringBootTest` with the subscription on an embedded broker,
+  Testcontainers PostgreSQL). The context migrates `public` from empty; the upgrade runs through
+  Flyway's API in a schema of its own on the same server. V4 over V3: V1 to V3 applied, then a batch, an
+  IN_PROGRESS row at its share holding slot 3 and claimed, a SUCCESS, a VALIDATION_FAILED and a
+  NOT_TAKEN row and an ownership record written as 003 and 004 write them; V4 applied: history
+  `1, 2, 3, 4`, every row of `bulk_resulting`, `bulk_resulting_hearing`, `bulk_inflight` and
+  `bulk_draft_owner` unchanged column for column (`to_jsonb`, the two new columns aside), both new
+  columns empty, the inbox empty and a receipt's defaults (`RECEIVED`, count 0, due now). V1 to V4 from
+  empty: history `1, 2, 3, 4`, then a results-validation-failed and a draft-saved taken through the
+  service's intake: the row VALIDATION_FAILED `RESULTS_VALIDATION_FAILED` with its slot freed, the saved
+  row DRAFT_SAVED and its ownership record (day, version read + 1, batch), both kept events APPLIED
+  `CHANGED`. The previous release's queries: V2 to V4 shipped together (`b0b30b8`), so the previous
+  release is `07ae875`, whose only queries are the search's four reads in `BatchStateRepository`; they
+  are run as that release wrote them, with its status lists, against V4 holding 005's rows (a VERSION
+  "102" park, a success and a validation failure written through the intake): in flight the parked
+  row, shared by bulk the success, failed to share the validation failure, the submitter's in-flight
+  count 1. In both schemas the inbox's name, step and state checks equal `OutcomeEventName`,
+  `CommandStep` and `KeptEventState`, and the row status check admits every status 005 writes. Every
+  case passed on its first run (`./gradlew test --tests '*MigrationV4IT' --tests '*SchemaEnumsIT'
+  -Dtest.noFailFast=true checkstyleTest pmdTest`: 7 tests, 0 failed; Checkstyle and PMD clean), so they
+  are pins, shown to fail under temporary mutations reverted before the commit: V4 also admitting a
+  `SKIPPED` state and bumping every `version_written`, and the park writing TECHNICAL_FAILURE (3 of 3
+  failed: the state check not the enum; `bulk_draft_owner` changed by the upgrade; the parked row
+  TECHNICAL_FAILURE, expected UNCONFIRMED); V4 giving `first_unconfirmed_at` a default of `now()`
+  (1 failed: the new columns set on 4 rows, expected 0). No gap, so no production change
 
 ## Phase 9: End to end
 
