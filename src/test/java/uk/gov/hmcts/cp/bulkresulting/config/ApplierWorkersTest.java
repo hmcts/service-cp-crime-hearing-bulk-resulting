@@ -3,13 +3,19 @@ package uk.gov.hmcts.cp.bulkresulting.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.jms.config.JmsListenerEndpointRegistry;
 
 class ApplierWorkersTest {
@@ -71,6 +77,63 @@ class ApplierWorkersTest {
         assertThat(workers.terminated()).isTrue();
         assertThat(workers.isRunning()).isFalse();
         assertThatThrownBy(() -> workers.execute(() -> {})).isInstanceOf(RejectedExecutionException.class);
+    }
+
+    @Test
+    @SuppressWarnings("PMD.CloseResource") // the stop under test shuts the workers down
+    void a_stop_should_drop_the_queued_applications_log_how_many_and_wait_only_for_the_one_under_way()
+            throws Exception {
+        final ApplierWorkers workers = new ApplierWorkers(1, 10, DRAIN);
+        workers.start();
+        final CountDownLatch started = new CountDownLatch(1);
+        final AtomicBoolean finished = new AtomicBoolean();
+        final AtomicInteger queuedRan = new AtomicInteger();
+        workers.execute(() -> {
+            started.countDown();
+            sleepQuietly(Duration.ofMillis(300));
+            finished.set(true);
+        });
+        assertThat(started.await(PATIENCE_SECONDS, TimeUnit.SECONDS)).isTrue();
+        for (int queued = 0; queued < 3; queued++) {
+            workers.execute(queuedRan::incrementAndGet);
+        }
+        final Logger logger = (Logger) LoggerFactory.getLogger(ApplierWorkers.class);
+        final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            workers.stop();
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        assertThat(finished).as("the application under way finished").isTrue();
+        assertThat(queuedRan).as("no queued application ran").hasValue(0);
+        assertThat(workers.terminated()).isTrue();
+        assertThat(appender.list).singleElement().satisfies(line -> {
+            assertThat(line.getLevel()).isEqualTo(Level.INFO);
+            assertThat(line.getFormattedMessage())
+                    .isEqualTo("Outcome applier workers stopping, queued applications left for the sweep: dropped=3");
+        });
+    }
+
+    @Test
+    @SuppressWarnings("PMD.CloseResource") // the stop under test shuts the workers down
+    void a_stop_with_nothing_queued_should_log_nothing() {
+        final ApplierWorkers workers = new ApplierWorkers(1, 10, DRAIN);
+        workers.start();
+        final Logger logger = (Logger) LoggerFactory.getLogger(ApplierWorkers.class);
+        final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            workers.stop();
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        assertThat(appender.list).isEmpty();
+        assertThat(workers.terminated()).isTrue();
     }
 
     @Test
