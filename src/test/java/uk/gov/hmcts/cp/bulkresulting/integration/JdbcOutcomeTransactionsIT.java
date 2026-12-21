@@ -982,6 +982,53 @@ class JdbcOutcomeTransactionsIT {
     }
 
     @Test
+    void a_claim_for_the_read_on_an_expired_wait_or_a_conflict_park_should_be_taken() {
+        final UUID expired = UUID.randomUUID();
+        final UUID conflict = UUID.randomUUID();
+        atTheShare(expired, "UNCONFIRMED", "");
+        atTheShare(conflict, "UNCONFIRMED", ", failure_code = 'CONFLICT_PENDING'");
+        final JdbcOutcomeTransactions transactions = observed(mock(OutcomeEventObserver.class));
+
+        assertThat(transactions.claimForRead(keepAllTargetsShared(expired))).isPresent();
+        assertThat(transactions.claimForRead(keepAllTargetsShared(conflict))).isPresent();
+    }
+
+    @Test
+    void a_claim_racing_an_uncommitted_share_success_should_wait_for_it_and_take_nothing() throws Exception {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        final JdbcOutcomeTransactions transactions = observed(mock(OutcomeEventObserver.class));
+        final CountDownLatch settledUncommitted = new CountDownLatch(1);
+        final CountDownLatch commit = new CountDownLatch(1);
+        try (ExecutorService successWriter = Executors.newSingleThreadExecutor();
+             ExecutorService claimer = Executors.newSingleThreadExecutor()) {
+            final Future<?> success = successWriter.submit(() -> new TransactionTemplate(transactionManager)
+                    .executeWithoutResult(status -> {
+                        jdbc.sql("UPDATE bulk_resulting_hearing SET status = 'SUCCESS', row_version = row_version + 1 "
+                                + "WHERE hearing_id = :h").param("h", hearing).update();
+                        settledUncommitted.countDown();
+                        try {
+                            commit.await(30, TimeUnit.SECONDS);
+                        } catch (final InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }));
+            assertThat(settledUncommitted.await(10, TimeUnit.SECONDS)).isTrue();
+            final Future<Optional<SharedReadClaim>> claim = claimer.submit(() -> transactions.claimForRead(key));
+            Thread.sleep(300);
+            assertThat(claim.isDone()).as("the claim waits on the row lock").isFalse();
+            commit.countDown();
+            success.get(10, TimeUnit.SECONDS);
+
+            assertThat(claim.get(10, TimeUnit.SECONDS)).as("the row settled first").isEmpty();
+        } finally {
+            commit.countDown();
+        }
+        assertThat(claim(key)).containsEntry("state", "RECEIVED").containsEntry("read_claim_token", null);
+    }
+
+    @Test
     void a_wait_set_by_an_application_with_no_claim_should_clear_an_expired_claim() {
         final UUID hearing = UUID.randomUUID();
         atTheShare(hearing, "IN_PROGRESS", "");
