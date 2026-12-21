@@ -628,8 +628,12 @@ class OutcomeRulesTest {
     @DisplayName("Share success (rule 7; FR-016, FR-023; US1 sc 1, 2 and 7)")
     class ShareSuccess {
 
-        private static final List<String> FAILED = List.of("NOT_SHARED", "NOT_ELIGIBLE", "TECHNICAL_FAILURE",
-                "VALIDATION_FAILED", "SHARED_ELSEWHERE");
+        /**
+         * Every final status but SUCCESS that V3's status check admits, so no failure status is special-cased
+         * (CONFLICT included, SC-006's interleaving). NOT_TAKEN is left out: a row not taken sends no share.
+         */
+        private static final List<String> FAILED = List.of("SHARED_ELSEWHERE", "NOT_ELIGIBLE", "DRAFT_IN_PROGRESS",
+                "CONFLICT", "SLOTS_UNAVAILABLE", "TECHNICAL_FAILURE", "NOT_SHARED", "VALIDATION_FAILED");
 
         private static CorrelationId share(final int attempt) {
             return new CorrelationId(BULK, HEARING, DAY, attempt, CommandStep.SHARE, null);
