@@ -1056,6 +1056,16 @@ recorded; STE-42's waiting events carry on after deployment.
   factory is used unchanged (`cd3a6e8`). Full `./gradlew clean build jacocoTestReport
   -Dtest.noFailFast=true`: exit 0, 1511 tests, 0 failed, 0 skipped; line 4075/4109, 99.2%; branch
   1672/1763, 94.8%.
+  PR review, unknown defendant (21 Dec 2026): `movedPast` compared indices in `read_targets`, so an
+  attendance answer for a defendant bulk never read was `ROW_MOVED_ON` at ATTENDANCE_SENT but waited
+  `AWAITING_COMMAND` at DRAFT_SAVED, retried each sweep. Once the row is read, such an answer is now
+  applied `NOT_AN_ANSWER` (rule 3), the row unchanged, nothing counted; before the read the rules are
+  unchanged. `movedPast` no longer relies on a -1 index. data-model rule 3 says so. Tests:
+  `OutcomeRulesTest` (a defendant not read at DRAFT_SAVED, ATTENDANCE_SENT and SHARE_SENT is
+  `NOT_AN_ANSWER`; before the read it waits as before); `OutcomeEventsIT` (applied `NOT_AN_ANSWER`
+  through the broker, the row unchanged, `failure_count` 0) (`b77de9e`). Full `./gradlew clean
+  build jacocoTestReport -Dtest.noFailFast=true`: exit 0, 1516 tests, 0 failed, 0 skipped; line
+  4080/4114; branch 1681/1773.
 
 ## Not in this feature's build
 
