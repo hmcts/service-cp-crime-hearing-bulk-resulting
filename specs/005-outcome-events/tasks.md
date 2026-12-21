@@ -410,6 +410,19 @@ recorded; STE-42's waiting events carry on after deployment.
   `./gradlew jacocoTestReport` on the same commit (results and report left in `build/`): 188 result
   files, 1325 tests, 0 failed, 0 skipped; Checkstyle, PMD and the coverage gate passed; line
   3793/3839, 98.8%; branch 1537/1629, 94.4% (the report holds `recordedSuccess` and `lateSuccess`)
+  Gate round 1: tests added to pin behaviour already built, so no red run exists for them.
+  `OutcomeRulesTest$ShareSuccess`'s failure list now holds every final non-SUCCESS status of V3's check
+  (CONFLICT, DRAFT_IN_PROGRESS and SLOTS_UNAVAILABLE added; NOT_TAKEN left out, a row not taken sends no
+  share) (`d579a60`). To show it bites, a rule special-casing CONFLICT was tried and not committed: the
+  test failed on `[CONFLICT]` (`AssertionFailedError`). `JdbcOutcomeTransactionsIT` (+4, `7e46e75`): a late
+  success on a PARTIAL batch (SUCCESS and NOT_SHARED rows) makes it COMPLETED, done 2 and failed 0; with a
+  third row still TECHNICAL_FAILURE it stays PARTIAL, done 2 and failed 1; on a COMPLETED batch (from
+  SHARED_ELSEWHERE) it stays COMPLETED, done 2; on an expired-wait UNCONFIRMED row (null failure code)
+  SUCCESS, first UNCONFIRMED time kept, batch COMPLETED, `lateSuccess` told from UNCONFIRMED and no
+  `finalChange`. data-model.md says a late success keeps `shared_by` and `shared_at` (`91edfc4`). Full
+  `./gradlew build -Dtest.noFailFast=true` on `91edfc4`: exit 0; then `./gradlew jacocoTestReport` on the
+  same commit: 188 result files, 1329 tests, 0 failed, 0 skipped; line 3793/3839, 98.8%; branch
+  1537/1629, 94.4%
 
 ## Phase 6: User Story 1 — STATE "207" (P1)
 
