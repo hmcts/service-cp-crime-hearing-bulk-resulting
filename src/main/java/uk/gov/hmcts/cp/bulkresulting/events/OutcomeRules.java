@@ -10,9 +10,9 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 
 /**
  * The rule order for a kept event (005 data-model), as far as it is built: the receipt checks, the
- * attendance rules, the save confirmation with bulk's draft ownership (rule 9) and the rejection rows of
- * the outcome table ({@link RejectionMapping}). A share success and a share's STATE "207" (rules 7 and
- * 8) still wait for their rules. Pure.
+ * attendance rules, the share success and late success (rule 7), the save confirmation with bulk's
+ * draft ownership (rule 9) and the rejection rows of the outcome table ({@link RejectionMapping}). A
+ * share's STATE "207" (rule 8) still waits for its rule. Pure.
  */
 public final class OutcomeRules {
 
@@ -35,16 +35,17 @@ public final class OutcomeRules {
     /** Rule 6. */
     public static final String AWAITING_COMMAND = "AWAITING_COMMAND";
     /**
-     * A share success or a share's STATE "207", whose rules are not built yet. Events already stored with
-     * it (a save's rejection or a share's other rejections included) are judged again by the sweep under
-     * the rules built since.
+     * A share's STATE "207", whose rule is not built yet. Events already stored with it (a share success,
+     * a save's rejection or a share's other rejections included) are judged again by the sweep under the
+     * rules built since.
      */
     public static final String RULE_NOT_BUILT = "RULE_NOT_BUILT";
 
     private static final String IN_PROGRESS = "IN_PROGRESS";
+    private static final String SUCCESS = "SUCCESS";
     private static final String UNCONFIRMED = "UNCONFIRMED";
     /** Rule 9: no ownership record is written for a row whose day is shared. */
-    private static final List<String> SHARED = List.of("SUCCESS", "SHARED_ELSEWHERE");
+    private static final List<String> SHARED = List.of(SUCCESS, "SHARED_ELSEWHERE");
     /** The steps that show the attempt's save confirmed. */
     private static final List<Step> PAST_THE_SAVE = List.of(Step.DRAFT_SAVED, Step.ATTENDANCE_SENT, Step.SHARE_SENT);
 
@@ -108,11 +109,39 @@ public final class OutcomeRules {
         return decision;
     }
 
-    /** A share's answer: a rejection by the outcome table; a success waits for its rule (rule 7). */
+    /**
+     * A share's answer: a success by rule 7, a rejection by the outcome table. A share is recorded as sent
+     * exactly when its id is in {@code share_correlation_ids}, in any attempt.
+     */
     private static Decision judgeShare(final KeptEvent event, final HearingRowState row) {
         final CorrelationId id = event.correlationId();
-        return event.name() == OutcomeEventName.HEARING_RESULTED_SUCCESS ? new Decision.Wait(RULE_NOT_BUILT)
-                : judgeRejection(event, row, row.shareCorrelationIds().contains(id.value()), waitingOnShare(id, row));
+        final boolean recorded = row.shareCorrelationIds().contains(id.value());
+        final Decision decision;
+        if (event.name() != OutcomeEventName.HEARING_RESULTED_SUCCESS) {
+            decision = judgeRejection(event, row, recorded, waitingOnShare(id, row));
+        } else if (recorded) {
+            decision = recordedSuccess(row);
+        } else {
+            decision = notRecorded(id, row);
+        }
+        return decision;
+    }
+
+    /**
+     * Rule 7 (FR-016): a success for a recorded share makes the row SUCCESS whatever its status, its
+     * failure cleared ("a late success always wins"), unless it is SUCCESS already. On an IN_PROGRESS row
+     * it is the hearing's final change; on any other row it is a late success.
+     */
+    private static Decision recordedSuccess(final HearingRowState row) {
+        final Decision decision;
+        if (SUCCESS.equals(row.status())) {
+            decision = new Decision.NoChange(ALREADY_RECORDED);
+        } else if (IN_PROGRESS.equals(row.status())) {
+            decision = new Decision.Settle(row.rowVersion(), SUCCESS, null, null, null, null);
+        } else {
+            decision = new Decision.LateSuccess(row.rowVersion());
+        }
+        return decision;
     }
 
     /**

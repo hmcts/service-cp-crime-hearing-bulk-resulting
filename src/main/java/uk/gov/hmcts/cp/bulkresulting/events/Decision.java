@@ -61,13 +61,14 @@ public sealed interface Decision permits Decision.Error, Decision.NoChange, Deci
     }
 
     /**
-     * A rejection moves the row to a final status (outcome table, rule 11; FR-012, FR-022, FR-023): the
-     * slot freed and the batch rolled up in the same change.
+     * A rejection moves the row to a final status (outcome table, rule 11; FR-012, FR-022, FR-023), or a
+     * share success moves an IN_PROGRESS row to SUCCESS with no failure (rule 7, FR-016): the slot freed
+     * and the batch rolled up in the same change.
      *
      * @param rowVersion    the version judged
      * @param status        the final status
-     * @param failureCode   the failure code
-     * @param failureDetail the bounded detail (data-model, {@code failure_detail})
+     * @param failureCode   the failure code, or null for SUCCESS
+     * @param failureDetail the bounded detail (data-model, {@code failure_detail}), or null for SUCCESS
      * @param errorType     hearing's error type, only for a pair the outcome table maps, or null
      * @param errorCode     hearing's error code, only for a pair the outcome table maps, or null
      */

@@ -37,8 +37,9 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.StatusChange;
  * One application in one transaction (005 data-model, Effects of a change): the kept event is
  * locked first ({@code FOR UPDATE SKIP LOCKED}, so another application of it is skipped, not waited
  * for), the row read and judged, the row written by compare-and-set (a confirmed save then writing
- * bulk's draft-ownership record; a final status from a rejection with the batch locked first, the slot
- * freed and the batch rolled up; a park with the slot freed) and the event's state recorded. A lost
+ * bulk's draft-ownership record; a final status from a rejection or a share success, and a late
+ * success, with the batch locked first, the slot freed and the batch rolled up; a park with the slot
+ * freed) and the event's state recorded. A lost
  * compare-and-set rolls the transaction back.
  */
 public class JdbcOutcomeTransactions implements OutcomeTransactions {
@@ -195,7 +196,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
             case Decision.RecordOwnership ownership -> recordOwnership(key, ownership, event.correlationId());
             case Decision.Settle settle -> settle(key, settle, event.correlationId(), row);
             case Decision.Park park -> park(key, park, event.correlationId(), row);
-            case Decision.LateSuccess late -> Result.DONE;
+            case Decision.LateSuccess late -> lateSuccess(key, late, event.correlationId(), row);
         };
     }
 
@@ -226,6 +227,37 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
         if (changed) {
             observer.finalChange(change(id, row, settle.status(), settle.failureCode(), settle.failureDetail()),
                     settle.errorType(), settle.errorCode());
+            rollup.freeSlotAndRollUp(id.bulkId(), id.hearingId(), heldSlot);
+            mark(key, APPLIED, CHANGED);
+            result = Result.DONE;
+        }
+        return result;
+    }
+
+    /**
+     * A late success (rule 7, FR-016, FR-023): the batch locked, then the row's slot if it holds one, then
+     * the row's compare-and-set to SUCCESS whatever its status (failure, claim and due time cleared, the
+     * record of the commands sent and the UNCONFIRMED times kept), then the slot freed by 004's predicate
+     * and the batch rolled up again by 004's rule, even when it is already COMPLETED, PARTIAL or FAILED;
+     * the observer told of the late success in the transaction.
+     */
+    private Result lateSuccess(final KeptEventKey key, final Decision.LateSuccess late, final CorrelationId id,
+                               final HearingRowState row) {
+        final boolean heldSlot = rollup.lockBatchAndSlot(id.bulkId(), id.hearingId());
+        final boolean changed = jdbcClient.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET status = 'SUCCESS', failure_code = NULL, failure_detail = NULL,
+                               claim_owner = NULL, claim_token = NULL, claim_expires_at = NULL,
+                               claim_deadline_at = NULL, next_attempt_at = NULL, inflight_slot = NULL,
+                               row_version = row_version + 1, updated_at = now()
+                         WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version""")
+                .param(BULK_ID, id.bulkId())
+                .param(HEARING_ID, id.hearingId())
+                .param(VERSION, late.rowVersion())
+                .update() == 1;
+        Result result = Result.LOST;
+        if (changed) {
+            observer.lateSuccess(change(id, row, "SUCCESS", null, null));
             rollup.freeSlotAndRollUp(id.bulkId(), id.hearingId(), heldSlot);
             mark(key, APPLIED, CHANGED);
             result = Result.DONE;

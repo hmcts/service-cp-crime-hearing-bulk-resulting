@@ -388,9 +388,22 @@ recorded; STE-42's waiting events carry on after deployment.
   `Wait[RULE_NOT_BUILT]`), `OutcomeEventsIT` 7 (`ConditionTimeoutException` awaiting APPLIED or
   `AWAITING_COMMAND`, the events still RECEIVED `RULE_NOT_BUILT`), `JdbcOutcomeTransactionsIT` 3 (the
   row unchanged; `expected: LOST but was: DONE`)
-- [ ] T011 [US1] Green: the share-success rule; `JdbcOutcomeTransactions` records SUCCESS (slot freed
+- [x] T011 [US1] Green: the share-success rule; `JdbcOutcomeTransactions` records SUCCESS (slot freed
   if held, roll-up recomputed whatever the batch's status, `lateSuccess` told when the row was not
   IN_PROGRESS)
+  As built: `OutcomeRules` judges a share success by rule 7 when its id is in `share_correlation_ids`
+  (any attempt): SUCCESS `NoChange(ALREADY_RECORDED)`; IN_PROGRESS (at any step, a resumed attempt
+  included) `Settle(SUCCESS)` with no failure code, detail or pair, through T009's settle path (batch,
+  then slot, then the compare-and-set, `finalChange`, slot freed, roll-up); any other status
+  `LateSuccess`. Not recorded, rules 4 to 6 (the existing `notRecorded`). `JdbcOutcomeTransactions`
+  records a `LateSuccess` as a final change: `OutcomeRollup.lockBatchAndSlot`, the compare-and-set to
+  SUCCESS (failure code and detail, claim, due time and `inflight_slot` cleared;
+  `command_correlation_id`, `share_correlation_ids` and the UNCONFIRMED times kept), `lateSuccess` told
+  from the status replaced (and not `finalChange`: 007's bean counts `bulk.hearings.finished` from it
+  when that status was not final, 007 data-model), then `freeSlotAndRollUp`, whose roll-up recomputes
+  counts and, with no row open, the status of a batch already COMPLETED, PARTIAL or FAILED (FR-023).
+  004's send path, `BatchRollup` and `BatchLocks` are unchanged. `RULE_NOT_BUILT` is now produced only
+  for a share's STATE "207" (T013). Green (the red command): 131 tests, 0 failed
 
 ## Phase 6: User Story 1 — STATE "207" (P1)
 
