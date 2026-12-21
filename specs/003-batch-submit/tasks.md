@@ -143,8 +143,13 @@ mapping: no answer after the retries â†’ 503 `DEPENDENCY_UNAVAILABLE`; 401/403 â
   failing answers and statuses); the three answers with no `resultDefinitionId`, reference data's
   unresolved answer and the pipeline instance's refusal passed against the seam (pins); the
   pipeline's 59 notepad tests and `DraftBuilderTest`'s 34 unchanged
-- [ ] T011 Green: the submit-side notepad read, sharing the class's field helpers; the pipeline's
-  `read` and cached `definitions` untouched
+- [x] T011 Green: the submit-side notepad read, sharing the class's field helpers; the pipeline's
+  `read` and cached `definitions` untouched (the query map and the `promptRef` literal moved to a
+  shared helper and constant, no behaviour changed). Green (`./gradlew test --tests
+  '*NotepadDefinitionsClientTest' --tests '*DraftBuilderTest' --tests '*TemplatePassTest' --tests
+  '*ReadStepIT' --tests '*SaveAndShareIT' --tests '*FaultIT' --tests '*OutageIT'
+  -Dtest.noFailFast=true`, with Checkstyle and PMD): 296 tests, 0 failed. A duration unit's blank
+  bound is read as no bound; bounds are kept as sent (a number as its text) for `PromptValueCheck`
 
 **Checkpoint**: every read the submit needs exists behind a port, mapped as FR-030 says.
 

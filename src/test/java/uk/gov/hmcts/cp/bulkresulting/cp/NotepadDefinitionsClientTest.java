@@ -867,7 +867,7 @@ class NotepadDefinitionsClientTest {
         private NotepadDefinitionsClient submitClient;
 
         @BeforeEach
-        void submitClient() {
+        void createSubmitClient() {
             submitClient = new NotepadDefinitionsClient(new CpHttpClient(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(1),
                     Duration.ofSeconds(2), ATTEMPTS, Duration.ofMillis(1), Duration.ofMillis(1), wait -> {
                     }));

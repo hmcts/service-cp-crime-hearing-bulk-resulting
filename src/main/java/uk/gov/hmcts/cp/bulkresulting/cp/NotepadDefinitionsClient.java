@@ -24,6 +24,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.ResultDefinition;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ResultDefinitions;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.template.NotepadDefinition;
 import uk.gov.hmcts.cp.bulkresulting.template.port.NotepadDefinitions;
 
@@ -58,7 +59,15 @@ import uk.gov.hmcts.cp.bulkresulting.template.port.NotepadDefinitions;
  * off with time left to write; the read goes on, and a usable answer is held for the next run. Once a
  * short code's answer, in template order, has failed, the call still waits (to the same time) for the
  * reads it started itself before giving that failure; shared reads are never cancelled.
- * {@link #definition} is the single uncached call.</p>
+ * {@link #definition(String, LocalDate, UUID)} is the single uncached call.</p>
+ *
+ * <p>The submit's template checks (003 consumed read 7) make the same call on an instance built with
+ * {@link #NotepadDefinitionsClient(CpHttpClient)}: {@link #definition(String, LocalDate, CallerContext)}
+ * goes through the Common Platform HTTP client as the submitter (its timeouts and FR-029's retries, the
+ * caller's correlation id when sent), uncached, and reads what the checks compare, failing a 2xx that
+ * misses 003's response checks as a bad response (502). An answer with no {@code resultDefinitionId}
+ * is a definition that names none. That instance serves only this read, and the pipeline's instance
+ * refuses it.</p>
  */
 public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefinitions {
 
@@ -69,12 +78,16 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
     private static final String TYPE = "application/vnd.referencedata.notepad.parse-result-definition+json";
     private static final String JURISDICTION = "MAGISTRATES";
     private static final String CODE = "code";
+    private static final String PROMPT_REF = "promptRef";
     private static final long MAX_HELD = 10_000;
     private static final String DEFINITION_ID = "resultDefinitionId";
     private static final String DEADLINE = "failure=deadline";
     private static final String INTERRUPTED = "failure=interrupted";
     private static final Pattern CANONICAL_UUID = Pattern.compile(
             "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+    private static final Pattern NUMERIC = Pattern.compile("-?\\d+(\\.\\d+)?");
+    private static final Pattern DIGITS = Pattern.compile("\\d{1,9}");
+    private static final int HTTP_OK = 200;
     private static final Logger LOGGER = LoggerFactory.getLogger(NotepadDefinitionsClient.class);
 
     private final PipelineQueryHttp http;
@@ -159,11 +172,8 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
      */
     public QueryResult<Optional<ResultDefinition>> definition(final String shortCode, final LocalDate orderedDate,
                                                               final UUID submitterId) {
-        final Map<String, String> query = new LinkedHashMap<>();
-        query.put("originalText", shortCode);
-        query.put("orderedDate", orderedDate.toString());
-        query.put("hearingJurisdiction", JURISDICTION);
-        return http.get(OPERATION, http.uri(PATH, query), TYPE, submitterId, NotepadDefinitionsClient::read);
+        return http.get(OPERATION, http.uri(PATH, query(shortCode, orderedDate)), TYPE, submitterId,
+                NotepadDefinitionsClient::read);
     }
 
     /**
@@ -176,8 +186,23 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
      */
     @Override
     public NotepadDefinition definition(final String shortCode, final LocalDate on, final CallerContext caller) {
-        submitHttp.orElseThrow(() -> new IllegalStateException("The pipeline's notepad client serves no submit read"));
-        return NotepadDefinition.none();
+        final CpHttpClient cp = submitHttp.orElseThrow(
+                () -> new IllegalStateException("The pipeline's notepad client serves no submit read"));
+        final JsonNode body = cp.getJson(DEPENDENCY, cp.uri(PATH, query(shortCode, on)), TYPE, caller)
+                .orElseThrow(NotepadDefinitionsClient::malformed);
+        try {
+            return submitDefinition(body);
+        } catch (final UnreadableAnswerException unreadable) {
+            throw malformed();
+        }
+    }
+
+    private static Map<String, String> query(final String shortCode, final LocalDate orderedDate) {
+        final Map<String, String> query = new LinkedHashMap<>();
+        query.put("originalText", shortCode);
+        query.put("orderedDate", orderedDate.toString());
+        query.put("hearingJurisdiction", JURISDICTION);
+        return query;
     }
 
     /**
@@ -333,10 +358,131 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
     }
 
     private static ResultDefinition.PromptChoice choice(final JsonNode choice) {
-        return new ResultDefinition.PromptChoice(uuid(choice, CODE), text(choice, "promptRef"),
+        return new ResultDefinition.PromptChoice(uuid(choice, CODE), text(choice, PROMPT_REF),
                 text(choice, "label"), required(choice, "type"), text(choice, "componentType"),
                 JsonFields.isTrue(choice, "hidden"),
-                array(choice, "children").stream().map(child -> required(child, "promptRef")).toList());
+                array(choice, "children").stream().map(child -> required(child, PROMPT_REF)).toList());
+    }
+
+    /**
+     * Reads a notepad answer into what the submit's template checks read (003 consumed read 7, response
+     * checks): an object whose {@code resultDefinitionId} and {@code autoPopulateBooleanResult} are UUIDs
+     * when present, whose flags are booleans when present, whose prompt choices each carry a non-blank
+     * {@code code} (no {@code ruleType} is read on a prompt) with duration bounds that are numbers or
+     * numeric strings, and whose child definitions each carry a non-blank {@code code} and a known
+     * {@code ruleType}.
+     */
+    private static NotepadDefinition submitDefinition(final JsonNode body) {
+        if (!body.isObject()) {
+            throw new UnreadableAnswerException();
+        }
+        return new NotepadDefinition(optionalUuid(body, DEFINITION_ID), flag(body, "nonStandaloneAncillaryResult"),
+                optionalUuid(body, "autoPopulateBooleanResult"), flag(body, "conditionalMandatory"),
+                flag(body, "excludedFromResults"),
+                array(body, "promptChoices").stream().map(NotepadDefinitionsClient::submitChoice).toList(),
+                array(body, "childResultDefinitions").stream().map(NotepadDefinitionsClient::submitChild).toList());
+    }
+
+    private static NotepadDefinition.PromptChoice submitChoice(final JsonNode choice) {
+        return new NotepadDefinition.PromptChoice(nonBlank(choice, CODE), text(choice, PROMPT_REF),
+                text(choice, "label"), text(choice, "type"), JsonFields.isTrue(choice, "hidden"),
+                JsonFields.isTrue(choice, "required"), JsonFields.isTrue(choice, "multipleAllowed"),
+                strings(choice, "fixedList"), bound(choice, "minLength"), bound(choice, "maxLength"),
+                bound(choice, "minValue"), bound(choice, "maxValue"), JsonFields.isTrue(choice, "futureDate"),
+                durationSequence(choice),
+                array(choice, "children").stream().map(NotepadDefinitionsClient::submitPart).toList());
+    }
+
+    private static NotepadDefinition.PromptPart submitPart(final JsonNode part) {
+        return new NotepadDefinition.PromptPart(text(part, CODE), text(part, PROMPT_REF), text(part, "label"),
+                text(part, "type"), text(part, "partName"), JsonFields.isTrue(part, "required"),
+                bound(part, "minLength"), bound(part, "maxLength"), numericBound(part, "minValue"),
+                numericBound(part, "maxValue"));
+    }
+
+    private static NotepadDefinition.ChildDefinition submitChild(final JsonNode child) {
+        final NotepadDefinition.RuleType ruleType;
+        try {
+            ruleType = NotepadDefinition.RuleType.fromValue(nonBlank(child, "ruleType"));
+        } catch (final IllegalArgumentException unknown) {
+            throw new UnreadableAnswerException();
+        }
+        return new NotepadDefinition.ChildDefinition(nonBlank(child, CODE), text(child, "shortCode"), ruleType,
+                strings(child, "childResultCodes"), JsonFields.isTrue(child, "excludedFromResults"));
+    }
+
+    /** A field that must be a non-blank string. */
+    private static String nonBlank(final JsonNode node, final String field) {
+        final JsonNode value = node.get(field);
+        if (value == null || !value.isString() || value.asString().isBlank()) {
+            throw new UnreadableAnswerException();
+        }
+        return value.asString();
+    }
+
+    /** A UUID when present; absent or null is none. */
+    private static UUID optionalUuid(final JsonNode node, final String field) {
+        final JsonNode value = node.get(field);
+        return value == null || value.isNull() ? null : uuid(node, field);
+    }
+
+    /** A boolean when present; absent or null is false. */
+    private static boolean flag(final JsonNode node, final String field) {
+        final JsonNode value = node.get(field);
+        if (value != null && !value.isNull() && !value.isBoolean()) {
+            throw new UnreadableAnswerException();
+        }
+        return value != null && value.asBoolean(false);
+    }
+
+    /** An array of strings when present; absent or null is empty. */
+    private static List<String> strings(final JsonNode node, final String field) {
+        final JsonNode value = node.get(field);
+        if (value != null && !value.isNull() && !value.isArray()) {
+            throw new UnreadableAnswerException();
+        }
+        final List<JsonNode> items = JsonFields.array(node, field);
+        if (items.stream().anyMatch(item -> !item.isString())) {
+            throw new UnreadableAnswerException();
+        }
+        return items.stream().map(JsonNode::asString).toList();
+    }
+
+    /** A bound as reference data sends it, a string or a number (as its text); absent or null is none. */
+    private static String bound(final JsonNode node, final String field) {
+        final JsonNode value = node.get(field);
+        final String bound;
+        if (value == null || value.isNull()) {
+            bound = null;
+        } else if (value.isString() || value.isNumber()) {
+            bound = value.asString();
+        } else {
+            throw new UnreadableAnswerException();
+        }
+        return bound;
+    }
+
+    /** A duration unit's bound: a number or a numeric string; a blank string, like an absent one, sets none. */
+    private static String numericBound(final JsonNode node, final String field) {
+        final String bound = bound(node, field);
+        if (bound != null && !bound.isBlank() && !NUMERIC.matcher(bound.trim()).matches()) {
+            throw new UnreadableAnswerException();
+        }
+        return bound;
+    }
+
+    /** {@code durationSequence} when present: a whole number, or a string of digits. */
+    private static Integer durationSequence(final JsonNode choice) {
+        final String sequence = bound(choice, "durationSequence");
+        if (sequence != null && !DIGITS.matcher(sequence).matches()) {
+            throw new UnreadableAnswerException();
+        }
+        return sequence == null ? null : Integer.valueOf(sequence);
+    }
+
+    private static CpDependencyException malformed() {
+        return new CpDependencyException(DEPENDENCY, CpDependencyException.Kind.BAD_RESPONSE, HTTP_OK,
+                "reference data answered with a notepad definition the template checks cannot read");
     }
 
     private static String text(final JsonNode node, final String field) {
