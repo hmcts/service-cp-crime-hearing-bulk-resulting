@@ -200,6 +200,26 @@ class OutcomeRulesTest {
             assertThat(OutcomeRules.judge(attendanceEvent(att(1, D1)), repeated))
                     .isEqualTo(new Decision.ConfirmAttendance(D1, 9));
         }
+
+        @Test
+        void judge_an_answer_not_recorded_with_no_defendant_pending_should_follow_the_last_confirmed_in_the_order_read() {
+            final HearingRowState afterD1 = row("IN_PROGRESS", null, Step.ATTENDANCE_SENT, 1, null, List.of(D1),
+                    attendanceId(D1));
+            final HearingRowState afterD2 = row("IN_PROGRESS", null, Step.ATTENDANCE_SENT, 1, null, List.of(D2),
+                    attendanceId(D2));
+            final HearingRowState noneConfirmed = row("IN_PROGRESS", null, Step.ATTENDANCE_SENT, 1, null, List.of(),
+                    "x");
+
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D2)), afterD1))
+                    .as("D2 comes after the last confirmed defendant, D1")
+                    .isEqualTo(new Decision.Wait(OutcomeRules.AWAITING_COMMAND));
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D1)), afterD2))
+                    .as("D1 comes before the last confirmed defendant, D2")
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_MOVED_ON));
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D2)), noneConfirmed))
+                    .as("no defendant pending or confirmed yet")
+                    .isEqualTo(new Decision.Wait(OutcomeRules.AWAITING_COMMAND));
+        }
     }
 
     @Nested
@@ -516,6 +536,21 @@ class OutcomeRulesTest {
                     .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_MOVED_ON));
             assertThat(OutcomeRules.judge(rejection, rowAt("IN_PROGRESS", null, Step.ATTENDANCE_SENT, 1, "x",
                     List.of()))).isEqualTo(new Decision.Wait(OutcomeRules.AWAITING_COMMAND));
+        }
+
+        @Test
+        void judge_an_answer_not_recorded_on_a_row_at_its_attempts_share_under_another_command_should_be_moved_on() {
+            final HearingRowState atShare = rowAt("IN_PROGRESS", null, Step.SHARE_SENT, 1, "y", List.of());
+            final HearingRowState atShareD2Unconfirmed = row("IN_PROGRESS", null, Step.SHARE_SENT, 1, null,
+                    List.of(D1), "y");
+
+            assertThat(OutcomeRules.judge(answer(OutcomeEventName.SHARE_RESULTS_FAILED, share(1)), atShare))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_MOVED_ON));
+            assertThat(OutcomeRules.judge(manage(share(1), "STATE", "201"), atShare))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_MOVED_ON));
+            assertThat(OutcomeRules.judge(attendanceEvent(att(1, D2)), atShareD2Unconfirmed))
+                    .as("an attendance not recorded as sent, the row at its attempt's share")
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_MOVED_ON));
         }
 
         @Test
