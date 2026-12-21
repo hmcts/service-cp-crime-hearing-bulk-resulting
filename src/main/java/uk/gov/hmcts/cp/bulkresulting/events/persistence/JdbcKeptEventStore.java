@@ -145,13 +145,17 @@ public class JdbcKeptEventStore implements KeptEventStore {
     }
 
     /**
-     * The receipt, in its own short transaction: the termination point reached before it commits. An
-     * event kept in ERROR has its row and batch read in that transaction for its line, written after.
+     * The receipt, in its own short transaction, bounded as each of 005's transactions is: a receipt
+     * waiting on another's uncommitted receipt of the same key fails at the lock timeout and is thrown,
+     * so the message is redelivered rather than holding the listener. The termination point is reached
+     * before it commits. An event kept in ERROR has its row and batch read in that transaction for its
+     * line, written after.
      */
     @Override
     public boolean keep(final KeptEvent event, final String errorReason) {
         final AtomicReference<OutcomeLogLine> line = new AtomicReference<>();
         final boolean kept = Boolean.TRUE.equals(transactions.execute(status -> {
+            TransientLockRetry.bound(jdbcClient, bounds);
             final boolean inserted = insert(event, errorReason);
             if (inserted && errorReason != null) {
                 line.set(inError(event, errorReason));

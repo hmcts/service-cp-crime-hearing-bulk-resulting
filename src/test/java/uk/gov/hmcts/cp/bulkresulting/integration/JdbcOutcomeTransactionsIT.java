@@ -47,13 +47,16 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.hmcts.cp.bulkresulting.batch.OutcomeRollup;
 import uk.gov.hmcts.cp.bulkresulting.events.Decision;
+import uk.gov.hmcts.cp.bulkresulting.events.EventIntake;
 import uk.gov.hmcts.cp.bulkresulting.events.HearingRowState;
 import uk.gov.hmcts.cp.bulkresulting.events.KeptEvent;
 import uk.gov.hmcts.cp.bulkresulting.events.KeptEventKey;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeBatchFacts;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeEventApplier;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeRules;
+import uk.gov.hmcts.cp.bulkresulting.events.ReceivedEvent;
 import uk.gov.hmcts.cp.bulkresulting.events.SharedReadClaim;
+import uk.gov.hmcts.cp.bulkresulting.events.jms.EnvelopeReader;
 import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcKeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcOutcomeTransactions;
 import uk.gov.hmcts.cp.bulkresulting.events.persistence.TransientLockRetry;
@@ -963,6 +966,55 @@ class JdbcOutcomeTransactionsIT {
 
         assertThat(retries).as("one retry after the 55P03").hasValue(1);
         assertThat(failureCount(key)).isOne();
+    }
+
+    @Test
+    void a_receipt_waiting_on_an_uncommitted_receipt_of_the_same_key_should_fail_at_its_lock_timeout_and_be_thrown()
+            throws Exception {
+        final UUID hearing = UUID.randomUUID();
+        atTheSave(hearing, "IN_PROGRESS", "");
+        final UUID eventId = UUID.randomUUID();
+        final JdbcKeptEventStore store = new JdbcKeptEventStore(jdbc, new TransactionTemplate(transactionManager),
+                Duration.ofMinutes(1), 5, new NoOpTerminationPoints(),
+                new TransientLockRetry.Bounds(Duration.ofMillis(300), Duration.ofSeconds(10)));
+        final EventIntake intake = new EventIntake((bulkId, hearingId, day) -> true, store,
+                mock(OutcomeEventApplier.class), new NoOpOutcomeEventObserver(), Clock.systemUTC(), Runnable::run);
+        final ReceivedEvent received = EnvelopeReader.read("""
+                {"_metadata": {"id": "%s", "name": "%s", "correlation": {"client": "%s"}}, "hearingId": "%s"}"""
+                .formatted(eventId, SAVED, PipelineRows.saveId(hearing), hearing));
+        final CountDownLatch inserted = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        try (ExecutorService other = Executors.newSingleThreadExecutor()) {
+            final Future<?> receiving = other.submit(() -> new TransactionTemplate(transactionManager)
+                    .executeWithoutResult(status -> {
+                        jdbc.sql("""
+                                        INSERT INTO bulk_event_inbox (event_id, event_name, correlation_id, bulk_id,
+                                                                      hearing_id, hearing_day, attempt, step)
+                                        VALUES (:e, :n, :c, :b, :h, DATE '2026-12-01', 1, 'save')""")
+                                .param("e", eventId).param("n", SAVED).param("c", PipelineRows.saveId(hearing))
+                                .param("b", BULK).param("h", hearing).update();
+                        inserted.countDown();
+                        try {
+                            release.await(30, TimeUnit.SECONDS);
+                        } catch (final InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                        }
+                        status.setRollbackOnly();
+                    }));
+            assertThat(inserted.await(10, TimeUnit.SECONDS)).isTrue();
+            final long started = System.nanoTime();
+
+            assertThatThrownBy(() -> intake.accept(received)).as("thrown to the listener, so redelivered")
+                    .satisfies(thrown -> assertThat(TransientLockRetry.transientLockFailure(thrown)).isTrue());
+
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(5));
+            release.countDown();
+            receiving.get(10, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+        }
+        assertThat(jdbc.sql("SELECT count(*) FROM bulk_event_inbox WHERE event_id = :e").param("e", eventId)
+                .query(Integer.class).single()).as("nothing kept; the redelivery keeps it").isZero();
     }
 
     private Map<String, Object> inbox(final KeptEventKey key) {
