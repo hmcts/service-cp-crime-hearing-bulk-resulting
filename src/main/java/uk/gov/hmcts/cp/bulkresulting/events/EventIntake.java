@@ -1,8 +1,10 @@
 package uk.gov.hmcts.cp.bulkresulting.events;
 
+import java.time.Clock;
 import java.util.Optional;
 import uk.gov.hmcts.cp.bulkresulting.events.port.IntakeLookup;
 import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
+import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
 
 /**
@@ -15,18 +17,25 @@ public class EventIntake {
     private final IntakeLookup lookup;
     private final KeptEventStore store;
     private final OutcomeEventApplier applier;
+    private final OutcomeEventObserver observer;
+    private final Clock clock;
 
     /**
      * Creates the intake.
      *
-     * @param lookup  the one read
-     * @param store   the kept events
-     * @param applier applies a kept event
+     * @param lookup   the one read
+     * @param store    the kept events
+     * @param applier  applies a kept event
+     * @param observer the telemetry hook, told of each message taken
+     * @param clock    this instance's clock, for the event's lag
      */
-    public EventIntake(final IntakeLookup lookup, final KeptEventStore store, final OutcomeEventApplier applier) {
+    public EventIntake(final IntakeLookup lookup, final KeptEventStore store, final OutcomeEventApplier applier,
+                       final OutcomeEventObserver observer, final Clock clock) {
         this.lookup = lookup;
         this.store = store;
         this.applier = applier;
+        this.observer = observer;
+        this.clock = clock;
     }
 
     /**

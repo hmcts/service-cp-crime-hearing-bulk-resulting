@@ -58,7 +58,18 @@ sweep after deployment with no manual step (T006's backlog case).
   (`@ConditionalOnMissingBean`). Seams: `{main}/events/port/OutcomeEventObserver.java` with every
   method of 007's hook-calls.md as a default no-op (`messageReceived(eventName, kept, lag)`,
   `writeLost()`, `finalChange(StatusChange, errorType, errorCode)`, `lateSuccess(StatusChange)`,
-  `parked(StatusChange)`, `confirmationApplied(step, sinceSent)`), `NoOpOutcomeEventObserver`
+  `parked(StatusChange)`, `confirmationApplied(step, sinceSent)`), `NoOpOutcomeEventObserver`.
+  Also red for T003's calls: `EventIntakeTest` (every message taken told with kept and lag, lag absent
+  with no `createdAt`), `OutcomeEventApplierTest` (`writeLost` once per lost compare-and-set) and
+  `EnvelopeReaderTest` (`_metadata.createdAt` read, absent or unreadable null, never a failure).
+  Further seams: `{main}/config/OutcomeEventsDefaultsAutoConfiguration.java` (an auto-configuration,
+  as 004's `PipelineDefaultsAutoConfiguration`, so a replacement always wins; the seam's bean has no
+  condition), `ReceivedEvent.createdAt` (a four-argument constructor kept), the intake taking the
+  observer and a `Clock`, the applier taking the observer. Red (`./gradlew test --tests
+  '*OutcomeEventsConfigurationTest' --tests '*EventIntakeTest' --tests '*OutcomeEventApplierTest'
+  --tests '*EnvelopeReaderTest' -Dtest.noFailFast=true`): 34 tests, 4 failed: the supplied observer
+  did not replace the default (`AssertionError`, the context refused the second definition), 2
+  `WantedButNotInvoked` (`messageReceived`, `writeLost`), 1 `AssertionFailedError` (`createdAt` null)
 - [ ] T003 Green: `NoOpOutcomeEventObserver` wired `@ConditionalOnMissingBean` in
   `{main}/config/OutcomeEventsConfiguration.java`; the intake calls `messageReceived` and the applier
   `writeLost` (no change to what they decide)

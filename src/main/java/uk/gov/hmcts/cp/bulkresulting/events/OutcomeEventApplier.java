@@ -3,6 +3,7 @@ package uk.gov.hmcts.cp.bulkresulting.events;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
+import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
 
 /**
@@ -18,16 +19,20 @@ public class OutcomeEventApplier {
 
     private final OutcomeTransactions transactions;
     private final KeptEventStore store;
+    private final OutcomeEventObserver observer;
 
     /**
      * Creates the applier.
      *
      * @param transactions the applying transactions
      * @param store        the kept events, for the failure count
+     * @param observer     the telemetry hook, told of each lost compare-and-set
      */
-    public OutcomeEventApplier(final OutcomeTransactions transactions, final KeptEventStore store) {
+    public OutcomeEventApplier(final OutcomeTransactions transactions, final KeptEventStore store,
+                               final OutcomeEventObserver observer) {
         this.transactions = transactions;
         this.store = store;
+        this.observer = observer;
     }
 
     /**

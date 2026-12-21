@@ -1,1 +1,2 @@
 uk.gov.hmcts.cp.bulkresulting.config.PipelineDefaultsAutoConfiguration
+uk.gov.hmcts.cp.bulkresulting.config.OutcomeEventsDefaultsAutoConfiguration

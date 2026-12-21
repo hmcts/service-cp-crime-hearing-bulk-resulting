@@ -1,5 +1,6 @@
 package uk.gov.hmcts.cp.bulkresulting.config;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -7,9 +8,33 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.mock.env.MockEnvironment;
+import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpOutcomeEventObserver;
+import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 
 class OutcomeEventsConfigurationTest {
+
+    private final ApplicationContextRunner runner = new ApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(OutcomeEventsDefaultsAutoConfiguration.class));
+
+    @Test
+    void with_no_observer_of_its_own_the_context_should_hold_the_no_op_default() {
+        runner.run(context -> assertThat(context).hasSingleBean(OutcomeEventObserver.class)
+                .getBean(OutcomeEventObserver.class).isInstanceOf(NoOpOutcomeEventObserver.class));
+    }
+
+    @Test
+    void a_supplied_observer_should_replace_the_default() {
+        final OutcomeEventObserver supplied = new OutcomeEventObserver() {
+        };
+
+        runner.withBean(OutcomeEventObserver.class, () -> supplied).run(context -> {
+            assertThat(context).hasSingleBean(OutcomeEventObserver.class);
+            assertThat(context.getBean(OutcomeEventObserver.class)).isSameAs(supplied);
+        });
+    }
 
     @ParameterizedTest
     @NullAndEmptySource

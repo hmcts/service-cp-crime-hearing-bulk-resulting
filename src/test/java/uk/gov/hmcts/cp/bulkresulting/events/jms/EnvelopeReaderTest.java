@@ -3,6 +3,7 @@ package uk.gov.hmcts.cp.bulkresulting.events.jms;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -21,6 +22,19 @@ class EnvelopeReaderTest {
         return """
                 {"_metadata": {"id": "%s", "name": "%s", "correlation": {"client": "corr"},
                                "context": {"user": "not-read"}}%s}""".formatted(ID, name, payload);
+    }
+
+    @Test
+    void the_created_time_should_be_read_for_the_lag_and_an_absent_or_unreadable_one_should_not_fail() {
+        final String created = """
+                {"_metadata": {"id": "%s", "name": "public.hearing.draft-result-saved", "createdAt": "%s"}}""";
+
+        assertThat(EnvelopeReader.read(created.formatted(ID, "2026-12-01T10:15:30.123Z")).createdAt())
+                .isEqualTo(Instant.parse("2026-12-01T10:15:30.123Z"));
+        assertThat(EnvelopeReader.read(created.formatted(ID, "2026-12-01T11:15:30+01:00")).createdAt())
+                .isEqualTo(Instant.parse("2026-12-01T10:15:30Z"));
+        assertThat(EnvelopeReader.read(created.formatted(ID, "yesterday")).createdAt()).isNull();
+        assertThat(EnvelopeReader.read(envelope("public.hearing.draft-result-saved", "")).createdAt()).isNull();
     }
 
     @Test

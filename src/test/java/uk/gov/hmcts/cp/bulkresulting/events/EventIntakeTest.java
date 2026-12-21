@@ -14,6 +14,10 @@ import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.DAY;
 import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.HEARING;
 import static uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineFixtures.attendanceId;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -21,12 +25,14 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import uk.gov.hmcts.cp.bulkresulting.events.port.IntakeLookup;
 import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
+import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 
 @ExtendWith(MockitoExtension.class)
 class EventIntakeTest {
 
     private static final String ATTENDANCE = "public.hearing.defendant-attendance-updated";
     private static final PayloadFields GOOD = new PayloadFields(false, HEARING, D1, DAY, null, null, null, null);
+    private static final Instant NOW = Instant.parse("2026-12-01T10:00:05Z");
 
     @Mock
     private IntakeLookup lookup;
@@ -34,9 +40,11 @@ class EventIntakeTest {
     private KeptEventStore store;
     @Mock
     private OutcomeEventApplier applier;
+    @Mock
+    private OutcomeEventObserver observer;
 
     private EventIntake intake() {
-        return new EventIntake(lookup, store, applier);
+        return new EventIntake(lookup, store, applier, observer, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
@@ -79,5 +87,20 @@ class EventIntakeTest {
                 new PayloadFields(true, HEARING, D1, null, null, null, null, null)));
 
         verify(applier, never()).apply(any());
+    }
+
+    @Test
+    void every_message_taken_should_be_told_with_whether_it_was_kept_and_its_lag() {
+        final Instant created = NOW.minusSeconds(5);
+        when(lookup.keeps(BULK, HEARING, DAY)).thenReturn(true);
+        when(store.keep(any(), isNull())).thenReturn(true).thenReturn(false);
+
+        intake().accept(new ReceivedEvent(UUID.randomUUID(), ATTENDANCE, "ui-session-1", GOOD, created));
+        intake().accept(new ReceivedEvent(UUID.randomUUID(), ATTENDANCE, attendanceId(D1), GOOD, created));
+        intake().accept(new ReceivedEvent(UUID.randomUUID(), ATTENDANCE, attendanceId(D1), GOOD, null));
+
+        verify(observer).messageReceived(ATTENDANCE, false, Duration.ofSeconds(5));
+        verify(observer).messageReceived(ATTENDANCE, true, Duration.ofSeconds(5));
+        verify(observer).messageReceived(ATTENDANCE, false, null);
     }
 }

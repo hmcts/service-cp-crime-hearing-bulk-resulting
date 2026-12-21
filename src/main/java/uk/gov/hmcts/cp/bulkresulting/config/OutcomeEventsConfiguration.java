@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.config;
 
 import jakarta.jms.ConnectionFactory;
+import java.time.Clock;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -22,6 +23,7 @@ import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcIntakeLookup;
 import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcKeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcOutcomeTransactions;
 import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
+import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.OutcomeSource;
 
 /**
@@ -103,14 +105,16 @@ public class OutcomeEventsConfiguration {
      * @param transactionManager the transaction manager
      * @param store              the kept events
      * @param events             the settings
+     * @param observer           the telemetry hook
      * @return the applier
      */
     @Bean
     public OutcomeEventApplier outcomeEventApplier(final JdbcClient jdbcClient,
                                                    final PlatformTransactionManager transactionManager,
-                                                   final KeptEventStore store, final OutcomeEventsProperties events) {
+                                                   final KeptEventStore store, final OutcomeEventsProperties events,
+                                                   final OutcomeEventObserver observer) {
         return new OutcomeEventApplier(new JdbcOutcomeTransactions(jdbcClient, new TransactionTemplate(transactionManager),
-                events.sweepInterval()), store);
+                events.sweepInterval()), store, observer);
     }
 
     /**
@@ -119,12 +123,13 @@ public class OutcomeEventsConfiguration {
      * @param jdbcClient the JDBC client
      * @param store      the kept events
      * @param applier    the applier
+     * @param observer   the telemetry hook
      * @return the intake
      */
     @Bean
     public EventIntake eventIntake(final JdbcClient jdbcClient, final KeptEventStore store,
-                                   final OutcomeEventApplier applier) {
-        return new EventIntake(new JdbcIntakeLookup(jdbcClient), store, applier);
+                                   final OutcomeEventApplier applier, final OutcomeEventObserver observer) {
+        return new EventIntake(new JdbcIntakeLookup(jdbcClient), store, applier, observer, Clock.systemUTC());
     }
 
     /**
