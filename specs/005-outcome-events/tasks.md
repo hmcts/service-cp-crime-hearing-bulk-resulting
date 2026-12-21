@@ -423,6 +423,12 @@ recorded; STE-42's waiting events carry on after deployment.
   `./gradlew build -Dtest.noFailFast=true` on `91edfc4`: exit 0; then `./gradlew jacocoTestReport` on the
   same commit: 188 result files, 1329 tests, 0 failed, 0 skipped; line 3793/3839, 98.8%; branch
   1537/1629, 94.4%
+  Decided 21 Dec 2026: a late success clears a SHARED_ELSEWHERE row's `shared_by` and `shared_at`
+  (data-model.md's row updated). Red (`1a4b01c`): `JdbcOutcomeTransactionsIT`
+  `a_late_success_on_a_shared_elsewhere_row_should_clear_who_shared_it_and_when`, 1 failed (`no_sharer`
+  false, expected true). Green (`085f8d1`): the late-success compare-and-set sets both to NULL. Full
+  `./gradlew build jacocoTestReport -Dtest.noFailFast=true` on `085f8d1`: exit 0, 1402 tests, 0 failed,
+  0 skipped; Checkstyle, PMD and the coverage gate passed; line 3884/3930, 98.8%; branch 1576/1666, 94.6%
 
 ## Phase 6: User Story 1 — STATE "207" (P1)
 

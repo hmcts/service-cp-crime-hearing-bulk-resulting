@@ -142,7 +142,7 @@ payload that differs from the correlation id's makes it ERROR `PAYLOAD_MISMATCH`
 | `next_attempt_at` (due time) | V2 | no | `now()` on a confirmation; null on a move to final or UNCONFIRMED |
 | `inflight_slot` | V3 | yes | cleared when the slot is freed |
 | `failure_code`, `failure_detail` | V1 | yes | set per the outcome table; cleared on a confirmation and on a late success |
-| `shared_by`, `shared_at` | V1 | no | SHARED_ELSEWHERE from a STATE "207" read; kept, not cleared, when a late success turns a SHARED_ELSEWHERE row SUCCESS (no spec line clears them; open for confirmation) |
+| `shared_by`, `shared_at` | V1 | no | SHARED_ELSEWHERE from a STATE "207" read; cleared when a late success turns a SHARED_ELSEWHERE row SUCCESS (decided 21 Dec 2026) |
 | `first_unconfirmed_at`, `last_unconfirmed_at` | **V4** | yes | on every park or late move to UNCONFIRMED: `last` = now, `first` = now if null. Kept on a later confirmation |
 | `updated_at` | V1 | no | `now()` on every change this feature makes (004's row contract) |
 
