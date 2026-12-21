@@ -853,6 +853,72 @@ class JdbcOutcomeTransactionsIT {
         assertThat(failureCount(key)).isOne();
     }
 
+    private void notDueFor(final KeptEventKey key, final String interval) {
+        jdbc.sql("UPDATE bulk_event_inbox SET reason = 'APPLY_FAILED', failure_count = 1, next_apply_at = now() + "
+                        + "CAST(:i AS interval) WHERE event_id = :e").param("i", interval).param("e", key.eventId())
+                .update();
+    }
+
+    @Test
+    void an_event_backing_off_should_not_be_applied_until_it_is_due() {
+        final UUID hearing = UUID.randomUUID();
+        atTheSave(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepSaved(hearing);
+        notDueFor(key, "1 minute");
+        final Map<String, Object> before = PipelineRows.read(jdbc, hearing);
+        final JdbcOutcomeTransactions transactions = observed(mock(OutcomeEventObserver.class));
+        final List<HearingRowState> judged = new ArrayList<>();
+
+        assertThat(transactions.applyOnce(key, (event, row) -> {
+            judged.add(row);
+            return new Decision.NoChange(OutcomeRules.ROW_MOVED_ON);
+        })).isEqualTo(OutcomeTransactions.Result.SKIPPED);
+        assertThat(judged).as("not judged while backing off").isEmpty();
+        assertThat(eventState(key)).isEqualTo("RECEIVED:APPLY_FAILED");
+        assertThat(failureCount(key)).isOne();
+        assertThat(PipelineRows.read(jdbc, hearing)).isEqualTo(before);
+
+        jdbc.sql("UPDATE bulk_event_inbox SET next_apply_at = now() - interval '1 second' WHERE event_id = :e")
+                .param("e", key.eventId()).update();
+        assertThat(transactions.applyOnce(key, (event, row) -> new Decision.NoChange(OutcomeRules.ROW_MOVED_ON)))
+                .isEqualTo(OutcomeTransactions.Result.DONE);
+        assertThat(eventState(key)).isEqualTo("APPLIED:ROW_MOVED_ON");
+        assertThat(failureCount(key)).isOne();
+    }
+
+    @Test
+    void a_claim_for_the_read_on_an_event_backing_off_should_be_refused_until_it_is_due() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        notDueFor(key, "1 minute");
+        final JdbcOutcomeTransactions transactions = observed(mock(OutcomeEventObserver.class));
+
+        assertThat(transactions.claimForRead(key)).as("backing off").isEmpty();
+        assertThat(claim(key)).containsEntry("read_claim_token", null).containsEntry("reason", "APPLY_FAILED");
+
+        jdbc.sql("UPDATE bulk_event_inbox SET next_apply_at = now() - interval '1 second' WHERE event_id = :e")
+                .param("e", key.eventId()).update();
+        assertThat(transactions.claimForRead(key)).as("due").isPresent();
+    }
+
+    @Test
+    void a_wait_set_by_an_application_with_no_claim_should_clear_an_expired_claim() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        final JdbcOutcomeTransactions transactions = observed(mock(OutcomeEventObserver.class));
+        claimed(transactions, key);
+        jdbc.sql("UPDATE bulk_event_inbox SET next_apply_at = now() - interval '1 second' WHERE event_id = :e")
+                .param("e", key.eventId()).update();
+
+        assertThat(transactions.applyOnce(key, (event, row) -> new Decision.Wait(OutcomeRules.AWAITING_COMMAND)))
+                .isEqualTo(OutcomeTransactions.Result.DONE);
+
+        assertThat(claim(key)).containsEntry("state", "RECEIVED").containsEntry("reason", "AWAITING_COMMAND")
+                .containsEntry("read_claim_token", null);
+    }
+
     @Test
     void a_recording_judged_on_a_row_since_changed_should_be_lost_and_keep_the_claim() {
         final UUID hearing = UUID.randomUUID();

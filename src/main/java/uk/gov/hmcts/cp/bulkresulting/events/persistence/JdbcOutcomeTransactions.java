@@ -134,8 +134,8 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
     }
 
     /**
-     * The claim (005 plan.md, STATE "207"): only an event still RECEIVED and held by no live claim is
-     * taken; it is left RECEIVED {@code READ_CLAIMED} with a new token and not due until the claim
+     * The claim (005 plan.md, STATE "207"): only an event still RECEIVED and due is taken (no live claim,
+     * and no back-off or wait another application set); it is left RECEIVED {@code READ_CLAIMED} with a new token and not due until the claim
      * expires, so neither the sweep nor another instance reads meanwhile, and an instance that stops
      * during the read leaves the claim to expire. The inner join to the batch finds its row: a claim
      * follows only an {@code applyOnce} that read the hearing row joined to that batch ({@code single()},
@@ -151,7 +151,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                                SET read_claim_token = :token, reason = 'READ_CLAIMED',
                                    next_apply_at = now() + :claimMillis * interval '1 millisecond'
                              WHERE event_id = :eventId AND event_name = :eventName AND state = 'RECEIVED'
-                               AND (read_claim_token IS NULL OR next_apply_at <= now())
+                               AND next_apply_at <= now()
                             RETURNING bulk_id, hearing_id)
                         SELECT c.hearing_id, b.hearing_date, b.created_by
                         FROM claimed c JOIN bulk_resulting b ON b.bulk_id = c.bulk_id""")
@@ -240,14 +240,18 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
         };
     }
 
-    /** The kept event, RECEIVED and, when recording a read's answer, still held by that claim. */
+    /**
+     * The kept event, RECEIVED and due (its back-off, wait or another application's read claim over) or,
+     * when recording a read's answer, still held by that claim, whether or not its deadline has passed.
+     */
     private Optional<KeptEvent> lockEvent(final KeptEventKey key, final Optional<UUID> claimToken) {
         return jdbcClient.sql("""
                         SELECT event_id, event_name, correlation_id, payload_hearing_id, payload_defendant_id,
                                payload_hearing_day, error_type, error_code, last_updated_version
                         FROM bulk_event_inbox
                         WHERE event_id = :eventId AND event_name = :eventName AND state = 'RECEIVED'
-                          AND (CAST(:token AS uuid) IS NULL OR read_claim_token = CAST(:token AS uuid))
+                          AND ((CAST(:token AS uuid) IS NULL AND next_apply_at <= now())
+                               OR read_claim_token = CAST(:token AS uuid))
                         FOR UPDATE SKIP LOCKED""")
                 .param(EVENT_ID, key.eventId())
                 .param(EVENT_NAME, key.eventName())
@@ -325,7 +329,9 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
             case Decision.Wait wait -> {
                 jdbcClient.sql("""
                                 UPDATE bulk_event_inbox
-                                   SET reason = :reason, next_apply_at = now() + :sweepMillis * interval '1 millisecond'
+                                   SET reason = :reason, next_apply_at = now() + :sweepMillis * interval '1 millisecond',
+                                       read_claim_token = CASE WHEN next_apply_at <= now() THEN NULL
+                                                               ELSE read_claim_token END
                                  WHERE event_id = :eventId AND event_name = :eventName""")
                         .param("reason", wait.reason())
                         .param("sweepMillis", sweepInterval.toMillis())
