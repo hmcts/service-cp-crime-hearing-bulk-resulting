@@ -17,6 +17,11 @@ public interface TerminationPoints {
         AFTER_RECEIPT_BEFORE_ACKNOWLEDGEMENT,
         /** An application's writes made, its transaction not yet committed. */
         DURING_APPLICATION,
+        /**
+         * The STATE "207" read answered and its recording's row read, its compare-and-set not yet made. A
+         * pause point for tests only (a row moved here loses the compare-and-set); not a stopping point.
+         */
+        BEFORE_RECORDING_COMPARE_AND_SET,
         /** The STATE "207" read answered and its recording's writes made, not yet committed. */
         AFTER_SHARED_READ,
         /** An application committed, nothing after it done. */

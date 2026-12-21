@@ -25,6 +25,10 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,7 +37,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -43,6 +49,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.hmcts.cp.bulkresulting.config.OutcomeEventsConfiguration;
 import uk.gov.hmcts.cp.bulkresulting.events.jms.HearingOutcomeListener;
+import uk.gov.hmcts.cp.bulkresulting.events.port.TerminationPoints;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ResultLineIds;
 import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
@@ -71,6 +78,7 @@ class SharedReadIT {
     private static final UUID CLERK = UUID.fromString("99999999-9999-4999-8999-999999999991");
     private static final int SLOT = 3;
     private static final String IN_PROGRESS = "IN_PROGRESS";
+    private static final RecordingPause RECORDING_PAUSE = new RecordingPause();
     /** D1 with O1 under the first case, D2 with O2 under the second. */
     private static final String TWO_OFFENCES = """
             [{"caseId": "c0000000-0000-4000-8000-000000000001",
@@ -109,6 +117,7 @@ class SharedReadIT {
 
     @BeforeEach
     void reset() {
+        RECORDING_PAUSE.disarm();
         WIREMOCK.resetAll();
         PipelineRows.clear(jdbc);
         PipelineRows.batch(jdbc, "NOT_PRESENT");
@@ -391,7 +400,7 @@ class SharedReadIT {
     }
 
     @Test
-    void the_read_should_be_made_once_under_the_claim_and_a_row_changed_meanwhile_judged_with_the_same_answer() {
+    void the_read_should_be_made_once_under_the_claim_and_a_row_changed_during_the_read_judged_with_the_same_answer() {
         final UUID hearing = UUID.randomUUID();
         sentShare(hearing, IN_PROGRESS, "");
         WIREMOCK.stubFor(get(urlPathEqualTo(path(hearing))).willReturn(okJson(lines(thisBatchs(hearing, O1),
@@ -413,6 +422,37 @@ class SharedReadIT {
         assertThat(row(hearing)).containsEntry("status", "SUCCESS").containsEntry("row_version", before + 2);
     }
 
+    /**
+     * The row moved inside the recording's own transaction, after its row version was read and before
+     * the hearing-row compare-and-set: the compare-and-set is lost, the transaction rolled back with the
+     * claim still held, and the event recorded again with the same answer and no second read.
+     */
+    @Test
+    void a_row_moved_inside_the_recording_should_lose_the_compare_and_set_and_be_recorded_again_with_the_same_answer()
+            throws Exception {
+        final UUID hearing = UUID.randomUUID();
+        sentShare(hearing, IN_PROGRESS, "");
+        answers(hearing, lines(thisBatchs(hearing, O1), thisBatchs(hearing, O2)));
+        final int before = (Integer) row(hearing).get("row_version");
+        final UUID eventId = UUID.randomUUID();
+        RECORDING_PAUSE.arm();
+        try {
+            publish207(eventId, hearing);
+            assertThat(RECORDING_PAUSE.pointReached.await(PATIENCE.toSeconds(), TimeUnit.SECONDS)).isTrue();
+            assertThat(kept(eventId)).containsEntry("state", "RECEIVED").containsEntry("reason", "READ_CLAIMED");
+            jdbc.sql("UPDATE bulk_resulting_hearing SET row_version = row_version + 1 WHERE hearing_id = :h")
+                    .param("h", hearing).update();
+        } finally {
+            RECORDING_PAUSE.released.countDown();
+        }
+
+        applied(eventId, "CHANGED");
+        readOnceAsTheSubmitter(hearing);
+        assertThat(RECORDING_PAUSE.recordings).as("the lost recording and the one that committed").hasValue(2);
+        assertThat(row(hearing)).containsEntry("status", "SUCCESS").containsEntry("row_version", before + 2);
+        assertThat(batch()).startsWith("COMPLETED");
+    }
+
     @Test
     void a_failed_read_should_be_logged_once_without_its_body_or_the_submitter() {
         final UUID hearing = UUID.randomUUID();
@@ -432,5 +472,51 @@ class SharedReadIT {
         assertThat(logged).noneMatch(line -> line.contains(BODY_MARKER))
                 .noneMatch(line -> line.contains(USER.toString()))
                 .noneMatch(line -> line.contains(PipelineRows.shareId(hearing)));
+    }
+
+    /** Supplies the pausing termination points to the suite's context. */
+    @TestConfiguration
+    static class RecordingPauseConfiguration {
+
+        @Bean
+        TerminationPoints terminationPoints() {
+            return RECORDING_PAUSE;
+        }
+    }
+
+    /** Pauses the first recording reached once armed, after its row read and before its compare-and-set. */
+    private static final class RecordingPause implements TerminationPoints {
+
+        private final AtomicBoolean armed = new AtomicBoolean();
+        private final AtomicInteger recordings = new AtomicInteger();
+        private volatile CountDownLatch pointReached = new CountDownLatch(1);
+        private volatile CountDownLatch released = new CountDownLatch(0);
+
+        void arm() {
+            pointReached = new CountDownLatch(1);
+            released = new CountDownLatch(1);
+            recordings.set(0);
+            armed.set(true);
+        }
+
+        void disarm() {
+            armed.set(false);
+            released.countDown();
+        }
+
+        @Override
+        public void reached(final Point point) {
+            if (point == Point.BEFORE_RECORDING_COMPARE_AND_SET) {
+                recordings.incrementAndGet();
+                if (armed.compareAndSet(true, false)) {
+                    pointReached.countDown();
+                    try {
+                        released.await(PATIENCE.toSeconds(), TimeUnit.SECONDS);
+                    } catch (final InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
+        }
     }
 }

@@ -232,6 +232,9 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
             Applied attempt = new Applied(Result.SKIPPED, null);
             if (event.isPresent()) {
                 final HearingRowState row = readRow(event.get().correlationId());
+                if (claimToken.isPresent()) {
+                    terminationPoints.reached(TerminationPoints.Point.BEFORE_RECORDING_COMPARE_AND_SET);
+                }
                 final Decision decision = judge.apply(event.get(), row);
                 final Result result = record(key, decision, event.get(), row);
                 attempt = new Applied(result, null);

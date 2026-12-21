@@ -429,7 +429,10 @@ tasks.md against the task that made it.
   `@ConditionalOnMissingBean`), names six points: `BEFORE_RECEIPT_COMMIT`,
   `AFTER_RECEIPT_BEFORE_ACKNOWLEDGEMENT`, `DURING_APPLICATION`, `AFTER_SHARED_READ`,
   `AFTER_APPLICATION_COMMIT` and `BEFORE_FAILURE_COUNT`. Production binds the no-op; only
-  `OutcomeResilienceIT` supplies a bean, which stops the instance at the named point.
+  `OutcomeResilienceIT` supplies a bean, which stops the instance at the named point. A seventh,
+  `BEFORE_RECORDING_COMPARE_AND_SET` (a STATE "207" recording's row read, its compare-and-set not yet
+  made), is a pause point for tests only: `SharedReadIT` pauses there to move the row and show the
+  recording lose its compare-and-set and record again with the same answer.
 - **The read-claim start-up check**. `OutcomeEventsConfiguration.requireReadClaim` refuses start-up
   unless `bulkresulting.events.read-claim` exceeds 004's connect plus read timeout, so a claim outlasts
   one read.
