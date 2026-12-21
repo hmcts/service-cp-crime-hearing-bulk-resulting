@@ -227,7 +227,7 @@ public class JdbcKeptEventStore implements KeptEventStore {
         });
         counted.filter(made -> ERROR.equals(made.state()))
                 .ifPresent(made -> failedRepeatedly(key, made).writeTo(LOGGER));
-        return counted.map(Counted::state).orElseGet(() -> stillReceived(key) ? NOT_COUNTED : "SETTLED");
+        return counted.map(Counted::state).orElseGet(() -> stillReceived(key) ? NOT_COUNTED : SETTLED);
     }
 
     /** Whether the event is still RECEIVED: a count that matched nothing then left another application's claim. */

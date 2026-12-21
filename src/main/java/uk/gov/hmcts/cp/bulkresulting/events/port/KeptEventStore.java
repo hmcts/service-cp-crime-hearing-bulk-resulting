@@ -12,6 +12,9 @@ public interface KeptEventStore {
     /** What {@link #countFailure} answers when it counted nothing because another application holds the event. */
     String NOT_COUNTED = "NOT_COUNTED";
 
+    /** What {@link #countFailure} answers when it counted nothing because the event is no longer RECEIVED. */
+    String SETTLED = "SETTLED";
+
     /**
      * Keeps an event RECEIVED, or ERROR with a reason when it failed the receipt checks; a redelivery
      * or replay finds the key and changes nothing.
@@ -32,7 +35,7 @@ public interface KeptEventStore {
      * @param key        the event
      * @param claimToken the read claim token the failed application held, if any
      * @return the state the event is left in; {@link #NOT_COUNTED} when another application holds it,
-     *     or {@code SETTLED} when it is no longer RECEIVED
+     *     or {@link #SETTLED} when it is no longer RECEIVED
      */
     String countFailure(KeptEventKey key, Optional<UUID> claimToken);
 

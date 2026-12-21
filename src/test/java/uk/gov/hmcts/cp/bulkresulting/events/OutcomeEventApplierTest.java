@@ -96,6 +96,11 @@ class OutcomeEventApplierTest {
     }
 
     private static List<ILoggingEvent> countedLines(final Runnable work) {
+        return applierLines(work).stream().filter(line -> line.getFormattedMessage().contains("counted as failed"))
+                .toList();
+    }
+
+    private static List<ILoggingEvent> applierLines(final Runnable work) {
         final Logger logger = (Logger) LoggerFactory.getLogger(OutcomeEventApplier.class);
         final ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
@@ -105,8 +110,7 @@ class OutcomeEventApplierTest {
         } finally {
             logger.detachAppender(appender);
         }
-        return appender.list.stream().filter(line -> line.getFormattedMessage().contains("counted as failed"))
-                .toList();
+        return List.copyOf(appender.list);
     }
 
     @Test
@@ -136,6 +140,21 @@ class OutcomeEventApplierTest {
         final OutcomeEventApplier applier = new OutcomeEventApplier(transactions, store, observer, queries);
 
         assertThat(countedLines(() -> applier.apply(KEY))).isEmpty();
+    }
+
+    @Test
+    void a_failure_on_an_event_already_settled_should_be_logged_at_info_as_settled_not_as_counted() {
+        when(transactions.applyOnce(eq(KEY), any())).thenThrow(new IllegalStateException("database"));
+        when(store.countFailure(KEY, Optional.empty())).thenReturn(KeptEventStore.SETTLED);
+        final OutcomeEventApplier applier = new OutcomeEventApplier(transactions, store, observer, queries);
+
+        final List<ILoggingEvent> lines = applierLines(() -> applier.apply(KEY));
+
+        assertThat(lines).noneMatch(line -> line.getFormattedMessage().contains("counted as failed"));
+        assertThat(lines).filteredOn(line -> line.getFormattedMessage().contains("already settled")).singleElement()
+                .satisfies(line -> assertThat(line.getLevel()).isEqualTo(Level.INFO))
+                .satisfies(line -> assertThat(line.getFormattedMessage()).isEqualTo(
+                        "Kept event failure not counted, the event is already settled: event=" + KEY.eventName()));
     }
 
     @Nested

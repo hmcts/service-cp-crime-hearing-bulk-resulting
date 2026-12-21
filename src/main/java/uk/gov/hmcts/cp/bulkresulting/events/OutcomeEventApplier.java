@@ -74,6 +74,9 @@ public class OutcomeEventApplier {
                 // Another application holds the event (a live read claim): its outcome is that one's.
                 LOGGER.info("Kept event failure not counted, another application holds it: event={}",
                         key.eventName());
+            } else if (KeptEventStore.SETTLED.equals(state)) {
+                // Another application settled the event meanwhile: there is no failure of it left to count.
+                LOGGER.info("Kept event failure not counted, the event is already settled: event={}", key.eventName());
             } else if (KeptEventState.ERROR.name().equals(state)) {
                 // The store has written the one WARN line about an event made ERROR (FR-010).
                 LOGGER.info(COUNTED_AS_FAILED, key.eventName(), state);
