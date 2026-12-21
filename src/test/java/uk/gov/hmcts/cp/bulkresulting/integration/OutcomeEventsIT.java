@@ -504,6 +504,23 @@ class OutcomeEventsIT {
         }
 
         @Test
+        void a_draft_saved_for_a_recorded_save_with_no_version_read_should_be_counted_and_write_nothing() {
+            final UUID hearing = UUID.randomUUID();
+            waitingOnSave(hearing, "IN_PROGRESS", "version_read = NULL");
+            final Map<String, Object> before = PipelineRows.read(jdbc, hearing);
+            final UUID eventId = UUID.randomUUID();
+
+            publish(eventId, SAVED, PipelineRows.saveId(hearing), savedPayload(hearing));
+
+            await().atMost(PATIENCE).until(() -> keptCount() == 1 && jdbc.sql(
+                            "SELECT failure_count FROM bulk_event_inbox WHERE event_id = :e").param("e", eventId)
+                    .query(Integer.class).single() == 1);
+            assertThat(kept(eventId).get("state")).isNotEqualTo("APPLIED");
+            assertThat(PipelineRows.read(jdbc, hearing)).isEqualTo(before);
+            assertThat(owner(hearing)).isEmpty();
+        }
+
+        @Test
         void a_save_whose_draft_saved_never_arrives_should_record_no_ownership_and_stay_hidden() {
             final UUID hearing = UUID.randomUUID();
             waitingOnSave(hearing, "UNCONFIRMED", "next_attempt_at = NULL, first_unconfirmed_at = now(), "
