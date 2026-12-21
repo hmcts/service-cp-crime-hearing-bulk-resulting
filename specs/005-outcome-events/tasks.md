@@ -738,7 +738,7 @@ recorded; STE-42's waiting events carry on after deployment.
   keeping any string as a rule id and the shared-results client logging the answer's body at DEBUG
   (2 of 3 failed: the free-text `rulesEvaluated` stored, expected 0; the body marker in a log line); the
   ERROR line also logging the correlation id (1 failed: a defendant id and a correlation id in a log
-  line). No gap, so no production change
+  line). No gap, so no production change (`d64ecfd`)
 - [x] T020 Pins: `{test}/integration/MigrationV4IT.java`: V4 over V3 with rows present; V1 to V4
   from empty, then a VALIDATION_FAILED outcome and a confirmed-save ownership write; the previous
   release's queries run against V4 (Principle VIII)
@@ -766,7 +766,7 @@ recorded; STE-42's waiting events carry on after deployment.
   `SKIPPED` state and bumping every `version_written`, and the park writing TECHNICAL_FAILURE (3 of 3
   failed: the state check not the enum; `bulk_draft_owner` changed by the upgrade; the parked row
   TECHNICAL_FAILURE, expected UNCONFIRMED); V4 giving `first_unconfirmed_at` a default of `now()`
-  (1 failed: the new columns set on 4 rows, expected 0). No gap, so no production change
+  (1 failed: the new columns set on 4 rows, expected 0). No gap, so no production change (`d27507b`)
 
 ## Phase 9: End to end
 
@@ -797,7 +797,10 @@ recorded; STE-42's waiting events carry on after deployment.
   -Dtest.noFailFast=true checkstyleTest pmdTest`: 1 test, 0 failed; Checkstyle and PMD clean), so it is
   a pin, shown to fail under temporary mutations reverted before the commit: search's shared-by-bulk
   statuses without SUCCESS (the hearing still listed after the share); the confirmed save writing no
-  ownership record (the record empty, expected one). No production change
+  ownership record (the record empty, expected one). No production change (`2f09c9a`). Full build on
+  `2f09c9a` (`./gradlew build -Dtest.noFailFast=true`): exit 0; Checkstyle, PMD and the coverage gate
+  green; then `./gradlew jacocoTestReport` on the same commit: 199 result files, 1436 tests, 0 failed,
+  0 skipped; line 99.02% (3923 of 3962), branch 94.80% (1585 of 1672)
 
 ## Phase 10: Polish
 
