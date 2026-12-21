@@ -10,12 +10,13 @@ import tools.jackson.databind.JsonNode;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Courts;
+import uk.gov.hmcts.cp.bulkresulting.submit.port.CourtCentres;
 
 /**
  * Maps an OU code to its court centre id and courtroom names, from reference data's
  * {@code GET /courtrooms?oucode=}.
  */
-public class ReferenceDataClient implements Courts {
+public class ReferenceDataClient implements Courts, CourtCentres {
 
     /** Short name used in logs and errors. */
     public static final String DEPENDENCY = Courts.DEPENDENCY;
@@ -46,6 +47,18 @@ public class ReferenceDataClient implements Courts {
         query.put("oucode", ouCode);
         return http.getJson(DEPENDENCY, http.uri(PATH, query), ACCEPT, caller)
                 .flatMap(body -> toCourt(ouCode, JsonFields.array(body, "organisationunits")));
+    }
+
+    /**
+     * The OU code of a court centre (003 consumed read 2).
+     *
+     * @param courtCentreId the court centre
+     * @param caller        the submitter
+     * @return the OU code, or empty when reference data has none
+     */
+    @Override
+    public Optional<String> ouCode(final UUID courtCentreId, final CallerContext caller) {
+        return Optional.empty();
     }
 
     private static Optional<Court> toCourt(final String ouCode, final List<JsonNode> units) {

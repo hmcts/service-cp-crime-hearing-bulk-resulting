@@ -48,13 +48,17 @@ Each read goes through `CpHttpClient` as the submitter (`CJSCPPUID` unchanged,
 mapping: no answer after the retries → 503 `DEPENDENCY_UNAVAILABLE`; 401/403 → 403
 `DEPENDENCY_ACCESS_DENIED`; any other error or a malformed body → 502 `DEPENDENCY_FAILED`.
 
-- [ ] T002 [P] Red: organisation unit by id (consumed read 2) in `{test}/cp/ReferenceDataClientSubmitTest.java`
+- [x] T002 [P] Red: organisation unit by id (consumed read 2) in `{test}/cp/ReferenceDataClientSubmitTest.java`
   (WireMock): path `/referencedata-query-api/query/api/rest/referencedata/organisation-units/{id}`,
   Accept `application/vnd.referencedata.query.organisation-unit+json`, headers passed through; 404 or
   a 200 without `oucode` → absent; a blank or non-string `oucode` or a non-object body → 502; 401,
   403 → 403; 408, 429, 503, 504 and a reset after the retries → 503; 500 → 502. Seams:
   `{main}/submit/port/CourtCentres.java` (`Optional<String> ouCode(UUID courtCentreId, CallerContext)`),
-  `ReferenceDataClient.ouCode` returning empty
+  `ReferenceDataClient.ouCode` returning empty. Red (`./gradlew test --tests '*ReferenceDataClientSubmitTest'
+  -Dtest.noFailFast=true`): 18 tests, 15 failed, each on an assertion (`Expecting actual:
+  Optional.empty to contain "B01ZZ00"`; `Expecting code to raise a throwable.` for every malformed
+  body and failure status); the 404 and the two answers without `oucode` passed against the seam
+  (pins)
 - [ ] T003 Green: `ReferenceDataClient.ouCode` with `getJsonOrAbsent`; quote the green run
 - [ ] T004 [P] Red: hearing facts for the court checks (consumed read 3) in
   `{test}/cp/HearingClientTest.java`: `courtCentre.id` and every `hearingDays[].sittingDay`'s first
