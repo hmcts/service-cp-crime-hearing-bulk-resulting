@@ -313,7 +313,11 @@ recorded; STE-42's waiting events carry on after deployment.
   setting `first_unconfirmed_at` if unset and `last_unconfirmed_at` now, tells `parked`, then frees the
   slot (`OutcomeRollup.freeSlot`, new, over 004's `BatchRollup.freeSlot` with the same predicate) with
   no roll-up. 004's send path, `BatchRollup` and `BatchLocks` are unchanged. Green (the red command):
-  136 tests, 0 failed; Checkstyle and PMD clean
+  136 tests, 0 failed; Checkstyle and PMD clean (`4aa33e1`). Full `./gradlew build
+  -Dtest.noFailFast=true` on `4aa33e1`: exit 0; then `./gradlew jacocoTestReport` on the same commit
+  (results and report left in `build/`): 186 result files, 1303 tests, 0 failed, 0 skipped; Checkstyle,
+  PMD and the coverage gate passed; line 3765/3815, 98.7%; branch 1520/1618, 93.9% (the report holds
+  `RejectionMapping` and `recordedRejection`)
 
 ## Phase 5: User Story 1 — a bulk-shared hearing is recorded as shared (P1)
 
