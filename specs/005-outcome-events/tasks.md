@@ -937,6 +937,13 @@ recorded; STE-42's waiting events carry on after deployment.
   added; no tool attribution in any commit. 004's package `batch` changed only by the two recorded
   refactors (`e63b072`, `2c424e9`) and the new `OutcomeRollup`; `pipeline` is unchanged. Pushed to
   `dev/005-outcomes`; PR #35 into `main`.
+  After the PR's first CI run: `OutcomeConcurrencyIT`'s joint case timed out on the two-core runner,
+  because its loops ran on the common pool (one thread there); reproduced locally with
+  `-Djava.util.concurrent.ForkJoinPool.common.parallelism=1`, fixed by giving the suite its own
+  threads (`6db2889`), then passing under the same setting. SonarCloud's one bug (an `Optional.get` in
+  `JdbcKeptEventStore`'s failure count) rewritten without it (`72903da`). Full `./gradlew clean build
+  jacocoTestReport -Dtest.noFailFast=true` on `72903da`: exit 0, 1479 tests, 0 failed, 0 skipped;
+  line 4051/4085, 99.2%; branch 1642/1729, 95.0%.
 
 ## Not in this feature's build
 
