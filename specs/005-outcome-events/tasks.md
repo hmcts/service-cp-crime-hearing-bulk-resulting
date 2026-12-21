@@ -814,7 +814,7 @@ recorded; STE-42's waiting events carry on after deployment.
 
 ## Phase 10: Polish
 
-- [ ] T022 Red: `OutcomeEventsIT` group `Logging`: an event ending ERROR is logged once at WARN with
+- [x] T022 Red: `OutcomeEventsIT` group `Logging`: an event ending ERROR is logged once at WARN with
   event id and name, bulkId (or `batchRef` when withheld) and hearing id (FR-010; today only the name
   and reason are logged); each outcome's line carries the FR-025 fields (event name and id, bulkId or
   `batchRef`, hearing id, attempt, step, command reference, statuses, failure code, hearing's type
@@ -822,6 +822,28 @@ recorded; STE-42's waiting events carry on after deployment.
   correlation id as received, a user id or name, `error.reason` text or a defendant id;
   `failure_detail` holds only the fixed keys; no hearing command path is called by any 005 suite
   (FR-026)
+  As written: `OutcomeEventsIT$Logging` (4), each line read by its MDC as 007's telemetry contract
+  names the fields (`eventId`, `eventName`, `bulkId` or `batchRef`, `hearingId`, `step`, `attempt`,
+  `commandRef`, `fromStatus`, `toStatus`, `failureCode`, `hearingErrorType`, `hearingErrorCode`); the
+  lines about an event are those whose MDC `eventId` names it. An attendance kept ERROR
+  `PAYLOAD_MISMATCH` at receipt: one line, WARN, `Kept event in ERROR`, with its name, bulkId, hearing,
+  step and attempt, no `batchRef`. A share-results-failed failing its roll-up to the limit on a batch
+  whose bulkId is withheld: ERROR `FAILED_REPEATEDLY`, one line, WARN, by `batchRef` with no `bulkId`,
+  `commandRef` `batchRef:hearing:day:1:share`, and no line holding the bulkId. Five outcomes: a save's
+  STATE 201 (NOT_ELIGIBLE `SAVE_RESULTS_NOT_PERMITTED`, type and code logged), a share's STATE 999
+  (TECHNICAL_FAILURE `UNRECOGNISED_HEARING_ERROR`, no type or code), a share's VERSION 102 (UNCONFIRMED
+  `CONFLICT_PENDING`, type and code), an attendance confirmed (`commandRef` `bulkId:hearing:day:1:att:1`,
+  the defendant's position) and a share success (SUCCESS): one INFO line each, with both statuses; no
+  line holds a correlation id as received, the submitter's id, a defendant id or the `error.reason`
+  text; every `failure_detail` is `key=value` pairs of the fixed keys; no hearing command sent. A share
+  success on a withheld batch: `batchRef` in place of `bulkId`, in the `commandRef` too. Test support:
+  `CapturedLogs.capture()` fixes each event's MDC on the logging thread (`prepareForDeferredProcessing`;
+  read later, the MDC would be the reading thread's) and waits for quiet; `OutcomePrivacyIT`'s appender
+  now fixes the MDC the same way, so its scan of the MDC sees what the listener threads put there (a
+  strengthening: before, it read the test thread's empty MDC). Red (`./gradlew test --tests
+  '*OutcomeEventsIT' --tests '*OutcomePrivacyIT' -Dtest.noFailFast=true`): 56 tests, 4 failed, each
+  `AssertionError` `[one line about the event] Expected size: 1 but was: 0` (no line carries the
+  event's id); every other case of both suites passed. Checkstyle and PMD on the tests clean
 - [ ] T023 Green: the log lines and MDC fields in `JdbcKeptEventStore` and `JdbcOutcomeTransactions`
 - [ ] T024 Docs: `events/package-info.java` and `OutcomeRules` javadoc (rules 7 to 9 and the outcome
   table built; `RULE_NOT_BUILT` kept only as a historic reason); plan.md "as built" notes (the

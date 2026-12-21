@@ -51,6 +51,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.hmcts.cp.bulkresulting.events.jms.HearingOutcomeListener;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ResultLineIds;
+import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
@@ -260,7 +261,7 @@ class OutcomePrivacyIT {
      * meanwhile, on any thread: message, arguments, MDC, key-value pairs and the throwable chain.
      */
     private static List<String> logged(final Runnable block) {
-        final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        final ListAppender<ILoggingEvent> appender = new CapturedLogs.MdcFixingAppender();
         final Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
         final Logger service = (Logger) LoggerFactory.getLogger("uk.gov.hmcts.cp.bulkresulting");
         final Level level = service.getLevel();

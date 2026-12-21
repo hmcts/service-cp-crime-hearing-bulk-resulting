@@ -17,6 +17,8 @@ import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D1;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D2;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.attendanceId;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.spi.ILoggingEvent;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import jakarta.jms.ConnectionFactory;
 import jakarta.jms.TextMessage;
@@ -27,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -1355,6 +1358,226 @@ class OutcomeEventsIT {
             assertThat(counts()).isEqualTo(batchBefore);
             assertThat(owner(save)).isEqualTo(ownerBefore);
             WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(sharePath(elsewhere))));
+        }
+    }
+
+    @Nested
+    @DisplayName("Logging: identifiers and codes only (FR-010, FR-025, FR-026)")
+    class Logging {
+
+        private static final UUID BATCH_REF = UUID.fromString("ba000000-0000-4000-8000-000000000001");
+        private static final String FREE_TEXT = "Synthetic free text for the log scan";
+        private static final String EVENT_ID = "eventId";
+        private static final String EVENT_NAME = "eventName";
+        private static final String BULK_ID = "bulkId";
+        private static final String HEARING_ID = "hearingId";
+        private static final String STEP = "step";
+        private static final String ATTEMPT = "attempt";
+        private static final String FROM = "fromStatus";
+        private static final String TO = "toStatus";
+        private static final String FAILURE_CODE = "failureCode";
+        private static final String ERROR_TYPE = "hearingErrorType";
+        private static final String ERROR_CODE = "hearingErrorCode";
+        private static final String COMMAND_REF = "commandRef";
+        private static final String IN_PROGRESS = "IN_PROGRESS";
+        private static final Pattern DETAIL = Pattern.compile(
+                "(step|attempt|event|type|code)=[A-Za-z0-9_.-]+(;(step|attempt|event|type|code)=[A-Za-z0-9_.-]+)*");
+
+        private String rejection(final UUID hearing, final String type, final String code) {
+            return (", \"hearingId\": \"%s\", \"error\": {\"type\": \"%s\", \"code\": \"%s\", \"reason\": \"%s\"}, "
+                    + "\"info\": {\"hearingDay\": \"2026-12-01\", \"lastUpdatedVersion\": 3}")
+                    .formatted(hearing, type, code, FREE_TEXT);
+        }
+
+        private void sentShare(final UUID hearing) {
+            PipelineRows.row(jdbc, hearing, IN_PROGRESS, "SHARE_SENT", "command_correlation_id = '"
+                    + PipelineRows.shareId(hearing) + "', share_correlation_ids = ARRAY['" + PipelineRows.shareId(hearing)
+                    + "'], version_read = 3, next_attempt_at = now() + interval '1 minute'");
+        }
+
+        private void withheld() {
+            jdbc.sql("UPDATE bulk_resulting SET batch_ref = :r WHERE bulk_id = :b").param("r", BATCH_REF)
+                    .param("b", PipelineRows.BULK).update();
+        }
+
+        /** The lines about one kept event: those whose MDC names it. */
+        private List<ILoggingEvent> about(final List<ILoggingEvent> lines, final UUID eventId) {
+            return lines.stream().filter(line -> eventId.toString().equals(line.getMDCPropertyMap().get(EVENT_ID)))
+                    .toList();
+        }
+
+        /** The one INFO line about an applied event, its MDC. */
+        private Map<String, String> appliedLine(final List<ILoggingEvent> lines, final UUID eventId) {
+            final List<ILoggingEvent> found = about(lines, eventId);
+            assertThat(found).as("one line about event " + eventId).hasSize(1);
+            assertThat(found.getFirst().getLevel()).isEqualTo(Level.INFO);
+            return found.getFirst().getMDCPropertyMap();
+        }
+
+        private static String everything(final ILoggingEvent line) {
+            final StringBuilder all = new StringBuilder(line.getFormattedMessage()).append(' ')
+                    .append(line.getMDCPropertyMap());
+            if (line.getArgumentArray() != null) {
+                for (final Object argument : line.getArgumentArray()) {
+                    all.append(' ').append(argument);
+                }
+            }
+            return all.toString();
+        }
+
+        @Test
+        @DisplayName("FR-010: an event kept in ERROR at receipt is logged once at WARN with its ids")
+        void an_event_kept_in_error_at_receipt_should_be_logged_once_at_warn_with_its_ids() {
+            final UUID hearing = UUID.randomUUID();
+            waitingOn(hearing, D1, "{}");
+            final UUID mismatched = UUID.randomUUID();
+            final List<ILoggingEvent> lines;
+
+            try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+                publish(mismatched, ATTENDANCE, attendanceId(hearing, D1), attendancePayload(hearing, D2.toString()));
+                await().atMost(PATIENCE).until(() -> keptCount() == 1 && "ERROR".equals(kept(mismatched).get("state")));
+                lines = capture.quietEvents();
+            }
+
+            final List<ILoggingEvent> found = about(lines, mismatched);
+            assertThat(found).as("one line about the event").hasSize(1);
+            assertThat(found.getFirst().getLevel()).isEqualTo(Level.WARN);
+            assertThat(found.getFirst().getFormattedMessage()).startsWith("Kept event in ERROR")
+                    .contains("PAYLOAD_MISMATCH");
+            assertThat(found.getFirst().getMDCPropertyMap()).containsEntry(EVENT_NAME, ATTENDANCE)
+                    .containsEntry(BULK_ID, PipelineRows.BULK.toString()).containsEntry(HEARING_ID, hearing.toString())
+                    .containsEntry(STEP, "att").containsEntry(ATTEMPT, "1").doesNotContainKey("batchRef");
+            assertThat(lines).map(Logging::everything)
+                    .noneMatch(line -> line.contains(attendanceId(hearing, D1)) || line.contains(D1.toString())
+                            || line.contains(D2.toString()));
+        }
+
+        @Test
+        @DisplayName("FR-010: an event made ERROR by its failed applications is logged once at WARN, by its batchRef")
+        void an_event_failed_to_the_limit_should_be_logged_once_at_warn_by_its_batch_ref_when_the_bulk_id_is_withheld() {
+            withheld();
+            final UUID hearing = UUID.randomUUID();
+            sentShare(hearing);
+            final UUID eventId = UUID.randomUUID();
+            final List<ILoggingEvent> lines;
+            jdbc.sql("ALTER TABLE bulk_resulting ADD CONSTRAINT synthetic_rollup_failure CHECK (failed_count = 0) "
+                    + "NOT VALID").update();
+            try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+                publish(eventId, SHARE_FAILED, PipelineRows.shareId(hearing), savedPayload(hearing));
+                await().atMost(PATIENCE).until(() -> keptCount() == 1 && jdbc.sql(
+                                "SELECT failure_count FROM bulk_event_inbox WHERE event_id = :e").param("e", eventId)
+                        .query(Integer.class).single() == 1);
+                for (int run = 0; run < 4; run++) {
+                    jdbc.sql("UPDATE bulk_event_inbox SET next_apply_at = now()").update();
+                    sweep.run();
+                }
+                lines = capture.quietEvents();
+            } finally {
+                jdbc.sql("ALTER TABLE bulk_resulting DROP CONSTRAINT synthetic_rollup_failure").update();
+            }
+
+            assertThat(kept(eventId)).containsEntry("state", "ERROR").containsEntry("reason", "FAILED_REPEATEDLY");
+            final List<ILoggingEvent> found = about(lines, eventId);
+            assertThat(found).as("one line about the event").hasSize(1);
+            assertThat(found.getFirst().getLevel()).isEqualTo(Level.WARN);
+            assertThat(found.getFirst().getFormattedMessage()).startsWith("Kept event in ERROR")
+                    .contains("FAILED_REPEATEDLY");
+            assertThat(found.getFirst().getMDCPropertyMap()).containsEntry(EVENT_NAME, SHARE_FAILED)
+                    .containsEntry("batchRef", BATCH_REF.toString()).containsEntry(HEARING_ID, hearing.toString())
+                    .containsEntry(STEP, "share").containsEntry(ATTEMPT, "1")
+                    .containsEntry(COMMAND_REF, BATCH_REF + ":" + hearing + ":2026-12-01:1:share")
+                    .doesNotContainKey(BULK_ID);
+            assertThat(lines).map(Logging::everything).noneMatch(line -> line.contains(PipelineRows.BULK.toString()));
+        }
+
+        @Test
+        @DisplayName("FR-025: each outcome's line carries identifiers and codes, a mapped pair's type and code only")
+        void each_outcome_should_be_logged_with_identifiers_and_codes_only() {
+            final UUID refusedSave = UUID.randomUUID();
+            final UUID unrecognised = UUID.randomUUID();
+            final UUID conflict = UUID.randomUUID();
+            final UUID attended = UUID.randomUUID();
+            final UUID shared = UUID.randomUUID();
+            waitingOnSave(refusedSave, IN_PROGRESS, "");
+            sentShare(unrecognised);
+            sentShare(conflict);
+            waitingOn(attended, D1, "{}");
+            sentShare(shared);
+            final UUID notPermitted = UUID.randomUUID();
+            final UUID unmapped = UUID.randomUUID();
+            final UUID version = UUID.randomUUID();
+            final UUID attendance = UUID.randomUUID();
+            final UUID success = UUID.randomUUID();
+            final List<UUID> events = List.of(notPermitted, unmapped, version, attendance, success);
+            final List<String> received = List.of(PipelineRows.saveId(refusedSave), PipelineRows.shareId(unrecognised),
+                    PipelineRows.shareId(conflict), attendanceId(attended, D1), PipelineRows.shareId(shared));
+            final List<ILoggingEvent> lines;
+
+            try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+                publish(notPermitted, MANAGE, received.get(0), rejection(refusedSave, "STATE", "201"));
+                publish(unmapped, MANAGE, received.get(1), rejection(unrecognised, "STATE", "999"));
+                publish(version, MANAGE, received.get(2), rejection(conflict, "VERSION", "102"));
+                publish(attendance, ATTENDANCE, received.get(3), attendancePayload(attended, D1.toString()));
+                publish(success, SUCCESS, received.get(4), savedPayload(shared));
+                await().atMost(PATIENCE).until(() -> keptCount() == events.size()
+                        && events.stream().allMatch(eventId -> "APPLIED".equals(kept(eventId).get("state"))));
+                lines = capture.quietEvents();
+            }
+
+            assertThat(appliedLine(lines, notPermitted)).containsEntry(EVENT_NAME, MANAGE)
+                    .containsEntry(EVENT_ID, notPermitted.toString()).containsEntry(BULK_ID, PipelineRows.BULK.toString())
+                    .containsEntry(HEARING_ID, refusedSave.toString()).containsEntry(STEP, "save")
+                    .containsEntry(ATTEMPT, "1").containsEntry(FROM, IN_PROGRESS).containsEntry(TO, "NOT_ELIGIBLE")
+                    .containsEntry(FAILURE_CODE, "SAVE_RESULTS_NOT_PERMITTED").containsEntry(ERROR_TYPE, "STATE")
+                    .containsEntry(ERROR_CODE, "201");
+            assertThat(appliedLine(lines, unmapped)).containsEntry(HEARING_ID, unrecognised.toString())
+                    .containsEntry(STEP, "share").containsEntry(FROM, IN_PROGRESS).containsEntry(TO, "TECHNICAL_FAILURE")
+                    .containsEntry(FAILURE_CODE, "UNRECOGNISED_HEARING_ERROR").doesNotContainKey(ERROR_TYPE)
+                    .doesNotContainKey(ERROR_CODE);
+            assertThat(appliedLine(lines, version)).containsEntry(HEARING_ID, conflict.toString())
+                    .containsEntry(TO, "UNCONFIRMED").containsEntry(FAILURE_CODE, "CONFLICT_PENDING")
+                    .containsEntry(ERROR_TYPE, "VERSION").containsEntry(ERROR_CODE, "102");
+            assertThat(appliedLine(lines, attendance)).containsEntry(EVENT_NAME, ATTENDANCE)
+                    .containsEntry(HEARING_ID, attended.toString()).containsEntry(STEP, "att")
+                    .containsEntry(FROM, IN_PROGRESS).containsEntry(TO, IN_PROGRESS)
+                    .containsEntry(COMMAND_REF, PipelineRows.BULK + ":" + attended + ":2026-12-01:1:att:1")
+                    .doesNotContainKey(FAILURE_CODE);
+            assertThat(appliedLine(lines, success)).containsEntry(EVENT_NAME, SUCCESS)
+                    .containsEntry(HEARING_ID, shared.toString()).containsEntry(TO, "SUCCESS")
+                    .doesNotContainKey(FAILURE_CODE).doesNotContainKey(ERROR_TYPE);
+            assertThat(lines).map(Logging::everything).as("never the correlation id as received, a user or defendant id"
+                    + " or free text").noneMatch(line -> received.stream().anyMatch(line::contains)
+                    || line.contains(PipelineRows.USER.toString()) || line.contains(D1.toString())
+                    || line.contains(FREE_TEXT));
+            assertThat(jdbc.sql("SELECT failure_detail FROM bulk_resulting_hearing WHERE failure_detail IS NOT NULL")
+                    .query(String.class).list()).as("failure details: the fixed keys only").hasSize(3)
+                    .allSatisfy(detail -> assertThat(detail).matches(DETAIL));
+            assertThat(WIREMOCK.findAll(postRequestedFor(urlPathMatching(".*")))).as("no hearing command (FR-026)")
+                    .isEmpty();
+        }
+
+        @Test
+        @DisplayName("FR-025: a withheld bulkId is logged as the batchRef, in the command reference too")
+        void a_withheld_bulk_id_should_be_logged_as_the_batch_ref_in_every_field() {
+            withheld();
+            final UUID hearing = UUID.randomUUID();
+            sentShare(hearing);
+            final UUID success = UUID.randomUUID();
+            final List<ILoggingEvent> lines;
+
+            try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+                publish(success, SUCCESS, PipelineRows.shareId(hearing), savedPayload(hearing));
+                await().atMost(PATIENCE).until(() -> keptCount() == 1 && "APPLIED".equals(kept(success).get("state")));
+                lines = capture.quietEvents();
+            }
+
+            assertThat(appliedLine(lines, success)).containsEntry("batchRef", BATCH_REF.toString())
+                    .containsEntry(HEARING_ID, hearing.toString()).containsEntry(STEP, "share").containsEntry(ATTEMPT, "1")
+                    .containsEntry(COMMAND_REF, BATCH_REF + ":" + hearing + ":2026-12-01:1:share")
+                    .containsEntry(FROM, IN_PROGRESS).containsEntry(TO, "SUCCESS").doesNotContainKey(BULK_ID);
+            assertThat(lines).map(Logging::everything).noneMatch(line -> line.contains(PipelineRows.BULK.toString()));
+            assertThat(WIREMOCK.findAll(postRequestedFor(urlPathMatching(".*")))).as("no hearing command (FR-026)")
+                    .isEmpty();
         }
     }
 }
