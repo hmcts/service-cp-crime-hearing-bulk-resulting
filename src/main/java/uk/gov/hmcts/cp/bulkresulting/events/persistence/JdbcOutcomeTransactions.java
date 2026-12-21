@@ -30,13 +30,16 @@ import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.StatusChange;
 
 /**
  * One application in one transaction (005 data-model, Effects of a change): the kept event is
  * locked first ({@code FOR UPDATE SKIP LOCKED}, so another application of it is skipped, not waited
  * for), the row read and judged, the row written by compare-and-set (a confirmed save then writing
- * bulk's draft-ownership record) and the event's state recorded. A lost compare-and-set rolls the
- * transaction back.
+ * bulk's draft-ownership record; a final status from a rejection with the batch locked first, the slot
+ * freed and the batch rolled up; a park with the slot freed) and the event's state recorded. A lost
+ * compare-and-set rolls the transaction back.
  */
 public class JdbcOutcomeTransactions implements OutcomeTransactions {
 
@@ -46,12 +49,19 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
     private static final String BULK_ID = "bulkId";
     private static final String HEARING_ID = "hearingId";
     private static final String APPLIED = "APPLIED";
+    private static final String CHANGED = "CHANGED";
+    private static final String DETAIL = "detail";
+    private static final String VERSION = "version";
+    private static final String UNCONFIRMED = "UNCONFIRMED";
+    /** The writer 007's hooks name for this feature's changes. */
+    private static final String WRITER = "event";
 
     private final JdbcClient jdbcClient;
     private final TransactionTemplate transactions;
     private final Duration sweepInterval;
     private final OutcomeEventObserver observer;
     private final Clock clock;
+    private final OutcomeRollup rollup;
 
     /**
      * Creates the adapter.
@@ -71,6 +81,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
         this.sweepInterval = sweepInterval;
         this.observer = observer;
         this.clock = clock;
+        this.rollup = rollup;
     }
 
     @Override
@@ -182,8 +193,84 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
             case Decision.ConfirmAttendance confirm -> confirmAttendance(key, confirm, event.correlationId(), row);
             case Decision.ConfirmSave confirm -> confirmSave(key, confirm, event.correlationId(), row);
             case Decision.RecordOwnership ownership -> recordOwnership(key, ownership, event.correlationId());
-            default -> Result.DONE;
+            case Decision.Settle settle -> settle(key, settle, event.correlationId(), row);
+            case Decision.Park park -> park(key, park, event.correlationId(), row);
         };
+    }
+
+    /**
+     * A final status from a rejection (FR-012, FR-022, FR-023): the batch locked, then the row's slot,
+     * then the row's compare-and-set (claim and due time cleared, the record of the commands sent kept),
+     * then the slot freed by 004's predicate and the batch rolled up by 004's rule, all in this
+     * transaction; the observer told in it.
+     */
+    private Result settle(final KeptEventKey key, final Decision.Settle settle, final CorrelationId id,
+                          final HearingRowState row) {
+        final boolean heldSlot = rollup.lockBatchAndSlot(id.bulkId(), id.hearingId());
+        final boolean changed = jdbcClient.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET status = :status, failure_code = :code, failure_detail = :detail,
+                               claim_owner = NULL, claim_token = NULL, claim_expires_at = NULL,
+                               claim_deadline_at = NULL, next_attempt_at = NULL, inflight_slot = NULL,
+                               row_version = row_version + 1, updated_at = now()
+                         WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version""")
+                .param("status", settle.status())
+                .param("code", settle.failureCode())
+                .param(DETAIL, settle.failureDetail())
+                .param(BULK_ID, id.bulkId())
+                .param(HEARING_ID, id.hearingId())
+                .param(VERSION, settle.rowVersion())
+                .update() == 1;
+        Result result = Result.LOST;
+        if (changed) {
+            observer.finalChange(change(id, row, settle.status(), settle.failureCode(), settle.failureDetail()),
+                    settle.errorType(), settle.errorCode());
+            rollup.freeSlotAndRollUp(id.bulkId(), id.hearingId(), heldSlot);
+            mark(key, APPLIED, CHANGED);
+            result = Result.DONE;
+        }
+        return result;
+    }
+
+    /**
+     * A park (FR-015, FR-022): the row's slot locked, then the row's compare-and-set to UNCONFIRMED with
+     * the park code, its step kept, claim and due time cleared, its first UNCONFIRMED time set if unset and
+     * its last set now; then the slot freed by 004's predicate. No roll-up: the row is still in flight.
+     */
+    private Result park(final KeptEventKey key, final Decision.Park park, final CorrelationId id,
+                        final HearingRowState row) {
+        final boolean heldSlot = rollup.lockSlot(id.bulkId(), id.hearingId());
+        final boolean changed = jdbcClient.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET status = 'UNCONFIRMED', failure_code = :code, failure_detail = :detail,
+                               claim_owner = NULL, claim_token = NULL, claim_expires_at = NULL,
+                               claim_deadline_at = NULL, next_attempt_at = NULL, inflight_slot = NULL,
+                               first_unconfirmed_at = COALESCE(first_unconfirmed_at, now()),
+                               last_unconfirmed_at = now(),
+                               row_version = row_version + 1, updated_at = now()
+                         WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version""")
+                .param("code", park.failureCode())
+                .param(DETAIL, park.failureDetail())
+                .param(BULK_ID, id.bulkId())
+                .param(HEARING_ID, id.hearingId())
+                .param(VERSION, park.rowVersion())
+                .update() == 1;
+        Result result = Result.LOST;
+        if (changed) {
+            observer.parked(change(id, row, UNCONFIRMED, park.failureCode(), park.failureDetail()));
+            rollup.freeSlot(id.bulkId(), id.hearingId(), heldSlot);
+            mark(key, APPLIED, CHANGED);
+            result = Result.DONE;
+        }
+        return result;
+    }
+
+    /** The change as the hooks receive it: identifiers and bounded values only (007 hook-calls.md). */
+    private static StatusChange change(final CorrelationId id, final HearingRowState row, final String toStatus,
+                                       final String failureCode, final String failureDetail) {
+        final UUID logRef = row.batch().batchRef() == null ? id.bulkId() : row.batch().batchRef();
+        return new StatusChange(WRITER, new BulkRef(id.bulkId(), logRef), id.hearingId(), row.status(), toStatus,
+                row.step(), row.attempt(), null, failureCode, failureDetail);
     }
 
     /**
@@ -204,13 +291,13 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                          WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version""")
                 .param(BULK_ID, id.bulkId())
                 .param(HEARING_ID, id.hearingId())
-                .param("version", confirm.rowVersion())
+                .param(VERSION, confirm.rowVersion())
                 .update() == 1;
         Result result = Result.LOST;
         if (changed) {
             upsertOwnership(id, confirm.versionWritten());
             observer.confirmationApplied(Step.DRAFT_SENT, sinceStepStarted(row));
-            mark(key, APPLIED, "CHANGED");
+            mark(key, APPLIED, CHANGED);
             result = Result.DONE;
         }
         return result;
@@ -229,7 +316,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                         FOR SHARE""")
                 .param(BULK_ID, id.bulkId())
                 .param(HEARING_ID, id.hearingId())
-                .param("version", ownership.rowVersion())
+                .param(VERSION, ownership.rowVersion())
                 .query(Integer.class)
                 .optional()
                 .isPresent();
@@ -277,12 +364,12 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                 .param("defendantId", confirm.defendantId())
                 .param(BULK_ID, id.bulkId())
                 .param(HEARING_ID, id.hearingId())
-                .param("version", confirm.rowVersion())
+                .param(VERSION, confirm.rowVersion())
                 .update() == 1;
         Result result = Result.LOST;
         if (changed) {
             observer.confirmationApplied(Step.ATTENDANCE_SENT, sinceStepStarted(row));
-            mark(key, APPLIED, "CHANGED");
+            mark(key, APPLIED, CHANGED);
             result = Result.DONE;
         }
         return result;

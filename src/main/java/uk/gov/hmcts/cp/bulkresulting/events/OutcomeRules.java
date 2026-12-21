@@ -5,12 +5,14 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId.CommandStep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 
 /**
  * The rule order for a kept event (005 data-model), as far as it is built: the receipt checks, the
- * attendance rules and the save confirmation with bulk's draft ownership (rule 9). A share answer, and
- * a save's rejection, still wait for their rules. Pure.
+ * attendance rules, the save confirmation with bulk's draft ownership (rule 9) and the rejection rows of
+ * the outcome table ({@link RejectionMapping}). A share success and a share's STATE "207" (rules 7 and
+ * 8) still wait for their rules. Pure.
  */
 public final class OutcomeRules {
 
@@ -31,8 +33,9 @@ public final class OutcomeRules {
     /** Rule 6. */
     public static final String AWAITING_COMMAND = "AWAITING_COMMAND";
     /**
-     * A share answer or a save's rejection, whose rules are not built yet. Events already stored with it
-     * are judged again by the sweep under the rules built since.
+     * A share success or a share's STATE "207", whose rules are not built yet. Events already stored with
+     * it (a save's rejection or a share's other rejections included) are judged again by the sweep under
+     * the rules built since.
      */
     public static final String RULE_NOT_BUILT = "RULE_NOT_BUILT";
 
@@ -94,13 +97,62 @@ public final class OutcomeRules {
             decision = switch (id.step()) {
                 case ATTENDANCE -> judgeAttendance(id, row);
                 case SAVE -> event.name() == OutcomeEventName.DRAFT_RESULT_SAVED ? judgeSave(id, row)
-                        : new Decision.Wait(RULE_NOT_BUILT);
-                case SHARE -> new Decision.Wait(RULE_NOT_BUILT);
+                        : judgeRejection(event, row, saveRecordedAsSent(id, row), waitingOnSave(id, row));
+                case SHARE -> judgeShare(event, row);
             };
         } else {
             decision = new Decision.NoChange(NOT_AN_ANSWER);
         }
         return decision;
+    }
+
+    /** A share's answer: a rejection by the outcome table; a success waits for its rule (rule 7). */
+    private static Decision judgeShare(final KeptEvent event, final HearingRowState row) {
+        final CorrelationId id = event.correlationId();
+        return event.name() == OutcomeEventName.HEARING_RESULTED_SUCCESS ? new Decision.Wait(RULE_NOT_BUILT)
+                : judgeRejection(event, row, row.shareCorrelationIds().contains(id.value()), waitingOnShare(id, row));
+    }
+
+    /**
+     * A rejection: rules 4 to 6 when its command is not recorded as sent; otherwise rule 10 (final or
+     * parked: no change), rule 11 (the row waiting on it: the outcome table) or rule 12 (moved on). A
+     * share's STATE "207" waits for the 207 rule (rule 8).
+     */
+    private static Decision judgeRejection(final KeptEvent event, final HearingRowState row, final boolean recorded,
+                                           final boolean waiting) {
+        final RejectionMapping.Outcome outcome = RejectionMapping.map(event.name(), event.correlationId(),
+                event.payload().errorType(), event.payload().errorCode());
+        final Decision decision;
+        if (outcome instanceof RejectionMapping.AllTargetsShared) {
+            decision = new Decision.Wait(RULE_NOT_BUILT);
+        } else if (recorded) {
+            decision = recordedRejection(outcome, row, waiting);
+        } else {
+            decision = notRecorded(event.correlationId(), row);
+        }
+        return decision;
+    }
+
+    /** Rules 10 to 12 for a rejection whose command is recorded as sent. */
+    private static Decision recordedRejection(final RejectionMapping.Outcome outcome, final HearingRowState row,
+                                              final boolean waiting) {
+        final Decision decision;
+        if (row.isFinal() || row.isParked()) {
+            decision = new Decision.NoChange(row.isFinal() ? ROW_FINAL : ROW_PARKED);
+        } else if (waiting && outcome instanceof RejectionMapping.Settle settle) {
+            decision = new Decision.Settle(row.rowVersion(), settle.status(), settle.failureCode(), settle.detail(),
+                    settle.errorType(), settle.errorCode());
+        } else if (waiting && outcome instanceof RejectionMapping.Park park) {
+            decision = new Decision.Park(row.rowVersion(), park.failureCode(), park.detail());
+        } else {
+            decision = new Decision.NoChange(ROW_MOVED_ON);
+        }
+        return decision;
+    }
+
+    /** Rule 11 for a share: the row waiting on this share as the current command. */
+    private static boolean waitingOnShare(final CorrelationId id, final HearingRowState row) {
+        return waitingStatus(row) && row.step() == Step.SHARE_SENT && id.value().equals(row.commandCorrelationId());
     }
 
     /**
@@ -223,8 +275,9 @@ public final class OutcomeRules {
 
     /**
      * Whether the row is past this command, not recorded as sent: an earlier attempt, or in this attempt
-     * at the share or at a defendant later in the order read. A save not recorded as sent is in its
-     * attempt only before its (b), so only an earlier attempt is past it.
+     * at the share or, for an attendance, at a defendant later in the order read. A save not recorded as
+     * sent is in its attempt only before its (b), so only an earlier attempt is past it; a share is the
+     * attempt's last command, so no defendant's attendance is past it.
      */
     private static boolean movedPast(final CorrelationId id, final HearingRowState row) {
         final boolean moved;
@@ -234,7 +287,8 @@ public final class OutcomeRules {
             moved = false;
         } else if (row.step() == Step.SHARE_SENT) {
             moved = true;
-        } else if (row.step() == Step.ATTENDANCE_SENT && row.readTargets() != null) {
+        } else if (id.step() == CommandStep.ATTENDANCE && row.step() == Step.ATTENDANCE_SENT
+                && row.readTargets() != null) {
             final List<UUID> order = row.readTargets().distinctDefendantIds();
             final UUID current = row.pendingDefendantId() == null ? lastConfirmed(row) : row.pendingDefendantId();
             moved = current != null && order.indexOf(current) > order.indexOf(id.defendantId());

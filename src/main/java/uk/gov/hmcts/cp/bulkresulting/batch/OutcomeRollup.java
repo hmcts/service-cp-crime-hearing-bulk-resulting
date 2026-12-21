@@ -39,6 +39,32 @@ public class OutcomeRollup {
     }
 
     /**
+     * Locks the row's slot only, for a change that is not final (a park), before the caller's
+     * compare-and-set.
+     *
+     * @param bulkId    the batch
+     * @param hearingId the hearing
+     * @return whether the row holds a slot, now locked
+     */
+    public boolean lockSlot(final UUID bulkId, final UUID hearingId) {
+        return BatchLocks.lockSlot(jdbcClient, bulkId, hearingId);
+    }
+
+    /**
+     * After the caller's compare-and-set of a change that is not final (a park): frees the row's slot
+     * if it held one, by 004's predicate, with no roll-up (the row is still in flight).
+     *
+     * @param bulkId    the batch
+     * @param hearingId the hearing
+     * @param heldSlot  what {@link #lockSlot} answered
+     * @throws IllegalStateException when the release changed other than the one slot held, so that the
+     *                               whole transaction rolls back
+     */
+    public void freeSlot(final UUID bulkId, final UUID hearingId, final boolean heldSlot) {
+        BatchRollup.freeSlot(jdbcClient, bulkId, hearingId, heldSlot, BatchRollup.UNBOUNDED);
+    }
+
+    /**
      * After the caller's compare-and-set: frees the row's slot if it held one and recomputes the
      * batch's counts and, once no row is open, its status.
      *

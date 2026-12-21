@@ -232,7 +232,7 @@ correlation id makes it DRAFT_SAVED and due now, and writes the ownership record
   event unchanged; judged again at the current version it is DONE and `confirmationApplied` is told
   once). It passed on its first run (`./gradlew test --tests '*JdbcOutcomeTransactionsIT'`: 8 tests, 0
   failed), being existing behaviour, and was shown to fail by moving `confirmAttendance`'s observer
-  call ahead of its compare-and-set check (1 failed, `NoInteractionsWanted`), then restored
+  call ahead of its compare-and-set check (1 failed, `NoInteractionsWanted`), then restored (`9895d2a`)
 
 **Checkpoint**: a save is confirmed only by hearing's draft-saved, and only then is bulk's ownership
 recorded; STE-42's waiting events carry on after deployment.
@@ -290,10 +290,30 @@ recorded; STE-42's waiting events carry on after deployment.
   `OutcomeRulesTest$Rejections` 21 (`AssertionFailedError`, the rejection still
   `Wait[RULE_NOT_BUILT]`), `JdbcOutcomeTransactionsIT` 4 (the row unchanged; `expected: LOST`),
   `OutcomeEventsIT$Rejections` 17 (`ConditionTimeoutException`, the events still RECEIVED
-  `RULE_NOT_BUILT`); `SaveRules` 22 of 22 and `RulesNotBuilt` 2 of 2 passed
-- [ ] T009 [US2] Green: `RejectionMapping`; the rules; `JdbcOutcomeTransactions` settles (batch →
+  `RULE_NOT_BUILT`); `SaveRules` 22 of 22 and `RulesNotBuilt` 2 of 2 passed (`abc8fc6`)
+- [x] T009 [US2] Green: `RejectionMapping`; the rules; `JdbcOutcomeTransactions` settles (batch →
   slot → row → roll-up, in one transaction, slot release by 004's predicate) and parks (slot freed,
   not due, first/last UNCONFIRMED); `finalChange` and `parked` told in the transaction
+  As built: `RejectionMapping.map(name, correlation id, type, code)` as stored on the kept event (an
+  unstorable type or code is null, so never a mapped pair; the immutable lookups are never asked for a
+  null). `OutcomeRules`: a save's manage-results-failed and a share's manage-results-failed,
+  share-results-failed and results-validation-failed are judged by rules 4 to 6 when not recorded as
+  sent (a share is recorded exactly when its id is in `share_correlation_ids`), otherwise rule 10, rule
+  11 (`Settle` or `Park` from the mapping, for the row waiting on that command, IN_PROGRESS or an
+  expired-wait UNCONFIRMED) or rule 12. `movedPast`'s defendant-order test now applies only to an
+  attendance (a share not recorded, in its attempt, at a later defendant's attendance waits rather than
+  being called moved on; no attendance or save outcome changes). Still `Wait[RULE_NOT_BUILT]`, pinned in
+  `RulesNotBuilt`: a share success (T011) and a share's STATE "207" (T013).
+  `JdbcOutcomeTransactions`: `Settle` locks the batch then the slot (`OutcomeRollup.lockBatchAndSlot`),
+  makes the compare-and-set (status, code, detail; claim and due time and `inflight_slot` cleared;
+  `command_correlation_id`, `share_correlation_ids` and `first_unconfirmed_at` untouched), tells
+  `finalChange` (writer `event`, the batch's `batch_ref` as log reference when set, hearing's pair only
+  when mapped), then frees the slot and rolls the batch up (`freeSlotAndRollUp`); `Park` locks the slot
+  only (`OutcomeRollup.lockSlot`, new), makes the compare-and-set to UNCONFIRMED keeping the step and
+  setting `first_unconfirmed_at` if unset and `last_unconfirmed_at` now, tells `parked`, then frees the
+  slot (`OutcomeRollup.freeSlot`, new, over 004's `BatchRollup.freeSlot` with the same predicate) with
+  no roll-up. 004's send path, `BatchRollup` and `BatchLocks` are unchanged. Green (the red command):
+  136 tests, 0 failed; Checkstyle and PMD clean
 
 ## Phase 5: User Story 1 — a bulk-shared hearing is recorded as shared (P1)
 

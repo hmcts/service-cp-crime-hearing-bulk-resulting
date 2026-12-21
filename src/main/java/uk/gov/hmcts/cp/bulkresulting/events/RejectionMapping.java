@@ -1,6 +1,9 @@
 package uk.gov.hmcts.cp.bulkresulting.events;
 
+import java.util.Map;
+import java.util.Set;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId.CommandStep;
 
 /**
  * The rejection rows of the outcome table (005 data-model, Outcome table; FR-012): what hearing's
@@ -8,6 +11,16 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
  * the command they answer, with the bounded failure detail written. Pure.
  */
 public final class RejectionMapping {
+
+    private static final String STATE = "STATE";
+    private static final String VERSION = "VERSION";
+    private static final String NOT_ELIGIBLE = "NOT_ELIGIBLE";
+    private static final String CONFLICT_PENDING = "CONFLICT_PENDING";
+    private static final String ALL_TARGETS_SHARED = "207";
+    /** The STATE codes the outcome table maps, each to its NOT_ELIGIBLE failure code. */
+    private static final Map<String, String> NOT_ELIGIBLE_STATES = Map.of("201", "SAVE_RESULTS_NOT_PERMITTED",
+            "202", "SHARE_NOT_PERMITTED", "206", "HEARING_LOCKED");
+    private static final Set<String> VERSION_CONFLICTS = Set.of("101", "102");
 
     private RejectionMapping() {
     }
@@ -20,10 +33,47 @@ public final class RejectionMapping {
      * @param errorType hearing's {@code error.type} as stored, or null (absent, or not storable)
      * @param errorCode hearing's {@code error.code} as stored, or null (absent, or not storable)
      * @return the outcome
+     * @throws IllegalArgumentException for an event that is not a rejection
      */
     public static Outcome map(final OutcomeEventName name, final CorrelationId id, final String errorType,
                               final String errorCode) {
-        return new Park(null, null);
+        final String detail = "step=" + id.step().token() + ";attempt=" + id.attempt() + ";event="
+                + name.wireName().substring(name.wireName().lastIndexOf('.') + 1);
+        return switch (name) {
+            case MANAGE_RESULTS_FAILED -> manageResultsFailed(id, errorType, errorCode, detail);
+            case SHARE_RESULTS_FAILED -> new Settle(NOT_ELIGIBLE, "SHARE_RESULTS_FAILED", detail, null, null);
+            case RESULTS_VALIDATION_FAILED -> new Settle("VALIDATION_FAILED", "RESULTS_VALIDATION_FAILED", detail, null,
+                    null);
+            case DRAFT_RESULT_SAVED, DEFENDANT_ATTENDANCE_UPDATED, HEARING_RESULTED_SUCCESS ->
+                    throw new IllegalArgumentException("Not a rejection: " + name);
+        };
+    }
+
+    private static Outcome manageResultsFailed(final CorrelationId id, final String errorType, final String errorCode,
+                                               final String detail) {
+        final Outcome outcome;
+        if (errorCode == null) {
+            // Not storable, so no mapped pair: the immutable sets and map refuse a null lookup.
+            outcome = unrecognised(errorType, null, detail);
+        } else if (VERSION.equals(errorType) && VERSION_CONFLICTS.contains(errorCode)) {
+            outcome = new Park(CONFLICT_PENDING, detail);
+        } else if (STATE.equals(errorType) && NOT_ELIGIBLE_STATES.containsKey(errorCode)) {
+            outcome = new Settle(NOT_ELIGIBLE, NOT_ELIGIBLE_STATES.get(errorCode), detail, errorType, errorCode);
+        } else if (STATE.equals(errorType) && ALL_TARGETS_SHARED.equals(errorCode)
+                && id.step() == CommandStep.SHARE) {
+            outcome = new AllTargetsShared();
+        } else {
+            // Any other pair, a STATE "207" on a save included.
+            outcome = unrecognised(errorType, errorCode, detail);
+        }
+        return outcome;
+    }
+
+    /** An unmapped pair: kept in the detail as stored, each part only when storable; never told as mapped. */
+    private static Settle unrecognised(final String errorType, final String errorCode, final String detail) {
+        return new Settle("TECHNICAL_FAILURE", "UNRECOGNISED_HEARING_ERROR", detail
+                + (errorType == null ? "" : ";type=" + errorType) + (errorCode == null ? "" : ";code=" + errorCode),
+                null, null);
     }
 
     /** What a rejection makes of the row. */
