@@ -25,6 +25,7 @@ import uk.gov.hmcts.cp.bulkresulting.events.KeptEventKey;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeBatchFacts;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeEventName;
 import uk.gov.hmcts.cp.bulkresulting.events.PayloadFields;
+import uk.gov.hmcts.cp.bulkresulting.events.SharedReadClaim;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
@@ -60,6 +61,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
     private final JdbcClient jdbcClient;
     private final TransactionTemplate transactions;
     private final Duration sweepInterval;
+    private final Duration readClaim;
     private final OutcomeEventObserver observer;
     private final Clock clock;
     private final OutcomeRollup rollup;
@@ -70,16 +72,18 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
      * @param jdbcClient    the JDBC client
      * @param transactions  the transactions
      * @param sweepInterval how far a waiting event's next application moves on
+     * @param readClaim     how long a claim for the STATE "207" read holds the event
      * @param observer      the telemetry hook, told of each confirmation in its transaction
      * @param clock         the clock a confirmation's time since its step started is measured on
      * @param rollup        004's slot release and batch roll-up, in the applying transaction
      */
     public JdbcOutcomeTransactions(final JdbcClient jdbcClient, final TransactionTemplate transactions,
-                                   final Duration sweepInterval, final OutcomeEventObserver observer,
-                                   final Clock clock, final OutcomeRollup rollup) {
+                                   final Duration sweepInterval, final Duration readClaim,
+                                   final OutcomeEventObserver observer, final Clock clock, final OutcomeRollup rollup) {
         this.jdbcClient = jdbcClient;
         this.transactions = transactions;
         this.sweepInterval = sweepInterval;
+        this.readClaim = readClaim;
         this.observer = observer;
         this.clock = clock;
         this.rollup = rollup;
@@ -99,6 +103,17 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
             }
             return result;
         });
+    }
+
+    @Override
+    public Optional<SharedReadClaim> claimForRead(final KeptEventKey key) {
+        return Optional.empty();
+    }
+
+    @Override
+    public Result recordWithAnswer(final KeptEventKey key, final UUID token,
+                                   final BiFunction<KeptEvent, HearingRowState, Decision> judge) {
+        return Result.SKIPPED;
     }
 
     private Optional<KeptEvent> lockEvent(final KeptEventKey key) {
@@ -197,6 +212,8 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
             case Decision.Settle settle -> settle(key, settle, event.correlationId(), row);
             case Decision.Park park -> park(key, park, event.correlationId(), row);
             case Decision.LateSuccess late -> lateSuccess(key, late, event.correlationId(), row);
+            case Decision.NeedsSharedRead needsRead -> Result.NEEDS_READ;
+            case Decision.SharedElsewhere sharedElsewhere -> Result.SKIPPED;
         };
     }
 

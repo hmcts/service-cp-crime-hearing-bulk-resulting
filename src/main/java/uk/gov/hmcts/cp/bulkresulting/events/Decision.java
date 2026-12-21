@@ -1,10 +1,12 @@
 package uk.gov.hmcts.cp.bulkresulting.events;
 
+import java.time.LocalDate;
 import java.util.UUID;
 
 /** What applying a kept event does (005 data-model, Rule order). */
 public sealed interface Decision permits Decision.Error, Decision.NoChange, Decision.Wait, Decision.ConfirmAttendance,
-        Decision.ConfirmSave, Decision.RecordOwnership, Decision.Settle, Decision.Park, Decision.LateSuccess {
+        Decision.ConfirmSave, Decision.RecordOwnership, Decision.Settle, Decision.Park, Decision.LateSuccess,
+        Decision.NeedsSharedRead, Decision.SharedElsewhere {
 
     /**
      * ERROR, final.
@@ -96,5 +98,27 @@ public sealed interface Decision permits Decision.Error, Decision.NoChange, Deci
      * @param rowVersion the version judged
      */
     record LateSuccess(int rowVersion) implements Decision {
+    }
+
+    /**
+     * A STATE "207" for a share the row records as sent, on a row neither final nor parked with
+     * ALL_TARGETS_SHARED_PENDING (rule 8, FR-018): the day's shared results must be read as the
+     * submitter, under the kept event's read claim, before the outcome can be judged.
+     *
+     * @param rowVersion the version judged
+     */
+    record NeedsSharedRead(int rowVersion) implements Decision {
+    }
+
+    /**
+     * The STATE "207" read shows the day shared on every offence the row read, none of the lines this
+     * batch's (rule 8, FR-018): the row becomes SHARED_ELSEWHERE with the sharer and the shared day, the
+     * slot freed and the batch rolled up in the same change.
+     *
+     * @param rowVersion the version judged
+     * @param sharedBy   the sharer's user id, or null where hearing gives none
+     * @param sharedOn   the shared date; stored as the start of that day, Europe/London
+     */
+    record SharedElsewhere(int rowVersion, UUID sharedBy, LocalDate sharedOn) implements Decision {
     }
 }

@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
 
 /**
  * Applies a kept event: judges it against the row and writes by compare-and-set; a lost
@@ -20,6 +21,7 @@ public class OutcomeEventApplier {
     private final OutcomeTransactions transactions;
     private final KeptEventStore store;
     private final OutcomeEventObserver observer;
+    private final HearingQueries queries;
 
     /**
      * Creates the applier.
@@ -27,12 +29,14 @@ public class OutcomeEventApplier {
      * @param transactions the applying transactions
      * @param store        the kept events, for the failure count
      * @param observer     the telemetry hook, told of each lost compare-and-set
+     * @param queries      hearing's queries, as the submitter, for the STATE "207" read
      */
     public OutcomeEventApplier(final OutcomeTransactions transactions, final KeptEventStore store,
-                               final OutcomeEventObserver observer) {
+                               final OutcomeEventObserver observer, final HearingQueries queries) {
         this.transactions = transactions;
         this.store = store;
         this.observer = observer;
+        this.queries = queries;
     }
 
     /**

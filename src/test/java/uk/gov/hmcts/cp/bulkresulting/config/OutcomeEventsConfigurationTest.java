@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
@@ -57,5 +58,19 @@ class OutcomeEventsConfigurationTest {
                 .isInstanceOf(IllegalStateException.class);
         assertThatCode(() -> new OutcomeEventsConfiguration(new MockEnvironment()
                 .withProperty("spring.artemis.broker-url", "tcp://broker.invalid:61616"))).doesNotThrowAnyException();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PT17S", "PT10S"})
+    void a_read_claim_not_outlasting_one_read_should_refuse_start_up(final String claim) {
+        assertThatThrownBy(() -> OutcomeEventsConfiguration.requireReadClaim(Duration.parse(claim),
+                Duration.ofSeconds(2), Duration.ofSeconds(15)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("bulkresulting.events.read-claim");
+    }
+
+    @Test
+    void a_read_claim_outlasting_one_read_should_start() {
+        assertThatCode(() -> OutcomeEventsConfiguration.requireReadClaim(Duration.ofSeconds(18), Duration.ofSeconds(2),
+                Duration.ofSeconds(15))).doesNotThrowAnyException();
     }
 }

@@ -2,6 +2,7 @@ package uk.gov.hmcts.cp.bulkresulting.config;
 
 import jakarta.jms.ConnectionFactory;
 import java.time.Clock;
+import java.time.Duration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -25,6 +26,7 @@ import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcKeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcOutcomeTransactions;
 import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.OutcomeSource;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
 
@@ -109,17 +111,35 @@ public class OutcomeEventsConfiguration {
      * @param events             the settings
      * @param observer           the telemetry hook
      * @param pipelineObserver   the pipeline's hook, told by 004's roll-up of a change to the batch
+     * @param queries            004's hearing queries, as the submitter, for the STATE "207" read
+     * @param pipeline           004's settings, whose timeouts the read claim must outlast
      * @return the applier
      */
     @Bean
+    @SuppressWarnings("checkstyle:ParameterNumber") // one bean wiring every port the applier needs
     public OutcomeEventApplier outcomeEventApplier(final JdbcClient jdbcClient,
                                                    final PlatformTransactionManager transactionManager,
                                                    final KeptEventStore store, final OutcomeEventsProperties events,
                                                    final OutcomeEventObserver observer,
-                                                   final PipelineObserver pipelineObserver) {
+                                                   final PipelineObserver pipelineObserver,
+                                                   final HearingQueries queries, final PipelineProperties pipeline) {
+        requireReadClaim(events.readClaim(), pipeline.connectTimeout(), pipeline.readTimeout());
         return new OutcomeEventApplier(new JdbcOutcomeTransactions(jdbcClient, new TransactionTemplate(transactionManager),
-                events.sweepInterval(), observer, Clock.systemUTC(), new OutcomeRollup(jdbcClient, pipelineObserver)),
-                store, observer);
+                events.sweepInterval(), events.readClaim(), observer, Clock.systemUTC(),
+                new OutcomeRollup(jdbcClient, pipelineObserver)), store, observer, queries);
+    }
+
+    /**
+     * The read claim check (005 data-model, Configuration): the claim must outlast one read.
+     *
+     * @param readClaim      {@code bulkresulting.events.read-claim}
+     * @param connectTimeout 004's connect timeout
+     * @param readTimeout    004's read timeout
+     * @throws IllegalStateException naming the setting when the claim does not exceed both timeouts together
+     */
+    /* default */ static void requireReadClaim(final Duration readClaim, final Duration connectTimeout,
+                                               final Duration readTimeout) {
+        // Seam: checked from T013.
     }
 
     /**

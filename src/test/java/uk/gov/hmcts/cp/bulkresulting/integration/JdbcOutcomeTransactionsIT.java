@@ -19,6 +19,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,6 +38,7 @@ import uk.gov.hmcts.cp.bulkresulting.events.HearingRowState;
 import uk.gov.hmcts.cp.bulkresulting.events.KeptEventKey;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeBatchFacts;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeRules;
+import uk.gov.hmcts.cp.bulkresulting.events.SharedReadClaim;
 import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcOutcomeTransactions;
 import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpOutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
@@ -59,6 +61,7 @@ class JdbcOutcomeTransactionsIT {
 
     private static final String SAVED = "public.hearing.draft-result-saved";
     private static final String SUCCESS = "public.events.hearing.hearing-resulted-success";
+    private static final String MANAGE = "public.hearing.manage-results-failed";
     private static final UUID BATCH_REF = UUID.fromString("e0000000-0000-4000-8000-000000000001");
     private static final UUID OFFENCE = UUID.fromString("f0000000-0000-4000-8000-000000000001");
     private static final OffsetDateTime STARTED = OffsetDateTime.parse("2026-12-01T09:30:00Z");
@@ -117,8 +120,8 @@ class JdbcOutcomeTransactionsIT {
         final KeptEventKey key = keepSaved(hearing);
         final List<HearingRowState> seen = new ArrayList<>();
         final JdbcOutcomeTransactions transactions = new JdbcOutcomeTransactions(jdbc,
-                new TransactionTemplate(transactionManager), Duration.ofMinutes(1), new NoOpOutcomeEventObserver(),
-                Clock.systemUTC(), new OutcomeRollup(jdbc, new NoOpPipelineObserver()));
+                new TransactionTemplate(transactionManager), Duration.ofMinutes(1), Duration.ofMinutes(1),
+                new NoOpOutcomeEventObserver(), Clock.systemUTC(), new OutcomeRollup(jdbc, new NoOpPipelineObserver()));
 
         final OutcomeTransactions.Result result = transactions.applyOnce(key, (event, row) -> {
             seen.add(row);
@@ -148,7 +151,7 @@ class JdbcOutcomeTransactionsIT {
         final List<HearingRowState> seen = new ArrayList<>();
 
         new JdbcOutcomeTransactions(jdbc, new TransactionTemplate(transactionManager), Duration.ofMinutes(1),
-                new NoOpOutcomeEventObserver(), Clock.systemUTC(), new OutcomeRollup(jdbc, new NoOpPipelineObserver()))
+                Duration.ofMinutes(1), new NoOpOutcomeEventObserver(), Clock.systemUTC(), new OutcomeRollup(jdbc, new NoOpPipelineObserver()))
                 .applyOnce(key, (event, row) -> {
                     seen.add(row);
                     return new Decision.Wait(OutcomeRules.AWAITING_COMMAND);
@@ -207,7 +210,7 @@ class JdbcOutcomeTransactionsIT {
 
     private JdbcOutcomeTransactions observed(final OutcomeEventObserver observer) {
         return new JdbcOutcomeTransactions(jdbc, new TransactionTemplate(transactionManager), Duration.ofMinutes(1),
-                observer, Clock.fixed(STARTED.plusSeconds(75).toInstant(), ZoneOffset.UTC),
+                Duration.ofMinutes(1), observer, Clock.fixed(STARTED.plusSeconds(75).toInstant(), ZoneOffset.UTC),
                 new OutcomeRollup(jdbc, new NoOpPipelineObserver()));
     }
 
@@ -616,6 +619,157 @@ class JdbcOutcomeTransactionsIT {
         assertThat(jdbc.sql("SELECT state FROM bulk_event_inbox WHERE event_id = :e").param("e", key.eventId())
                 .query(String.class).single()).isEqualTo("RECEIVED");
         verifyNoInteractions(observer);
+    }
+
+    private KeptEventKey keepAllTargetsShared(final UUID hearing) {
+        final UUID eventId = UUID.randomUUID();
+        jdbc.sql("""
+                        INSERT INTO bulk_event_inbox (event_id, event_name, correlation_id, bulk_id, hearing_id,
+                                                      hearing_day, attempt, step, error_type, error_code)
+                        VALUES (:e, :n, :c, :b, :h, DATE '2026-12-01', 1, 'share', 'STATE', '207')""")
+                .param("e", eventId).param("n", MANAGE).param("c", shareId(hearing, 1)).param("b", BULK)
+                .param("h", hearing).update();
+        return new KeptEventKey(eventId, MANAGE);
+    }
+
+    private Map<String, Object> claim(final KeptEventKey key) {
+        return jdbc.sql("""
+                        SELECT state, reason, read_claim_token,
+                               next_apply_at > now() + interval '50 seconds' AS held_for_the_claim
+                        FROM bulk_event_inbox WHERE event_id = :e""")
+                .param("e", key.eventId()).query().singleRow();
+    }
+
+    private static UUID claimed(final JdbcOutcomeTransactions transactions, final KeptEventKey key) {
+        final Optional<SharedReadClaim> claim = transactions.claimForRead(key);
+        assertThat(claim).as("claimed").isPresent();
+        return claim.get().token();
+    }
+
+    @Test
+    void a_claim_for_the_207_read_should_hold_the_event_received_for_the_claim_and_name_the_read() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+
+        final Optional<SharedReadClaim> claim = observed(mock(OutcomeEventObserver.class)).claimForRead(key);
+
+        assertThat(claim).isPresent();
+        assertThat(claim.get().hearingId()).isEqualTo(hearing);
+        assertThat(claim.get().hearingDay()).isEqualTo(LocalDate.of(2026, 12, 1));
+        assertThat(claim.get().submitterId()).as("the batch's created_by").isEqualTo(USER);
+        assertThat(claim(key)).containsEntry("state", "RECEIVED").containsEntry("reason", "READ_CLAIMED")
+                .containsEntry("read_claim_token", claim.get().token()).containsEntry("held_for_the_claim", true);
+    }
+
+    @Test
+    void a_second_claim_while_the_first_holds_should_be_refused_and_one_after_it_expired_taken() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        final JdbcOutcomeTransactions transactions = observed(mock(OutcomeEventObserver.class));
+        final UUID first = claimed(transactions, key);
+
+        assertThat(transactions.claimForRead(key)).as("the first claim holds").isEmpty();
+        assertThat(claim(key)).containsEntry("read_claim_token", first);
+
+        jdbc.sql("UPDATE bulk_event_inbox SET next_apply_at = now() - interval '1 second' WHERE event_id = :e")
+                .param("e", key.eventId()).update();
+        final Optional<SharedReadClaim> second = transactions.claimForRead(key);
+
+        assertThat(second).as("the first claim expired").isPresent();
+        assertThat(second.get().token()).isNotEqualTo(first);
+    }
+
+    @Test
+    void a_claim_on_an_event_no_longer_received_should_be_refused() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        jdbc.sql("UPDATE bulk_event_inbox SET state = 'APPLIED', reason = 'ROW_FINAL' WHERE event_id = :e")
+                .param("e", key.eventId()).update();
+
+        assertThat(observed(mock(OutcomeEventObserver.class)).claimForRead(key)).isEmpty();
+    }
+
+    @Test
+    void a_recording_under_the_claim_should_apply_and_clear_the_token() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        holdSlot(hearing);
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        final JdbcOutcomeTransactions transactions = observed(mock(OutcomeEventObserver.class));
+        final UUID token = claimed(transactions, key);
+
+        assertThat(transactions.recordWithAnswer(key, token, (event, row) -> new Decision.Park(row.rowVersion(),
+                "ALL_TARGETS_SHARED_PENDING", "step=share;attempt=1;event=manage-results-failed")))
+                .isEqualTo(OutcomeTransactions.Result.DONE);
+
+        assertThat(claim(key)).containsEntry("state", "APPLIED").containsEntry("reason", "CHANGED")
+                .containsEntry("read_claim_token", null);
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "UNCONFIRMED")
+                .containsEntry("failure_code", "ALL_TARGETS_SHARED_PENDING").containsEntry("inflight_slot", null);
+    }
+
+    @Test
+    void a_recording_whose_claim_no_longer_holds_should_write_nothing() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        final Map<String, Object> before = PipelineRows.read(jdbc, hearing);
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        final JdbcOutcomeTransactions transactions = observed(mock(OutcomeEventObserver.class));
+        final UUID token = claimed(transactions, key);
+
+        assertThat(transactions.recordWithAnswer(key, UUID.randomUUID(), (event, row) -> new Decision.Settle(
+                row.rowVersion(), "SUCCESS", null, null, null, null))).as("another application's token")
+                .isEqualTo(OutcomeTransactions.Result.SKIPPED);
+
+        assertThat(PipelineRows.read(jdbc, hearing)).isEqualTo(before);
+        assertThat(claim(key)).containsEntry("state", "RECEIVED").containsEntry("read_claim_token", token);
+    }
+
+    @Test
+    void a_recording_judged_on_a_row_since_changed_should_be_lost_and_keep_the_claim() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        final JdbcOutcomeTransactions transactions = observed(mock(OutcomeEventObserver.class));
+        final UUID token = claimed(transactions, key);
+
+        assertThat(transactions.recordWithAnswer(key, token, (event, row) -> new Decision.Settle(row.rowVersion() - 1,
+                "SUCCESS", null, null, null, null))).isEqualTo(OutcomeTransactions.Result.LOST);
+
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "IN_PROGRESS");
+        assertThat(claim(key)).containsEntry("state", "RECEIVED").containsEntry("read_claim_token", token);
+    }
+
+    @Test
+    void shared_elsewhere_should_record_the_sharer_and_the_start_of_the_shared_day_free_the_slot_and_roll_up() {
+        final UUID hearing = UUID.randomUUID();
+        final UUID sharer = UUID.fromString("99999999-9999-4999-8999-999999999991");
+        atTheShare(hearing, "IN_PROGRESS", ", first_unconfirmed_at = TIMESTAMPTZ '" + FIRST_UNCONFIRMED + "'");
+        holdSlot(hearing);
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        final OutcomeEventObserver observer = mock(OutcomeEventObserver.class);
+        final JdbcOutcomeTransactions transactions = observed(observer);
+        final UUID token = claimed(transactions, key);
+
+        assertThat(transactions.recordWithAnswer(key, token, (event, row) -> new Decision.SharedElsewhere(
+                row.rowVersion(), sharer, LocalDate.of(2026, 11, 30)))).isEqualTo(OutcomeTransactions.Result.DONE);
+
+        assertThat(jdbc.sql("""
+                        SELECT status, failure_code, failure_detail, shared_by, inflight_slot,
+                               shared_at = TIMESTAMP '2026-11-30 00:00' AT TIME ZONE 'Europe/London' AS day_start,
+                               first_unconfirmed_at = TIMESTAMPTZ '2026-12-01 09:00:00+00' AS first_kept
+                        FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", hearing).query().singleRow())
+                .containsEntry("status", "SHARED_ELSEWHERE").containsEntry("failure_code", null)
+                .containsEntry("failure_detail", null).containsEntry("shared_by", sharer)
+                .containsEntry("inflight_slot", null).containsEntry("day_start", true)
+                .containsEntry("first_kept", true);
+        assertThat(batch()).containsEntry("status", "COMPLETED").containsEntry("done_count", 1);
+        verify(observer).finalChange(new StatusChange("event", new BulkRef(BULK, BATCH_REF), hearing, "IN_PROGRESS",
+                "SHARED_ELSEWHERE", Step.SHARE_SENT, 1, null, null, null), null, null);
+        assertThat(claim(key)).containsEntry("state", "APPLIED").containsEntry("reason", "CHANGED");
     }
 
     private Map<String, Object> batch() {

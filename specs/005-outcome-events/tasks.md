@@ -428,7 +428,7 @@ recorded; STE-42's waiting events carry on after deployment.
 
 **Goal**: rule 8, FR-018, FR-026, the 207 rule of data-model.md, consumed-apis.md's one read.
 
-- [ ] T012 [US1] Red: `OutcomeRulesTest` group `AllTargetsShared`: judged first with no read (final,
+- [x] T012 [US1] Red: `OutcomeRulesTest` group `AllTargetsShared`: judged first with no read (final,
   or parked ALL_TARGETS_SHARED_PENDING → no change); otherwise a read is needed, including a resumed
   row and a CONFLICT_PENDING park (US1 sc 6); with the answer: every `read_targets` offence shared and
   one of this batch's lines (`ResultLineIds` with the template line count) → SUCCESS; none of this
@@ -445,6 +445,53 @@ recorded; STE-42's waiting events carry on after deployment.
   read claim; a lost compare-and-set re-judged with the same answer and no second read; the failed
   read logged once without a body. Seams: `Decision.NeedsSharedRead`,
   `OutcomeTransactions.claimForRead` and `recordWithAnswer(key, token, …)`
+  As written: `OutcomeRulesTest` group `AllTargetsShared` (30): no read for every final status or an
+  ALL_TARGETS_SHARED_PENDING park; `NeedsSharedRead` for the awaited share, a resumed row, a
+  CONFLICT_PENDING park and an expired wait; not recorded, rules 4 to 6; with the answer (rows read with
+  O1 and O2, a two-line template): this batch's lines only or mixed with others' → `Settle(SUCCESS)`;
+  others' only (a line id built for a template index beyond the count included) →
+  `SharedElsewhere(sharer, day)`; partly shared, nothing shared, 408, 429, 5xx, timeout, reset, refused
+  connection, unreadable → `Park(ALL_TARGETS_SHARED_PENDING)`, replacing CONFLICT_PENDING; 401/403 →
+  NOT_ELIGIBLE NOT_PERMITTED; 400, 404, 409, 415, 422 → TECHNICAL_FAILURE REQUEST_REJECTED (detail
+  `step`, `attempt`, `event`, then `dependency=hearing` and `status` or `kind`); the answer on a row gone
+  final or parked ALL_TARGETS_SHARED_PENDING meanwhile, no change; 207 and VERSION "102" in both orders,
+  for a shared and a lagging answer (SC-006). The `RulesNotBuilt` pin
+  `judge_a_share_state_207_should_wait_as_rule_not_built` is replaced, as the header allows, by
+  `AllTargetsShared.judge_a_207_on_the_row_the_rules_not_built_pin_used_should_be_command_not_sent` (the
+  same row and event: its share id is not in `share_correlation_ids`, so rule 5 applies); the
+  `RulesNotBuilt` group is gone, every pin in it now replaced by its spec outcome.
+  `OutcomeEventApplierTest$SharedRead` (6): claim, read as the claim's submitter, record under its token,
+  in that order; the recording judged with the answer read; a lost recording judged again with the same
+  answer and no second read; five lost, one read, counted once; a refused claim, no read and nothing
+  counted; a read that throws, counted. `JdbcOutcomeTransactionsIT` (+7): a claim holds the event
+  RECEIVED `READ_CLAIMED` with its token, not due for the claim, naming hearing, day and `created_by`; a
+  second claim refused while the first holds, taken once it expired, with a new token; no claim on an
+  event no longer RECEIVED (passes on its first run: the seam claims nothing); a recording under the
+  claim applies and clears the token; one with another token writes nothing (SKIPPED); a lost one keeps
+  the claim; SHARED_ELSEWHERE writes `shared_by` and `shared_at` (the start of the shared day,
+  Europe/London), frees the slot, rolls the batch up and tells `finalChange`.
+  `OutcomeEventsConfigurationTest` (+2): a read claim not exceeding connect plus read timeout refuses
+  start-up, naming `bulkresulting.events.read-claim` (data-model, Configuration).
+  `{test}/integration/SharedReadIT.java` (23; broker, WireMock, Testcontainers; pipeline read timeout
+  2s): every row of consumed-apis.md's outcome table, each read asserted once on the exact path, Accept
+  `application/vnd.hearing.get-share-result-v2+json`, `CJSCPPUID` = the batch's `created_by` and no
+  `CPPCLIENTCORRELATIONID`, with no hearing command; a final row and an ALL_TARGETS_SHARED_PENDING park
+  make no read (empty journal); a CONFLICT_PENDING park is read and settled; during a delayed read the
+  event is RECEIVED `READ_CLAIMED`, not due, a sweep run makes no second read, and a row changed meanwhile
+  is judged with the same answer (one read, `row_version` + 2); a failed read logged once, without its
+  body, the submitter or the correlation id. Seams: `Decision.NeedsSharedRead`,
+  `Decision.SharedElsewhere`, `SharedReadClaim`, `OutcomeTransactions.Result.NEEDS_READ`,
+  `claimForRead` (claims nothing) and `recordWithAnswer` (SKIPPED), `OutcomeRules.judgeWithSharedRead`
+  (judges as without the answer), the applier taking 004's `HearingQueries`, `JdbcOutcomeTransactions`
+  taking the read claim, `OutcomeEventsConfiguration.requireReadClaim` (checks nothing). Red
+  (`./gradlew test --tests '*OutcomeRulesTest' --tests '*OutcomeEventApplierTest' --tests
+  '*OutcomeEventsConfigurationTest' --tests '*JdbcOutcomeTransactionsIT' --tests '*SharedReadIT'
+  -Dtest.noFailFast=true`): 170 tests, 67 failed, every one on an assertion:
+  `OutcomeRulesTest$AllTargetsShared` 30 (`AssertionFailedError`, the 207 still `Wait[RULE_NOT_BUILT]`),
+  `OutcomeEventApplierTest$SharedRead` 6 (4 `WantedButNotInvoked`, 1 `VerificationInOrderFailure`, 1
+  `AssertionFailedError`: no claim taken), `JdbcOutcomeTransactionsIT` 6 (`AssertionError`, no claim),
+  `OutcomeEventsConfigurationTest` 2 (`AssertionError`, nothing thrown), `SharedReadIT` 23
+  (`ConditionTimeoutException` awaiting APPLIED, the events still RECEIVED `RULE_NOT_BUILT`)
 - [ ] T013 [US1] Green: the applier's 207 path — claim in one transaction (`read_claim_token`,
   `next_apply_at` + `read-claim`), the read with no transaction open through 004's
   `HearingQueries.shareResult` and `SharedDayRule`, the outcome recorded only while the event is

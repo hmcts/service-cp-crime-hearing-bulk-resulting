@@ -1,23 +1,38 @@
 package uk.gov.hmcts.cp.bulkresulting.events;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BiFunction;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions.Result;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.QueryResult;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareLine;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
 
 @ExtendWith(MockitoExtension.class)
 class OutcomeEventApplierTest {
@@ -30,12 +45,14 @@ class OutcomeEventApplierTest {
     private KeptEventStore store;
     @Mock
     private OutcomeEventObserver observer;
+    @Mock
+    private HearingQueries queries;
 
     @Test
     void a_settled_application_should_count_nothing() {
         when(transactions.applyOnce(eq(KEY), any())).thenReturn(Result.LOST).thenReturn(Result.DONE);
 
-        new OutcomeEventApplier(transactions, store, observer).apply(KEY);
+        new OutcomeEventApplier(transactions, store, observer, queries).apply(KEY);
 
         verify(transactions, times(2)).applyOnce(eq(KEY), any());
         verify(store, never()).countFailure(any());
@@ -46,7 +63,7 @@ class OutcomeEventApplierTest {
         when(transactions.applyOnce(eq(KEY), any())).thenReturn(Result.LOST).thenReturn(Result.LOST)
                 .thenReturn(Result.DONE);
 
-        new OutcomeEventApplier(transactions, store, observer).apply(KEY);
+        new OutcomeEventApplier(transactions, store, observer, queries).apply(KEY);
 
         verify(observer, times(2)).writeLost();
     }
@@ -55,7 +72,7 @@ class OutcomeEventApplierTest {
     void five_lost_judgements_should_be_counted_as_one_failure() {
         when(transactions.applyOnce(eq(KEY), any())).thenReturn(Result.LOST);
 
-        new OutcomeEventApplier(transactions, store, observer).apply(KEY);
+        new OutcomeEventApplier(transactions, store, observer, queries).apply(KEY);
 
         verify(transactions, times(5)).applyOnce(eq(KEY), any());
         verify(store).countFailure(KEY);
@@ -65,10 +82,122 @@ class OutcomeEventApplierTest {
     void a_failed_application_should_be_counted_and_a_failed_count_thrown() {
         when(transactions.applyOnce(eq(KEY), any())).thenThrow(new IllegalStateException("database"));
         when(store.countFailure(KEY)).thenReturn("RECEIVED").thenThrow(new IllegalStateException("database"));
-        final OutcomeEventApplier applier = new OutcomeEventApplier(transactions, store, observer);
+        final OutcomeEventApplier applier = new OutcomeEventApplier(transactions, store, observer, queries);
 
         applier.apply(KEY);
         assertThatThrownBy(() -> applier.apply(KEY)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Nested
+    @DisplayName("STATE \"207\": claim, read with no transaction open, record under the claim (FR-018)")
+    class SharedRead {
+
+        private static final KeptEventKey MANAGE = new KeptEventKey(UUID.randomUUID(),
+                "public.hearing.manage-results-failed");
+        private static final UUID TOKEN = UUID.randomUUID();
+        private static final UUID HEARING = UUID.randomUUID();
+        private static final UUID SUBMITTER = UUID.randomUUID();
+        private static final LocalDate DAY = LocalDate.of(2026, 12, 1);
+        private static final SharedReadClaim CLAIM = new SharedReadClaim(TOKEN, HEARING, DAY, SUBMITTER);
+        private static final QueryResult<List<ShareLine>> ANSWER = new QueryResult.Ok<>(List.of());
+
+        @Test
+        void a_207_needing_the_read_should_claim_read_as_the_submitter_and_record_under_the_token() {
+            when(transactions.applyOnce(eq(MANAGE), any())).thenReturn(Result.NEEDS_READ);
+            when(transactions.claimForRead(MANAGE)).thenReturn(Optional.of(CLAIM));
+            when(queries.shareResult(HEARING, DAY, SUBMITTER)).thenReturn(ANSWER);
+            when(transactions.recordWithAnswer(eq(MANAGE), eq(TOKEN), any())).thenReturn(Result.DONE);
+
+            new OutcomeEventApplier(transactions, store, observer, queries).apply(MANAGE);
+
+            final InOrder order = inOrder(transactions, queries);
+            order.verify(transactions).applyOnce(eq(MANAGE), any());
+            order.verify(transactions).claimForRead(MANAGE);
+            order.verify(queries).shareResult(HEARING, DAY, SUBMITTER);
+            order.verify(transactions).recordWithAnswer(eq(MANAGE), eq(TOKEN), any());
+            verify(store, never()).countFailure(any());
+        }
+
+        @Test
+        void the_recording_should_judge_with_the_answer_read() {
+            final CorrelationId share = new CorrelationId(UUID.randomUUID(), HEARING, DAY, 1,
+                    CorrelationId.CommandStep.SHARE, null);
+            final KeptEvent event = new KeptEvent(UUID.randomUUID(), OutcomeEventName.MANAGE_RESULTS_FAILED, share,
+                    new PayloadFields(false, HEARING, null, null, "STATE", "207", null, null));
+            final HearingRowState row = new HearingRowState("IN_PROGRESS", null, null, 1, null, List.of(), null, null,
+                    new ReadTargets(List.of()), 7, List.of(share.value()), 3, null, null, null, null);
+            when(transactions.applyOnce(eq(MANAGE), any())).thenReturn(Result.NEEDS_READ);
+            when(transactions.claimForRead(MANAGE)).thenReturn(Optional.of(CLAIM));
+            when(queries.shareResult(HEARING, DAY, SUBMITTER)).thenReturn(ANSWER);
+            final List<Decision> judged = new ArrayList<>();
+            when(transactions.recordWithAnswer(eq(MANAGE), eq(TOKEN), any())).thenAnswer(call -> {
+                final BiFunction<KeptEvent, HearingRowState, Decision> judge = call.getArgument(2);
+                judged.add(judge.apply(event, row));
+                return Result.DONE;
+            });
+
+            new OutcomeEventApplier(transactions, store, observer, queries).apply(MANAGE);
+
+            assertThat(judged).as("an IN_PROGRESS row and a 200 with no line shared: the lagging read parks it")
+                    .containsExactly(new Decision.Park(7, "ALL_TARGETS_SHARED_PENDING",
+                            "step=share;attempt=1;event=manage-results-failed"));
+        }
+
+        @Test
+        void a_lost_recording_should_be_judged_again_with_the_same_answer_and_no_second_read() {
+            when(transactions.applyOnce(eq(MANAGE), any())).thenReturn(Result.NEEDS_READ);
+            when(transactions.claimForRead(MANAGE)).thenReturn(Optional.of(CLAIM));
+            when(queries.shareResult(HEARING, DAY, SUBMITTER)).thenReturn(ANSWER);
+            when(transactions.recordWithAnswer(eq(MANAGE), eq(TOKEN), any())).thenReturn(Result.LOST)
+                    .thenReturn(Result.DONE);
+
+            new OutcomeEventApplier(transactions, store, observer, queries).apply(MANAGE);
+
+            verify(queries, times(1)).shareResult(any(), any(), any());
+            verify(transactions, times(1)).applyOnce(eq(MANAGE), any());
+            verify(transactions, times(2)).recordWithAnswer(eq(MANAGE), eq(TOKEN), any());
+            verify(observer, times(1)).writeLost();
+            verify(store, never()).countFailure(any());
+        }
+
+        @Test
+        void five_lost_judgements_with_the_read_should_be_counted_as_one_failure_after_one_read() {
+            when(transactions.applyOnce(eq(MANAGE), any())).thenReturn(Result.NEEDS_READ);
+            when(transactions.claimForRead(MANAGE)).thenReturn(Optional.of(CLAIM));
+            when(queries.shareResult(HEARING, DAY, SUBMITTER)).thenReturn(ANSWER);
+            when(transactions.recordWithAnswer(eq(MANAGE), eq(TOKEN), any())).thenReturn(Result.LOST);
+
+            new OutcomeEventApplier(transactions, store, observer, queries).apply(MANAGE);
+
+            verify(queries, times(1)).shareResult(any(), any(), any());
+            verify(transactions, times(5)).recordWithAnswer(eq(MANAGE), eq(TOKEN), any());
+            verify(store).countFailure(MANAGE);
+        }
+
+        @Test
+        void a_claim_refused_should_make_no_read_and_count_nothing() {
+            when(transactions.applyOnce(eq(MANAGE), any())).thenReturn(Result.NEEDS_READ);
+            when(transactions.claimForRead(MANAGE)).thenReturn(Optional.empty());
+
+            new OutcomeEventApplier(transactions, store, observer, queries).apply(MANAGE);
+
+            verify(transactions).claimForRead(MANAGE);
+            verifyNoInteractions(queries);
+            verify(transactions, never()).recordWithAnswer(any(), any(), any());
+            verify(store, never()).countFailure(any());
+        }
+
+        @Test
+        void a_read_that_throws_should_be_counted_as_a_failed_application() {
+            when(transactions.applyOnce(eq(MANAGE), any())).thenReturn(Result.NEEDS_READ);
+            when(transactions.claimForRead(MANAGE)).thenReturn(Optional.of(CLAIM));
+            when(queries.shareResult(HEARING, DAY, SUBMITTER)).thenThrow(new IllegalStateException("synthetic"));
+
+            new OutcomeEventApplier(transactions, store, observer, queries).apply(MANAGE);
+
+            verify(store).countFailure(MANAGE);
+            verify(transactions, never()).recordWithAnswer(any(), any(), any());
+        }
     }
 
     @Test

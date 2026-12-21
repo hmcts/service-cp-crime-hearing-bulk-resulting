@@ -6,6 +6,8 @@ import java.util.Optional;
 import java.util.UUID;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId.CommandStep;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.QueryResult;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareLine;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 
 /**
@@ -107,6 +109,20 @@ public final class OutcomeRules {
             decision = new Decision.NoChange(NOT_AN_ANSWER);
         }
         return decision;
+    }
+
+    /**
+     * Rules 3 onwards with the STATE "207" read's answer judged in (rule 8), against the row as the
+     * recording transaction found it.
+     *
+     * @param event  the kept event
+     * @param row    the row
+     * @param answer hearing's {@code get-share-result-v2} answer, as the submitter
+     * @return the decision
+     */
+    public static Decision judgeWithSharedRead(final KeptEvent event, final HearingRowState row,
+                                               final QueryResult<List<ShareLine>> answer) {
+        return judge(event, row);
     }
 
     /**
