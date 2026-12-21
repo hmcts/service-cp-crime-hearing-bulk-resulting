@@ -198,10 +198,11 @@ class BulkJourneyIT {
         return commandsSent().getLast().getHeader("CPPCLIENTCORRELATIONID");
     }
 
-    private void appliedAll() {
+    /** Waits until the inbox holds exactly {@code expected} kept events, every one of them APPLIED. */
+    private void appliedAll(final int expected) {
         await().atMost(PATIENCE).until(() -> jdbc.sql(
-                "SELECT count(*) FILTER (WHERE state <> 'APPLIED') = 0 FROM bulk_event_inbox").query(Boolean.class)
-                .single());
+                "SELECT count(*) = :n AND count(*) FILTER (WHERE state = 'APPLIED') = :n FROM bulk_event_inbox")
+                .param("n", expected).query(Boolean.class).single());
     }
 
     private Map<String, Object> row(final UUID bulkId) {
@@ -230,16 +231,18 @@ class BulkJourneyIT {
         poller.poll();
         assertThat(row(bulkId)).as("save sent").containsEntry("step", "DRAFT_SENT");
         publish("public.hearing.draft-result-saved", lastCorrelationId(), ", \"hearingId\": \"%s\"".formatted(HEARING));
-        appliedAll();
+        appliedAll(1);
         assertThat(row(bulkId)).as("save confirmed").containsEntry("step", "DRAFT_SAVED");
 
+        int kept = 1;
         for (final UUID defendant : List.of(DEFENDANT_A, DEFENDANT_B)) {
             poller.poll();
             assertThat(row(bulkId)).as("attendance sent").containsEntry("step", "ATTENDANCE_SENT");
             publish("public.hearing.defendant-attendance-updated", lastCorrelationId(), """
                     , "hearingId": "%s", "defendantId": "%s", "attendanceDay": {"day": "%s"}"""
                     .formatted(HEARING, defendant, DAY));
-            appliedAll();
+            kept++;
+            appliedAll(kept);
         }
         assertThat(row(bulkId)).containsEntry("confirmed", DEFENDANT_A + "," + DEFENDANT_B);
 
@@ -249,9 +252,7 @@ class BulkJourneyIT {
         // Hearing raises the success twice for one share: once with an empty payload, once with the hearing id.
         publish("public.events.hearing.hearing-resulted-success", share, "");
         publish("public.events.hearing.hearing-resulted-success", share, ", \"hearingId\": \"%s\"".formatted(HEARING));
-        await().atMost(PATIENCE).until(() -> jdbc.sql("SELECT count(*) FROM bulk_event_inbox").query(Integer.class)
-                .single() == 5);
-        appliedAll();
+        appliedAll(5);
         poller.poll();
 
         assertThat(commandsSent()).extracting(request -> request.getHeader("CPPCLIENTCORRELATIONID"))
