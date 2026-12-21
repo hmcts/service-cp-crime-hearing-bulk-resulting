@@ -903,6 +903,25 @@ class JdbcOutcomeTransactionsIT {
     }
 
     @Test
+    void an_event_not_yet_due_under_a_read_claim_should_be_skipped_with_no_token_and_recorded_with_its_own() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        final JdbcOutcomeTransactions transactions = observed(mock(OutcomeEventObserver.class));
+        final UUID token = claimed(transactions, key);
+
+        assertThat(transactions.applyOnce(key, (event, row) -> new Decision.NoChange(OutcomeRules.ROW_MOVED_ON)))
+                .as("no token, the claim live").isEqualTo(OutcomeTransactions.Result.SKIPPED);
+        assertThat(claim(key)).containsEntry("state", "RECEIVED").containsEntry("read_claim_token", token);
+        assertThat(failureCount(key)).isZero();
+
+        assertThat(transactions.recordWithAnswer(key, token, (event, row) -> new Decision.NoChange(
+                OutcomeRules.ROW_MOVED_ON))).as("its own token before the deadline")
+                .isEqualTo(OutcomeTransactions.Result.DONE);
+        assertThat(claim(key)).containsEntry("state", "APPLIED").containsEntry("read_claim_token", null);
+    }
+
+    @Test
     void a_wait_set_by_an_application_with_no_claim_should_clear_an_expired_claim() {
         final UUID hearing = UUID.randomUUID();
         atTheShare(hearing, "IN_PROGRESS", "");

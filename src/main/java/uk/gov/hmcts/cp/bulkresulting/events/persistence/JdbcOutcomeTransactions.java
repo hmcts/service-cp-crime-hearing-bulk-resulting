@@ -330,8 +330,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                 jdbcClient.sql("""
                                 UPDATE bulk_event_inbox
                                    SET reason = :reason, next_apply_at = now() + :sweepMillis * interval '1 millisecond',
-                                       read_claim_token = CASE WHEN next_apply_at <= now() THEN NULL
-                                                               ELSE read_claim_token END
+                                       read_claim_token = NULL
                                  WHERE event_id = :eventId AND event_name = :eventName""")
                         .param("reason", wait.reason())
                         .param("sweepMillis", sweepInterval.toMillis())
