@@ -23,6 +23,9 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.QueryResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ResultDefinition;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ResultDefinitions;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
+import uk.gov.hmcts.cp.bulkresulting.template.NotepadDefinition;
+import uk.gov.hmcts.cp.bulkresulting.template.port.NotepadDefinitions;
 
 /**
  * Reference data's notepad parse, {@code referencedata.notepad.parse-result-definition}, for the save
@@ -57,7 +60,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ResultDefinitions;
  * reads it started itself before giving that failure; shared reads are never cancelled.
  * {@link #definition} is the single uncached call.</p>
  */
-public class NotepadDefinitionsClient implements ResultDefinitions {
+public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefinitions {
 
     /** The dependency's short name, for the log and the call hook. */
     public static final String DEPENDENCY = "referencedata";
@@ -77,6 +80,7 @@ public class NotepadDefinitionsClient implements ResultDefinitions {
     private final PipelineQueryHttp http;
     private final Cache<Key, CompletableFuture<QueryResult<Optional<ResultDefinition>>>> answers;
     private final Semaphore permits;
+    private final Optional<CpHttpClient> submitHttp;
 
     /**
      * Creates the client, telling the call hook of each attempt.
@@ -98,6 +102,22 @@ public class NotepadDefinitionsClient implements ResultDefinitions {
         this.http = new PipelineQueryHttp(baseUrl, connectTimeout, readTimeout, DEPENDENCY, "save", observer);
         this.answers = Caffeine.newBuilder().ticker(ticker).expireAfterWrite(hold).maximumSize(MAX_HELD).build();
         this.permits = new Semaphore(parallelism);
+        this.submitHttp = Optional.empty();
+    }
+
+    /**
+     * Creates the submit's client (003 consumed read 7): it serves only
+     * {@link #definition(String, LocalDate, CallerContext)}, sent through the Common Platform HTTP client
+     * (its timeouts and retries, the caller's correlation id when sent); it has no pipeline transport,
+     * hold or limit.
+     *
+     * @param http the Common Platform HTTP client
+     */
+    public NotepadDefinitionsClient(final CpHttpClient http) {
+        this.http = null;
+        this.answers = null;
+        this.permits = null;
+        this.submitHttp = Optional.of(http);
     }
 
     @Override
@@ -144,6 +164,20 @@ public class NotepadDefinitionsClient implements ResultDefinitions {
         query.put("orderedDate", orderedDate.toString());
         query.put("hearingJurisdiction", JURISDICTION);
         return http.get(OPERATION, http.uri(PATH, query), TYPE, submitterId, NotepadDefinitionsClient::read);
+    }
+
+    /**
+     * One notepad read for the submit's template checks, as the submitter (003 consumed read 7).
+     *
+     * @param shortCode the short code, sent as {@code originalText}
+     * @param on        the hearing date, sent as {@code orderedDate}
+     * @param caller    the submitter
+     * @return the definition; one that names none when reference data could not resolve the short code
+     */
+    @Override
+    public NotepadDefinition definition(final String shortCode, final LocalDate on, final CallerContext caller) {
+        submitHttp.orElseThrow(() -> new IllegalStateException("The pipeline's notepad client serves no submit read"));
+        return NotepadDefinition.none();
     }
 
     /**

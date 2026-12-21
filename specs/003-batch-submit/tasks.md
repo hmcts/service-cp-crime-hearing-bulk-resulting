@@ -119,7 +119,7 @@ mapping: no answer after the retries â†’ 503 `DEPENDENCY_UNAVAILABLE`; 401/403 â
   `validOn` rather than `on` (PMD `ShortMethodName`; no suppression); the ids sent sorted, so the
   query is stable; no ids asks nothing. Green (`./gradlew test --tests '*ReferenceDataClientSubmitTest'
   --tests '*ClientsTest' -Dtest.noFailFast=true`, with Checkstyle and PMD): 80 tests, 0 failed
-- [ ] T010 [P] Red: the notepad read for the submit (consumed read 7) in
+- [x] T010 [P] Red: the notepad read for the submit (consumed read 7) in
   `{test}/cp/NotepadDefinitionsClientTest.java`, new nested group `SubmitRead`: sent through
   `CpHttpClient` with the correlation id when present and retried as FR-029 allows;
   `originalText`, `orderedDate`, `hearingJurisdiction=MAGISTRATES`; read into
@@ -135,7 +135,14 @@ mapping: no answer after the retries â†’ 503 `DEPENDENCY_UNAVAILABLE`; 401/403 â
   existing tests unchanged. Seams: `{main}/template/port/NotepadDefinitions.java`
   (`NotepadDefinition definition(String shortCode, LocalDate, CallerContext)`), the record, a
   `NotepadDefinitionsClient` constructor overload taking `CpHttpClient` and a submit method returning
-  an empty definition
+  an empty definition (the pipeline's instance refuses it, `IllegalStateException`). Red (`./gradlew
+  test --tests '*NotepadDefinitionsClientTest' --tests '*DraftBuilderTest' -Dtest.noFailFast=true`):
+  144 tests, 46 failed, all in `SubmitRead`, each on an assertion (WireMock's `Expected at least one
+  request matching` for the query and headers; `expected: NotepadDefinition[resultDefinitionId=â€¦`;
+  `Expecting actual: [] to contain exactly`; `Expecting code to raise a throwable.` for the 39
+  failing answers and statuses); the three answers with no `resultDefinitionId`, reference data's
+  unresolved answer and the pipeline instance's refusal passed against the seam (pins); the
+  pipeline's 59 notepad tests and `DraftBuilderTest`'s 34 unchanged
 - [ ] T011 Green: the submit-side notepad read, sharing the class's field helpers; the pipeline's
   `read` and cached `definitions` untouched
 
