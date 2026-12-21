@@ -236,6 +236,18 @@ class OutcomeEventApplierTest {
         }
 
         @Test
+        void a_claim_refused_should_judge_the_event_again_and_count_nothing() {
+            when(transactions.applyOnce(eq(MANAGE), any())).thenReturn(Result.NEEDS_READ).thenReturn(Result.DONE);
+            when(transactions.claimForRead(MANAGE)).thenReturn(Optional.empty());
+
+            new OutcomeEventApplier(transactions, store, observer, queries).apply(MANAGE);
+
+            verify(transactions, times(2)).applyOnce(eq(MANAGE), any());
+            verifyNoInteractions(queries);
+            verify(store, never()).countFailure(any(), any());
+        }
+
+        @Test
         void a_read_that_throws_should_be_counted_as_a_failed_application() {
             when(transactions.applyOnce(eq(MANAGE), any())).thenReturn(Result.NEEDS_READ);
             when(transactions.claimForRead(MANAGE)).thenReturn(Optional.of(CLAIM));

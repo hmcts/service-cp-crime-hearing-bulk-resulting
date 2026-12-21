@@ -413,9 +413,11 @@ tasks.md against the task that made it.
 - **The read claim is taken in its own short transaction, after judging** (a deviation from the
   wording of STATE "207" above, where the judging transaction takes it). `applyOnce` judges, writes
   nothing and returns `NEEDS_READ`; `claimForRead` then claims in a short transaction of its own, only
-  while the event is RECEIVED and no live claim holds it. The effect the plan wants is kept: no
+  while the event is RECEIVED and due (no live claim, back-off or wait). The effect the plan wants is kept: no
   transaction spans the read, one read per claim, and the recording re-judges the row as it then
-  stands, only while the event still holds that claim's token.
+  stands, only while the event still holds that claim's token. The claim also needs the row still to
+  need the read (not final, not parked ALL_TARGETS_SHARED_PENDING); when the row settled after judging,
+  no claim is taken and the applier judges the event again (`ROW_FINAL`), with no read and nothing counted.
 - **The receipt is kept in its own short transaction** (it was an auto-committed insert), so the
   `BEFORE_RECEIPT_COMMIT` point exists; an event kept in ERROR has its row and batch read in that
   transaction for its log line, and only such an event.

@@ -135,7 +135,8 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
 
     /**
      * The claim (005 plan.md, STATE "207"): only an event still RECEIVED and due is taken (no live claim,
-     * and no back-off or wait another application set); it is left RECEIVED {@code READ_CLAIMED} with a new token and not due until the claim
+     * and no back-off or wait another application set), and only while its row still needs the read (not
+     * final and not parked ALL_TARGETS_SHARED_PENDING, rule 8), as the row may have settled since judging; it is left RECEIVED {@code READ_CLAIMED} with a new token and not due until the claim
      * expires, so neither the sweep nor another instance reads meanwhile, and an instance that stops
      * during the read leaves the claim to expire. The inner join to the batch finds its row: a claim
      * follows only an {@code applyOnce} that read the hearing row joined to that batch ({@code single()},
@@ -152,10 +153,17 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                                    next_apply_at = now() + :claimMillis * interval '1 millisecond'
                              WHERE event_id = :eventId AND event_name = :eventName AND state = 'RECEIVED'
                                AND next_apply_at <= now()
+                               AND EXISTS (SELECT 1 FROM bulk_resulting_hearing h
+                                           WHERE h.bulk_id = bulk_event_inbox.bulk_id
+                                             AND h.hearing_id = bulk_event_inbox.hearing_id
+                                             AND h.status IN (:open)
+                                             AND NOT (h.status = 'UNCONFIRMED'
+                                                      AND h.failure_code = 'ALL_TARGETS_SHARED_PENDING'))
                             RETURNING bulk_id, hearing_id)
                         SELECT c.hearing_id, b.hearing_date, b.created_by
                         FROM claimed c JOIN bulk_resulting b ON b.bulk_id = c.bulk_id""")
                 .param("token", token)
+                .param("open", HearingRowState.OPEN)
                 .param("claimMillis", readClaim.toMillis())
                 .param(EVENT_ID, key.eventId())
                 .param(EVENT_NAME, key.eventName())

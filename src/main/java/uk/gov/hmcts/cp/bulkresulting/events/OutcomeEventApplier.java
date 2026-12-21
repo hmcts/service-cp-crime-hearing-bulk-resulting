@@ -98,7 +98,7 @@ public class OutcomeEventApplier {
                         claimHeld.set(claim.token());
                         return read(claim);
                     });
-                    result = recording.map(read -> record(key, read)).orElse(OutcomeTransactions.Result.SKIPPED);
+                    result = recording.isPresent() ? record(key, recording.get()) : judgedAgainUnclaimed(key);
                 }
             }
             settled = result != OutcomeTransactions.Result.LOST;
@@ -107,6 +107,16 @@ public class OutcomeEventApplier {
             }
         }
         return settled;
+    }
+
+    /**
+     * No claim was taken: the row may have settled since the event was judged (no read needed then), or
+     * another application holds the claim. Judged again; a 207 that still needs the read is left to that
+     * application (skipped, nothing counted).
+     */
+    private OutcomeTransactions.Result judgedAgainUnclaimed(final KeptEventKey key) {
+        final OutcomeTransactions.Result again = transactions.applyOnce(key, OutcomeRules::judge);
+        return again == OutcomeTransactions.Result.NEEDS_READ ? OutcomeTransactions.Result.SKIPPED : again;
     }
 
     /** The read, as the submitter, with no transaction open (consumed-apis.md: one call per application). */

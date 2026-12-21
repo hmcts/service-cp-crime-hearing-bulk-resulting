@@ -29,6 +29,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,8 +45,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.hmcts.cp.bulkresulting.batch.OutcomeRollup;
 import uk.gov.hmcts.cp.bulkresulting.events.Decision;
 import uk.gov.hmcts.cp.bulkresulting.events.HearingRowState;
+import uk.gov.hmcts.cp.bulkresulting.events.KeptEvent;
 import uk.gov.hmcts.cp.bulkresulting.events.KeptEventKey;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeBatchFacts;
+import uk.gov.hmcts.cp.bulkresulting.events.OutcomeEventApplier;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeRules;
 import uk.gov.hmcts.cp.bulkresulting.events.SharedReadClaim;
 import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcKeptEventStore;
@@ -59,6 +62,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpPipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.StatusChange;
 import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
@@ -919,6 +923,62 @@ class JdbcOutcomeTransactionsIT {
                 OutcomeRules.ROW_MOVED_ON))).as("its own token before the deadline")
                 .isEqualTo(OutcomeTransactions.Result.DONE);
         assertThat(claim(key)).containsEntry("state", "APPLIED").containsEntry("read_claim_token", null);
+    }
+
+    @Test
+    void a_207_whose_row_settles_before_the_claim_should_be_claimed_never_read_and_applied_as_row_final() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepAllTargetsShared(hearing);
+        final JdbcOutcomeTransactions real = observed(mock(OutcomeEventObserver.class));
+        final OutcomeTransactions settledMeanwhile = new OutcomeTransactions() {
+            private boolean judged;
+
+            @Override
+            public Result applyOnce(final KeptEventKey event,
+                                    final BiFunction<KeptEvent, HearingRowState, Decision> judge) {
+                final Result result = real.applyOnce(event, judge);
+                if (!judged) {
+                    judged = true;
+                    jdbc.sql("UPDATE bulk_resulting_hearing SET status = 'SUCCESS', row_version = row_version + 1 "
+                            + "WHERE hearing_id = :h").param("h", hearing).update();
+                }
+                return result;
+            }
+
+            @Override
+            public Optional<SharedReadClaim> claimForRead(final KeptEventKey event) {
+                return real.claimForRead(event);
+            }
+
+            @Override
+            public Result recordWithAnswer(final KeptEventKey event, final UUID token,
+                                           final BiFunction<KeptEvent, HearingRowState, Decision> judge) {
+                return real.recordWithAnswer(event, token, judge);
+            }
+        };
+        final HearingQueries queries = mock(HearingQueries.class);
+        final KeptEventStore store = new JdbcKeptEventStore(jdbc, new TransactionTemplate(transactionManager),
+                Duration.ofMinutes(1), 5);
+
+        new OutcomeEventApplier(settledMeanwhile, store, new NoOpOutcomeEventObserver(), queries).apply(key);
+
+        verifyNoInteractions(queries);
+        assertThat(claim(key)).containsEntry("state", "APPLIED").containsEntry("reason", OutcomeRules.ROW_FINAL)
+                .containsEntry("read_claim_token", null);
+        assertThat(failureCount(key)).isZero();
+    }
+
+    @Test
+    void a_claim_for_the_read_on_a_final_or_all_targets_shared_row_should_be_refused() {
+        final UUID settled = UUID.randomUUID();
+        final UUID parked = UUID.randomUUID();
+        atTheShare(settled, "SUCCESS", "");
+        atTheShare(parked, "UNCONFIRMED", ", failure_code = 'ALL_TARGETS_SHARED_PENDING'");
+        final JdbcOutcomeTransactions transactions = observed(mock(OutcomeEventObserver.class));
+
+        assertThat(transactions.claimForRead(keepAllTargetsShared(settled))).isEmpty();
+        assertThat(transactions.claimForRead(keepAllTargetsShared(parked))).isEmpty();
     }
 
     @Test

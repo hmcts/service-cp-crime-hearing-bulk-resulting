@@ -33,7 +33,8 @@ public record HearingRowState(String status, String failureCode, Step step, int 
                               OffsetDateTime stepStartedAt, OffsetDateTime firstUnconfirmedAt,
                               OutcomeBatchFacts batch) {
 
-    private static final List<String> OPEN = List.of("PENDING", "IN_PROGRESS", "UNCONFIRMED");
+    /** The statuses that are not final: every other status is final ({@link #isFinal()}). */
+    public static final List<String> OPEN = List.of("PENDING", "IN_PROGRESS", "UNCONFIRMED");
 
     /**
      * Copies the list.
