@@ -20,6 +20,8 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 
 class OutcomeRulesTest {
 
+    private static final OutcomeBatchFacts BATCH = new OutcomeBatchFacts(UUID.randomUUID(), DAY, "IN_PROGRESS", 1,
+            null);
     private static final PayloadFields ATTENDANCE_PAYLOAD = new PayloadFields(false, HEARING, D1, DAY, null, null, null,
             null);
 
@@ -33,7 +35,8 @@ class OutcomeRulesTest {
 
     private static HearingRowState row(final String status, final String code, final Step step, final int attempt,
                                        final UUID pending, final List<UUID> confirmed, final String commandId) {
-        return new HearingRowState(status, code, step, attempt, pending, confirmed, commandId, null, targets(), 7);
+        return new HearingRowState(status, code, step, attempt, pending, confirmed, commandId, null, targets(), 7,
+                List.of(), 0, null, null, null, BATCH);
     }
 
     private static HearingRowState waitingOnD1() {
@@ -197,7 +200,7 @@ class OutcomeRulesTest {
         @Test
         void a_repeat_answer_should_be_recorded_as_sent() {
             final HearingRowState repeated = new HearingRowState("IN_PROGRESS", null, Step.ATTENDANCE_SENT, 1, D1,
-                    List.of(), attendanceId(D1), attendanceId(D1), targets(), 9);
+                    List.of(), attendanceId(D1), attendanceId(D1), targets(), 9, List.of(), 0, null, null, null, BATCH);
 
             assertThat(OutcomeRules.judge(attendanceEvent(att(1, D1)), repeated))
                     .isEqualTo(new Decision.ConfirmAttendance(D1, 9));

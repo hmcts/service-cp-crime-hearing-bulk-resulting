@@ -82,7 +82,15 @@ sweep after deployment with no manual step (T006's backlog case).
   applying transaction reads it carries `share_correlation_ids`, `version_read`, `inflight_slot`,
   `step_started_at`, `first_unconfirmed_at` and `read_targets` with each defendant's offence ids; the
   batch facts (`created_by`, `hearing_date`, status, template line count, `batch_ref`). Seams: the new
-  `HearingRowState` components and `{main}/events/OutcomeBatchFacts.java`, filled with nulls/empties
+  `HearingRowState` components and `{main}/events/OutcomeBatchFacts.java`, filled with nulls/empties.
+  Also red for T005's entry: the same suite locks, frees the slot held and rolls the batch up through
+  it (COMPLETED), and with no slot held rolls up only (FAILED). Further seams: the batch facts carried
+  as the row state's `batch` component (the rules' signature unchanged); `{main}/batch/OutcomeRollup.java`
+  (`lockBatchAndSlot`, `freeSlotAndRollUp`) doing nothing; `OutcomeRulesTest`'s two row builders pass
+  the new components (no assertion changed). Red (`./gradlew test --tests '*JdbcOutcomeTransactionsIT'
+  --tests '*OutcomeRulesTest' -Dtest.noFailFast=true`): 19 tests, 4 failed, all in
+  `JdbcOutcomeTransactionsIT` on assertions (share ids empty, `batch_ref` null, slot not held, batch
+  still IN_PROGRESS); `OutcomeRulesTest` 15 of 15 passed
 - [ ] T005 Green: `JdbcOutcomeTransactions` reads them; `{main}/batch/` gains a public roll-up entry
   over `BatchRollup.freeSlotAndRollUp` with 004's lock order and rule unchanged
 

@@ -21,6 +21,7 @@ import uk.gov.hmcts.cp.bulkresulting.events.Decision;
 import uk.gov.hmcts.cp.bulkresulting.events.HearingRowState;
 import uk.gov.hmcts.cp.bulkresulting.events.KeptEvent;
 import uk.gov.hmcts.cp.bulkresulting.events.KeptEventKey;
+import uk.gov.hmcts.cp.bulkresulting.events.OutcomeBatchFacts;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeEventName;
 import uk.gov.hmcts.cp.bulkresulting.events.PayloadFields;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
@@ -122,7 +123,8 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                 rs.getObject("pending_defendant_id", UUID.class),
                 confirmed == null ? List.of() : Arrays.asList((UUID[]) confirmed.getArray()),
                 rs.getString("command_correlation_id"), rs.getString("repeat_used_correlation_id"),
-                readTargets(rs.getString("read_targets")), rs.getInt("row_version"));
+                readTargets(rs.getString("read_targets")), rs.getInt("row_version"), List.of(), null, null, null, null,
+                new OutcomeBatchFacts(null, null, null, 0, null));
     }
 
     @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
