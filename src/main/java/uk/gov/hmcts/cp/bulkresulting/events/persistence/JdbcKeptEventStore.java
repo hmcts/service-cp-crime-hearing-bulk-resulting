@@ -36,7 +36,6 @@ public class JdbcKeptEventStore implements KeptEventStore {
     private static final String EVENT_ID = "eventId";
     private static final String EVENT_NAME = "eventName";
     private static final String ERROR = "ERROR";
-    private static final String IN_ERROR = "Kept event in ERROR: event={}, reason={}";
     private static final String FAILED_REPEATEDLY = "FAILED_REPEATEDLY";
 
     private final JdbcClient jdbcClient;
@@ -148,7 +147,7 @@ public class JdbcKeptEventStore implements KeptEventStore {
         return OutcomeLogLine.about(event.eventId(), event.name().wireName()).command(id, row)
                 .statuses(row.status(), row.status())
                 .hearingError(event.name(), id, event.payload().errorType(), event.payload().errorCode())
-                .warn(IN_ERROR, event.name().wireName(), errorReason);
+                .warn(OutcomeLogLine.IN_ERROR, event.name().wireName(), errorReason);
     }
 
     private static OutcomeLogLine.RowFacts rowFacts(final ResultSet rs) throws SQLException {
@@ -209,7 +208,7 @@ public class JdbcKeptEventStore implements KeptEventStore {
                     line.hearingError(name, id.get(), counted.errorType(), counted.errorCode()));
         }
         return line.statuses(counted.row().status(), counted.row().status())
-                .warn(IN_ERROR, key.eventName(), FAILED_REPEATEDLY);
+                .warn(OutcomeLogLine.IN_ERROR, key.eventName(), FAILED_REPEATEDLY);
     }
 
     @Override

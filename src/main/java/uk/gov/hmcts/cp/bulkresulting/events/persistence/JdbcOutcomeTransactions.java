@@ -65,7 +65,6 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
     private static final String UNCONFIRMED = "UNCONFIRMED";
     /** The writer 007's hooks name for this feature's changes. */
     private static final String WRITER = "event";
-    private static final String IN_ERROR = "Kept event in ERROR: event={}, reason={}";
     private static final String APPLIED_LINE = "Kept event applied: event={}, reason={}";
     private static final String WAITING_LINE = "Kept event waiting: event={}, reason={}";
 
@@ -217,7 +216,8 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
         final String unchanged = row.status();
         final String confirmed = UNCONFIRMED.equals(unchanged) ? "IN_PROGRESS" : unchanged;
         return switch (decision) {
-            case Decision.Error error -> line.statuses(unchanged, unchanged).warn(IN_ERROR, eventName, error.reason());
+            case Decision.Error error -> line.statuses(unchanged, unchanged)
+                    .warn(OutcomeLogLine.IN_ERROR, eventName, error.reason());
             case Decision.NoChange noChange -> line.statuses(unchanged, unchanged)
                     .info(APPLIED_LINE, eventName, noChange.reason());
             case Decision.Wait wait -> line.statuses(unchanged, unchanged).info(WAITING_LINE, eventName, wait.reason());

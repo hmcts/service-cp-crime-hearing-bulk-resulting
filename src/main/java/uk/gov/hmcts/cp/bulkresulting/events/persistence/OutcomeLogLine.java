@@ -22,6 +22,8 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
  */
 final class OutcomeLogLine {
 
+    /** The WARN message of an event left in ERROR, one text for every store that writes it (FR-010). */
+    /* default */ static final String IN_ERROR = "Kept event in ERROR: event={}, reason={}";
     private static final String SEPARATOR = ":";
 
     private final Map<String, String> fields = new LinkedHashMap<>();
