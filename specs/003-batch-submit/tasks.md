@@ -1,0 +1,299 @@
+# Tasks: Submit a batch for bulk resulting (the unbuilt remainder)
+
+**Input**: `specs/003-batch-submit/` — spec.md, plan.md, data-model.md, contracts/consumed-apis.md,
+quickstart.md
+**Branch**: `dev/003-submit-checks`, from `main` at `c56890a` (PR #32 merged; `./gradlew build` green)
+**Tests**: mandatory (constitution Principle II). Every behaviour task is a pair: a **red** test task
+that lands its compile-safe seams (ports, records, exceptions, stub methods) so the recorded red run
+is a failing assertion, never a compile error; then a **green** implementation task that quotes the
+green run. A task that only pins code already built says so and records its first run as green.
+Tick a task with its commit SHA once its test passes in a full `./gradlew build`.
+
+**Paths**: `{main}` = `src/main/java/uk/gov/hmcts/cp/bulkresulting`,
+`{test}` = `src/test/java/uk/gov/hmcts/cp/bulkresulting`.
+
+**Starting point** (`c56890a`): built and not tasked here — `POST /batches` request checks
+(FR-001, FR-002, FR-004, FR-005), the replay rule and fingerprint (FR-003), the submitter profile
+read (FR-006), the hearing read for case ids and the telemetry reference (FR-033a), the take and its
+store, bounds, uncertain commit and concurrency (FR-019 to FR-025), V2 (FR-034), the submit route
+and its permission rule with the UI stub (FR-031, FR-031a, FR-036a), and `TemplateLinkCheck.intact`
+(used by 004). Missing: FR-007 to FR-018, FR-026 to FR-028, and FR-029 to FR-037 for the new calls.
+
+**Decisions taken for this task list** (recorded in plan.md by T036):
+- Reference data, no new client class (user decision, 21 Dec 2026): the organisation unit read
+  (consumed read 2) and the result definitions by ids read (read 1 of the template, consumed read 6)
+  are new methods on the existing `cp/ReferenceDataClient`; the notepad read (consumed read 7) is the
+  existing `cp/NotepadDefinitionsClient`'s parse, extended with 003's fields, sent through
+  `CpHttpClient` (FR-029's retries and correlation id) by a submit-side method on that class. The
+  pipeline's cached `definitions` path and its `read` stay as they are.
+- Contract: built against the released api **0.3.0** (0.4.0 is not released). 0.3.0 carries every
+  model and code used here; `HEARING_DATE_OUT_OF_RANGE` is simply never produced. FR-035 (0.4.0)
+  stays open until 0.4.0 is released and picked up.
+- Parity fixtures (plan, NEEDS CLARIFICATION on their source): the default is taken — the hearing
+  user interface's lines captured once in a development test environment (STE-42,
+  `src/test/resources/draft/*.json`, already synthetic) are reused as the parity fixtures.
+
+## Phase 1: Setup
+
+- [ ] T001 Record the baseline in this file's header (main `c56890a`, full build green) and create
+  the empty packages `{main}/telemetry` and `{test}/telemetry` with `package-info.java` stating their
+  responsibility (default adapters of 003's observer ports; may depend on `submit.port` and
+  `template.port` only)
+
+## Phase 2: Foundational — the Common Platform reads (blocks Phases 3 and 4)
+
+Each read goes through `CpHttpClient` as the submitter (`CJSCPPUID` unchanged,
+`CPPCLIENTCORRELATIONID` when sent), with its response checks (consumed-apis.md) and FR-030's
+mapping: no answer after the retries → 503 `DEPENDENCY_UNAVAILABLE`; 401/403 → 403
+`DEPENDENCY_ACCESS_DENIED`; any other error or a malformed body → 502 `DEPENDENCY_FAILED`.
+
+- [ ] T002 [P] Red: organisation unit by id (consumed read 2) in `{test}/cp/ReferenceDataClientSubmitTest.java`
+  (WireMock): path `/referencedata-query-api/query/api/rest/referencedata/organisation-units/{id}`,
+  Accept `application/vnd.referencedata.query.organisation-unit+json`, headers passed through; 404 or
+  a 200 without `oucode` → absent; a blank or non-string `oucode` or a non-object body → 502; 401,
+  403 → 403; 408, 429, 503, 504 and a reset after the retries → 503; 500 → 502. Seams:
+  `{main}/submit/port/CourtCentres.java` (`Optional<String> ouCode(UUID courtCentreId, CallerContext)`),
+  `ReferenceDataClient.ouCode` returning empty
+- [ ] T003 Green: `ReferenceDataClient.ouCode` with `getJsonOrAbsent`; quote the green run
+- [ ] T004 [P] Red: hearing facts for the court checks (consumed read 3) in
+  `{test}/cp/HearingClientTest.java`: `courtCentre.id` and every `hearingDays[].sittingDay`'s first
+  ten characters read into `HearingFacts` (`courtCentreId`, `sittingDates`); `courtCentre.id` missing
+  or not a UUID, `hearingDays` not an array, a `sittingDay` under ten characters or not starting with
+  an ISO date → 502. Seams: the two new `HearingFacts` components, filled with null/empty
+- [ ] T005 Green: `HearingClient` reads and checks them; existing callers of `HearingFacts` updated
+- [ ] T006 [P] Red: listed hearing ids for the submit (consumed read 5) in
+  `{test}/cp/ListingClientTest.java`: query `allocated=true`, `jurisdictionType=MAGISTRATES`,
+  `ouCode`, `startDate` = `endDate`, `businessType`, `useMaxPageSize=true`, no courtroom or session;
+  every `hearings[].id` counted with or without a hearing day; `pageCount` 2 under this service's cap
+  → truncated; `results` 4,000 with `pageCount` 1 → not truncated; `results` above the entries
+  returned with `pageCount` 1 → not truncated; missing or non-integer `results` or `pageCount` → 502;
+  an entry without a UUID `id` → 502. Seams: `{main}/submit/port/BulkListings.java`
+  (`ListedHearings listed(String ouCode, LocalDate date, String businessType, CallerContext)`),
+  record `{main}/submit/ListedHearings.java` (`Set<UUID> hearingIds`, `boolean truncated`),
+  `ListingClient.listed` returning an empty answer
+- [ ] T007 Green: `ListingClient.listed` (the search's candidate mapping and its cap untouched)
+- [ ] T008 [P] Red: result definitions by ids (template read 1, consumed read 6) in
+  `ReferenceDataClientSubmitTest`: `result-definitions?on={date}&ids={a,b}` (distinct, comma kept),
+  Accept `application/vnd.referencedata.query-result-definitions-by-ids+json`; entries read into
+  `{main}/template/ResultDefinitionFacts.java` (`id`, `shortCode`, `label`, `level`, `category`,
+  `financial`, groups split on commas and trimmed, `excludedFromResults`); an id missing from the
+  answer is absent from the map; each response check of row 6 → 502; failure mapping as above.
+  Seams: `{main}/template/port/ResultDefinitions.java`
+  (`Map<UUID, ResultDefinitionFacts> on(LocalDate, Set<UUID>, CallerContext)`), the record, the
+  method returning an empty map
+- [ ] T009 Green: `ReferenceDataClient.resultDefinitions`
+- [ ] T010 [P] Red: the notepad read for the submit (consumed read 7) in
+  `{test}/cp/NotepadDefinitionsClientTest.java`, new nested group `SubmitRead`: sent through
+  `CpHttpClient` with the correlation id when present and retried as FR-029 allows;
+  `originalText`, `orderedDate`, `hearingJurisdiction=MAGISTRATES`; read into
+  `{main}/template/NotepadDefinition.java` (`resultDefinitionId` optional,
+  `nonStandaloneAncillaryResult`, `autoPopulateBooleanResult` as an optional UUID,
+  `conditionalMandatory`, `excludedFromResults`, prompt choices with `code`, `promptRef`, `label`,
+  `type`, `hidden`, `required`, `multipleAllowed`, `fixedList`, `minLength`, `maxLength`,
+  `minValue`, `maxValue`, `futureDate`, `durationSequence` when present, `children` (duration units
+  and address parts, string or number bounds), child result definitions with `code`, `shortCode`,
+  `ruleType`, `childResultCodes`, `excludedFromResults`); a CP-shaped answer whose prompt choices
+  carry no `ruleType` is accepted; a child definition without a valid `ruleType` → 502; no
+  `resultDefinitionId` → a definition that names none; failure mapping as above; the pipeline's
+  existing tests unchanged. Seams: `{main}/template/port/NotepadDefinitions.java`
+  (`NotepadDefinition definition(String shortCode, LocalDate, CallerContext)`), the record, a
+  `NotepadDefinitionsClient` constructor overload taking `CpHttpClient` and a submit method returning
+  an empty definition
+- [ ] T011 Green: the submit-side notepad read, sharing the class's field helpers; the pipeline's
+  `read` and cached `definitions` untouched
+
+**Checkpoint**: every read the submit needs exists behind a port, mapped as FR-030 says.
+
+## Phase 3: User Story 2 — only hearings of this court, this date and an enforcement session (P1)
+
+**Goal**: FR-007 to FR-011. **Independent test**: stub hearing, listing and reference data so one
+hearing fails each check in turn; check the code, the hearings named and that nothing is stored.
+
+- [ ] T012 [US2] Red: `{test}/submit/CourtConsistencyCheckTest.java` (check order: not found, not at
+  court, not on date; the first check any hearing fails decides and names every hearing failing it;
+  US2 sc 7); `{test}/submit/StoredBatchSubmissionServiceTest.java` (court read before the hearings;
+  `COURT_NOT_FOUND`; the bulk types from `BulkBusinessTypes`, none → 502; one fresh listing call per
+  type; unconfirmed → `HEARING_NOT_BULK_BUSINESS_TYPE` naming each, or 422 `TOO_MANY_RESULTS` when an
+  answer was truncated; nothing taken on any refusal); `{test}/integration/BatchSubmitIT.java` nested
+  `CourtConsistency`: each code through `POST /batches` with nothing stored (US2 sc 1 to 4, 7), a
+  future date with no hearing day → `HEARING_NOT_ON_DATE` (sc 4), no placement stub and accepted
+  (sc 5), a `BulkBusinessTypes` test bean whose set gains a type (sc 6), a hearing in a non-bulk
+  session after the search primed its candidate cache → 400 (sc 3), listing truncation through the
+  submit (422, 400, 400), and organisation unit, rota business types and listing each refusing (403),
+  not answering (503) and failing (502). The existing accepted cases gain stubs for the new reads.
+  Seams: `{main}/submit/CourtConsistencyCheck.java` returning no refusal, `COURT_NOT_FOUND` in
+  `SubmitRequestRefusedException.Code`
+- [ ] T013 [US2] Green: `CourtConsistencyCheck`; `StoredBatchSubmissionService` steps 6, 7 and 9
+  (plan, Order of work), the hearings' reads still completing before any is judged;
+  `SubmitConfiguration` wires `CourtCentres`, `BulkListings` and 002's `BulkBusinessTypes` bean
+
+**Checkpoint**: no hearing is taken unless the CP APIs show it at the court, on the date, in a bulk
+session (Principle VI, the court-consistency gate).
+
+## Phase 4: User Story 3 — only the bulk results, exactly as reference data defines them (P1)
+
+**Goal**: FR-012 to FR-018. **Independent test**: stub reference data for the hearing date and
+submit, in each mode, a template that breaks each check.
+
+- [ ] T014 [P] [US3] Red: `{test}/template/NextHearingCheckTest.java` (sent or reference data short
+  code AECB, NEXH, NHMC, NHCCS, case ignored; only those lines named, `NEXT_HEARING_RESULT`) and
+  `{test}/template/BulkGuardsTest.java` (`BulkResulting` among split, trimmed, case-ignored groups,
+  never a substring; no definition on the date names the date; `financial` `Y`/`y`). Seams:
+  `{main}/template/TemplateProblem.java`, `TemplateCheck.java` (enum, contract order),
+  `NextHearingCheck.java`, `BulkGuards.java` returning no problem
+- [ ] T015 [US3] Green: `NextHearingCheck`, `BulkGuards`
+- [ ] T016 [P] [US3] Red: `{test}/template/LineFieldCheckTest.java` (each field; level C/D/O;
+  `autoPopulateBooleanResult` absent/absent, same, different, one absent; `nonStandaloneAncillaryResult`
+  absent equals false; notepad for another definition or with no `resultDefinitionId` → `LINE_FIELD`
+  on `resultDefinitionId` and the line's prompt, value and structure checks skipped) and
+  `{test}/template/PromptCheckTest.java` (code, `promptRef` and label; flattened address parts;
+  unwrapped one-of child, exactly one; repeat without `multipleAllowed`; required missing; hidden
+  accepted). Seams: `LineFieldCheck.java`, `PromptCheck.java` returning no problem
+- [ ] T017 [US3] Green: `LineFieldCheck`, `PromptCheck`
+- [ ] T018 [P] [US3] Red: `{test}/template/PromptValueCheckTest.java`: one valid and one invalid case
+  per row of the plan's type table (`TXT`/`HCROOM` lengths, `INT`/`INTM`, `CURR` two places, `DATE`
+  with `futureDate` after the hearing date, `TIME` `0:00`, `9:30`, `23:59` accepted and `24:00`,
+  `9:5`, `09:60` refused, `BOOLEAN`/`YESBOX`, `DURATION` one pair, two pairs with and without
+  `multipleAllowed`, unit bounds 1..12 and unbounded, `durationSequence` 2 at 999 and 1000, `FIXL`,
+  `FIXLO` own text, `FIXLM` repeat refused, `FIXLOM`, `HIDDEN`, address parts; `welshValue` only
+  where the prompt has one; an unknown type not value-checked). Seam: `PromptValueCheck.java`
+- [ ] T019 [US3] Green: `PromptValueCheck`, one validator per type
+- [ ] T020 [P] [US3] Red: `{test}/template/TemplateLinkCheckTest.java` new group `Problems`:
+  `TemplateLinkCheck.problems(lines, hearingDate)` names the line index and field for a repeated id,
+  a link to no line, a second parent and a cycle; `intact` stays true exactly when there is no
+  problem (004's use unchanged). Seam: `problems` returning an empty list
+- [ ] T021 [US3] Green: `TemplateLinkCheck.problems`, `intact` defined through it
+- [ ] T022 [P] [US3] Red: `{test}/template/StructureCheckTest.java`: allowed child; `excludedFromResults`;
+  `oneOf`, `atleastOneOf`, `mandatory`, `conditionalMandatory`; a requirement met by a line that is
+  not a direct child; optional branch at one and two levels; a `conditionalMandatory` optional
+  ancestor; a `oneOf` child breaking pristineness; the plan's two nested optional-branch boundary
+  cases. Seam: `StructureCheck.java` returning no problem
+- [ ] T023 [US3] Green: `StructureCheck`
+- [ ] T024 [US3] Red: `{test}/template/TemplateCheckerTest.java` (read 1 in every mode; AECB decided
+  first and alone; read 2 only in `enforce` and `log-only`; a failed read refuses even when a guard
+  would also refuse; guards in every mode, consistency problems only in `enforce`; problems in line
+  order then check order; each `log-only` difference to the recorder once, without values, before
+  the answer, accepted or refused); `{test}/telemetry/TemplateCheckMetricsTest.java` (mode logged
+  once at start-up; per difference one WARN line with reference, `templateLineIndex`, `check`,
+  `field`, `hearingDate` and no value; `bulk.template.check.failures{check}` incremented);
+  `{test}/config/TemplateValidationModeBindingTest.java` (`Enforce`, `log_only` and empty stop the
+  context; `modeInForce` called once); `{test}/integration/TemplateChecksIT.java` (US3 sc 1 to 7 and
+  9 through `POST /batches`: each fault in `enforce` with every problem, ordered; `log-only` 202 with
+  the mode stored, WARN lines and counter; `off` 202 with no notepad call; AECB in every mode,
+  including the ordinary AECB template and one with a financial line; TEXT alone accepted; notepad
+  down in `enforce` and `log-only` with another line failing a guard → 503, in `off` 202; nothing
+  stored on any refusal). Seams: `TemplateChecker.java` returning no problem,
+  `{main}/template/port/TemplateCheckRecorder.java`, `TemplateDifference.java`,
+  `TemplateRefusedException.java` (codes `AECB_NOT_SUPPORTED`, `TEMPLATE_INVALID`),
+  `{main}/telemetry/TemplateCheckMetrics.java` doing nothing
+- [ ] T025 [US3] Green: `TemplateChecker`; `StoredBatchSubmissionService` step 10 after the
+  telemetry reference; `ProblemDetailsHandler` answers `TemplateRefusalProblem`;
+  `TemplateCheckMetrics`; `ServiceConfiguration` wires it `@ConditionalOnMissingBean`, with
+  `modeInForce` at start-up (the configuration's own start-up log line moves there)
+- [ ] T026 [US3] Parity gate (US3 sc 8, SC-005): `{test}/integration/TemplateParitySuiteIT.java` and
+  `src/test/resources/parity/<shortCode>.json` built from the synthetic STE-42 captures in
+  `src/test/resources/draft/` (template as sent, a synthetic read 1 answer consistent with the
+  captured notepad answer, the captured notepad answer) for each bulk result other than AECB, plus
+  `parity/boundaries.json` with the plan's boundary cases; every fixture 202 in `enforce` and its
+  stored template equal to the fixture's; every boundary case its expected outcome. A fixture that
+  contradicts a rule changes the rule and is recorded as a plan amendment. If it passes on its first
+  run it is recorded as a pin of code built
+
+**Checkpoint**: a template is applied only when reference data defines it for the date, in every
+mode the bulk guards and AECB hold, and the hearing UI's own lines pass in `enforce`.
+
+## Phase 5: User Story 1 — the end-to-end submit with every check in place (P1)
+
+- [ ] T027 [US1] Pins through `POST /batches` with every read stubbed, in `BatchSubmitIT`: US1 sc 1
+  (stored columns and rows as data-model.md); sc 4 parameterised over yesterday, a year ago, today,
+  tomorrow and a year ahead on a fixed Europe/London clock, each 202; sc 5 (the WireMock journal
+  holds only `GET` queries, all seven reads with the submitter's `CJSCPPUID` and the correlation id,
+  no command path); and `{test}/integration/SubmitTimingIT.java` (SC-001: 100 hearings, fixed
+  delays; one listing call per type, one result definitions call, one notepad call per short code,
+  at most 10 hearing and 10 notepad reads in flight). Red only if a gap is found; otherwise recorded
+  as pins
+
+## Phase 6: User Story 6 — support can see what a batch did (P3)
+
+**Goal**: FR-026 to FR-028. **Independent test**: seed batches, call both reads, check content and
+order, no CP call, no defendant data.
+
+- [ ] T028 [US6] Red: `{test}/integration/BatchReadsIT.java` (detail of a mixed and a wholly refused
+  batch with the common row fields on both variants, `TakenBatchHearing` `step`/`failureCode` when
+  set, `NotTakenBatchHearing` `takenByBulkId`, null attendance read as `NOT_PRESENT`,
+  `resultShortCodes` in order, rows by hearing id; unknown → 404 `BATCH_NOT_FOUND`; a non-UUID
+  `bulkId` → 400 `INVALID_REQUEST`; list over 40 days with `days` 7, default 30, 0 and 91 and a bad
+  `court` → 400 `INVALID_FILTER`; newest first then `bulk_id`; no CP stub called; no clerk name or
+  prompt value in either body; a stored status outside the contract enum → 503 and an ERROR line
+  naming the reference and column only; US4 sc 4: a seeded NOT_TAKEN row neither hides the hearing
+  from `GET /hearings`, nor counts in `inFlightCount`, nor labels it), with the permission granted
+  by the usersgroups stub; `{test}/web/ProblemDetailsHandlerTest.java` (path variable vs query
+  parameter). Seams: `{main}/submit/port/BatchRecords.java`, `BatchView.java`,
+  `BatchSummaryView.java`, `BatchReads.java`, `BatchNotFoundException.java`, controller
+  `getBatch`/`listBatches` returning 501 problem details
+- [ ] T029 [US6] Green: `JdbcBatchStore` implements `BatchRecords` (database clock for `days`);
+  `BatchReads`; `BatchesController.getBatch`/`listBatches`; `BatchModelMapper` with an explicit
+  failure for an undefined stored value; `ProblemDetailsHandler` codes
+
+## Phase 7: User Story 7 — the batch reads join the permission rule (P2)
+
+- [ ] T030 [US7] Red: `{test}/filters/ActionHeaderFilterTest.java` (GET and HEAD `/batches` →
+  `bulkresulting.list-batches`; GET and HEAD `/batches/{one segment}` → `bulkresulting.get-batch`;
+  `/batches/x/more`, `DELETE /batches` and `PUT /batches/x` unmapped);
+  `{test}/filters/BulkResultingRulesTest.java` (the reads admitted by the permission or the
+  "Second Line Support" group; that group admitted to nothing else);
+  `{test}/integration/AuthorisationIT.java` (without the permission → 403 from every endpoint, both
+  reads included, no stub called, nothing stored; a "Second Line Support" member → 200 from both
+  reads, 403 from submit, search and config; the permissions read failing → the filter's 403 from
+  every endpoint)
+- [ ] T031 [US7] Green: the two routes in `ActionHeaderFilter`; the reads added to the permission
+  rule and a second rule for "Second Line Support" in `src/main/resources/acl/bulkresulting-rules.drl`
+
+## Phase 8: Across the feature — FR-029 to FR-037 for the new calls
+
+- [ ] T032 Red: `{test}/telemetry/LoggingSubmitObserverTest.java` (one INFO line with outcome, court
+  centre and date where checked, reference once decided, counts, calls per dependency, elapsed; no
+  user id, clerk name, prompt value, body or defendant field); `StoredBatchSubmissionServiceTest`
+  (`submitFinished` exactly once per submit from step 2 on, for every refusal and the accepted
+  answer, never changing it); `{test}/integration/SubmitLogPrivacyIT.java` (marker values in every
+  personal field and prompt value across the submit and template suites: none logged; a withheld
+  `bulkId` never logged; no line carries the `bulkId` before the decision). Seams:
+  `{main}/submit/port/SubmitObserver.java`, `SubmitSummary.java`, `LoggingSubmitObserver` doing nothing
+- [ ] T033 Green: `StoredBatchSubmissionService` drops its own summary line and calls the observer;
+  `LoggingSubmitObserver` wired `@ConditionalOnMissingBean` in `ServiceConfiguration`
+- [ ] T034 Pins: `BatchSubmitIT` dependency matrix — result definitions and notepad each refusing
+  (403), not answering (503) and failing (502), nothing stored; `ProblemDetailsHandlerTest` checks
+  every new refusal body against its 0.3.0 variant (SC-006)
+
+## Phase 9: Polish
+
+- [ ] T035 [P] Synthetic stubs under `docker/wiremock/mappings/` for the quickstart: organisation
+  unit, `get.hearing` with court centre and hearing days, listing per bulk type, result definitions
+  and the WDN notepad answer for 2026-12-01; run `quickstart.md` against `docker compose`
+- [ ] T036 Docs: `submit/package-info.java`, `template/package-info.java` and `BatchesController`
+  javadoc say FR-007 to FR-018 and the reads are built, so `bulkresulting.submit.enabled`
+  (`BULK_SUBMIT_ENABLED`) may be set true once this branch is on `main`; plan.md records the
+  decisions above (reads on `ReferenceDataClient` and `NotepadDefinitionsClient`, 0.3.0, the parity
+  fixtures' source); `CLAUDE.md` feature summary; README settings
+- [ ] T037 Final phase gate over T002 to T036 and a full `./gradlew build`
+
+## Dependencies and execution order
+
+- Phase 2 blocks Phases 3 and 4; within it the five red/green pairs are independent ([P]).
+- Phase 3 before Phase 4 (the template step runs after the court and hearing checks, FR-019).
+- Phase 4's unit pairs T014 to T023 are independent; T024/T025 need them all; T026 needs T025.
+- Phase 5 needs Phases 3 and 4. Phase 6 needs only the store; Phase 7 needs Phase 6.
+- Phase 8 needs Phases 3 and 4 (the summary carries their outcomes). Phase 9 last.
+- `BULK_SUBMIT_ENABLED` stays false in every deployed environment until T037 is ticked on `main`.
+
+## Parallel examples
+
+- T002, T004, T006, T008, T010 (different adapters and tests).
+- T014, T016, T018, T020, T022 (one check class each).
+
+## Implementation strategy
+
+One sole committer, task by task in this order, each phase closed by `.claude/workflows/phase-gate.js`
+(code-reviewer, qa, spec-validator) until every verdict passes. MVP: Phases 2 to 4 (the
+Principle VI checks), which are what keep the submit switched off.
+<!-- token-budget: compacted (level=medium) on 2026-12-21; original at tasks.full.md -->
