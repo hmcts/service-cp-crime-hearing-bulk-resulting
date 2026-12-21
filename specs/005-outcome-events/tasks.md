@@ -204,7 +204,11 @@ correlation id makes it DRAFT_SAVED and due now, and writes the ownership record
   shown to fail with the unit fault pin by making `versionWritten` return 1 for a missing version read
   (2 failed), then restored. Full `./gradlew clean build jacocoTestReport -Dtest.noFailFast=true` on
   `cd50122` (results and report left in `build/`): exit 0, 182 result files, 1232 tests, 0 failed, 0
-  skipped; Checkstyle, PMD and the coverage gate passed; line 3661/3714, 98.6%; branch 1438/1546, 93.0%
+  skipped; Checkstyle, PMD and the coverage gate passed; line 3661/3714, 98.6%; branch 1438/1546, 93.0%.
+  Repeated as `./gradlew build -Dtest.noFailFast=true` then `./gradlew jacocoTestReport` on `41189a7`
+  (docs only since `cd50122`; these are the results and report left in `build/`): exit 0, 1232 tests,
+  0 failed; line 3661/3714, 98.6%; branch 1439/1546, 93.1% (one branch more than the run before, a
+  branch reached only under some thread timings)
 
 **Checkpoint**: a save is confirmed only by hearing's draft-saved, and only then is bulk's ownership
 recorded; STE-42's waiting events carry on after deployment.
