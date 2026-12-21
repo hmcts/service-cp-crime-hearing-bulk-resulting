@@ -61,8 +61,8 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
  * messages, offence titles and a long or free-text {@code rulesEvaluated}, and the STATE "207" read
  * answering with a sharer's name or a refusal body. No stored column, failure detail, log line (at any
  * level of the service's loggers, MDC and arguments included) or metric tag holds any of them; the
- * defendant id is stored only in the kept event's {@code correlation_id}, {@code defendant_id} and
- * {@code payload_defendant_id}; the sharer's id only in the row's {@code shared_by}, never logged. Every
+ * defendant id is stored only in the kept event's {@code correlation_id}, {@code defendant_id} and, for
+ * an attendance only, {@code payload_defendant_id}; the sharer's id only in the row's {@code shared_by}, never logged. Every
  * fixture is synthetic: the names below are invented markers, not people.
  */
 @Testcontainers
@@ -412,8 +412,10 @@ class OutcomePrivacyIT {
         assertThat(jdbc.sql("SELECT error_type || ':' || coalesce(error_code, 'none') FROM bulk_event_inbox "
                 + "WHERE hearing_id = :h").param("h", saveRejected).query(String.class).single())
                 .as("a free-text code is judged and not stored").isEqualTo("STATE:none");
+        assertThat(jdbc.sql("SELECT payload_defendant_id IS NULL FROM bulk_event_inbox WHERE hearing_id = :h")
+                .param("h", saved).query(Boolean.class).single()).as("a draft-saved's defendant is not read").isTrue();
         assertThat(jdbc.sql("SELECT payload_defendant_id::text FROM bulk_event_inbox WHERE hearing_id = :h")
-                .param("h", saved).query(String.class).single()).isEqualTo(D1.toString());
+                .param("h", attended).query(String.class).single()).isEqualTo(D1.toString());
         assertStoredAndLogged(logs);
     }
 
