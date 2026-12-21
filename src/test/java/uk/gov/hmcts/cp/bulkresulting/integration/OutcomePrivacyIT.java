@@ -36,6 +36,7 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -342,6 +343,7 @@ class OutcomePrivacyIT {
     // ---------------------------------------------------------------- the six events
 
     @Test
+    @DisplayName("The six events carrying names, ids, reasons, messages and titles store and log none of them")
     void the_six_events_with_names_ids_reasons_messages_and_titles_should_store_and_log_none_of_them() {
         final UUID saved = UUID.randomUUID();
         final UUID saveRejected = UUID.randomUUID();
@@ -417,6 +419,7 @@ class OutcomePrivacyIT {
     // ---------------------------------------------------------------- the STATE "207" read
 
     @Test
+    @DisplayName("The STATE 207 read's sharer and refusal body: only the sharer's id stored, neither logged")
     void the_207_reads_sharer_and_refusal_body_should_store_only_the_sharers_id_and_log_neither() {
         final UUID elsewhere = UUID.randomUUID();
         final UUID refused = UUID.randomUUID();
@@ -452,6 +455,7 @@ class OutcomePrivacyIT {
 
     /** The batch's id stays in the rows it names: a guard that the scan reads the rows it should. */
     @Test
+    @DisplayName("The scan finds an identifier where it is stored")
     void the_scan_should_find_an_identifier_where_it_is_stored() {
         final UUID hearing = UUID.randomUUID();
         waitingOnSave(hearing);

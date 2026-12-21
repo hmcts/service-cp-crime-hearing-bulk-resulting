@@ -31,6 +31,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -216,6 +217,7 @@ class BulkJourneyIT {
     // ---------------------------------------------------------------- the journey
 
     @Test
+    @DisplayName("A submitted hearing is saved, attended and shared, recorded from hearing's events, and rolls up")
     void a_submitted_hearing_should_be_saved_attended_shared_and_recorded_from_hearings_events_to_the_roll_up()
             throws Exception {
         await().atMost(PATIENCE).until(outcomeSource::active);
