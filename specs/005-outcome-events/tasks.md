@@ -579,6 +579,10 @@ recorded; STE-42's waiting events carry on after deployment.
   (sc 1 and US4 sc 1 `done_count` 1, expected 2; sc 2 status PARTIAL, expected IN_PROGRESS; sc 3 7
   kept, expected 1); `JdbcKeptEventStore`'s `ON CONFLICT ... DO NOTHING` turned into an update putting
   the event back to RECEIVED: the redelivery pin failed on its kept events (`AssertionFailedError`)
+  (`a2c94d9`). Full `./gradlew build -Dtest.noFailFast=true` on `a2c94d9`: exit 0; then `./gradlew
+  jacocoTestReport` on the same commit (results and report left in `build/`): 191 result files, 1406
+  tests, 0 failed, 0 skipped; Checkstyle, PMD and the coverage gate passed; line 3884/3930, 98.8%;
+  branch 1575/1666, 94.5% (unchanged: pins only)
 
 ## Phase 8: Resilience, concurrency, privacy and migration (plan.md's test table)
 
