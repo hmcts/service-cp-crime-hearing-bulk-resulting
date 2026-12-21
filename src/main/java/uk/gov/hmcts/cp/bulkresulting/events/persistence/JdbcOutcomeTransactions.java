@@ -236,7 +236,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                     terminationPoints.reached(TerminationPoints.Point.BEFORE_RECORDING_COMPARE_AND_SET);
                 }
                 final Decision decision = judge.apply(event.get(), row);
-                final Result result = record(key, decision, event.get(), row);
+                final Result result = recordDecision(key, decision, event.get(), row);
                 attempt = new Applied(result, null);
                 if (result == Result.LOST) {
                     status.setRollbackOnly();
@@ -385,7 +385,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
 
     // Every decision is named so a new one fails to compile; a needed read writes nothing, so its version is unused.
     @SuppressWarnings("PMD.UnusedLocalVariable")
-    private Result record(final KeptEventKey key, final Decision decision, final KeptEvent event,
+    private Result recordDecision(final KeptEventKey key, final Decision decision, final KeptEvent event,
                           final HearingRowState row) {
         return switch (decision) {
             case Decision.Error error -> {

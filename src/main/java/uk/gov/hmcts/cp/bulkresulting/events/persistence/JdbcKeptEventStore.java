@@ -38,6 +38,31 @@ public class JdbcKeptEventStore implements KeptEventStore {
     private static final String ERROR = "ERROR";
     private static final String FAILED_REPEATEDLY = "FAILED_REPEATEDLY";
 
+    /**
+     * Counts a failed application, fenced by the claim: with no token, only an event no live claim holds;
+     * with one, only the event still held by that claim. Returns the counted state and the log line's facts.
+     */
+    private static final String COUNT_FAILURE = """
+            WITH counted AS (
+                UPDATE bulk_event_inbox
+                   SET failure_count = failure_count + 1,
+                       state = CASE WHEN failure_count + 1 >= :max THEN 'ERROR' ELSE 'RECEIVED' END,
+                       reason = CASE WHEN failure_count + 1 >= :max THEN 'FAILED_REPEATEDLY'
+                                     ELSE 'APPLY_FAILED' END,
+                       applied_at = CASE WHEN failure_count + 1 >= :max THEN now() END,
+                       read_claim_token = NULL,
+                       next_apply_at = now() + :sweepMillis * interval '1 millisecond'
+                 WHERE event_id = :eventId AND event_name = :eventName AND state = 'RECEIVED'
+                   AND ((CAST(:token AS uuid) IS NULL
+                         AND (read_claim_token IS NULL OR next_apply_at <= now()))
+                        OR read_claim_token = CAST(:token AS uuid))
+                RETURNING state, correlation_id, bulk_id, hearing_id, error_type, error_code)
+            SELECT c.state, c.correlation_id, c.error_type, c.error_code, b.batch_ref, h.status,
+                   h.read_targets::text AS read_targets
+            FROM counted c
+            LEFT JOIN bulk_resulting b ON b.bulk_id = c.bulk_id
+            LEFT JOIN bulk_resulting_hearing h ON h.bulk_id = c.bulk_id AND h.hearing_id = c.hearing_id""";
+
     private final JdbcClient jdbcClient;
     private final TransactionTemplate transactions;
     private final Duration sweepInterval;
@@ -190,26 +215,7 @@ public class JdbcKeptEventStore implements KeptEventStore {
         terminationPoints.reached(TerminationPoints.Point.BEFORE_FAILURE_COUNT);
         final Optional<Counted> counted = transactions.execute(status -> {
             TransientLockRetry.bound(jdbcClient, bounds);
-            return jdbcClient.sql("""
-                        WITH counted AS (
-                            UPDATE bulk_event_inbox
-                               SET failure_count = failure_count + 1,
-                                   state = CASE WHEN failure_count + 1 >= :max THEN 'ERROR' ELSE 'RECEIVED' END,
-                                   reason = CASE WHEN failure_count + 1 >= :max THEN 'FAILED_REPEATEDLY'
-                                                 ELSE 'APPLY_FAILED' END,
-                                   applied_at = CASE WHEN failure_count + 1 >= :max THEN now() END,
-                                   read_claim_token = NULL,
-                                   next_apply_at = now() + :sweepMillis * interval '1 millisecond'
-                             WHERE event_id = :eventId AND event_name = :eventName AND state = 'RECEIVED'
-                               AND ((CAST(:token AS uuid) IS NULL
-                                     AND (read_claim_token IS NULL OR next_apply_at <= now()))
-                                    OR read_claim_token = CAST(:token AS uuid))
-                            RETURNING state, correlation_id, bulk_id, hearing_id, error_type, error_code)
-                        SELECT c.state, c.correlation_id, c.error_type, c.error_code, b.batch_ref, h.status,
-                               h.read_targets::text AS read_targets
-                        FROM counted c
-                        LEFT JOIN bulk_resulting b ON b.bulk_id = c.bulk_id
-                        LEFT JOIN bulk_resulting_hearing h ON h.bulk_id = c.bulk_id AND h.hearing_id = c.hearing_id""")
+            return jdbcClient.sql(COUNT_FAILURE)
                 .param("max", maxFailedApplications)
                 .param("sweepMillis", sweepInterval.toMillis())
                 .param("token", claimToken.orElse(null))

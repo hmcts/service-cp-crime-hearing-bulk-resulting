@@ -94,7 +94,7 @@ public class OutcomeEventApplier {
              judgement++) {
             OutcomeTransactions.Result result;
             if (recording.isPresent()) {
-                result = record(key, recording.get());
+                result = recordAnswer(key, recording.get());
             } else {
                 result = transactions.applyOnce(key, OutcomeRules::judge);
                 if (result == OutcomeTransactions.Result.NEEDS_READ) {
@@ -102,7 +102,7 @@ public class OutcomeEventApplier {
                         claimHeld.set(claim.token());
                         return read(claim);
                     });
-                    result = recording.isPresent() ? record(key, recording.get()) : judgedAgainUnclaimed(key);
+                    result = recording.isPresent() ? recordAnswer(key, recording.get()) : judgedAgainUnclaimed(key);
                 }
             }
             settled = result != OutcomeTransactions.Result.LOST;
@@ -130,7 +130,7 @@ public class OutcomeEventApplier {
                 claim.submitterId()));
     }
 
-    private OutcomeTransactions.Result record(final KeptEventKey key, final Recording recording) {
+    private OutcomeTransactions.Result recordAnswer(final KeptEventKey key, final Recording recording) {
         return transactions.recordWithAnswer(key, recording.token(),
                 (event, row) -> OutcomeRules.judgeWithSharedRead(event, row, recording.answer()));
     }
