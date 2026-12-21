@@ -239,7 +239,7 @@ public final class OutcomeRules {
     private static Decision judgeSave(final CorrelationId id, final HearingRowState row) {
         final Decision decision;
         if (saveRecordedAsSent(id, row) && id.attempt() < row.attempt()) {
-            decision = earlierAttemptsSave(row);
+            decision = earlierAttemptsSave(id, row);
         } else if (saveRecordedAsSent(id, row)) {
             decision = recordedSave(id, row);
         } else {
@@ -252,15 +252,15 @@ public final class OutcomeRules {
      * Rule 9 for an earlier attempt's save, answered once the row is in a later attempt. A resumed attempt
      * never reads the draft again, so {@code version_read} + 1 still names the version that save wrote,
      * and the draft-saved is judged as the current attempt's would be: ownership unless the row is SUCCESS
-     * or SHARED_ELSEWHERE. A row still at its own resent save (at READ or DRAFT_SENT, waiting, or parked
-     * CONFLICT_PENDING because hearing refused the resend for this very draft) is confirmed and goes on to
-     * attendance; otherwise rules 10 and 12 record ownership with no row change.
+     * or SHARED_ELSEWHERE. A row still at its own resent save is confirmed and goes on to attendance (see
+     * {@link #atItsResentSave}); otherwise rules 10 and 12 record ownership with no row change, a park
+     * on anything but the resent save's version conflict staying parked.
      */
-    private static Decision earlierAttemptsSave(final HearingRowState row) {
+    private static Decision earlierAttemptsSave(final CorrelationId id, final HearingRowState row) {
         final Decision decision;
         if (SHARED.contains(row.status())) {
             decision = new Decision.NoChange(ROW_FINAL);
-        } else if (atTheSave(row) && (waitingStatus(row) || row.isParked() && CONFLICT_PENDING.equals(row.failureCode()))) {
+        } else if (atItsResentSave(id, row)) {
             decision = new Decision.ConfirmSave(row.rowVersion(), versionWritten(row));
         } else if (row.isFinal() || row.isParked()) {
             decision = new Decision.RecordOwnership(row.isFinal() ? ROW_FINAL : ROW_PARKED, row.rowVersion(),
@@ -291,22 +291,29 @@ public final class OutcomeRules {
 
     /**
      * 004's send boundary for a save: the current command at DRAFT_SENT whatever the status; confirmed
-     * earlier in its attempt; or an earlier attempt's save, once the row is in a later attempt, when the
-     * row sent a save in that attempt. Attempt 1 always sent one. A later attempt sends one only as a
-     * resend of a save never confirmed (006), which starts at READ; once a save is confirmed no attempt
-     * sends another. So a row still at its save in its current attempt (READ or DRAFT_SENT) sent a save in
-     * every earlier attempt, and a row past it shows that only for attempt 1.
+     * earlier in its attempt; or attempt 1's save once the row is in a later attempt. 006 resumes a row
+     * at most once, so a later attempt is attempt 2 and its only earlier attempt is 1, which always sent
+     * its save (004 starts every row at READ and the resume follows a sent step).
      */
     private static boolean saveRecordedAsSent(final CorrelationId id, final HearingRowState row) {
         final boolean current = id.value().equals(row.commandCorrelationId()) && row.step() == Step.DRAFT_SENT;
         final boolean confirmed = id.attempt() == row.attempt() && PAST_THE_SAVE.contains(row.step());
-        final boolean earlierAttempt = id.attempt() < row.attempt() && (id.attempt() == 1 || atTheSave(row));
+        final boolean earlierAttempt = id.attempt() == 1 && row.attempt() > 1;
         return current || confirmed || earlierAttempt;
     }
 
-    /** The row is at its attempt's save: read and about to send it, or sent and not yet confirmed. */
-    private static boolean atTheSave(final HearingRowState row) {
-        return row.step() == Step.READ || row.step() == Step.DRAFT_SENT;
+    /**
+     * The row is at its own resent save, which an earlier attempt's confirmed save settles: stepped back
+     * to READ for the resend and not yet sent (IN_PROGRESS, or an expired wait), sent at DRAFT_SENT under
+     * this attempt's save id and waiting, or parked CONFLICT_PENDING there because hearing refused that
+     * resend (VERSION 101 or 102) once the earlier save had landed. A park on any other command stays.
+     */
+    private static boolean atItsResentSave(final CorrelationId id, final HearingRowState row) {
+        final boolean resentSave = row.step() == Step.DRAFT_SENT
+                && new CorrelationId(id.bulkId(), id.hearingId(), id.hearingDay(), row.attempt(), CommandStep.SAVE, null)
+                .value().equals(row.commandCorrelationId());
+        return row.step() == Step.READ && waitingStatus(row)
+                || resentSave && (waitingStatus(row) || row.isParked() && CONFLICT_PENDING.equals(row.failureCode()));
     }
 
     /** Rule 11 for a save. */

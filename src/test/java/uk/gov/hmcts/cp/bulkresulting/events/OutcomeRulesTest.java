@@ -338,8 +338,6 @@ class OutcomeRulesTest {
         void judge_an_earlier_attempts_save_on_a_row_waiting_on_its_resent_save_should_confirm_at_the_version_read_plus_one() {
             assertThat(OutcomeRules.judge(saved(1), saveRow("IN_PROGRESS", null, Step.DRAFT_SENT, 2, save(2).value())))
                     .isEqualTo(new Decision.ConfirmSave(7, VERSION_WRITTEN));
-            assertThat(OutcomeRules.judge(saved(2), saveRow("IN_PROGRESS", null, Step.DRAFT_SENT, 3, save(3).value())))
-                    .isEqualTo(new Decision.ConfirmSave(7, VERSION_WRITTEN));
         }
 
         @Test
@@ -428,9 +426,41 @@ class OutcomeRulesTest {
         }
 
         @Test
-        void judge_a_later_attempts_save_once_the_row_is_in_a_still_later_attempt_past_the_save_should_be_moved_on() {
+        void judge_a_later_attempts_save_once_the_row_is_in_a_still_later_attempt_should_be_moved_on() {
             assertThat(OutcomeRules.judge(saved(2), saveRow("IN_PROGRESS", null, Step.DRAFT_SAVED, 3, null)))
                     .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_MOVED_ON));
+        }
+
+        @Test
+        void judge_an_earlier_attempts_save_on_a_conflict_park_not_of_the_resent_save_should_record_ownership_only() {
+            assertThat(OutcomeRules.judge(saved(1), saveRow("UNCONFIRMED", "CONFLICT_PENDING", Step.DRAFT_SENT, 2,
+                    "x"))).isEqualTo(new Decision.RecordOwnership(OutcomeRules.ROW_PARKED, 7, VERSION_WRITTEN));
+        }
+
+        @Test
+        void judge_an_earlier_attempts_save_on_a_row_at_draft_sent_under_another_id_should_record_ownership_only() {
+            assertThat(OutcomeRules.judge(saved(1), saveRow("IN_PROGRESS", null, Step.DRAFT_SENT, 2, "x")))
+                    .isEqualTo(new Decision.RecordOwnership(OutcomeRules.ROW_MOVED_ON, 7, VERSION_WRITTEN));
+        }
+
+        @Test
+        void judge_the_earlier_success_before_the_resends_101_should_confirm_then_leave_the_row_unparked() {
+            assertThat(OutcomeRules.judge(saved(1), saveRow("IN_PROGRESS", null, Step.DRAFT_SENT, 2, save(2).value())))
+                    .isEqualTo(new Decision.ConfirmSave(7, VERSION_WRITTEN));
+            final KeptEvent refused = new KeptEvent(UUID.randomUUID(), OutcomeEventName.MANAGE_RESULTS_FAILED, save(2),
+                    new PayloadFields(false, HEARING, null, null, "VERSION", "101", null, null));
+            assertThat(OutcomeRules.judge(refused, saveRow("IN_PROGRESS", null, Step.DRAFT_SAVED, 2, save(2).value())))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_MOVED_ON));
+        }
+
+        @Test
+        void judge_the_earlier_success_after_the_resends_101_should_confirm_the_parked_row() {
+            final KeptEvent refused = new KeptEvent(UUID.randomUUID(), OutcomeEventName.MANAGE_RESULTS_FAILED, save(2),
+                    new PayloadFields(false, HEARING, null, null, "VERSION", "101", null, null));
+            assertThat(OutcomeRules.judge(refused, saveRow("IN_PROGRESS", null, Step.DRAFT_SENT, 2, save(2).value())))
+                    .isInstanceOf(Decision.Park.class);
+            assertThat(OutcomeRules.judge(saved(1), saveRow("UNCONFIRMED", "CONFLICT_PENDING", Step.DRAFT_SENT, 2,
+                    save(2).value()))).isEqualTo(new Decision.ConfirmSave(7, VERSION_WRITTEN));
         }
     }
 

@@ -171,11 +171,9 @@ Judged against the row as it stands in the applying transaction; the first match
 durable record shows it was sent (004's row contract, Send boundary and uncertain sends): the
 command `command_correlation_id` names while its step is that command's sent step (whatever the
 status), and an attendance whose id is `repeat_used_correlation_id`; in the current attempt, a save
-or attendance already recorded as confirmed; an earlier attempt's save once the row is in a later
-attempt, when the row sent a save in that attempt (attempt 1 always did; a later attempt sends one only
-as 006's resend of a save never confirmed, which starts at READ, and once a save is confirmed no attempt
-sends another, so a row at READ or DRAFT_SENT in its current attempt sent a save in every earlier
-attempt, and a row past its save shows that only for attempt 1); and a share of any attempt exactly when its id is in `share_correlation_ids` (004 appends it at the
+or attendance already recorded as confirmed; attempt 1's save once the row is in a later attempt
+(006 resumes a row at most once, so the later attempt is 2 and attempt 1, which always sent its save, is
+its only earlier attempt); and a share of any attempt exactly when its id is in `share_correlation_ids` (004 appends it at the
 share's (b) and removes it only when that share is shown not sent, so the array holds the shares
 that may have reached hearing).
 
@@ -189,8 +187,8 @@ that may have reached hearing).
 | 6 | Not recorded as sent, otherwise | stays RECEIVED `AWAITING_COMMAND`; the sweep judges it again |
 | 7 | Share success for a recorded share | SUCCESS (FR-016) unless already SUCCESS (`ALREADY_RECORDED`) |
 | 8 | STATE "207" for a recorded share | the 207 rule (below) |
-| 9 | Draft-saved for the recorded save | write the ownership record unless the row is SUCCESS or SHARED_ELSEWHERE, then rules 10 to 12. A save from an attempt earlier than the row's is judged the same way, at the same version (`version_read` + 1); where the row is still at its own resent save (step READ or DRAFT_SENT) and waiting (rule 11's statuses) or parked CONFLICT_PENDING, it is the save confirmation of the outcome table (step DRAFT_SAVED), since hearing refused the resend only because the earlier save had landed |
-| 10 | Row final or parked | APPLIED `ROW_FINAL` / `ROW_PARKED`, no row change |
+| 9 | Draft-saved for the recorded save | write the ownership record unless the row is SUCCESS or SHARED_ELSEWHERE, then rules 10 to 12. Attempt 1's save, on a row in its resumed attempt (one resume at most), is judged the same way, at the same version (`version_read` + 1); where the row is still at its own resent save (stepped back to READ and waiting by rule 11's statuses; or at DRAFT_SENT under this attempt's save id, waiting, or parked CONFLICT_PENDING by that resend's VERSION 101 or 102), it is the save confirmation of the outcome table (step DRAFT_SAVED), since hearing refused the resend only because the earlier save had landed; any other park stays parked |
+| 10 | Row final or parked | APPLIED `ROW_FINAL` / `ROW_PARKED`, no row change (except rule 9's confirmation of a resent save parked CONFLICT_PENDING) |
 | 11 | Row waiting on this command: IN_PROGRESS, or UNCONFIRMED with no park code; step is the command's sent step (for attendance, `pending_defendant_id` is this defendant); `command_correlation_id` is the command's | apply the outcome table |
 | 12 | Otherwise (answer already recorded, row moved on) | APPLIED `ROW_MOVED_ON` |
 
@@ -300,6 +298,11 @@ restarts at the step where the row stopped, and a save never confirmed is resent
 READ in a new attempt, keeping `version_read` and `read_targets`), so `version_read` is never
 rewritten and `version_read` + 1 names exactly the draft the earlier save wrote. Every save the row
 sends is made at `version_read`, so hearing accepts at most one of them.
+
+Accepted trade-off of unparking a resent save's CONFLICT_PENDING: if a clerk saved the draft after
+attempt 1's save landed, the row confirmed by attempt 1's draft-saved may send attendance before its
+share is refused 102 and parks again. Ownership stays correct (the record names `version_read` + 1,
+and search's exact-version check hides the clerk's newer draft), and `first_unconfirmed_at` is kept.
 
 ## `bulk_resulting` (batch)
 

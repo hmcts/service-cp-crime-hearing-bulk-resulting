@@ -393,8 +393,11 @@ tasks.md against the task that made it.
   save never confirmed is resent at the same version (006, decided 21 Dec 2026). So `version_read` + 1
   names the earlier save's draft, and recording nothing left a row whose resend hearing refused (VERSION
   101) parked and hidden although bulk wrote the draft. It is judged as the current attempt's
-  draft-saved would be; a row still at its resent save, waiting or parked CONFLICT_PENDING, is confirmed
-  (step DRAFT_SAVED); data-model rule 9 and FR-014 say so.
+  draft-saved would be; a row still at its resent save, waiting or parked CONFLICT_PENDING by that
+  resend's 101 or 102, is confirmed (step DRAFT_SAVED); any other park stays. Only attempt 1 counts as
+  an earlier attempt (006 resumes at most once). Trade-off accepted: after a clerk's later save the
+  unparked row may send attendance before its share is refused 102 and parks again; ownership stays
+  correct and `first_unconfirmed_at` is kept. data-model rules 9 and 10, FR-014, FR-015 and US4 sc 4 say so.
 - **A late success clears `shared_by` and `shared_at`** (decided 21 Dec 2026). A late success on a
   SHARED_ELSEWHERE row makes it SUCCESS with no sharer and no shared time (data-model's row updated).
 - **The public roll-up entry `OutcomeRollup`** (`batch`). 004's `BatchRollup` stays package-private
