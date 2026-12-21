@@ -982,6 +982,19 @@ recorded; STE-42's waiting events carry on after deployment.
   the claim still held) (`fcfb511`). Full `./gradlew clean build jacocoTestReport
   -Dtest.noFailFast=true`: exit 0, 1489 tests, 0 failed, 0 skipped; line 4068/4102, 99.2%; branch
   1661/1751, 94.9%.
+  PR review, due check (21 Dec 2026): `lockEvent` locked any RECEIVED event when no claim token was
+  passed, although this plan says RECEIVED and due, so another instance's sweep or a redelivery through
+  the intake could apply an event backing off after a failure, waiting `AWAITING_COMMAND` or under a
+  live 207 read claim. A tokenless application now needs `next_apply_at <= now()`; a recording under
+  its own token is unchanged. `claimForRead` likewise claims only a due event (no live claim, back-off
+  or wait), and a tokenless `Decision.Wait` clears an expired `read_claim_token` so the new wait
+  cannot revive an old claim. A newly kept event is still applied at once: V4's `next_apply_at`
+  defaults to `now()` and the receipt does not set it. No existing test applied a not-yet-due event
+  directly; none was changed. `JdbcOutcomeTransactionsIT`: an event backing off is not judged or
+  applied (`SKIPPED`, `failure_count` unchanged) and is applied once due; a claim on a backing-off
+  event is refused until due; a wait clears an expired claim (`5e8639a`). Full `./gradlew clean
+  build jacocoTestReport -Dtest.noFailFast=true`: exit 0, 1492 tests, 0 failed, 0 skipped; line
+  4068/4102, 99.2%; branch 1662/1751, 94.9%.
 
 ## Not in this feature's build
 
