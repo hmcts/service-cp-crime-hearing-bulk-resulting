@@ -53,7 +53,7 @@ sweep after deployment with no manual step (T006's backlog case).
 
 ## Phase 2: Foundational (blocks every story)
 
-- [ ] T002 Red: `{test}/config/OutcomeEventsConfigurationTest.java`: with no bean of its own the
+- [x] T002 Red: `{test}/config/OutcomeEventsConfigurationTest.java`: with no bean of its own the
   context holds the no-op `OutcomeEventObserver`; a supplied bean replaces it
   (`@ConditionalOnMissingBean`). Seams: `{main}/events/port/OutcomeEventObserver.java` with every
   method of 007's hook-calls.md as a default no-op (`messageReceived(eventName, kept, lag)`,
@@ -69,10 +69,15 @@ sweep after deployment with no manual step (T006's backlog case).
   '*OutcomeEventsConfigurationTest' --tests '*EventIntakeTest' --tests '*OutcomeEventApplierTest'
   --tests '*EnvelopeReaderTest' -Dtest.noFailFast=true`): 34 tests, 4 failed: the supplied observer
   did not replace the default (`AssertionError`, the context refused the second definition), 2
-  `WantedButNotInvoked` (`messageReceived`, `writeLost`), 1 `AssertionFailedError` (`createdAt` null)
-- [ ] T003 Green: `NoOpOutcomeEventObserver` wired `@ConditionalOnMissingBean` in
+  `WantedButNotInvoked` (`messageReceived`, `writeLost`), 1 `AssertionFailedError` (`createdAt` null) (`fd2d5ba`)
+- [x] T003 Green: `NoOpOutcomeEventObserver` wired `@ConditionalOnMissingBean` in
   `{main}/config/OutcomeEventsConfiguration.java`; the intake calls `messageReceived` and the applier
-  `writeLost` (no change to what they decide)
+  `writeLost` (no change to what they decide). As built: the default is wired in
+  `OutcomeEventsDefaultsAutoConfiguration` (registered in `AutoConfiguration.imports`), not in
+  `OutcomeEventsConfiguration`, because `@ConditionalOnMissingBean` is reliable only in an
+  auto-configuration (004's pattern) and the observer must exist whatever the events setting; the
+  envelope reads `_metadata.createdAt` for the lag. Green: 34 tests, 0 failed; `OutcomeEventsIT` 10
+  tests, 0 failed with the default bean; Checkstyle and PMD clean (`see T005's tick`)
 - [ ] T004 Red: `{test}/integration/JdbcOutcomeTransactionsIT.java` (Testcontainers): the row as the
   applying transaction reads it carries `share_correlation_ids`, `version_read`, `inflight_slot`,
   `step_started_at`, `first_unconfirmed_at` and `read_targets` with each defendant's offence ids; the

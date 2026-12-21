@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.config;
 
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpOutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
@@ -19,6 +20,7 @@ public class OutcomeEventsDefaultsAutoConfiguration {
      * @return the observer
      */
     @Bean
+    @ConditionalOnMissingBean
     public OutcomeEventObserver outcomeEventObserver() {
         return new NoOpOutcomeEventObserver();
     }

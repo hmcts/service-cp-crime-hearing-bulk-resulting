@@ -1,6 +1,8 @@
 package uk.gov.hmcts.cp.bulkresulting.events.jms;
 
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
@@ -47,7 +49,20 @@ public final class EnvelopeReader {
         }
         final JsonNode correlation = metadata.path("correlation").path("client");
         return new ReceivedEvent(eventId, name.asString(), correlation.isString() ? correlation.asString() : null,
-                payload(root, name.asString()));
+                payload(root, name.asString()), instantOrNull(metadata.path("createdAt")));
+    }
+
+    /** {@code _metadata.createdAt}, for the lag only: absent or unreadable is null, never a failure. */
+    private static Instant instantOrNull(final JsonNode node) {
+        Instant instant = null;
+        if (node.isString()) {
+            try {
+                instant = OffsetDateTime.parse(node.asString()).toInstant();
+            } catch (final DateTimeParseException unreadable) {
+                instant = null;
+            }
+        }
+        return instant;
     }
 
     private static JsonNode parse(final String text) {

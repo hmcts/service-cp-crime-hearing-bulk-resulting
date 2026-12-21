@@ -46,6 +46,9 @@ public class OutcomeEventApplier {
         try {
             for (int judgement = 1; judgement <= MAX_JUDGEMENTS && !settled; judgement++) {
                 settled = transactions.applyOnce(key, OutcomeRules::judge) != OutcomeTransactions.Result.LOST;
+                if (!settled) {
+                    observer.writeLost();
+                }
             }
         } catch (final RuntimeException failed) {
             LOGGER.warn("Kept event application failed: event={}, cause={}", key.eventName(),

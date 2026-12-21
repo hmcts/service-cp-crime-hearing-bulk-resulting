@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.events;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.util.Optional;
 import uk.gov.hmcts.cp.bulkresulting.events.port.IntakeLookup;
 import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
@@ -56,6 +57,8 @@ public class EventIntake {
                 applier.apply(new KeptEventKey(event.eventId(), event.eventName()));
             }
         }
+        observer.messageReceived(event.eventName(), kept,
+                event.createdAt() == null ? null : Duration.between(event.createdAt(), clock.instant()));
         return kept;
     }
 }
