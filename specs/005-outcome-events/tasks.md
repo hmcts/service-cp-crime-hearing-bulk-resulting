@@ -523,7 +523,12 @@ recorded; STE-42's waiting events carry on after deployment.
   constant kept for events stored with it). 004's send path, `BatchRollup`, `BatchLocks` and the
   attendance rules are unchanged. Green (the red command): 170 tests, 0 failed; Checkstyle and PMD clean
   (one `PMD.UnusedLocalVariable` on `record`, as 004's `ReadStep.use`: every decision is named so a new
-  one fails to compile, and a needed read writes nothing)
+  one fails to compile, and a needed read writes nothing). The green commit also names `SharedReadIT`'s
+  repeated "IN_PROGRESS" as a constant for PMD (no assertion changed) (`3cf3e2c`). Full `./gradlew build
+  -Dtest.noFailFast=true` on `3cf3e2c`: exit 0; then `./gradlew jacocoTestReport` on the same commit
+  (results and report left in `build/`): 190 result files, 1397 tests, 0 failed, 0 skipped; Checkstyle,
+  PMD and the coverage gate passed; line 3882/3930, 98.8%; branch 1571/1666, 94.3% (the report holds
+  `SharedReadOutcome` and `claimForRead`)
 
 ## Phase 7: User Stories 4 and 6 — pins across the new rules
 
