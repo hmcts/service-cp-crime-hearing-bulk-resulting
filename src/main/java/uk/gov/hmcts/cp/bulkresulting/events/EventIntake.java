@@ -15,6 +15,9 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
  */
 public class EventIntake {
 
+    /** The value told to the observer for any event name outside the six, so the value stays bounded. */
+    public static final String OTHER_EVENT = "other";
+
     private final IntakeLookup lookup;
     private final KeptEventStore store;
     private final OutcomeEventApplier applier;
@@ -57,7 +60,7 @@ public class EventIntake {
                 applier.apply(new KeptEventKey(event.eventId(), event.eventName()));
             }
         }
-        observer.messageReceived(event.eventName(), kept,
+        observer.messageReceived(name.map(OutcomeEventName::wireName).orElse(OTHER_EVENT), kept,
                 event.createdAt() == null ? null : Duration.between(event.createdAt(), clock.instant()));
         return kept;
     }

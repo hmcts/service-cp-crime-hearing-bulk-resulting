@@ -16,7 +16,7 @@ public interface OutcomeEventObserver {
     /**
      * Once per message the intake has taken, whether kept or dropped.
      *
-     * @param eventName the event name, as received
+     * @param eventName one of the six event names, or {@code other} for any other name received
      * @param kept      whether the event was kept now
      * @param lag       this instance's clock minus the event's {@code _metadata.createdAt}, or null when
      *                  that time is absent or unreadable
