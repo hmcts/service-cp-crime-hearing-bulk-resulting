@@ -10,11 +10,14 @@ import tools.jackson.databind.JsonNode;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Courts;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.CourtCentres;
 
 /**
- * Maps an OU code to its court centre id and courtroom names, from reference data's
- * {@code GET /courtrooms?oucode=}.
+ * Reference data, as the calling user: an OU code's court centre id and courtroom names, from
+ * {@code GET /courtrooms?oucode=} (the search); and, for the submit (003 contracts/consumed-apis.md),
+ * a court centre's OU code from {@code GET /organisation-units/{id}} (read 2), where a 404 or an
+ * answer without {@code oucode} is absent and any other malformed answer is a bad response (502).
  */
 public class ReferenceDataClient implements Courts, CourtCentres {
 
@@ -22,6 +25,10 @@ public class ReferenceDataClient implements Courts, CourtCentres {
     public static final String DEPENDENCY = Courts.DEPENDENCY;
     private static final String PATH = "/referencedata-query-api/query/api/rest/referencedata/courtrooms";
     private static final String ACCEPT = "application/vnd.referencedata.ou-courtrooms+json";
+    private static final String UNIT_PATH =
+            "/referencedata-query-api/query/api/rest/referencedata/organisation-units/{courtCentreId}";
+    private static final String UNIT_ACCEPT = "application/vnd.referencedata.query.organisation-unit+json";
+    private static final int HTTP_OK = 200;
 
     private final CpHttpClient http;
 
@@ -58,7 +65,29 @@ public class ReferenceDataClient implements Courts, CourtCentres {
      */
     @Override
     public Optional<String> ouCode(final UUID courtCentreId, final CallerContext caller) {
-        return Optional.empty();
+        return http.getJsonOrAbsent(DEPENDENCY, http.uri(UNIT_PATH, Map.of(), courtCentreId), UNIT_ACCEPT, caller)
+                .flatMap(ReferenceDataClient::toOuCode);
+    }
+
+    /** An object whose {@code oucode}, absent or null meaning none, is otherwise a non-blank string (502). */
+    private static Optional<String> toOuCode(final JsonNode unit) {
+        if (!unit.isObject()) {
+            throw malformed("reference data answered with an organisation unit that is not an object");
+        }
+        final JsonNode ouCode = unit.get("oucode");
+        final Optional<String> result;
+        if (ouCode == null || ouCode.isNull()) {
+            result = Optional.empty();
+        } else if (ouCode.isString() && !ouCode.asString().isBlank()) {
+            result = Optional.of(ouCode.asString());
+        } else {
+            throw malformed("reference data answered with an OU code that is not a non-blank string");
+        }
+        return result;
+    }
+
+    private static CpDependencyException malformed(final String message) {
+        return new CpDependencyException(DEPENDENCY, CpDependencyException.Kind.BAD_RESPONSE, HTTP_OK, message);
     }
 
     private static Optional<Court> toCourt(final String ouCode, final List<JsonNode> units) {

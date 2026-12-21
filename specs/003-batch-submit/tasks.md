@@ -55,11 +55,14 @@ mapping: no answer after the retries → 503 `DEPENDENCY_UNAVAILABLE`; 401/403 �
   403 → 403; 408, 429, 503, 504 and a reset after the retries → 503; 500 → 502. Seams:
   `{main}/submit/port/CourtCentres.java` (`Optional<String> ouCode(UUID courtCentreId, CallerContext)`),
   `ReferenceDataClient.ouCode` returning empty. Red (`./gradlew test --tests '*ReferenceDataClientSubmitTest'
-  -Dtest.noFailFast=true`): 18 tests, 15 failed, each on an assertion (`Expecting actual:
-  Optional.empty to contain "B01ZZ00"`; `Expecting code to raise a throwable.` for every malformed
+  -Dtest.noFailFast=true`): 18 tests, 15 failed, each on an assertion (`Expecting Optional to
+  contain: "B01ZZ00" but was empty.`; `Expecting code to raise a throwable.` for every malformed
   body and failure status); the 404 and the two answers without `oucode` passed against the seam
   (pins)
-- [ ] T003 Green: `ReferenceDataClient.ouCode` with `getJsonOrAbsent`; quote the green run
+- [x] T003 Green: `ReferenceDataClient.ouCode` with `getJsonOrAbsent`; quote the green run. Green
+  (`./gradlew test --tests '*ReferenceDataClientSubmitTest' --tests '*ClientsTest'
+  -Dtest.noFailFast=true`): 40 tests, 0 failed (18 + the search's 22 unchanged). A null `oucode` and
+  a 2xx with no body are read as absent, as a missing one is
 - [ ] T004 [P] Red: hearing facts for the court checks (consumed read 3) in
   `{test}/cp/HearingClientTest.java`: `courtCentre.id` and every `hearingDays[].sittingDay`'s first
   ten characters read into `HearingFacts` (`courtCentreId`, `sittingDates`); `courtCentre.id` missing
