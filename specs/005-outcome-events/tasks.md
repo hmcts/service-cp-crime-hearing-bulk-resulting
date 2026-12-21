@@ -660,8 +660,8 @@ recorded; STE-42's waiting events carry on after deployment.
   `ConditionTimeoutException`); a duplicate receipt put back to RECEIVED (the replay's second copy
   applied again: reason `ALREADY_RECORDED`, expected `CHANGED`); a fixed client id on the container
   factory (the second instance refused by the broker: 2 consumers never reached,
-  `ConditionTimeoutException`)
-- [ ] T017 [US4] Red: `{test}/integration/OutcomeConcurrencyIT.java` (joint with 004's poller and
+  `ConditionTimeoutException`) (`bf3b8ab`)
+- [x] T017 [US4] Red: `{test}/integration/OutcomeConcurrencyIT.java` (joint with 004's poller and
   workers against WireMock; rows moved as 006 writes them per 004's row contract, with SQL, no 006
   code): test 35 (no lost change, no deadlock, counts equal to the rows, an answer for defendant 1
   judged while the row moved to defendant 2 leaves it unchanged; US4 sc 5, FR-021); US3 sc 4 and
@@ -670,8 +670,40 @@ recorded; STE-42's waiting events carry on after deployment.
   its check, the earlier attempt's success or 207 applied: exactly that one request, no further
   command); the save confirmed after one not-sent rollback (`attempts` 1), applied while UNCONFIRMED:
   `attempts` 0, next claim sends the first attendance. Seams: the worker pause latches (test beans)
-- [ ] T018 [US4] Green: whatever the concurrency cases show missing; 004's send path changes only if
+  As written: `OutcomeConcurrencyIT` (8; `@SpringBootTest` with the subscription on an embedded broker,
+  Testcontainers PostgreSQL, WireMock for hearing's commands and reads). Each instance is a row store
+  and `PipelineWorker` of its own over the one database, built as `FaultIT` builds them; outcomes are
+  taken through the context's `EventIntake` as the subscription takes them; 006's writes are SQL
+  compare-and-sets per 004's row contract. The pause latches are the suite's own row store, a
+  `JdbcHearingRows` holding the worker just before or just after `mayStillSend` until released (no
+  production seam). `BusyWorker` (2): D1's attendance repeat paused after its check while D1's answer
+  is applied and the next poll sends D2's attendance (the repeat goes out once, its result loses, the
+  answer it draws is APPLIED `ROW_MOVED_ON` and changes nothing); paused before its check (nothing
+  sent, the next poll sends D2's). `ResumedAttempt` (4: attendance or share of attempt 2 under way,
+  attempt 1's success or STATE "207" with nothing shared applied): exactly that one request, the next
+  poll runs nothing, the row changed once (SUCCESS, or UNCONFIRMED parked), its slot freed, the
+  worker's write lost, and the answer the request drew changes nothing; one shared-results read for
+  the 207, none for the success. The save confirmed while UNCONFIRMED after one not-sent rollback
+  (`attempts` 1): IN_PROGRESS DRAFT_SAVED, `attempts` 0, `step_started_at` NULL, and the next claim
+  sends D1's attendance. Test 35: six rows, two instances polling, an answering thread (each command
+  answered twice under one event id, every D1 answer again under a new id once the row awaits D2) and
+  006's writes (one row's D1 wait ended to UNCONFIRMED with its slot freed before its answer; one row
+  given up NOT_SHARED after its share was sent, before its success): every row SUCCESS with D1 and D2
+  confirmed, no slot held, the batch `COMPLETED:6:6:0`, 18 commands each sent once, every first
+  answer APPLIED `CHANGED`, every late D1 answer APPLIED without a change, nothing unapplied or
+  counted as failed. Every case passed on its first run (`./gradlew test --tests '*OutcomeConcurrencyIT'
+  -Dtest.noFailFast=true`: 8 tests, 0 failed), so they are pins, each shown to fail under temporary
+  mutations reverted before the commit: the applier leaving the claim, `attempts` and
+  `step_started_at` in place, with the pre-send check passing every row (all 8 failed: test 35 `TimeoutException`, `BusyWorker` an assertion each, the
+  save while UNCONFIRMED left RECEIVED `APPLY_FAILED`); the applier leaving the claim alone
+  (`ResumedAttempt` 4 failed, `row_version` 2, expected 3); the applier keeping `attempts` and
+  `step_started_at` (the UNCONFIRMED save: `attempts` 1, expected 0); a duplicate receipt put back to
+  RECEIVED (test 35: the redelivered answers not APPLIED `CHANGED`)
+- [x] T018 [US4] Green: whatever the concurrency cases show missing; 004's send path changes only if
   a case proves 004's own row contract unmet, and then stop and ask
+  As built: nothing. No case showed a gap, so no production code changed and 004's send path is
+  untouched; the pins of T017 are this task's green (`./gradlew test --tests '*OutcomeConcurrencyIT'
+  -Dtest.noFailFast=true checkstyleTest pmdTest`: 8 tests, 0 failed; Checkstyle and PMD clean)
 - [ ] T019 Pins: `{test}/integration/OutcomePrivacyIT.java` (SC-007): fixtures with users' names and
   ids, `error.reason` text, validator messages, offence titles and a long or free-text
   `rulesEvaluated`, for all six events; every stored column, failure detail and captured log line
