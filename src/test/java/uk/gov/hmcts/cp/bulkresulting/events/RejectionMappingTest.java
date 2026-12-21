@@ -97,6 +97,49 @@ class RejectionMappingTest {
         }
     }
 
+    @Nested
+    @DisplayName("isMappedPair: only a pair the outcome table maps is logged (FR-025)")
+    class MappedPair {
+
+        @ParameterizedTest
+        @CsvSource({"SAVE, VERSION, 101", "SAVE, VERSION, 102", "SHARE, VERSION, 101", "SHARE, VERSION, 102",
+            "SAVE, STATE, 201", "SAVE, STATE, 202", "SAVE, STATE, 206", "SHARE, STATE, 201", "SHARE, STATE, 202",
+            "SHARE, STATE, 206", "SHARE, STATE, 207"})
+        void is_mapped_pair_a_pair_the_table_maps_should_be_true(final CommandStep step, final String type,
+                                                                 final String code) {
+            assertThat(RejectionMapping.isMappedPair(OutcomeEventName.MANAGE_RESULTS_FAILED, id(step, 1), type, code))
+                    .isTrue();
+        }
+
+        @ParameterizedTest
+        @CsvSource({"SAVE, STATE, 207", "SAVE, STATE, 999", "SHARE, STATE, 101", "SHARE, VERSION, 201",
+            "SAVE, VERSION, 207", "SAVE, OTHER, 101", "SHARE, state, 201", "SAVE, version, 101"})
+        void is_mapped_pair_any_other_pair_should_be_false(final CommandStep step, final String type,
+                                                           final String code) {
+            assertThat(RejectionMapping.isMappedPair(OutcomeEventName.MANAGE_RESULTS_FAILED, id(step, 1), type, code))
+                    .isFalse();
+        }
+
+        @Test
+        void is_mapped_pair_a_code_not_storable_should_be_false() {
+            assertThat(RejectionMapping.isMappedPair(OutcomeEventName.MANAGE_RESULTS_FAILED, id(CommandStep.SHARE, 1),
+                    "STATE", null)).isFalse();
+        }
+
+        @Test
+        void is_mapped_pair_a_type_not_storable_should_be_false() {
+            assertThat(RejectionMapping.isMappedPair(OutcomeEventName.MANAGE_RESULTS_FAILED, id(CommandStep.SHARE, 1),
+                    null, "201")).isFalse();
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = OutcomeEventName.class, names = "MANAGE_RESULTS_FAILED",
+                mode = EnumSource.Mode.EXCLUDE)
+        void is_mapped_pair_an_event_other_than_manage_results_failed_should_be_false(final OutcomeEventName name) {
+            assertThat(RejectionMapping.isMappedPair(name, id(CommandStep.SHARE, 1), "STATE", "201")).isFalse();
+        }
+    }
+
     @Test
     void map_share_results_failed_should_be_not_eligible_share_results_failed() {
         assertThat(RejectionMapping.map(OutcomeEventName.SHARE_RESULTS_FAILED, id(CommandStep.SHARE, 2), null, null))

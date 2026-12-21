@@ -1498,7 +1498,9 @@ class OutcomeEventsIT {
             final UUID conflict = UUID.randomUUID();
             final UUID attended = UUID.randomUUID();
             final UUID shared = UUID.randomUUID();
+            final UUID allSharedOnSave = UUID.randomUUID();
             waitingOnSave(refusedSave, IN_PROGRESS, "");
+            waitingOnSave(allSharedOnSave, IN_PROGRESS, "");
             sentShare(unrecognised);
             sentShare(conflict);
             waitingOn(attended, D1, "{}");
@@ -1508,9 +1510,11 @@ class OutcomeEventsIT {
             final UUID version = UUID.randomUUID();
             final UUID attendance = UUID.randomUUID();
             final UUID success = UUID.randomUUID();
-            final List<UUID> events = List.of(notPermitted, unmapped, version, attendance, success);
+            final UUID saveState207 = UUID.randomUUID();
+            final List<UUID> events = List.of(notPermitted, unmapped, version, attendance, success, saveState207);
             final List<String> received = List.of(PipelineRows.saveId(refusedSave), PipelineRows.shareId(unrecognised),
-                    PipelineRows.shareId(conflict), attendanceId(attended, D1), PipelineRows.shareId(shared));
+                    PipelineRows.shareId(conflict), attendanceId(attended, D1), PipelineRows.shareId(shared),
+                    PipelineRows.saveId(allSharedOnSave));
             final List<ILoggingEvent> lines;
 
             try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
@@ -1519,6 +1523,7 @@ class OutcomeEventsIT {
                 publish(version, MANAGE, received.get(2), rejection(conflict, "VERSION", "102"));
                 publish(attendance, ATTENDANCE, received.get(3), attendancePayload(attended, D1.toString()));
                 publish(success, SUCCESS, received.get(4), savedPayload(shared));
+                publish(saveState207, MANAGE, received.get(5), rejection(allSharedOnSave, "STATE", "207"));
                 await().atMost(PATIENCE).until(() -> keptCount() == events.size()
                         && events.stream().allMatch(eventId -> "APPLIED".equals(kept(eventId).get("state"))));
                 lines = capture.quietEvents();
@@ -1545,12 +1550,17 @@ class OutcomeEventsIT {
             assertThat(appliedLine(lines, success)).containsEntry(EVENT_NAME, SUCCESS)
                     .containsEntry(HEARING_ID, shared.toString()).containsEntry(TO, "SUCCESS")
                     .doesNotContainKey(FAILURE_CODE).doesNotContainKey(ERROR_TYPE);
+            assertThat(appliedLine(lines, saveState207)).as("STATE 207 is mapped on a share only")
+                    .containsEntry(HEARING_ID, allSharedOnSave.toString()).containsEntry(STEP, "save")
+                    .containsEntry(FROM, IN_PROGRESS).containsEntry(TO, "TECHNICAL_FAILURE")
+                    .containsEntry(FAILURE_CODE, "UNRECOGNISED_HEARING_ERROR").doesNotContainKey(ERROR_TYPE)
+                    .doesNotContainKey(ERROR_CODE);
             assertThat(lines).map(Logging::everything).as("never the correlation id as received, a user or defendant id"
                     + " or free text").noneMatch(line -> received.stream().anyMatch(line::contains)
                     || line.contains(PipelineRows.USER.toString()) || line.contains(D1.toString())
                     || line.contains(FREE_TEXT));
             assertThat(jdbc.sql("SELECT failure_detail FROM bulk_resulting_hearing WHERE failure_detail IS NOT NULL")
-                    .query(String.class).list()).as("failure details: the fixed keys only").hasSize(3)
+                    .query(String.class).list()).as("failure details: the fixed keys only").hasSize(4)
                     .allSatisfy(detail -> assertThat(detail).matches(DETAIL));
             assertThat(WIREMOCK.findAll(postRequestedFor(urlPathMatching(".*")))).as("no hearing command (FR-026)")
                     .isEmpty();
