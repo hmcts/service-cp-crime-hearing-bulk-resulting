@@ -177,7 +177,7 @@ correlation id makes it DRAFT_SAVED and due now, and writes the ownership record
   a draft-saved; a save's rejection and every share answer still wait with it until T009, T011 and
   T013 build their rules (the least change; nothing else judges them yet). Green (the red command):
   50 tests, 0 failed. Full `./gradlew build -Dtest.noFailFast=true`: exit 0, 1217 tests, 0 failed;
-  Checkstyle, PMD and the coverage gate passed (line 3601/3666, 98.2%; branch 1394/1501, 92.9%)
+  Checkstyle, PMD and the coverage gate passed (line 3601/3666, 98.2%; branch 1394/1501, 92.9%) (`06e1809`)
 
 **Checkpoint**: a save is confirmed only by hearing's draft-saved, and only then is bulk's ownership
 recorded; STE-42's waiting events carry on after deployment.
