@@ -886,7 +886,11 @@ recorded; STE-42's waiting events carry on after deployment.
   `quickstart.md` checked against the build and corrected: the compose stack has no broker (run one
   locally), the event body inline (no fixture file exists), the tests wait for the subscription to be
   active (no probe barrier), the suites to run and the expected log line named. `CLAUDE.md`'s feature
-  list says 005 is built on its branch to T024, with what is open
+  list says 005 is built on its branch to T024, with what is open (`0359422`). Full build on `0359422`
+  (`./gradlew build -Dtest.noFailFast=true`; the first run hung in a Spring context's Postgres
+  connection and was stopped, the rerun): exit 0; Checkstyle, PMD and the coverage gate green; then
+  `./gradlew jacocoTestReport` on the same commit: 200 result files, 1440 tests, 0 failed, 0 skipped;
+  line 98.97% (4041 of 4083), branch 94.33% (1631 of 1729)
 - [ ] T025 Final phase gate over T002 to T024 and a full `./gradlew build`; push
   `dev/005-outcomes`; open the PR into `main`
 
