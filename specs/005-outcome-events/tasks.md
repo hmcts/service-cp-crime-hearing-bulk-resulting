@@ -1046,6 +1046,16 @@ recorded; STE-42's waiting events carry on after deployment.
   `OutcomePrivacyIT`: `payload_defendant_id` is NULL for the draft-saved and set for the attendance
   (`3d30a59`). Full `./gradlew clean build jacocoTestReport -Dtest.noFailFast=true`: exit 0,
   1509 tests, 0 failed, 0 skipped; line 4075/4109, 99.2%; branch 1672/1763, 94.8%.
+  PR review, listener connection factory (21 Dec 2026): with `spring.jms.cache.enabled` unset, Boot
+  exposes a `CachingConnectionFactory`, which `publicEventsContainerFactory` passed straight to the
+  listener container, though this plan says the factory is unwrapped from the cache as Boot's own
+  listener factory does. It now passes `ConnectionFactoryUnwrapper.unwrapCaching(connectionFactory)`
+  (public in spring-boot-jms 4.2.0; anything else passes through). Nothing else in the service uses
+  JMS: no `JmsTemplate` or other `ConnectionFactory` consumer (004 sends its commands over HTTP).
+  `OutcomeEventsConfigurationTest`: a caching factory's target is the container's factory; a plain
+  factory is used unchanged (`cd3a6e8`). Full `./gradlew clean build jacocoTestReport
+  -Dtest.noFailFast=true`: exit 0, 1511 tests, 0 failed, 0 skipped; line 4075/4109, 99.2%; branch
+  1672/1763, 94.8%.
 
 ## Not in this feature's build
 
