@@ -387,7 +387,7 @@ recorded; STE-42's waiting events carry on after deployment.
   assertion: `OutcomeRulesTest$ShareSuccess` 10 (`AssertionFailedError`, the success still
   `Wait[RULE_NOT_BUILT]`), `OutcomeEventsIT` 7 (`ConditionTimeoutException` awaiting APPLIED or
   `AWAITING_COMMAND`, the events still RECEIVED `RULE_NOT_BUILT`), `JdbcOutcomeTransactionsIT` 3 (the
-  row unchanged; `expected: LOST but was: DONE`)
+  row unchanged; `expected: LOST but was: DONE`) (`5d6f68b`)
 - [x] T011 [US1] Green: the share-success rule; `JdbcOutcomeTransactions` records SUCCESS (slot freed
   if held, roll-up recomputed whatever the batch's status, `lateSuccess` told when the row was not
   IN_PROGRESS)
@@ -403,7 +403,13 @@ recorded; STE-42's waiting events carry on after deployment.
   when that status was not final, 007 data-model), then `freeSlotAndRollUp`, whose roll-up recomputes
   counts and, with no row open, the status of a batch already COMPLETED, PARTIAL or FAILED (FR-023).
   004's send path, `BatchRollup` and `BatchLocks` are unchanged. `RULE_NOT_BUILT` is now produced only
-  for a share's STATE "207" (T013). Green (the red command): 131 tests, 0 failed
+  for a share's STATE "207" (T013). Green (the red command): 131 tests, 0 failed (`bcdf412`). The
+  first full build failed on PMD only (an `if (x != y) … else` in `judgeShare`; three objects made in
+  test loops), every test passing; `6741e90` reorders the branch and hoists the expected values, no
+  assertion changed. Full `./gradlew build -Dtest.noFailFast=true` on `6741e90`: exit 0; then
+  `./gradlew jacocoTestReport` on the same commit (results and report left in `build/`): 188 result
+  files, 1325 tests, 0 failed, 0 skipped; Checkstyle, PMD and the coverage gate passed; line
+  3793/3839, 98.8%; branch 1537/1629, 94.4% (the report holds `recordedSuccess` and `lateSuccess`)
 
 ## Phase 6: User Story 1 — STATE "207" (P1)
 
