@@ -891,6 +891,27 @@ recorded; STE-42's waiting events carry on after deployment.
   connection and was stopped, the rerun): exit 0; Checkstyle, PMD and the coverage gate green; then
   `./gradlew jacocoTestReport` on the same commit: 200 result files, 1440 tests, 0 failed, 0 skipped;
   line 98.97% (4041 of 4083), branch 94.33% (1631 of 1729)
+  Gate round 1 remediation (T022 to T024): `RejectionMappingTest$MappedPair` pins
+  `isMappedPair` (every mapped pair, STATE 207 on a share only, a type or code not storable, any event
+  other than manage-results-failed) and `OutcomeEventsIT$Logging` adds a save's STATE 207, logged as
+  UNRECOGNISED_HEARING_ERROR with no `hearingErrorType` or `hearingErrorCode` (`67ce012`; pins of
+  built behaviour, green on first run: 106 tests, 0 failed). `OutcomeLogLine.IN_ERROR` is the one
+  in-ERROR text for both stores (`7d97f06`). `OutcomeLogLineTest` (no `commandRef` for an attendance
+  with no targets read or whose defendant was not read; an overwritten MDC value put back) and
+  `JdbcOutcomeTransactionsIT` (an error decision: one WARN line with its ids; a failure counted to
+  the limit on an id not in bulk form: one WARN line with `eventId` and `eventName` only) pin the
+  remaining branches (`9869872`). Red (`fd33adc`; `./gradlew test --tests '*OutcomeLogLineTest'
+  --tests '*JdbcOutcomeTransactionsIT' --tests '*OutcomeEventApplierTest' --tests '*OutcomeEventsIT'
+  -Dtest.noFailFast=true`): 102 tests, 1 failed,
+  `a_failure_counted_to_the_limit_should_be_logged_at_info_the_store_writing_the_one_warn_line`
+  `expected: INFO` (was WARN). Green (`03117b1`): the applier's `counted as failed` line is INFO once
+  the count makes the event ERROR, WARN below the limit; `./gradlew test --tests
+  '*OutcomeEventApplierTest' --tests '*OutcomeResilienceIT' --tests '*OutcomePrivacyIT'
+  -Dtest.noFailFast=true checkstyleMain pmdMain checkstyleTest pmdTest`: 31 tests, 0 failed,
+  Checkstyle and PMD clean. plan.md "As built" records it (`47c2c2f`). Full build on `47c2c2f`
+  (`./gradlew build -Dtest.noFailFast=true`): exit 0; then `./gradlew jacocoTestReport` on the same
+  commit: 202 result files, 1474 tests, 0 failed, 0 skipped; line 99.17% (4052 of 4086), branch
+  94.97% (1644 of 1731)
 - [ ] T025 Final phase gate over T002 to T024 and a full `./gradlew build`; push
   `dev/005-outcomes`; open the PR into `main`
 
