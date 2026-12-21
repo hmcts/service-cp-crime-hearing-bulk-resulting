@@ -297,7 +297,7 @@ public final class OutcomeRules {
      */
     private static boolean saveRecordedAsSent(final CorrelationId id, final HearingRowState row) {
         final boolean current = id.value().equals(row.commandCorrelationId()) && row.step() == Step.DRAFT_SENT;
-        final boolean confirmed = id.attempt() == row.attempt() && PAST_THE_SAVE.contains(row.step());
+        final boolean confirmed = id.attempt() == row.attempt() && pastTheSave(row);
         final boolean earlierAttempt = id.attempt() == 1 && row.attempt() > 1;
         return current || confirmed || earlierAttempt;
     }
@@ -314,6 +314,11 @@ public final class OutcomeRules {
                 .value().equals(row.commandCorrelationId());
         return row.step() == Step.READ && waitingStatus(row)
                 || resentSave && (waitingStatus(row) || row.isParked() && CONFLICT_PENDING.equals(row.failureCode()));
+    }
+
+    /** The attempt's save confirmed; a null step (claimed, not yet read) is not past it. */
+    private static boolean pastTheSave(final HearingRowState row) {
+        return row.step() != null && PAST_THE_SAVE.contains(row.step());
     }
 
     /** Rule 11 for a save. */

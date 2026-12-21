@@ -166,6 +166,11 @@ class OutcomeEventsIT {
                 .param("e", eventId).query().singleRow();
     }
 
+    private int failureCount(final UUID eventId) {
+        return jdbc.sql("SELECT failure_count FROM bulk_event_inbox WHERE event_id = :e").param("e", eventId)
+                .query(Integer.class).single();
+    }
+
     private int keptCount() {
         return jdbc.sql("SELECT count(*) FROM bulk_event_inbox").query(Integer.class).single();
     }
@@ -546,6 +551,7 @@ class OutcomeEventsIT {
             publish(early, SAVED, PipelineRows.saveId(hearing), savedPayload(hearing));
             await().atMost(PATIENCE).until(() -> keptCount() == 1
                     && "AWAITING_COMMAND".equals(kept(early).get("reason")));
+            assertThat(failureCount(early)).isZero();
             assertThat(owner(hearing)).isEmpty();
 
             jdbc.sql("UPDATE bulk_resulting_hearing SET step = 'DRAFT_SENT', command_correlation_id = :id")
@@ -554,8 +560,32 @@ class OutcomeEventsIT {
             sweep.run();
 
             assertThat(kept(early)).containsEntry("state", "APPLIED").containsEntry("reason", "CHANGED");
+            assertThat(failureCount(early)).isZero();
             assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("step", "DRAFT_SAVED");
             assertThat(owner(hearing)).hasSize(1);
+        }
+
+        @Test
+        void a_draft_saved_or_save_rejection_before_the_first_read_should_wait_with_no_failure_counted() {
+            final UUID hearing = UUID.randomUUID();
+            PipelineRows.row(jdbc, hearing, "IN_PROGRESS", null, "");
+            final UUID saved = UUID.randomUUID();
+            final UUID refused = UUID.randomUUID();
+
+            publish(saved, SAVED, PipelineRows.saveId(hearing), savedPayload(hearing));
+            publish(refused, MANAGE, PipelineRows.saveId(hearing), (", \"hearingId\": \"%s\", \"error\": {\"type\": "
+                    + "\"VERSION\", \"code\": \"101\"}, \"info\": {\"hearingDay\": \"2026-12-01\"}").formatted(hearing));
+            await().atMost(PATIENCE).until(() -> keptCount() == 2
+                    && "AWAITING_COMMAND".equals(kept(saved).get("reason"))
+                    && "AWAITING_COMMAND".equals(kept(refused).get("reason")));
+
+            assertThat(kept(saved)).containsEntry("state", "RECEIVED");
+            assertThat(kept(refused)).containsEntry("state", "RECEIVED");
+            assertThat(failureCount(saved)).isZero();
+            assertThat(failureCount(refused)).isZero();
+            assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("step", null)
+                    .containsEntry("status", "IN_PROGRESS");
+            assertThat(owner(hearing)).isEmpty();
         }
 
         @Test

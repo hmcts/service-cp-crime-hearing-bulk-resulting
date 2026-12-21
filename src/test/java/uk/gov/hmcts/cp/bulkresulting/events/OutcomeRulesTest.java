@@ -384,6 +384,19 @@ class OutcomeRulesTest {
         }
 
         @Test
+        void judge_a_draft_saved_or_save_rejection_before_the_first_read_should_wait() {
+            final HearingRowState claimedNotRead = new HearingRowState("IN_PROGRESS", null, null, 1, null, List.of(),
+                    null, null, null, 7, List.of(), null, null, null, null, BATCH);
+            final KeptEvent refused = new KeptEvent(UUID.randomUUID(), OutcomeEventName.MANAGE_RESULTS_FAILED, save(1),
+                    new PayloadFields(false, HEARING, null, null, "VERSION", "101", null, null));
+
+            assertThat(OutcomeRules.judge(saved(1), claimedNotRead))
+                    .isEqualTo(new Decision.Wait(OutcomeRules.AWAITING_COMMAND));
+            assertThat(OutcomeRules.judge(refused, claimedNotRead))
+                    .isEqualTo(new Decision.Wait(OutcomeRules.AWAITING_COMMAND));
+        }
+
+        @Test
         void judge_an_early_draft_saved_before_the_row_records_the_save_should_wait() {
             assertThat(OutcomeRules.judge(saved(1), saveRow("IN_PROGRESS", null, Step.READ, 1, null)))
                     .isEqualTo(new Decision.Wait(OutcomeRules.AWAITING_COMMAND));
