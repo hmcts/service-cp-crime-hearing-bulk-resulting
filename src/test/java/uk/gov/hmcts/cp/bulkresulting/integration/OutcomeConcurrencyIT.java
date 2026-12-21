@@ -28,11 +28,14 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -116,6 +119,12 @@ class OutcomeConcurrencyIT {
 
     static final WireMockServer WIREMOCK = new WireMockServer(Loopback.wireMockOptions());
 
+    /**
+     * The test's own threads, one per task: each loop runs until the test is done, so the shared common pool,
+     * one thread on a two-core runner, would run only the first of them.
+     */
+    private final ExecutorService threads = Executors.newCachedThreadPool();
+
     @Autowired
     private JdbcClient jdbc;
     @Autowired
@@ -139,6 +148,11 @@ class OutcomeConcurrencyIT {
     static void cpBaseUrl(final DynamicPropertyRegistry registry) {
         registry.add(Loopback.SERVER_ADDRESS_PROPERTY, () -> Loopback.ADDRESS);
         registry.add("bulkresulting.cp.base-url", () -> Loopback.baseUrl(WIREMOCK));
+    }
+
+    @AfterEach
+    void stopThreads() {
+        threads.shutdownNow();
     }
 
     @BeforeEach
@@ -234,7 +248,7 @@ class OutcomeConcurrencyIT {
         final List<PipelineRow> claimed = rows.claim("paused-instance", 1, Set.of(BULK));
         assertThat(claimed).hasSize(1);
         final PipelineWorker worker = worker(rows, rule);
-        return CompletableFuture.runAsync(() -> worker.run(claimed.getFirst()));
+        return CompletableFuture.runAsync(() -> worker.run(claimed.getFirst()), threads);
     }
 
     // ---------------------------------------------------------------- outcomes and rows
@@ -489,18 +503,18 @@ class OutcomeConcurrencyIT {
             while (!done.get()) {
                 reconcile(unconfirmed, givenUp, reconciled);
             }
-        }));
+        }, threads));
         running.add(CompletableFuture.runAsync(() -> {
             while (!done.get()) {
                 answer(answers, lateD1, unconfirmed, givenUp, reconciled);
             }
-        }));
+        }, threads));
         final CompletableFuture<Void> finished = CompletableFuture.runAsync(() -> {
             while (!done.get()) {
                 done.set(hearings.stream().allMatch(hearing -> "SUCCESS".equals(row(hearing).get(STATUS)))
                         || running.stream().anyMatch(CompletableFuture::isDone));
             }
-        });
+        }, threads);
         try {
             finished.get(PATIENCE.toSeconds() * 2, TimeUnit.SECONDS);
         } finally {
@@ -536,7 +550,7 @@ class OutcomeConcurrencyIT {
             while (!done.get()) {
                 poll(rows, worker, owner);
             }
-        });
+        }, threads);
     }
 
     /**
