@@ -377,7 +377,9 @@ after a failed application rolls back and before the count is written (not count
 
 **Test 35** (`OutcomeConcurrencyIT`): 004's poller and workers run against WireMock while events
 are delivered and the hearing rows are changed as 006 writes them (expired-wait UNCONFIRMED,
-resume, give-up) per 004's row contract, on one batch, with two instances; asserts no lost change,
+resume, give-up) per 004's row contract and in 006's lock order (give-up: batch, slot, row, roll-up;
+UNCONFIRMED move: slot, row), on one batch, with two instances, plus one row whose give-up races its
+share success with no hold-back (either may win; it ends SUCCESS); asserts no lost change,
 no deadlock, counts equal to the rows, and an answer for defendant 1 judged while the row moved to
 defendant 2 leaves the row unchanged. The same run with 006's own job is 006's joint test.
 

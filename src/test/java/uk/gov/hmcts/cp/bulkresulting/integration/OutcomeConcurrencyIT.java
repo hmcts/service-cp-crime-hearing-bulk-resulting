@@ -56,6 +56,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBatches;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
+import uk.gov.hmcts.cp.bulkresulting.batch.OutcomeRollup;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.NotepadDefinitionsClient;
 import uk.gov.hmcts.cp.bulkresulting.events.EventIntake;
@@ -76,8 +77,8 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 /**
  * 005 with 004's workers (plan.md, Test approach: US4 sc 5 and test 35, US3 sc 4, US1 sc 6, SC-008):
  * hearing's commands stubbed by WireMock, the outcomes applied through the service's intake as the
- * subscription would take them, and the rows moved as 006 writes them (004's row contract), with SQL;
- * no 006 code. Each "instance" is a row store and worker of its own over the one database, as in
+ * subscription would take them, and the rows moved as 006 writes them (004's row contract), with SQL
+ * and 004's public lock and roll-up entry ({@code OutcomeRollup}) in 006's lock order; no 006 code. Each "instance" is a row store and worker of its own over the one database, as in
  * {@code FaultIT}. A worker is paused before or after 004's pre-send check by the suite's row store,
  * which holds it on a latch until the test releases it. Every fixture is synthetic.
  */
@@ -482,16 +483,20 @@ class OutcomeConcurrencyIT {
     /**
      * Test 35: two instances' workers, the outcomes and 006's writes on one batch at once. Each command
      * the workers send is answered through the intake (twice, as a redelivery), and every D1 answer again
-     * under a new event id once the row has moved to D2. 006's writes, with SQL: one row's D1 wait ended
-     * (UNCONFIRMED, its slot freed) before its answer comes; one row given up NOT_SHARED after its share
-     * was sent, before its success comes. Nothing is lost, nothing deadlocks, and the counts equal the rows.
+     * under a new event id once the row has moved to D2. 006's writes, in 006's lock order: one row's D1
+     * wait ended (UNCONFIRMED, slot then row, its slot freed) before its answer comes; one row given up
+     * NOT_SHARED (batch, slot, row, roll-up) after its share was sent, before its success comes. Those two
+     * answers are held back for deterministic coverage. A seventh row races its give-up against its share
+     * success with no hold-back, and nothing is asserted about which wins: either way it ends SUCCESS.
+     * Nothing is lost, nothing deadlocks, and the counts equal the rows.
      */
     @Test
     void the_pipeline_the_outcomes_and_reconciles_writes_on_one_batch_at_once_should_lose_nothing() throws Exception {
-        final List<UUID> hearings = IntStream.range(0, 6).mapToObj(index -> UUID.randomUUID()).toList();
+        final List<UUID> hearings = IntStream.range(0, 7).mapToObj(index -> UUID.randomUUID()).toList();
         hearings.forEach(hearing -> PipelineRows.row(jdbc, hearing, IN_PROGRESS, "DRAFT_SAVED", "version_read = 3"));
         final UUID unconfirmed = hearings.get(1);
         final UUID givenUp = hearings.get(4);
+        final UUID racing = hearings.get(6);
         final AtomicBoolean done = new AtomicBoolean();
         final Map<String, UUID> answers = new ConcurrentHashMap<>();
         final Map<UUID, UUID> lateD1 = new ConcurrentHashMap<>();
@@ -501,7 +506,7 @@ class OutcomeConcurrencyIT {
                 .map(owner -> polling(owner, done)).toList());
         running.add(CompletableFuture.runAsync(() -> {
             while (!done.get()) {
-                reconcile(unconfirmed, givenUp, reconciled);
+                reconcile(unconfirmed, givenUp, racing, reconciled);
             }
         }, threads));
         running.add(CompletableFuture.runAsync(() -> {
@@ -526,11 +531,12 @@ class OutcomeConcurrencyIT {
             each.get(PATIENCE.toSeconds(), TimeUnit.SECONDS);
         }
 
-        assertThat(reconciled).as("006's two writes were made").containsExactlyInAnyOrder(unconfirmed, givenUp);
+        assertThat(reconciled).as("006's two held-back writes were made; the racing give-up may or may not have won")
+                .contains(unconfirmed, givenUp).isSubsetOf(unconfirmed, givenUp, racing);
         assertThat(hearings).allSatisfy(hearing -> assertThat(row(hearing)).containsEntry(STATUS, "SUCCESS")
                 .containsEntry("confirmed", D1 + "," + D2).containsEntry("inflight_slot", null));
         assertThat(slotsHeld()).isZero();
-        assertThat(batch()).isEqualTo("COMPLETED:6:6:0");
+        assertThat(batch()).isEqualTo("COMPLETED:7:7:0");
         assertThat(idsSent()).as("each command once").hasSize(hearings.size() * 3).doesNotHaveDuplicates();
         assertThat(answers.values()).allSatisfy(eventId -> assertThat(kept(eventId)).containsEntry("state", "APPLIED")
                 .containsEntry("reason", "CHANGED").containsEntry("failure_count", 0));
@@ -554,40 +560,48 @@ class OutcomeConcurrencyIT {
     }
 
     /**
-     * 006's writes per 004's row contract, each a compare-and-set on the row as read, slot before row: the
-     * D1 wait ended (UNCONFIRMED, first and last UNCONFIRMED times, claim and due time cleared, slot freed)
-     * once D1's attendance is recorded as sent and released; the give-up (NOT_SHARED, final) once the share
-     * is recorded as sent and released.
+     * 006's writes per 004's row contract, each a compare-and-set on the row as read, in 006's lock
+     * order: the D1 wait ended (UNCONFIRMED, first and last UNCONFIRMED times, claim and due time
+     * cleared), not final, locks the slot then the row and frees the slot with no roll-up, once D1's
+     * attendance is recorded as sent and released; the give-up (NOT_SHARED), final, locks the batch, the
+     * slot, then the row, and frees the slot and rolls the batch up, once the share is recorded as sent
+     * and released. The racing row is given up the same way, with no hold-back on its answer.
      */
-    private void reconcile(final UUID unconfirmed, final UUID givenUp, final Set<UUID> reconciled) {
+    private void reconcile(final UUID unconfirmed, final UUID givenUp, final UUID racing, final Set<UUID> reconciled) {
         if (!reconciled.contains(unconfirmed) && moved(unconfirmed, "pending_defendant_id = '" + D1 + "'", """
                 status = 'UNCONFIRMED', first_unconfirmed_at = COALESCE(first_unconfirmed_at, now()),
-                last_unconfirmed_at = now()""")) {
+                last_unconfirmed_at = now()""", false)) {
             reconciled.add(unconfirmed);
         }
-        if (!reconciled.contains(givenUp) && moved(givenUp, "step = 'SHARE_SENT'", "status = 'NOT_SHARED'")) {
-            reconciled.add(givenUp);
+        for (final UUID final006 : List.of(givenUp, racing)) {
+            if (!reconciled.contains(final006) && moved(final006, "step = 'SHARE_SENT'", "status = 'NOT_SHARED'", true)) {
+                reconciled.add(final006);
+            }
         }
     }
 
-    private boolean moved(final UUID hearing, final String when, final String to) {
+    private boolean moved(final UUID hearing, final String when, final String to, final boolean finalMove) {
+        final OutcomeRollup rollup = new OutcomeRollup(jdbc, new NoOpPipelineObserver());
         return Boolean.TRUE.equals(new TransactionTemplate(transactionManager).execute(status -> {
             final List<Integer> version = jdbc.sql("SELECT row_version FROM bulk_resulting_hearing WHERE hearing_id = :h "
                             + "AND status = 'IN_PROGRESS' AND claim_token IS NULL AND next_attempt_at > now() AND " + when)
                     .param("h", hearing).query(Integer.class).list();
             boolean changed = false;
             if (!version.isEmpty()) {
-                jdbc.sql("SELECT token_id FROM bulk_inflight WHERE hearing_id = :h FOR UPDATE").param("h", hearing)
-                        .query().listOfRows();
+                final boolean heldSlot = finalMove ? rollup.lockBatchAndSlot(BULK, hearing)
+                        : rollup.lockSlot(BULK, hearing);
                 changed = jdbc.sql("UPDATE bulk_resulting_hearing SET " + to + """
                                 , next_attempt_at = NULL, inflight_slot = NULL, claim_owner = NULL, claim_token = NULL,
                                   claim_expires_at = NULL, claim_deadline_at = NULL, row_version = row_version + 1,
                                   updated_at = now()
                                 WHERE hearing_id = :h AND row_version = :v""")
                         .param("h", hearing).param("v", version.getFirst()).update() == 1;
-                if (changed) {
-                    jdbc.sql("UPDATE bulk_inflight SET bulk_id = NULL, hearing_id = NULL, taken_at = NULL "
-                            + "WHERE hearing_id = :h").param("h", hearing).update();
+                if (changed && finalMove) {
+                    rollup.freeSlotAndRollUp(BULK, hearing, heldSlot);
+                } else if (changed) {
+                    rollup.freeSlot(BULK, hearing, heldSlot);
+                } else {
+                    status.setRollbackOnly();
                 }
             }
             return changed;
