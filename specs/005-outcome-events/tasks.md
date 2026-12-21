@@ -707,11 +707,38 @@ recorded; STE-42's waiting events carry on after deployment.
   (`6a1062d`). Full build on `6a1062d` (`./gradlew build -Dtest.noFailFast=true`): exit 0, 1429 tests,
   0 failed, Checkstyle, PMD and the coverage gate green; JaCoCo report regenerated on that commit:
   line 98.91% (3919 of 3962), branch 94.74% (1584 of 1672)
-- [ ] T019 Pins: `{test}/integration/OutcomePrivacyIT.java` (SC-007): fixtures with users' names and
+- [x] T019 Pins: `{test}/integration/OutcomePrivacyIT.java` (SC-007): fixtures with users' names and
   ids, `error.reason` text, validator messages, offence titles and a long or free-text
   `rulesEvaluated`, for all six events; every stored column, failure detail and captured log line
   asserted (the defendant id only in `correlation_id`, `defendant_id` and `payload_defendant_id`;
   `shared_by` never logged). Red only if a gap is found
+  As written: `OutcomePrivacyIT` (3; `@SpringBootTest`, embedded broker, Testcontainers PostgreSQL,
+  WireMock for the STATE "207" read). Each event is published in hearing's envelope with a context
+  user id and the payload as hearing sends it, every name and text an invented `Synthetic-...` or
+  `SYNTHETIC-...` marker: a draft-saved in the older save's shape (`defendantId`, `offenceId`,
+  `targetId`); a save refused with a free-text `error.code` (TECHNICAL_FAILURE, the code not stored);
+  an attendance confirmed and one mismatched (ERROR `PAYLOAD_MISMATCH`, the WARN line); a share success
+  with a `sharedBy` name; VERSION "102" and STATE "206" with `error.reason` and `info`'s user names; a
+  share-results-failed with `amendedByUserId`; two results-validation-failed with `userId`, validator
+  messages, offence titles, a defendant name, id and URN, one with a free-text `rulesEvaluated` and one
+  with 51 rule ids (neither stored). The 207 case: a read answering with another batch's line and the
+  sharer's id and name (SHARED_ELSEWHERE, the id in `shared_by` only) and a read refused 400 with a body
+  carrying the marker, the sharer's id and a name (TECHNICAL_FAILURE `REQUEST_REJECTED`, the failure
+  logged without the body). Asserted: every column of `bulk_event_inbox`, `bulk_resulting_hearing`
+  (but `shared_by`), `bulk_draft_owner`, `bulk_resulting` and `bulk_inflight` (`row_to_json`) holds no
+  marker and no user id; the kept event outside its three matching columns holds no defendant id; every
+  `failure_detail` is `key=value` pairs of the fixed keys and holds no defendant id; every line logged
+  meanwhile on any thread, through the root logger with the service's loggers at TRACE (message,
+  arguments, MDC, key-value pairs and the throwable chain), holds no marker, user id (the sharer's
+  included), defendant id or correlation id as received; no metric tag holds any of them; no hearing
+  command was sent. A third case guards the scan (it finds the batch and hearing ids where they are
+  stored). Every case passed on its first run (`./gradlew test --tests '*OutcomePrivacyIT'
+  -Dtest.noFailFast=true checkstyleTest pmdTest`: 3 tests, 0 failed; Checkstyle and PMD clean), so they
+  are pins, shown to fail under temporary mutations reverted before the commit: `EnvelopeReader`
+  keeping any string as a rule id and the shared-results client logging the answer's body at DEBUG
+  (2 of 3 failed: the free-text `rulesEvaluated` stored, expected 0; the body marker in a log line); the
+  ERROR line also logging the correlation id (1 failed: a defendant id and a correlation id in a log
+  line). No gap, so no production change
 - [ ] T020 Pins: `{test}/integration/MigrationV4IT.java`: V4 over V3 with rows present; V1 to V4
   from empty, then a VALIDATION_FAILED outcome and a confirmed-save ownership write; the previous
   release's queries run against V4 (Principle VIII)
