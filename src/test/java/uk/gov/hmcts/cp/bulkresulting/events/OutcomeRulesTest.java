@@ -625,22 +625,123 @@ class OutcomeRulesTest {
     }
 
     @Nested
-    @DisplayName("Answers whose rules are not built yet (T011, T013) wait, never applied")
+    @DisplayName("Share success (rule 7; FR-016, FR-023; US1 sc 1, 2 and 7)")
+    class ShareSuccess {
+
+        private static final List<String> FAILED = List.of("NOT_SHARED", "NOT_ELIGIBLE", "TECHNICAL_FAILURE",
+                "VALIDATION_FAILED", "SHARED_ELSEWHERE");
+
+        private static CorrelationId share(final int attempt) {
+            return new CorrelationId(BULK, HEARING, DAY, attempt, CommandStep.SHARE, null);
+        }
+
+        private static KeptEvent success(final CorrelationId id) {
+            return new KeptEvent(UUID.randomUUID(), OutcomeEventName.HEARING_RESULTED_SUCCESS, id,
+                    new PayloadFields(false, null, null, null, null, null, null, null));
+        }
+
+        private static HearingRowState rowAt(final String status, final String code, final Step step, final int attempt,
+                                             final String commandId, final List<String> shareIds) {
+            return new HearingRowState(status, code, step, attempt, null, List.of(D1, D2), commandId, null, targets(),
+                    7, shareIds, 3, null, null, null, BATCH);
+        }
+
+        private static HearingRowState waitingOnShare(final String status) {
+            return rowAt(status, null, Step.SHARE_SENT, 1, share(1).value(), List.of(share(1).value()));
+        }
+
+        @Test
+        void judge_the_awaited_success_should_settle_the_row_as_success_with_no_failure() {
+            assertThat(OutcomeRules.judge(success(share(1)), waitingOnShare("IN_PROGRESS")))
+                    .isEqualTo(new Decision.Settle(7, "SUCCESS", null, null, null, null));
+        }
+
+        @Test
+        void judge_a_success_on_an_expired_wait_unconfirmed_row_should_be_a_late_success() {
+            assertThat(OutcomeRules.judge(success(share(1)), waitingOnShare("UNCONFIRMED")))
+                    .isEqualTo(new Decision.LateSuccess(7));
+        }
+
+        @Test
+        void judge_a_success_on_a_parked_row_should_be_a_late_success() {
+            for (final String park : List.of("CONFLICT_PENDING", "ALL_TARGETS_SHARED_PENDING")) {
+                assertThat(OutcomeRules.judge(success(share(1)), rowAt("UNCONFIRMED", park, Step.SHARE_SENT, 1,
+                        share(1).value(), List.of(share(1).value())))).as(park).isEqualTo(new Decision.LateSuccess(7));
+            }
+        }
+
+        @Test
+        void judge_an_earlier_attempts_success_on_a_row_not_shared_or_failed_should_be_a_late_success() {
+            for (final String status : FAILED) {
+                assertThat(OutcomeRules.judge(success(share(1)), rowAt(status, "SYNTHETIC_CODE", Step.ATTENDANCE_SENT,
+                        2, "x", List.of(share(1).value())))).as(status).isEqualTo(new Decision.LateSuccess(7));
+            }
+        }
+
+        @Test
+        void judge_an_earlier_attempts_success_on_a_row_resumed_in_progress_should_settle_it_as_success() {
+            assertThat(OutcomeRules.judge(success(share(1)), rowAt("IN_PROGRESS", null, Step.ATTENDANCE_SENT, 2, "x",
+                    List.of(share(1).value())))).isEqualTo(new Decision.Settle(7, "SUCCESS", null, null, null, null));
+        }
+
+        @Test
+        void judge_a_second_success_on_a_success_row_should_be_already_recorded() {
+            assertThat(OutcomeRules.judge(success(share(1)), rowAt("SUCCESS", null, Step.SHARE_SENT, 1,
+                    share(1).value(), List.of(share(1).value()))))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ALREADY_RECORDED));
+        }
+
+        @Test
+        void judge_a_success_on_the_row_the_rules_not_built_pin_used_should_be_command_not_sent() {
+            final HearingRowState pinRow = new HearingRowState("IN_PROGRESS", null, Step.SHARE_SENT, 1, null,
+                    List.of(), share(1).value(), null, targets(), 7, List.of(), 3, null, null, null, BATCH);
+
+            assertThat(OutcomeRules.judge(new KeptEvent(UUID.randomUUID(), OutcomeEventName.HEARING_RESULTED_SUCCESS,
+                    share(1), new PayloadFields(false, HEARING, null, null, "STATE", "201", null, null)), pinRow))
+                    .as("a share id not in share_correlation_ids is not recorded as sent (rule 5)")
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.COMMAND_NOT_SENT));
+        }
+
+        @Test
+        void judge_a_success_not_recorded_should_follow_rules_4_to_6() {
+            final KeptEvent answer = success(share(1));
+
+            for (final String status : FAILED) {
+                assertThat(OutcomeRules.judge(answer, rowAt(status, null, Step.SHARE_SENT, 1, share(1).value(),
+                        List.of()))).as(status).isEqualTo(new Decision.NoChange(OutcomeRules.ROW_FINAL));
+            }
+            assertThat(OutcomeRules.judge(answer, rowAt("UNCONFIRMED", "CONFLICT_PENDING", Step.ATTENDANCE_SENT, 1,
+                    "x", List.of()))).isEqualTo(new Decision.NoChange(OutcomeRules.ROW_PARKED));
+            assertThat(OutcomeRules.judge(answer, rowAt("IN_PROGRESS", null, Step.READ, 2, null, List.of())))
+                    .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_MOVED_ON));
+            assertThat(OutcomeRules.judge(answer, rowAt("IN_PROGRESS", null, Step.ATTENDANCE_SENT, 1, "x",
+                    List.of()))).isEqualTo(new Decision.Wait(OutcomeRules.AWAITING_COMMAND));
+        }
+
+        @Test
+        void judge_an_early_success_should_wait_then_apply_once_the_row_records_the_share() {
+            final KeptEvent early = success(share(1));
+
+            assertThat(OutcomeRules.judge(early, rowAt("IN_PROGRESS", null, Step.ATTENDANCE_SENT, 1, "x", List.of())))
+                    .isEqualTo(new Decision.Wait(OutcomeRules.AWAITING_COMMAND));
+            assertThat(OutcomeRules.judge(early, waitingOnShare("IN_PROGRESS")))
+                    .isEqualTo(new Decision.Settle(7, "SUCCESS", null, null, null, null));
+        }
+
+        @Test
+        void judge_an_early_success_once_the_row_went_final_first_should_change_nothing() {
+            assertThat(OutcomeRules.judge(success(share(1)), rowAt("TECHNICAL_FAILURE", "REQUEST_REJECTED",
+                    Step.ATTENDANCE_SENT, 1, "x", List.of()))).isEqualTo(new Decision.NoChange(OutcomeRules.ROW_FINAL));
+        }
+    }
+
+    @Nested
+    @DisplayName("Answers whose rules are not built yet (T013) wait, never applied")
     class RulesNotBuilt {
 
         private static HearingRowState sentRow(final String commandId) {
             return new HearingRowState("IN_PROGRESS", null, Step.SHARE_SENT, 1, null, List.of(), commandId, null,
                     targets(), 7, List.of(), 3, null, null, null, BATCH);
-        }
-
-        @Test
-        void judge_a_share_success_should_wait_as_rule_not_built() {
-            final CorrelationId share = new CorrelationId(BULK, HEARING, DAY, 1, CommandStep.SHARE, null);
-            final KeptEvent answer = new KeptEvent(UUID.randomUUID(), OutcomeEventName.HEARING_RESULTED_SUCCESS, share,
-                    new PayloadFields(false, HEARING, null, null, "STATE", "201", null, null));
-
-            assertThat(OutcomeRules.judge(answer, sentRow(share.value())))
-                    .isEqualTo(new Decision.Wait(OutcomeRules.RULE_NOT_BUILT));
         }
 
         @Test

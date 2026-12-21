@@ -69,8 +69,13 @@ class OutcomeEventsIT {
     private static final String MANAGE = "public.hearing.manage-results-failed";
     private static final String SHARE_FAILED = "public.hearing.share-results-failed";
     private static final String VALIDATION = "public.hearing.results-validation-failed";
+    private static final String SUCCESS = "public.events.hearing.hearing-resulted-success";
     private static final String COMMAND = "/hearing-command-api/command/api/rest/hearing/hearings";
     private static final Duration PATIENCE = Duration.ofSeconds(10);
+    private static final UUID OTHER_BULK = UUID.fromString("b0000000-0000-4000-8000-000000000002");
+    private static final UUID OTHER_USER = UUID.fromString("77777777-7777-4777-8777-777777777778");
+    private static final LocalDate HEARING_DATE = LocalDate.of(2026, 12, 1);
+    private static final int SLOT = 3;
 
     @Container
     @ServiceConnection
@@ -162,6 +167,45 @@ class OutcomeEventsIT {
         PipelineRows.row(jdbc, hearing, "IN_PROGRESS", "ATTENDANCE_SENT", "pending_defendant_id = '" + defendant
                 + "', command_correlation_id = '" + attendanceId(hearing, defendant) + "', confirmed_defendant_ids = '"
                 + confirmed + "', next_attempt_at = now() + interval '1 minute', attempts = 2, step_started_at = now()");
+    }
+
+    /** A later batch, as 003 writes it, by the given user. */
+    private void laterBatch(final UUID bulkId, final UUID createdBy) {
+        jdbc.sql("""
+                        INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
+                                                    hearing_date, template, attendance_type, court_clerk, status,
+                                                    hearing_count, template_validation_mode, created_at)
+                        SELECT :b, :u, 'hash-2', court_centre_id, hearing_day, hearing_date, template,
+                               attendance_type, court_clerk, 'IN_PROGRESS', 1, 'enforce',
+                               created_at + interval '1 second'
+                        FROM bulk_resulting WHERE bulk_id = :first""")
+                .param("b", bulkId).param("u", createdBy).param("first", PipelineRows.BULK).update();
+    }
+
+    private void otherRow(final UUID bulkId, final UUID hearing, final String status) {
+        jdbc.sql("""
+                        INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, step, attempt,
+                                                            next_attempt_at, failure_code)
+                        VALUES (:b, :h, :s, 'READ', 1, now() + interval '1 hour',
+                                CASE WHEN :s = 'NOT_ELIGIBLE' THEN 'HEARING_LOCKED' END)""")
+                .param("b", bulkId).param("h", hearing).param("s", status).update();
+    }
+
+    private void holdSlot(final UUID bulkId, final UUID hearing, final int slot) {
+        jdbc.sql("UPDATE bulk_inflight SET bulk_id = :b, hearing_id = :h, taken_at = now() WHERE token_id = :s")
+                .param("b", bulkId).param("h", hearing).param("s", slot).update();
+        jdbc.sql("UPDATE bulk_resulting_hearing SET inflight_slot = :s WHERE bulk_id = :b AND hearing_id = :h")
+                .param("s", slot).param("b", bulkId).param("h", hearing).update();
+    }
+
+    private Map<String, Object> batch(final UUID bulkId) {
+        return jdbc.sql("""
+                        SELECT status, hearing_count, done_count, failed_count FROM bulk_resulting
+                        WHERE bulk_id = :b""").param("b", bulkId).query().singleRow();
+    }
+
+    private BatchSnapshot search(final UUID hearing) {
+        return batchState.snapshot(Set.of(hearing), HEARING_DATE, PipelineRows.USER);
     }
 
     @Test
@@ -274,23 +318,22 @@ class OutcomeEventsIT {
     }
 
     @Test
-    void a_share_answer_should_be_kept_waiting_for_its_rules_and_change_no_row() {
+    void a_share_success_should_make_the_row_success_never_counted_as_failed() {
         final UUID hearing = UUID.randomUUID();
         PipelineRows.row(jdbc, hearing, "IN_PROGRESS", "SHARE_SENT", "command_correlation_id = '"
                 + PipelineRows.shareId(hearing) + "', share_correlation_ids = ARRAY['" + PipelineRows.shareId(hearing)
                 + "'], next_attempt_at = now() + interval '1 minute'");
-        final Object version = PipelineRows.read(jdbc, hearing).get("row_version");
+        final int version = (Integer) PipelineRows.read(jdbc, hearing).get("row_version");
         final UUID success = UUID.randomUUID();
 
-        publish(success, "public.events.hearing.hearing-resulted-success", PipelineRows.shareId(hearing),
-                savedPayload(hearing));
+        publish(success, SUCCESS, PipelineRows.shareId(hearing), savedPayload(hearing));
 
-        await().atMost(PATIENCE).until(() -> keptCount() == 1 && "RULE_NOT_BUILT".equals(kept(success).get("reason")));
-        assertThat(kept(success)).containsEntry("state", "RECEIVED");
+        await().atMost(PATIENCE).until(() -> keptCount() == 1 && "APPLIED".equals(kept(success).get("state")));
+        assertThat(kept(success)).containsEntry("reason", "CHANGED");
         assertThat(jdbc.sql("SELECT failure_count FROM bulk_event_inbox WHERE event_id = :e").param("e", success)
                 .query(Integer.class).single()).isZero();
-        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("row_version", version)
-                .containsEntry("status", "IN_PROGRESS").containsEntry("step", "SHARE_SENT");
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("row_version", version + 1)
+                .containsEntry("status", "SUCCESS").containsEntry("step", "SHARE_SENT");
     }
 
     @Test
@@ -648,43 +691,10 @@ class OutcomeEventsIT {
     @DisplayName("Rejections through the broker (SC-001; US2 sc 1 to 5; FR-012, FR-015, FR-019 to FR-024)")
     class Rejections {
 
-        private static final UUID OTHER_BULK = UUID.fromString("b0000000-0000-4000-8000-000000000002");
-        private static final UUID OTHER_USER = UUID.fromString("77777777-7777-4777-8777-777777777778");
-        private static final LocalDate HEARING_DATE = LocalDate.of(2026, 12, 1);
-        private static final int SLOT = 3;
         private static final int SIBLING_SLOT = 4;
         private static final int OTHER_BATCH_SLOT = 5;
         private static final String SAVE_STEP = "save";
         private static final String IN_PROGRESS = "IN_PROGRESS";
-
-        /** A later batch, as 003 writes it, by the given user. */
-        private void laterBatch(final UUID bulkId, final UUID createdBy) {
-            jdbc.sql("""
-                            INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
-                                                        hearing_date, template, attendance_type, court_clerk, status,
-                                                        hearing_count, template_validation_mode, created_at)
-                            SELECT :b, :u, 'hash-2', court_centre_id, hearing_day, hearing_date, template,
-                                   attendance_type, court_clerk, 'IN_PROGRESS', 1, 'enforce',
-                                   created_at + interval '1 second'
-                            FROM bulk_resulting WHERE bulk_id = :first""")
-                    .param("b", bulkId).param("u", createdBy).param("first", PipelineRows.BULK).update();
-        }
-
-        private void otherRow(final UUID bulkId, final UUID hearing, final String status) {
-            jdbc.sql("""
-                            INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, step, attempt,
-                                                                next_attempt_at, failure_code)
-                            VALUES (:b, :h, :s, 'READ', 1, now() + interval '1 hour',
-                                    CASE WHEN :s = 'NOT_ELIGIBLE' THEN 'HEARING_LOCKED' END)""")
-                    .param("b", bulkId).param("h", hearing).param("s", status).update();
-        }
-
-        private void holdSlot(final UUID bulkId, final UUID hearing, final int slot) {
-            jdbc.sql("UPDATE bulk_inflight SET bulk_id = :b, hearing_id = :h, taken_at = now() WHERE token_id = :s")
-                    .param("b", bulkId).param("h", hearing).param("s", slot).update();
-            jdbc.sql("UPDATE bulk_resulting_hearing SET inflight_slot = :s WHERE bulk_id = :b AND hearing_id = :h")
-                    .param("s", slot).param("b", bulkId).param("h", hearing).update();
-        }
 
         /** The row waiting on the step's command, as 004 records it at (b), claimed by a worker, holding a slot. */
         private void waitingOnStep(final UUID hearing, final String step, final String status) {
@@ -728,16 +738,6 @@ class OutcomeEventsIT {
                             SELECT count(*) FILTER (WHERE token_id = 3 AND hearing_id IS NULL) AS slot_freed,
                                    count(*) FILTER (WHERE token_id IN (4, 5) AND hearing_id IS NOT NULL) AS others_held
                             FROM bulk_inflight""").query().singleRow();
-        }
-
-        private Map<String, Object> batch(final UUID bulkId) {
-            return jdbc.sql("""
-                            SELECT status, hearing_count, done_count, failed_count FROM bulk_resulting
-                            WHERE bulk_id = :b""").param("b", bulkId).query().singleRow();
-        }
-
-        private BatchSnapshot search(final UUID hearing) {
-            return batchState.snapshot(Set.of(hearing), HEARING_DATE, PipelineRows.USER);
         }
 
         private void applied(final UUID eventId) {
@@ -910,4 +910,198 @@ class OutcomeEventsIT {
         }
     }
 
+    @Nested
+    @DisplayName("Share success through the broker (rule 7; US1 sc 1 to 3 and 7, US4 sc 1, US6 sc 2; FR-016, FR-023)")
+    class ShareSuccess {
+
+        private static final String NOT_SHARED_DETAIL = "step=share;attempt=1;event=synthetic";
+
+        private static String shareId(final UUID bulkId, final UUID hearing, final int attempt) {
+            return bulkId + ":" + hearing + ":" + PipelineRows.DAY + ":" + attempt + ":share";
+        }
+
+        /** The row waiting on its share, as 004 records it at (b), claimed by a worker, holding a slot. */
+        private void waitingOnShare(final UUID hearing) {
+            final String share = PipelineRows.shareId(hearing);
+            PipelineRows.row(jdbc, hearing, "IN_PROGRESS", "SHARE_SENT", "command_correlation_id = '" + share
+                    + "', share_correlation_ids = ARRAY['" + share + "'], confirmed_defendant_ids = '{" + D1 + ","
+                    + D2 + "}', version_read = 3, attempts = 1, step_started_at = now(), claim_owner = 'w', "
+                    + "claim_token = gen_random_uuid(), claim_expires_at = now() + interval '2 minutes', "
+                    + "claim_deadline_at = now() + interval '90 seconds', next_attempt_at = now() + interval '1 minute'");
+            holdSlot(PipelineRows.BULK, hearing, SLOT);
+        }
+
+        /** A row 006 gave up as NOT_SHARED in attempt 2, both attempts' shares recorded; the batch FAILED. */
+        private void givenUpAsNotShared(final UUID hearing) {
+            PipelineRows.row(jdbc, hearing, "NOT_SHARED", "SHARE_SENT", "attempt = 2, command_correlation_id = '"
+                    + shareId(PipelineRows.BULK, hearing, 2) + "', share_correlation_ids = ARRAY['"
+                    + PipelineRows.shareId(hearing) + "', '" + shareId(PipelineRows.BULK, hearing, 2)
+                    + "'], failure_code = 'SYNTHETIC_GIVE_UP', failure_detail = '" + NOT_SHARED_DETAIL
+                    + "', next_attempt_at = NULL");
+            jdbc.sql("UPDATE bulk_resulting SET status = 'FAILED', failed_count = 1 WHERE bulk_id = :b")
+                    .param("b", PipelineRows.BULK).update();
+        }
+
+        private Map<String, Object> rowOf(final UUID bulkId, final UUID hearing) {
+            return jdbc.sql("""
+                            SELECT status, failure_code, failure_detail, row_version, inflight_slot,
+                                   claim_token IS NULL AS unclaimed, next_attempt_at IS NULL AS not_due,
+                                   command_correlation_id, array_to_string(share_correlation_ids, ',') AS share_ids
+                            FROM bulk_resulting_hearing WHERE bulk_id = :b AND hearing_id = :h""")
+                    .param("b", bulkId).param("h", hearing).query().singleRow();
+        }
+
+        private Map<String, Object> slot(final int token) {
+            return jdbc.sql("SELECT bulk_id, hearing_id FROM bulk_inflight WHERE token_id = :t").param("t", token)
+                    .query().singleRow();
+        }
+
+        private void appliedAs(final UUID eventId, final String reason) {
+            await().atMost(PATIENCE).until(() -> "APPLIED".equals(kept(eventId).get("state")));
+            assertThat(kept(eventId)).containsEntry("reason", reason);
+            assertThat(jdbc.sql("SELECT failure_count FROM bulk_event_inbox WHERE event_id = :e").param("e", eventId)
+                    .query(Integer.class).single()).isZero();
+        }
+
+        @Test
+        void an_empty_payload_success_should_make_the_row_success_free_its_slot_and_leave_every_search() {
+            final UUID hearing = UUID.randomUUID();
+            waitingOnShare(hearing);
+            assertThat(search(hearing).inFlightCount()).isOne();
+            final UUID eventId = UUID.randomUUID();
+
+            publish(eventId, SUCCESS, PipelineRows.shareId(hearing), "");
+
+            appliedAs(eventId, "CHANGED");
+            final Map<String, Object> row = rowOf(PipelineRows.BULK, hearing);
+            assertThat(row).containsEntry("status", "SUCCESS").containsEntry("unclaimed", true)
+                    .containsEntry("not_due", true).containsEntry("command_correlation_id", PipelineRows.shareId(hearing))
+                    .containsEntry("share_ids", PipelineRows.shareId(hearing));
+            assertThat(row.get("failure_code")).isNull();
+            assertThat(row.get("failure_detail")).isNull();
+            assertThat(row.get("inflight_slot")).isNull();
+            assertThat(slot(SLOT).get("hearing_id")).isNull();
+            assertThat(batch(PipelineRows.BULK)).containsEntry("status", "COMPLETED").containsEntry("done_count", 1)
+                    .containsEntry("failed_count", 0);
+            final BatchSnapshot search = search(hearing);
+            assertThat(search.inFlight()).isEmpty();
+            assertThat(search.labelled()).isEmpty();
+            assertThat(search.sharedByBulk()).containsExactly(hearing);
+            assertThat(search.inFlightCount()).as("one lower").isZero();
+            assertThat(batchState.snapshot(Set.of(hearing), HEARING_DATE, OTHER_USER).sharedByBulk())
+                    .as("no user's search lists it").containsExactly(hearing);
+            assertThat(WIREMOCK.findAll(postRequestedFor(urlPathMatching(".*")))).as("no hearing command").isEmpty();
+        }
+
+        @Test
+        void a_second_success_of_one_share_should_change_nothing() {
+            final UUID hearing = UUID.randomUUID();
+            waitingOnShare(hearing);
+            final UUID first = UUID.randomUUID();
+            publish(first, SUCCESS, PipelineRows.shareId(hearing), "");
+            appliedAs(first, "CHANGED");
+            final Map<String, Object> row = rowOf(PipelineRows.BULK, hearing);
+            final Map<String, Object> rolledUp = batch(PipelineRows.BULK);
+            final UUID second = UUID.randomUUID();
+
+            publish(second, SUCCESS, PipelineRows.shareId(hearing), savedPayload(hearing));
+
+            appliedAs(second, "ALREADY_RECORDED");
+            assertThat(rowOf(PipelineRows.BULK, hearing)).isEqualTo(row);
+            assertThat(batch(PipelineRows.BULK)).isEqualTo(rolledUp);
+        }
+
+        @Test
+        void a_late_success_from_an_earlier_attempts_share_should_make_a_not_shared_row_success_and_its_batch_completed() {
+            final UUID hearing = UUID.randomUUID();
+            givenUpAsNotShared(hearing);
+            assertThat(search(hearing).labelled()).containsExactly(hearing);
+            final UUID eventId = UUID.randomUUID();
+
+            publish(eventId, SUCCESS, PipelineRows.shareId(hearing), savedPayload(hearing));
+
+            appliedAs(eventId, "CHANGED");
+            final Map<String, Object> row = rowOf(PipelineRows.BULK, hearing);
+            assertThat(row).containsEntry("status", "SUCCESS")
+                    .containsEntry("command_correlation_id", shareId(PipelineRows.BULK, hearing, 2));
+            assertThat(row.get("failure_code")).isNull();
+            assertThat(row.get("failure_detail")).isNull();
+            assertThat(batch(PipelineRows.BULK)).containsEntry("status", "COMPLETED").containsEntry("done_count", 1)
+                    .containsEntry("failed_count", 0);
+            final BatchSnapshot search = search(hearing);
+            assertThat(search.labelled()).isEmpty();
+            assertThat(search.sharedByBulk()).containsExactly(hearing);
+        }
+
+        @Test
+        void batch_ones_late_success_after_batch_two_took_the_hearing_should_leave_batch_two_unchanged() {
+            final UUID hearing = UUID.randomUUID();
+            givenUpAsNotShared(hearing);
+            laterBatch(OTHER_BULK, OTHER_USER);
+            otherRow(OTHER_BULK, hearing, "IN_PROGRESS");
+            holdSlot(OTHER_BULK, hearing, SLOT);
+            final Map<String, Object> batchTwoRow = rowOf(OTHER_BULK, hearing);
+            final Map<String, Object> batchTwo = batch(OTHER_BULK);
+            final UUID eventId = UUID.randomUUID();
+
+            publish(eventId, SUCCESS, PipelineRows.shareId(hearing), savedPayload(hearing));
+
+            appliedAs(eventId, "CHANGED");
+            assertThat(rowOf(PipelineRows.BULK, hearing)).containsEntry("status", "SUCCESS");
+            assertThat(batch(PipelineRows.BULK)).containsEntry("status", "COMPLETED").containsEntry("done_count", 1);
+            assertThat(rowOf(OTHER_BULK, hearing)).isEqualTo(batchTwoRow);
+            assertThat(batch(OTHER_BULK)).isEqualTo(batchTwo);
+            assertThat(slot(SLOT)).containsEntry("bulk_id", OTHER_BULK).containsEntry("hearing_id", hearing);
+            final BatchSnapshot userB = batchState.snapshot(Set.of(hearing), HEARING_DATE, OTHER_USER);
+            assertThat(userB.inFlight()).containsExactly(hearing);
+            assertThat(userB.inFlightCount()).isOne();
+        }
+
+        @Test
+        void an_early_success_should_wait_then_be_applied_once_the_row_records_the_share() {
+            final UUID hearing = UUID.randomUUID();
+            waitingOn(hearing, D2, "{" + D1 + "}");
+            final UUID early = UUID.randomUUID();
+
+            publish(early, SUCCESS, PipelineRows.shareId(hearing), "");
+            await().atMost(PATIENCE).until(() -> "AWAITING_COMMAND".equals(kept(early).get("reason")));
+            assertThat(kept(early)).containsEntry("state", "RECEIVED");
+            assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "IN_PROGRESS");
+
+            PipelineRows.confirm(jdbc, hearing, D2);
+            jdbc.sql("""
+                            UPDATE bulk_resulting_hearing
+                               SET step = 'SHARE_SENT', command_correlation_id = :id,
+                                   share_correlation_ids = array_append(share_correlation_ids, :id),
+                                   row_version = row_version + 1
+                             WHERE hearing_id = :h""").param("id", PipelineRows.shareId(hearing)).param("h", hearing)
+                    .update();
+            jdbc.sql("UPDATE bulk_event_inbox SET next_apply_at = now()").update();
+            sweep.run();
+
+            assertThat(kept(early)).containsEntry("state", "APPLIED").containsEntry("reason", "CHANGED");
+            assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "SUCCESS");
+        }
+
+        @Test
+        void an_early_success_once_the_row_went_final_first_should_be_applied_with_no_change() {
+            final UUID hearing = UUID.randomUUID();
+            waitingOn(hearing, D1, "{}");
+            final UUID early = UUID.randomUUID();
+            publish(early, SUCCESS, PipelineRows.shareId(hearing), "");
+            await().atMost(PATIENCE).until(() -> "AWAITING_COMMAND".equals(kept(early).get("reason")));
+            jdbc.sql("""
+                            UPDATE bulk_resulting_hearing
+                               SET status = 'TECHNICAL_FAILURE', failure_code = 'REQUEST_REJECTED',
+                                   next_attempt_at = NULL, row_version = row_version + 1
+                             WHERE hearing_id = :h""").param("h", hearing).update();
+            final Map<String, Object> settled = PipelineRows.read(jdbc, hearing);
+            jdbc.sql("UPDATE bulk_event_inbox SET next_apply_at = now()").update();
+
+            sweep.run();
+
+            assertThat(kept(early)).containsEntry("state", "APPLIED").containsEntry("reason", "ROW_FINAL");
+            assertThat(PipelineRows.read(jdbc, hearing)).isEqualTo(settled);
+        }
+    }
 }

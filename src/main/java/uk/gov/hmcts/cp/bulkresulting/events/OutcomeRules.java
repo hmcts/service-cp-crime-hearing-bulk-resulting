@@ -30,6 +30,8 @@ public final class OutcomeRules {
     public static final String ROW_MOVED_ON = "ROW_MOVED_ON";
     /** Rule 5, a try 004 rolled back. */
     public static final String COMMAND_NOT_SENT = "COMMAND_NOT_SENT";
+    /** Rule 7, a share success on a row already SUCCESS. */
+    public static final String ALREADY_RECORDED = "ALREADY_RECORDED";
     /** Rule 6. */
     public static final String AWAITING_COMMAND = "AWAITING_COMMAND";
     /**

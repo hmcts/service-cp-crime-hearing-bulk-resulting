@@ -344,7 +344,7 @@ recorded; STE-42's waiting events carry on after deployment.
 
 **Goal**: rule 7, FR-016, FR-023's late success.
 
-- [ ] T010 [US1] Red: `OutcomeRulesTest` group `ShareSuccess`: recorded share = id in
+- [x] T010 [US1] Red: `OutcomeRulesTest` group `ShareSuccess`: recorded share = id in
   `share_correlation_ids` (any attempt); SUCCESS from IN_PROGRESS, UNCONFIRMED, each park, NOT_SHARED
   and every failure status, failure cleared; `ALREADY_RECORDED` on SUCCESS; an id not in the array:
   rule 4 (final/parked), 5 (`COMMAND_NOT_SENT` for a rolled-back share) or 6 (wait); a waiting early
@@ -355,6 +355,39 @@ recorded; STE-42's waiting events carry on after deployment.
   earlier attempt's kept share id, and a FAILED batch becoming COMPLETED on it (US1 sc 2, US6 sc 2);
   batch 1's late success after batch 2 took the hearing and the same slot number leaves batch 2's
   row, slot and count unchanged (US1 sc 3). Seam: `Decision.LateSuccess`
+  As written: `OutcomeRulesTest` `ShareSuccess` (10): the awaited success, and an earlier attempt's
+  on a row resumed IN_PROGRESS, `Settle(SUCCESS)` with no failure code or detail (the in-time path,
+  `finalChange`); an expired-wait UNCONFIRMED row, each park, NOT_SHARED and every other final status
+  (SHARED_ELSEWHERE included, FR-016 "whatever its status") `LateSuccess`; SUCCESS `NoChange(ALREADY_RECORDED)`;
+  not recorded, rules 4 to 6; US1 sc 7 both ways. The `RulesNotBuilt` share-success pin
+  (`judge_a_share_success_should_wait_as_rule_not_built`) is replaced, as the header allows, by
+  `ShareSuccess.judge_a_success_on_the_row_the_rules_not_built_pin_used_should_be_command_not_sent`
+  (the same row and event: its share id is not in `share_correlation_ids`, so rule 5 applies);
+  `RulesNotBuilt` keeps the STATE "207" pin (T013). `OutcomeEventsIT`: the pin
+  `a_share_answer_should_be_kept_waiting_for_its_rules_and_change_no_row` is replaced by
+  `a_share_success_should_make_the_row_success_never_counted_as_failed` (the same row and event:
+  APPLIED `CHANGED`, SUCCESS, `row_version` + 1, no failure counted); group `ShareSuccess` (6): the
+  empty-payload success (SUCCESS, failure cleared, claim and due time cleared, slot freed, batch
+  COMPLETED, `inFlightCount` one lower, shared by bulk in every user's snapshot, no hearing command);
+  the second success of one share (`ALREADY_RECORDED`, row and batch unchanged); attempt 1's late
+  success on a NOT_SHARED row in attempt 2 (failure cleared, label gone, FAILED batch COMPLETED); batch
+  1's late success after batch 2 took the hearing in slot 3 (batch 2's row, batch, slot and user B's
+  count unchanged); an early success waiting `AWAITING_COMMAND`, then applied by the sweep once the row
+  records the share, or APPLIED `ROW_FINAL` with no change once the row went final first. The batch
+  store helpers `laterBatch`, `otherRow`, `holdSlot`, `batch` and `search` and their constants move from
+  `Rejections` to the suite, unchanged, for both groups. `JdbcOutcomeTransactionsIT`: a late success on
+  NOT_SHARED (failure cleared, FAILED batch COMPLETED, `lateSuccess` told from NOT_SHARED, no
+  `finalChange`); on a parked row (first UNCONFIRMED time kept, batch COMPLETED, `lateSuccess` told from
+  UNCONFIRMED); an in-time `Settle(SUCCESS)` (slot freed, `finalChange` told, no `lateSuccess`; passes
+  on its first run, the settle path being built in T009); a late success at a stale version LOST,
+  nothing written, the observer told nothing. Seams: `Decision.LateSuccess(rowVersion)`,
+  `OutcomeRules.ALREADY_RECORDED`, `JdbcOutcomeTransactions` recording a `LateSuccess` as nothing. Red
+  (`./gradlew test --tests '*OutcomeRulesTest' --tests '*OutcomeEventsIT' --tests
+  '*JdbcOutcomeTransactionsIT' -Dtest.noFailFast=true`): 131 tests, 20 failed, every one on an
+  assertion: `OutcomeRulesTest$ShareSuccess` 10 (`AssertionFailedError`, the success still
+  `Wait[RULE_NOT_BUILT]`), `OutcomeEventsIT` 7 (`ConditionTimeoutException` awaiting APPLIED or
+  `AWAITING_COMMAND`, the events still RECEIVED `RULE_NOT_BUILT`), `JdbcOutcomeTransactionsIT` 3 (the
+  row unchanged; `expected: LOST but was: DONE`)
 - [ ] T011 [US1] Green: the share-success rule; `JdbcOutcomeTransactions` records SUCCESS (slot freed
   if held, roll-up recomputed whatever the batch's status, `lateSuccess` told when the row was not
   IN_PROGRESS)

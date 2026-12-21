@@ -195,6 +195,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
             case Decision.RecordOwnership ownership -> recordOwnership(key, ownership, event.correlationId());
             case Decision.Settle settle -> settle(key, settle, event.correlationId(), row);
             case Decision.Park park -> park(key, park, event.correlationId(), row);
+            case Decision.LateSuccess late -> Result.DONE;
         };
     }
 

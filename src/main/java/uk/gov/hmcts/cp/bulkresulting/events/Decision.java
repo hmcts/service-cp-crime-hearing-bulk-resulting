@@ -4,7 +4,7 @@ import java.util.UUID;
 
 /** What applying a kept event does (005 data-model, Rule order). */
 public sealed interface Decision permits Decision.Error, Decision.NoChange, Decision.Wait, Decision.ConfirmAttendance,
-        Decision.ConfirmSave, Decision.RecordOwnership, Decision.Settle, Decision.Park {
+        Decision.ConfirmSave, Decision.RecordOwnership, Decision.Settle, Decision.Park, Decision.LateSuccess {
 
     /**
      * ERROR, final.
@@ -84,5 +84,16 @@ public sealed interface Decision permits Decision.Error, Decision.NoChange, Deci
      * @param failureDetail the bounded detail (data-model, {@code failure_detail})
      */
     record Park(int rowVersion, String failureCode, String failureDetail) implements Decision {
+    }
+
+    /**
+     * A share success for a share the row records as sent, on a row that is not IN_PROGRESS: an
+     * UNCONFIRMED row (an expired wait or a park), or a final status other than SUCCESS (rule 7, FR-016:
+     * "a late success always wins"). The row becomes SUCCESS with its failure cleared, the slot freed if
+     * held and the batch rolled up again whatever its status (FR-023).
+     *
+     * @param rowVersion the version judged
+     */
+    record LateSuccess(int rowVersion) implements Decision {
     }
 }

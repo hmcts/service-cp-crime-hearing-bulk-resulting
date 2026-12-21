@@ -1,7 +1,9 @@
 package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.BULK;
@@ -56,6 +58,7 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 class JdbcOutcomeTransactionsIT {
 
     private static final String SAVED = "public.hearing.draft-result-saved";
+    private static final String SUCCESS = "public.events.hearing.hearing-resulted-success";
     private static final UUID BATCH_REF = UUID.fromString("e0000000-0000-4000-8000-000000000001");
     private static final UUID OFFENCE = UUID.fromString("f0000000-0000-4000-8000-000000000001");
     private static final OffsetDateTime STARTED = OffsetDateTime.parse("2026-12-01T09:30:00Z");
@@ -426,6 +429,111 @@ class JdbcOutcomeTransactionsIT {
         assertThat(jdbc.sql("SELECT count(*) FROM bulk_inflight WHERE hearing_id IS NOT NULL").query(Integer.class)
                 .single()).isOne();
         assertThat(batch()).containsEntry("status", "IN_PROGRESS").containsEntry("failed_count", 0);
+        assertThat(jdbc.sql("SELECT state FROM bulk_event_inbox WHERE event_id = :e").param("e", key.eventId())
+                .query(String.class).single()).isEqualTo("RECEIVED");
+        verifyNoInteractions(observer);
+    }
+
+    /** A row at its share, both of its shares recorded as sent, in the given status. */
+    private void atTheShare(final UUID hearing, final String status, final String extra) {
+        PipelineRows.row(jdbc, hearing, status, "SHARE_SENT", "command_correlation_id = '" + shareId(hearing, 1)
+                + "', share_correlation_ids = ARRAY['" + shareId(hearing, 1) + "'], next_attempt_at = NULL" + extra);
+    }
+
+    private KeptEventKey keepSuccess(final UUID hearing) {
+        final UUID eventId = UUID.randomUUID();
+        jdbc.sql("""
+                        INSERT INTO bulk_event_inbox (event_id, event_name, correlation_id, bulk_id, hearing_id,
+                                                      hearing_day, attempt, step)
+                        VALUES (:e, :n, :c, :b, :h, DATE '2026-12-01', 1, 'share')""")
+                .param("e", eventId).param("n", SUCCESS).param("c", shareId(hearing, 1)).param("b", BULK)
+                .param("h", hearing).update();
+        return new KeptEventKey(eventId, SUCCESS);
+    }
+
+    @Test
+    void a_late_success_should_make_the_row_success_clear_its_failure_and_roll_a_finished_batch_up_again() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "NOT_SHARED", ", failure_code = 'SYNTHETIC_GIVE_UP', failure_detail = '" + SAVE_DETAIL
+                + "'");
+        jdbc.sql("UPDATE bulk_resulting SET status = 'FAILED', failed_count = 1 WHERE bulk_id = :b").param("b", BULK)
+                .update();
+        final KeptEventKey key = keepSuccess(hearing);
+        final OutcomeEventObserver observer = mock(OutcomeEventObserver.class);
+
+        assertThat(observed(observer).applyOnce(key, (event, row) -> new Decision.LateSuccess(row.rowVersion())))
+                .isEqualTo(OutcomeTransactions.Result.DONE);
+
+        final Map<String, Object> row = PipelineRows.read(jdbc, hearing);
+        assertThat(row).containsEntry("status", "SUCCESS").containsEntry("step", "SHARE_SENT")
+                .containsEntry("unclaimed", true).containsEntry("not_due", true)
+                .containsEntry("command_correlation_id", shareId(hearing, 1))
+                .containsEntry("share_ids", shareId(hearing, 1));
+        assertThat(row.get("failure_code")).isNull();
+        assertThat(row.get("failure_detail")).isNull();
+        assertThat(batch()).containsEntry("status", "COMPLETED").containsEntry("done_count", 1)
+                .containsEntry("failed_count", 0);
+        assertThat(eventState(key)).isEqualTo("APPLIED:CHANGED");
+        verify(observer).lateSuccess(new StatusChange("event", new BulkRef(BULK, BATCH_REF), hearing, "NOT_SHARED",
+                "SUCCESS", Step.SHARE_SENT, 1, null, null, null));
+        verify(observer, never()).finalChange(any(), any(), any());
+    }
+
+    @Test
+    void a_late_success_on_a_parked_row_should_keep_its_first_unconfirmed_time_and_close_the_batch() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "UNCONFIRMED", ", failure_code = 'CONFLICT_PENDING', first_unconfirmed_at = TIMESTAMPTZ '"
+                + FIRST_UNCONFIRMED + "'");
+        final KeptEventKey key = keepSuccess(hearing);
+        final OutcomeEventObserver observer = mock(OutcomeEventObserver.class);
+
+        assertThat(observed(observer).applyOnce(key, (event, row) -> new Decision.LateSuccess(row.rowVersion())))
+                .isEqualTo(OutcomeTransactions.Result.DONE);
+
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "SUCCESS");
+        assertThat(PipelineRows.read(jdbc, hearing).get("failure_code")).isNull();
+        assertThat(unconfirmedTimes(hearing)).containsEntry("first_kept", true);
+        assertThat(batch()).containsEntry("status", "COMPLETED").containsEntry("done_count", 1);
+        verify(observer).lateSuccess(new StatusChange("event", new BulkRef(BULK, BATCH_REF), hearing, "UNCONFIRMED",
+                "SUCCESS", Step.SHARE_SENT, 1, null, null, null));
+    }
+
+    @Test
+    void a_success_settled_in_time_should_free_the_slot_and_tell_a_final_change_not_a_late_success() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "IN_PROGRESS", ", claim_owner = 'w', claim_token = gen_random_uuid(), "
+                + "claim_expires_at = now() + interval '2 minutes', claim_deadline_at = now() + interval '90 seconds'");
+        holdSlot(hearing);
+        final KeptEventKey key = keepSuccess(hearing);
+        final OutcomeEventObserver observer = mock(OutcomeEventObserver.class);
+
+        assertThat(observed(observer).applyOnce(key, (event, row) -> new Decision.Settle(row.rowVersion(), "SUCCESS",
+                null, null, null, null))).isEqualTo(OutcomeTransactions.Result.DONE);
+
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "SUCCESS").containsEntry("unclaimed", true);
+        assertThat(jdbc.sql("SELECT count(*) FROM bulk_inflight WHERE hearing_id IS NOT NULL").query(Integer.class)
+                .single()).isZero();
+        assertThat(batch()).containsEntry("status", "COMPLETED").containsEntry("done_count", 1);
+        verify(observer).finalChange(new StatusChange("event", new BulkRef(BULK, BATCH_REF), hearing, "IN_PROGRESS",
+                "SUCCESS", Step.SHARE_SENT, 1, null, null, null), null, null);
+        verify(observer, never()).lateSuccess(any());
+    }
+
+    @Test
+    void a_late_success_judged_on_a_row_since_changed_should_be_lost_and_write_nothing() {
+        final UUID hearing = UUID.randomUUID();
+        atTheShare(hearing, "NOT_SHARED", "");
+        jdbc.sql("UPDATE bulk_resulting SET status = 'FAILED', failed_count = 1 WHERE bulk_id = :b").param("b", BULK)
+                .update();
+        final Map<String, Object> before = PipelineRows.read(jdbc, hearing);
+        final KeptEventKey key = keepSuccess(hearing);
+        final OutcomeEventObserver observer = mock(OutcomeEventObserver.class);
+
+        assertThat(observed(observer).applyOnce(key, (event, row) -> new Decision.LateSuccess(row.rowVersion() - 1)))
+                .isEqualTo(OutcomeTransactions.Result.LOST);
+
+        assertThat(PipelineRows.read(jdbc, hearing)).isEqualTo(before);
+        assertThat(batch()).containsEntry("status", "FAILED").containsEntry("failed_count", 1);
         assertThat(jdbc.sql("SELECT state FROM bulk_event_inbox WHERE event_id = :e").param("e", key.eventId())
                 .query(String.class).single()).isEqualTo("RECEIVED");
         verifyNoInteractions(observer);
