@@ -770,13 +770,34 @@ recorded; STE-42's waiting events carry on after deployment.
 
 ## Phase 9: End to end
 
-- [ ] T021 Red: `{test}/integration/BulkJourneyIT.java` (Testcontainers, embedded broker, WireMock,
+- [x] T021 Red: `{test}/integration/BulkJourneyIT.java` (Testcontainers, embedded broker, WireMock,
   submit enabled, dispatch on): `POST /batches` → the poller and worker read the hearing → save
   (WireMock answers; the test publishes draft-saved with the correlation id the save command
   carried, taken from the WireMock journal) → attendance → attendance-updated → share →
   hearing-resulted-success → the row SUCCESS, the batch COMPLETED, the ownership record written, no
   slot held, the hearing gone from search. Red only if a gap is found between the slices; otherwise
   recorded as a pin
+  As written: `BulkJourneyIT` (1; `@SpringBootTest` on a random port, submit and events enabled, the
+  subscription on an embedded broker, Testcontainers PostgreSQL, WireMock with the local stack's
+  `docker/wiremock` answers for the court, listing, reference data, share state and progression, plus
+  the hearing, the submitter's profile, the notepad definition and hearing's commands). Dispatch is
+  `unguarded`, not `on`: `on` refuses start-up while 004's default expired-wait pair is in place, and
+  that pair is 006's to supply (not built here); the suite instead waits for 005's outcome source to be
+  active before the first poll, the half of `on`'s guard this feature owns. The journey: the hearing
+  listed by `GET /hearings` before the submit; `POST /batches` 202; hidden while in flight; poll: READ;
+  poll: the save sent, its draft-saved published with the correlation id the save carried (from the
+  WireMock journal), DRAFT_SAVED; each defendant in turn: poll, the attendance sent, its
+  attendance-updated published; poll: the share sent, its success published twice as hearing raises it
+  (an empty payload, then the hearing id). Then: exactly four commands (save, both attendances, share)
+  each carrying its correlation id and the submitter's `CJSCPPUID`; the row SUCCESS, no failure code,
+  no slot held; the batch `COMPLETED` 1 of 1 done; the ownership record (day, version read + 1, batch);
+  the kept events `CHANGED` four times and `ALREADY_RECORDED` for the second success; the hearing gone
+  from search while hearing's read model still reports the day unshared, and the in-flight count 0. No
+  gap between the slices: it passed on its first run (`./gradlew test --tests '*BulkJourneyIT'
+  -Dtest.noFailFast=true checkstyleTest pmdTest`: 1 test, 0 failed; Checkstyle and PMD clean), so it is
+  a pin, shown to fail under temporary mutations reverted before the commit: search's shared-by-bulk
+  statuses without SUCCESS (the hearing still listed after the share); the confirmed save writing no
+  ownership record (the record empty, expected one). No production change
 
 ## Phase 10: Polish
 
