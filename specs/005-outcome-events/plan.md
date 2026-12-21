@@ -387,11 +387,14 @@ tasks.md against the task that made it.
   006 read it. A save applied whose draft-saved never arrives records nothing: the row goes
   UNCONFIRMED (006) and stays hidden from bulk search while its draft is unrecorded (fail closed). No
   looser "version and line ids match" rule is added.
-- **An earlier attempt's late draft-saved records no ownership** (decided 21 Dec 2026, fail closed).
-  Judged once the row is in a later attempt, it would have recorded the row's current `version_read`
-  + 1, which each attempt's read rewrites, so the record could name a draft a user saved since and let
-  it through search. It writes no record and changes no row (`ROW_FINAL`, `ROW_PARKED` or
-  `ROW_MOVED_ON` as the row stands); data-model rule 9 and FR-014 say so.
+- **An earlier attempt's late draft-saved records ownership and confirms the resent save** (21 Dec
+  2026, replacing the same day's "records no ownership"). That rule assumed a later attempt's read
+  rewrites `version_read`; none does: a resumed attempt keeps `version_read` and `read_targets` and a
+  save never confirmed is resent at the same version (006, decided 21 Dec 2026). So `version_read` + 1
+  names the earlier save's draft, and recording nothing left a row whose resend hearing refused (VERSION
+  101) parked and hidden although bulk wrote the draft. It is judged as the current attempt's
+  draft-saved would be; a row still at its resent save, waiting or parked CONFLICT_PENDING, is confirmed
+  (step DRAFT_SAVED); data-model rule 9 and FR-014 say so.
 - **A late success clears `shared_by` and `shared_at`** (decided 21 Dec 2026). A late success on a
   SHARED_ELSEWHERE row makes it SUCCESS with no sharer and no shared time (data-model's row updated).
 - **The public roll-up entry `OutcomeRollup`** (`batch`). 004's `BatchRollup` stays package-private

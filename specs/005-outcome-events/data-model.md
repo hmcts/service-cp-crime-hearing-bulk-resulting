@@ -171,8 +171,11 @@ Judged against the row as it stands in the applying transaction; the first match
 durable record shows it was sent (004's row contract, Send boundary and uncertain sends): the
 command `command_correlation_id` names while its step is that command's sent step (whatever the
 status), and an attendance whose id is `repeat_used_correlation_id`; in the current attempt, a save
-or attendance already recorded as confirmed; attempt 1's save once the row is in a later attempt;
-and a share of any attempt exactly when its id is in `share_correlation_ids` (004 appends it at the
+or attendance already recorded as confirmed; an earlier attempt's save once the row is in a later
+attempt, when the row sent a save in that attempt (attempt 1 always did; a later attempt sends one only
+as 006's resend of a save never confirmed, which starts at READ, and once a save is confirmed no attempt
+sends another, so a row at READ or DRAFT_SENT in its current attempt sent a save in every earlier
+attempt, and a row past its save shows that only for attempt 1); and a share of any attempt exactly when its id is in `share_correlation_ids` (004 appends it at the
 share's (b) and removes it only when that share is shown not sent, so the array holds the shares
 that may have reached hearing).
 
@@ -186,7 +189,7 @@ that may have reached hearing).
 | 6 | Not recorded as sent, otherwise | stays RECEIVED `AWAITING_COMMAND`; the sweep judges it again |
 | 7 | Share success for a recorded share | SUCCESS (FR-016) unless already SUCCESS (`ALREADY_RECORDED`) |
 | 8 | STATE "207" for a recorded share | the 207 rule (below) |
-| 9 | Draft-saved for the recorded save | write the ownership record unless the row is SUCCESS or SHARED_ELSEWHERE, or the save is from an attempt earlier than the row's (no record; the row's reason as rules 10 and 12), then rules 10 to 12 |
+| 9 | Draft-saved for the recorded save | write the ownership record unless the row is SUCCESS or SHARED_ELSEWHERE, then rules 10 to 12. A save from an attempt earlier than the row's is judged the same way, at the same version (`version_read` + 1); where the row is still at its own resent save (step READ or DRAFT_SENT) and waiting (rule 11's statuses) or parked CONFLICT_PENDING, it is the save confirmation of the outcome table (step DRAFT_SAVED), since hearing refused the resend only because the earlier save had landed |
 | 10 | Row final or parked | APPLIED `ROW_FINAL` / `ROW_PARKED`, no row change |
 | 11 | Row waiting on this command: IN_PROGRESS, or UNCONFIRMED with no park code; step is the command's sent step (for attendance, `pending_defendant_id` is this defendant); `command_correlation_id` is the command's | apply the outcome table |
 | 12 | Otherwise (answer already recorded, row moved on) | APPLIED `ROW_MOVED_ON` |
@@ -291,10 +294,12 @@ ON CONFLICT (hearing_id, hearing_day) DO UPDATE
 
 `version_written` = the row's `version_read` + 1 (the save's version).
 
-An earlier attempt's draft-saved, answered once the row is in a later attempt, writes no record: that
-attempt's read has rewritten `version_read`, so it no longer names the version the earlier save wrote,
-and recording it could mark a draft saved since as bulk's own. The hearing stays hidden (fail closed;
-decided 21 Dec 2026).
+An earlier attempt's draft-saved, answered once the row is in a later attempt, writes the record at the
+same version: a resumed attempt never reads the draft again (006, decided 21 Dec 2026: a resume
+restarts at the step where the row stopped, and a save never confirmed is resent by stepping back to
+READ in a new attempt, keeping `version_read` and `read_targets`), so `version_read` is never
+rewritten and `version_read` + 1 names exactly the draft the earlier save wrote. Every save the row
+sends is made at `version_read`, so hearing accepts at most one of them.
 
 ## `bulk_resulting` (batch)
 

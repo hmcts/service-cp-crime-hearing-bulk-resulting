@@ -944,6 +944,29 @@ recorded; STE-42's waiting events carry on after deployment.
   `JdbcKeptEventStore`'s failure count) rewritten without it (`72903da`). Full `./gradlew clean build
   jacocoTestReport -Dtest.noFailFast=true` on `72903da`: exit 0, 1479 tests, 0 failed, 0 skipped;
   line 4051/4085, 99.2%; branch 1642/1729, 95.0%.
+  PR review, rule 9 (21 Dec 2026): gate round 3's "an earlier attempt's late draft-saved records no
+  ownership" rested on a later attempt's read rewriting `version_read`. None does: a resume restarts
+  at the step where the row stopped, and a save never confirmed is resent by stepping back to READ in a
+  new attempt that keeps `version_read` and `read_targets` (006, decided 21 Dec 2026). So
+  `version_read` + 1 names the earlier save's draft, and the old rule left a row whose resend hearing
+  refused (VERSION 101, because the earlier save had landed) parked CONFLICT_PENDING and hidden although
+  bulk wrote the draft. An earlier attempt's draft-saved is now judged as the current attempt's would
+  be: ownership at `version_read` + 1 unless SUCCESS or SHARED_ELSEWHERE; a row still at its resent
+  save (READ or DRAFT_SENT), waiting or parked CONFLICT_PENDING, is confirmed (`ConfirmSave`, step
+  DRAFT_SAVED). An earlier attempt's save counts as recorded as sent for attempt 1 always, and for a
+  later earlier attempt only while the row is at its save (every attempt before a row still at its save
+  sent one). data-model rule 9 and "Recorded as sent", the ownership section, FR-014 and plan.md "As
+  built" say so. `OutcomeRulesTest` `SaveRules`: the four round-3 pins now expect ownership or
+  confirmation; new cases for a row waiting on its resent save (attempts 1 and 2 earlier), about to
+  resend (READ), an expired wait at the resend, parked CONFLICT_PENDING after a 101 on the resend
+  (confirm), parked at its share (ownership only), final (ownership only) and SUCCESS or
+  SHARED_ELSEWHERE (no change); `Rejections` pins an earlier attempt's 101 on a row waiting on its
+  resend as `ROW_MOVED_ON`. `OutcomeEventsIT`: the round-3 IT now confirms the resent save with the
+  record at version 4, and a parked CONFLICT_PENDING row is confirmed (`f8d8514`). `./gradlew test
+  --tests '*OutcomeRulesTest' --tests '*OutcomeEventsIT' --tests '*JdbcOutcomeTransactionsIT' --tests
+  '*OutcomeConcurrencyIT' --tests '*SharedReadIT' -Dtest.noFailFast=true`: 0 failed. Full `./gradlew
+  clean build jacocoTestReport -Dtest.noFailFast=true`: exit 0, 1485 tests, 0 failed, 0 skipped;
+  line 4055/4089, 99.2%; branch 1658/1747, 94.9%.
 
 ## Not in this feature's build
 
