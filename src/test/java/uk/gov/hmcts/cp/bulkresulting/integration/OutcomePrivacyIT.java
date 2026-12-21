@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -78,6 +79,7 @@ class OutcomePrivacyIT {
     private static final String STATUS = "status";
     private static final String FAILURE_CODE = "failure_code";
     private static final Duration PATIENCE = Duration.ofSeconds(15);
+    private static final Duration QUIET = Duration.ofMillis(250);
     private static final UUID OFFENCE = UUID.fromString("f0000000-0000-4000-8000-000000000001");
 
     /** Users' names, as hearing's payloads and the shared-results read carry them: invented markers. */
@@ -266,10 +268,26 @@ class OutcomePrivacyIT {
         service.setLevel(Level.TRACE);
         try {
             block.run();
-            return appender.list.stream().map(OutcomePrivacyIT::everything).toList();
+            // A line logged after the last commit (after-commit work, another thread) is still caught:
+            // the appender stays attached until two polls apart see no new line.
+            final AtomicInteger seen = new AtomicInteger(-1);
+            await().atMost(PATIENCE).pollInterval(QUIET).until(() -> {
+                final int now = lines(appender);
+                return seen.getAndSet(now) == now;
+            });
+            synchronized (appender) {
+                return appender.list.stream().map(OutcomePrivacyIT::everything).toList();
+            }
         } finally {
             service.setLevel(level);
             root.detachAppender(appender);
+        }
+    }
+
+    private static int lines(final ListAppender<ILoggingEvent> appender) {
+        // AppenderBase appends while holding the appender's own lock.
+        synchronized (appender) {
+            return appender.list.size();
         }
     }
 
