@@ -67,7 +67,12 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
     private static final String WRITER = "event";
     private static final String APPLIED_LINE = "Kept event applied: event={}, reason={}";
     private static final String WAITING_LINE = "Kept event waiting: event={}, reason={}";
-    /** The 207 read claim on the kept event: only an event RECEIVED and due. */
+    /**
+     * The 207 read claim on the kept event: only an event RECEIVED and due, whose row still needs the
+     * read (rule 8: open, and not parked ALL_TARGETS_SHARED_PENDING; written null-safe for an expired
+     * wait's NULL failure code). The row is read, not locked: a share success not yet committed costs at
+     * most one read the recording then judges unneeded.
+     */
     private static final String CLAIM_FOR_READ = """
             WITH claimed AS (
                 UPDATE bulk_event_inbox
@@ -75,22 +80,15 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                        next_apply_at = now() + :claimMillis * interval '1 millisecond'
                  WHERE event_id = :eventId AND event_name = :eventName AND state = 'RECEIVED'
                    AND next_apply_at <= now()
+                   AND EXISTS (SELECT 1 FROM bulk_resulting_hearing h
+                               WHERE h.bulk_id = bulk_event_inbox.bulk_id
+                                 AND h.hearing_id = bulk_event_inbox.hearing_id
+                                 AND h.status IN (:open)
+                                 AND NOT (h.status = 'UNCONFIRMED'
+                                          AND h.failure_code IS NOT DISTINCT FROM 'ALL_TARGETS_SHARED_PENDING'))
                 RETURNING bulk_id, hearing_id)
             SELECT c.hearing_id, b.hearing_date, b.created_by
             FROM claimed c JOIN bulk_resulting b ON b.bulk_id = c.bulk_id""";
-    /**
-     * Whether the claimed event's row still needs the read (rule 8): open, and not parked
-     * ALL_TARGETS_SHARED_PENDING. The row is locked {@code FOR SHARE} after the kept event (the lock
-     * order), so a share success still uncommitted is waited for and seen.
-     */
-    private static final String ROW_NEEDS_READ = """
-            SELECT h.status IN (:open)
-                   AND NOT (h.status = 'UNCONFIRMED'
-                            AND h.failure_code IS NOT DISTINCT FROM 'ALL_TARGETS_SHARED_PENDING')
-            FROM bulk_event_inbox k
-            JOIN bulk_resulting_hearing h ON h.bulk_id = k.bulk_id AND h.hearing_id = k.hearing_id
-            WHERE k.event_id = :eventId AND k.event_name = :eventName
-            FOR SHARE OF h""";
 
     private final JdbcClient jdbcClient;
     private final TransactionTemplate transactions;
@@ -170,27 +168,15 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
     @Override
     public Optional<SharedReadClaim> claimForRead(final KeptEventKey key) {
         final UUID token = UUID.randomUUID();
-        return transactions.execute(status -> {
-            final Optional<SharedReadClaim> claim = jdbcClient.sql(CLAIM_FOR_READ)
-                    .param("token", token)
-                    .param("claimMillis", readClaim.toMillis())
-                    .param(EVENT_ID, key.eventId())
-                    .param(EVENT_NAME, key.eventName())
-                    .query((rs, rowNum) -> new SharedReadClaim(token, rs.getObject("hearing_id", UUID.class),
-                            rs.getObject("hearing_date", LocalDate.class), rs.getObject("created_by", UUID.class)))
-                    .optional();
-            final boolean rowNeedsRead = claim.isPresent() && jdbcClient.sql(ROW_NEEDS_READ)
-                    .param("open", HearingRowState.OPEN)
-                    .param(EVENT_ID, key.eventId())
-                    .param(EVENT_NAME, key.eventName())
-                    .query(Boolean.class)
-                    .optional()
-                    .orElse(false);
-            if (claim.isPresent() && !rowNeedsRead) {
-                status.setRollbackOnly();
-            }
-            return rowNeedsRead ? claim : Optional.<SharedReadClaim>empty();
-        });
+        return transactions.execute(status -> jdbcClient.sql(CLAIM_FOR_READ)
+                .param("token", token)
+                .param("open", HearingRowState.OPEN)
+                .param("claimMillis", readClaim.toMillis())
+                .param(EVENT_ID, key.eventId())
+                .param(EVENT_NAME, key.eventName())
+                .query((rs, rowNum) -> new SharedReadClaim(token, rs.getObject("hearing_id", UUID.class),
+                        rs.getObject("hearing_date", LocalDate.class), rs.getObject("created_by", UUID.class)))
+                .optional());
     }
 
     @Override
