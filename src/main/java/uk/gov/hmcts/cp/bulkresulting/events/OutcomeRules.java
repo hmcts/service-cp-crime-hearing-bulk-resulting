@@ -108,7 +108,33 @@ public final class OutcomeRules {
      * unless the row is SUCCESS or SHARED_ELSEWHERE), then rules 10 to 12.
      */
     private static Decision judgeSave(final CorrelationId id, final HearingRowState row) {
-        return saveRecordedAsSent(id, row) ? recordedSave(id, row) : notRecorded(id, row);
+        final Decision decision;
+        if (saveRecordedAsSent(id, row) && id.attempt() < row.attempt()) {
+            decision = earlierAttemptsSave(row);
+        } else if (saveRecordedAsSent(id, row)) {
+            decision = recordedSave(id, row);
+        } else {
+            decision = notRecorded(id, row);
+        }
+        return decision;
+    }
+
+    /**
+     * An earlier attempt's save, answered once the row is in a later attempt: no row change and no
+     * ownership record. The later attempt's read rewrote {@code version_read}, so it no longer names
+     * the version that save wrote, and recording it could mark a draft saved since as bulk's own. The
+     * hearing stays hidden instead (fail closed; decided 21 Dec 2026, data-model rule 9).
+     */
+    private static Decision earlierAttemptsSave(final HearingRowState row) {
+        final String reason;
+        if (row.isFinal()) {
+            reason = ROW_FINAL;
+        } else if (row.isParked()) {
+            reason = ROW_PARKED;
+        } else {
+            reason = ROW_MOVED_ON;
+        }
+        return new Decision.NoChange(reason);
     }
 
     /** Rule 9, then rules 10 to 12, for a save recorded as sent. */
