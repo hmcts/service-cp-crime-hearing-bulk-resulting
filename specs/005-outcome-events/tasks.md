@@ -335,7 +335,10 @@ recorded; STE-42's waiting events carry on after deployment.
   proves it where it is written (a synthetic `NOT VALID` check on `bulk_draft_owner`, dropped in
   `finally`: the row unchanged, no record, the event RECEIVED and counted, then applied by the sweep;
   fails when the write's failure is contained by a savepoint) (`9c04ed9`; `./gradlew test --tests
-  '*OutcomeEventsIT'`: 39 tests, 0 failed)
+  '*OutcomeEventsIT'`: 39 tests, 0 failed). Full `./gradlew build -Dtest.noFailFast=true` on `2fd1b71`:
+  exit 0; then `./gradlew jacocoTestReport` on the same commit: 186 result files, 1306 tests, 0
+  failed, 0 skipped; Checkstyle, PMD and the coverage gate passed; line 3768/3815, 98.8%; branch
+  1527/1618, 94.4% (`movedPast` every line covered, `lastConfirmed` both branches)
 
 ## Phase 5: User Story 1 — a bulk-shared hearing is recorded as shared (P1)
 
