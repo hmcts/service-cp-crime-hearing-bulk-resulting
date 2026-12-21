@@ -923,8 +923,20 @@ recorded; STE-42's waiting events carry on after deployment.
   (`./gradlew build -Dtest.noFailFast=true`): exit 0; Checkstyle, PMD and the coverage gate green;
   then `./gradlew jacocoTestReport` on the same commit: 202 result files, 1479 tests, 0 failed,
   0 skipped; line 99.17% (4052 of 4086), branch 94.97% (1644 of 1731)
-- [ ] T025 Final phase gate over T002 to T024 and a full `./gradlew build`; push
+- [x] T025 Final phase gate over T002 to T024 and a full `./gradlew build`; push
   `dev/005-outcomes`; open the PR into `main`
+  As done: every phase (T001 to T005, T006 and T007, T008 and T009, T010 and T011, T012 and T013,
+  T014, T015 to T018, T019 to T021, T022 to T024) passed its own gate (code-reviewer PASS, qa PASS,
+  spec-validator COMPLIANT), and the commits made between gates (`ad7fd76`, `b3cb99c`, `c9b13bb`,
+  `830ba29`, `1a4b01c`, `085f8d1`, `b9d1eff`) were reviewed in the next gate's range. No separate
+  review over the whole range was run. Full `./gradlew clean build jacocoTestReport
+  -Dtest.noFailFast=true` on `ee9b0f7` (the code of this commit): exit 0, 1479 tests, 0 failed, 0
+  skipped; Checkstyle, PMD and the coverage gate passed; line 4052/4086, 99.2%; branch 1644/1731,
+  95.0%. Slice-wide checks on `fcf2469..ee9b0f7`: no wildcard import, field injection, `System.out`
+  or `printStackTrace`; every new suppression states its reason; no host name or e-mail address
+  added; no tool attribution in any commit. 004's package `batch` changed only by the two recorded
+  refactors (`e63b072`, `2c424e9`) and the new `OutcomeRollup`; `pipeline` is unchanged. Pushed to
+  `dev/005-outcomes`; PR #35 into `main`.
 
 ## Not in this feature's build
 
