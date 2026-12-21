@@ -122,6 +122,8 @@ public final class OutcomeRules {
         } else if (waitingOnSave(id, row)) {
             decision = new Decision.ConfirmSave(row.rowVersion(), versionWritten(row));
         } else {
+            // Rule 12. An open row recording the save is IN_PROGRESS or UNCONFIRMED: 004's "Read recorded"
+            // makes a row IN_PROGRESS before any save is sent, so no PENDING row is at DRAFT_SENT.
             decision = new Decision.RecordOwnership(ROW_MOVED_ON, row.rowVersion(), versionWritten(row));
         }
         return decision;
