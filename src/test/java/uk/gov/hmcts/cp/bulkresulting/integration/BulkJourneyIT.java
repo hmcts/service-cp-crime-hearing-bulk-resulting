@@ -260,8 +260,9 @@ class BulkJourneyIT {
                         bulkId + ":" + HEARING + ":" + DAY + ":1:att:" + DEFENDANT_A,
                         bulkId + ":" + HEARING + ":" + DAY + ":1:att:" + DEFENDANT_B,
                         bulkId + ":" + HEARING + ":" + DAY + ":1:share");
-        assertThat(commandsSent()).allSatisfy(request -> assertThat(request.getHeader("CJSCPPUID"))
-                .as("as the submitter").isEqualTo(USER));
+        assertThat(WIREMOCK.getAllServeEvents()).as("every CP call of the journey").isNotEmpty()
+                .allSatisfy(served -> assertThat(served.getRequest().getHeader("CJSCPPUID"))
+                        .as("as the submitter: %s", served.getRequest().getUrl()).isEqualTo(USER));
         assertThat(row(bulkId)).containsEntry("status", "SUCCESS").containsEntry("inflight_slot", null)
                 .containsEntry("failure_code", null);
         assertThat(jdbc.sql("""
