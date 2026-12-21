@@ -1010,6 +1010,16 @@ recorded; STE-42's waiting events carry on after deployment.
   live claim skipped with no token and recorded under its own token before the deadline. Full
   `./gradlew clean build jacocoTestReport -Dtest.noFailFast=true`: exit 0, 1497 tests, 0 failed, 0
   skipped; line 4072/4106, 99.2%; branch 1664/1755, 94.8%.
+  PR review, null step (21 Dec 2026): 004's first claim sets attempt 1 while `step` is still NULL, and
+  `saveRecordedAsSent`'s `PAST_THE_SAVE.contains(row.step())` threw on it, so a draft-saved or save
+  rejection judged in that window counted a failure (and could reach ERROR `FAILED_REPEATEDLY`)
+  instead of waiting `AWAITING_COMMAND` (rule 6). A null step is now not past the save; every other
+  step check in `OutcomeRules` already compared with `==`. `OutcomeRulesTest`: a draft-saved and a
+  save's VERSION 101 on an attempt-1 row with no step wait. `OutcomeEventsIT`: the early-save case
+  asserts `failure_count` 0 again, and both answers on a claimed, unread row wait with no failure
+  counted. Red with the rules unchanged: 2 failed (the two new cases). Full `./gradlew clean build
+  jacocoTestReport -Dtest.noFailFast=true` (`86a019d`): exit 0, 1499 tests, 0 failed, 0 skipped;
+  line 4073/4107, 99.2%; branch 1668/1759, 94.8%.
 
 ## Not in this feature's build
 
