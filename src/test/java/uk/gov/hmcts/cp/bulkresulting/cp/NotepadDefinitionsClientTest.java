@@ -1065,5 +1065,19 @@ class NotepadDefinitionsClientTest {
             assertThatThrownBy(() -> notepad.definition("BWTD", ON, CALLER)).isInstanceOf(IllegalStateException.class);
             assertThat(reads("BWTD")).isZero();
         }
+
+        @Test
+        void the_submit_client_should_refuse_the_pipelines_single_read() {
+            assertThatThrownBy(() -> submitClient.definition("BWTD", ON, SUBMITTER))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(reads("BWTD")).isZero();
+        }
+
+        @Test
+        void the_submit_client_should_refuse_the_pipelines_held_reads() {
+            assertThatThrownBy(() -> submitClient.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, Long.MAX_VALUE))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(reads("BWTD")).isZero();
+        }
     }
 }
