@@ -91,7 +91,7 @@ public class ReferenceDataClient implements Courts, CourtCentres, ResultDefiniti
      * @param on     the hearing date
      * @param ids    the template's result definition ids
      * @param caller the submitter
-     * @return the definitions by id
+     * @return the definitions by id, of the ids asked for only (an entry for any other id is left out)
      */
     @Override
     public Map<UUID, ResultDefinitionFacts> validOn(final LocalDate on, final Set<UUID> ids, final CallerContext caller) {
@@ -108,7 +108,9 @@ public class ReferenceDataClient implements Courts, CourtCentres, ResultDefiniti
             }
             for (final JsonNode entry : entries) {
                 final ResultDefinitionFacts facts = toFacts(entry);
-                definitions.put(facts.id(), facts);
+                if (ids.contains(facts.id())) {
+                    definitions.put(facts.id(), facts);
+                }
             }
         }
         return Map.copyOf(definitions);
