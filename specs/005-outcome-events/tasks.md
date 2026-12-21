@@ -77,8 +77,8 @@ sweep after deployment with no manual step (T006's backlog case).
   `OutcomeEventsConfiguration`, because `@ConditionalOnMissingBean` is reliable only in an
   auto-configuration (004's pattern) and the observer must exist whatever the events setting; the
   envelope reads `_metadata.createdAt` for the lag. Green: 34 tests, 0 failed; `OutcomeEventsIT` 10
-  tests, 0 failed with the default bean; Checkstyle and PMD clean (`see T005's tick`)
-- [ ] T004 Red: `{test}/integration/JdbcOutcomeTransactionsIT.java` (Testcontainers): the row as the
+  tests, 0 failed with the default bean; Checkstyle and PMD clean (`c3e2ac4`)
+- [x] T004 Red: `{test}/integration/JdbcOutcomeTransactionsIT.java` (Testcontainers): the row as the
   applying transaction reads it carries `share_correlation_ids`, `version_read`, `inflight_slot`,
   `step_started_at`, `first_unconfirmed_at` and `read_targets` with each defendant's offence ids; the
   batch facts (`created_by`, `hearing_date`, status, template line count, `batch_ref`). Seams: the new
@@ -90,9 +90,17 @@ sweep after deployment with no manual step (T006's backlog case).
   the new components (no assertion changed). Red (`./gradlew test --tests '*JdbcOutcomeTransactionsIT'
   --tests '*OutcomeRulesTest' -Dtest.noFailFast=true`): 19 tests, 4 failed, all in
   `JdbcOutcomeTransactionsIT` on assertions (share ids empty, `batch_ref` null, slot not held, batch
-  still IN_PROGRESS); `OutcomeRulesTest` 15 of 15 passed
-- [ ] T005 Green: `JdbcOutcomeTransactions` reads them; `{main}/batch/` gains a public roll-up entry
-  over `BatchRollup.freeSlotAndRollUp` with 004's lock order and rule unchanged
+  still IN_PROGRESS); `OutcomeRulesTest` 15 of 15 passed (`6d98ba3`)
+- [x] T005 Green: `JdbcOutcomeTransactions` reads them; `{main}/batch/` gains a public roll-up entry
+  over `BatchRollup.freeSlotAndRollUp` with 004's lock order and rule unchanged. As built: one read
+  joins the row to its batch; `read_targets` is read with each defendant's offence ids and master
+  defendant, as 004's row store reads it; `{main}/batch/OutcomeRollup.java` locks the batch
+  `FOR UPDATE`, then the row's slot, and after the caller's compare-and-set calls
+  `BatchRollup.freeSlotAndRollUp` unbounded (005's applying transaction has no claim deadline);
+  `BatchRollup` itself unchanged. Not yet called by the applier (T007, T009 and T011 call it). Green
+  (same command, with `OutcomeEventsIT`): 29 tests, 0 failed. Full `./gradlew build
+  -Dtest.noFailFast=true`: exit 0, 1195 tests, 0 failed; Checkstyle, PMD and the coverage gate passed
+  (report: line 98.2%, branch 92.9%)
 
 ## Phase 3: User Story 3 — a confirmed save moves the hearing on, and records bulk's ownership (P1)
 

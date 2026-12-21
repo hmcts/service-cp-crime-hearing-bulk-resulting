@@ -34,7 +34,12 @@ public class OutcomeRollup {
      * @return whether the row holds a slot, now locked
      */
     public boolean lockBatchAndSlot(final UUID bulkId, final UUID hearingId) {
-        return false;
+        jdbcClient.sql("SELECT bulk_id FROM bulk_resulting WHERE bulk_id = :bulkId FOR UPDATE")
+                .param("bulkId", bulkId).query(UUID.class).single();
+        return jdbcClient.sql("""
+                        SELECT token_id FROM bulk_inflight
+                        WHERE bulk_id = :bulkId AND hearing_id = :hearingId FOR UPDATE""")
+                .param("bulkId", bulkId).param("hearingId", hearingId).query(Integer.class).optional().isPresent();
     }
 
     /**
@@ -48,6 +53,6 @@ public class OutcomeRollup {
      *                               whole transaction rolls back
      */
     public void freeSlotAndRollUp(final UUID bulkId, final UUID hearingId, final boolean heldSlot) {
-        // Seam: built by T005.
+        BatchRollup.freeSlotAndRollUp(jdbcClient, bulkId, hearingId, heldSlot, BatchRollup.UNBOUNDED, observer);
     }
 }

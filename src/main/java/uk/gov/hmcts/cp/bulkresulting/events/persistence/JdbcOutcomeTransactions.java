@@ -5,6 +5,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -105,10 +106,14 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
 
     private HearingRowState readRow(final CorrelationId id) {
         return jdbcClient.sql("""
-                        SELECT status, failure_code, step, attempt, pending_defendant_id, confirmed_defendant_ids,
-                               command_correlation_id, repeat_used_correlation_id, read_targets::text AS read_targets,
-                               row_version
-                        FROM bulk_resulting_hearing WHERE bulk_id = :bulkId AND hearing_id = :hearingId""")
+                        SELECT h.status, h.failure_code, h.step, h.attempt, h.pending_defendant_id,
+                               h.confirmed_defendant_ids, h.command_correlation_id, h.repeat_used_correlation_id,
+                               h.read_targets::text AS read_targets, h.row_version, h.share_correlation_ids,
+                               h.version_read, h.inflight_slot, h.step_started_at, h.first_unconfirmed_at,
+                               b.created_by, b.hearing_date, b.status AS batch_status,
+                               jsonb_array_length(b.template) AS template_lines, b.batch_ref
+                        FROM bulk_resulting_hearing h JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
+                        WHERE h.bulk_id = :bulkId AND h.hearing_id = :hearingId""")
                 .param("bulkId", id.bulkId())
                 .param("hearingId", id.hearingId())
                 .query((rs, rowNum) -> rowState(rs))
@@ -118,13 +123,20 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
     private static HearingRowState rowState(final ResultSet rs) throws SQLException {
         final String step = rs.getString("step");
         final Array confirmed = rs.getArray("confirmed_defendant_ids");
+        final Array shareIds = rs.getArray("share_correlation_ids");
         return new HearingRowState(rs.getString("status"), rs.getString("failure_code"),
                 step == null ? null : Step.valueOf(step), rs.getInt("attempt"),
                 rs.getObject("pending_defendant_id", UUID.class),
                 confirmed == null ? List.of() : Arrays.asList((UUID[]) confirmed.getArray()),
                 rs.getString("command_correlation_id"), rs.getString("repeat_used_correlation_id"),
-                readTargets(rs.getString("read_targets")), rs.getInt("row_version"), List.of(), null, null, null, null,
-                new OutcomeBatchFacts(null, null, null, 0, null));
+                readTargets(rs.getString("read_targets")), rs.getInt("row_version"),
+                shareIds == null ? List.of() : Arrays.asList((String[]) shareIds.getArray()),
+                rs.getObject("version_read", Integer.class), rs.getObject("inflight_slot", Integer.class),
+                rs.getObject("step_started_at", OffsetDateTime.class),
+                rs.getObject("first_unconfirmed_at", OffsetDateTime.class),
+                new OutcomeBatchFacts(rs.getObject("created_by", UUID.class),
+                        rs.getObject("hearing_date", LocalDate.class), rs.getString("batch_status"),
+                        rs.getInt("template_lines"), rs.getObject("batch_ref", UUID.class)));
     }
 
     @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
@@ -135,8 +147,12 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
             for (final JsonNode caseNode : MAPPER.readTree(json)) {
                 final List<ReadTargets.DefendantTargets> defendants = new ArrayList<>();
                 for (final JsonNode defendant : caseNode.path("defendants")) {
+                    final List<UUID> offences = new ArrayList<>();
+                    defendant.path("offenceIds").forEach(offence -> offences.add(UUID.fromString(offence.asString())));
+                    final JsonNode master = defendant.path("masterDefendantId");
                     defendants.add(new ReadTargets.DefendantTargets(
-                            UUID.fromString(defendant.path("defendantId").asString()), null, List.of()));
+                            UUID.fromString(defendant.path("defendantId").asString()),
+                            master.isString() ? UUID.fromString(master.asString()) : null, offences));
                 }
                 cases.add(new ReadTargets.CaseTargets(UUID.fromString(caseNode.path("caseId").asString()),
                         defendants));
