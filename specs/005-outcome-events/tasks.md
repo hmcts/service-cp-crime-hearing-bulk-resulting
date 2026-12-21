@@ -529,6 +529,20 @@ recorded; STE-42's waiting events carry on after deployment.
   (results and report left in `build/`): 190 result files, 1397 tests, 0 failed, 0 skipped; Checkstyle,
   PMD and the coverage gate passed; line 3882/3930, 98.8%; branch 1571/1666, 94.3% (the report holds
   `SharedReadOutcome` and `claimForRead`)
+  Gate round 1 (tests pinning behaviour already built, so green on their first run; no production
+  change): `JdbcOutcomeTransactionsIT` (+2): a SHARED_ELSEWHERE judged on a stale `row_version` is LOST
+  with nothing written (no `shared_by` or `shared_at`, the slot still held, the batch not rolled up, the
+  observer not told) and the event still RECEIVED with its token; a judgement asking for another read
+  under the claim throws `IllegalStateException` and writes nothing. `OutcomeRulesTest$AllTargetsShared`
+  (+1): an answer on a recorded-share row with no `read_targets` throws. `SharedReadIT` (+1): 422 →
+  TECHNICAL_FAILURE REQUEST_REJECTED. `claimForRead`'s Javadoc states why its inner join finds the batch.
+  Run (`./gradlew test --tests '*JdbcOutcomeTransactionsIT' --tests '*OutcomeRulesTest' --tests
+  '*SharedReadIT'`): `JdbcOutcomeTransactionsIT` 29, `OutcomeRulesTest` 100, `SharedReadIT` 24, 0 failed (`80e108b`,
+  `ec4d743`, `3c33554`). Full `./gradlew build -Dtest.noFailFast=true` on `3c33554`: exit 0; then
+  `./gradlew jacocoTestReport` on the same commit: 190 result files, 1401 tests, 0 failed, 0 skipped;
+  Checkstyle, PMD and the coverage gate passed; line 3884/3930, 98.8%; branch 1575/1666, 94.5%
+  (`recordWithAnswer`'s guard and the lost SHARED_ELSEWHERE branch now covered; `SharedReadOutcome`
+  15/15 branches)
 
 ## Phase 7: User Stories 4 and 6 — pins across the new rules
 
