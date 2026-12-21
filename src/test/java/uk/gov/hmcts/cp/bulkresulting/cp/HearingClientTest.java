@@ -12,6 +12,7 @@ import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.http.Fault;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
@@ -46,13 +47,15 @@ class HearingClientTest {
     private static final String CASES = """
             "prosecutionCases": [{"id": "%s", "defendants": [{"id": "%s"}]}]""".formatted(CASE, DEFENDANT);
 
+    private static final int ATTEMPTS = 3;
+
     private final WireMockServer wireMock = new WireMockServer(wireMockOptions());
     private HearingClient client;
 
     @BeforeEach
     void start() {
         wireMock.start();
-        client = new HearingClient(new CpHttpClient(baseUrl(wireMock), Duration.ofSeconds(1), Duration.ofSeconds(2), 1,
+        client = new HearingClient(new CpHttpClient(baseUrl(wireMock), Duration.ofSeconds(1), Duration.ofSeconds(2), ATTEMPTS,
                 Duration.ofMillis(1), Duration.ofMillis(1), wait -> {
                 }));
     }
@@ -177,6 +180,52 @@ class HearingClientTest {
             wireMock.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(404)));
 
             assertThat(read()).isEmpty();
+        }
+    }
+
+    @Nested
+    @DisplayName("Failure mapping (FR-030)")
+    class FailureMapping {
+
+        private void assertFailure(final CpDependencyException.Kind kind) {
+            assertThatThrownBy(HearingClientTest.this::read).isInstanceOfSatisfying(CpDependencyException.class, failure -> {
+                assertThat(failure.getKind()).isEqualTo(kind);
+                assertThat(failure.getDependency()).isEqualTo("hearing");
+            });
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = {401, 403})
+        void hearing_refused_should_be_access_denied(final int status) {
+            wireMock.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(status)));
+
+            assertFailure(CpDependencyException.Kind.ACCESS_DENIED);
+            wireMock.verify(1, getRequestedFor(urlPathEqualTo(PATH)));
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = {408, 429, 503, 504})
+        void hearing_with_no_answer_after_the_retries_should_be_unavailable(final int status) {
+            wireMock.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(status)));
+
+            assertFailure(CpDependencyException.Kind.UNAVAILABLE);
+            wireMock.verify(ATTEMPTS, getRequestedFor(urlPathEqualTo(PATH)));
+        }
+
+        @Test
+        void hearing_with_a_reset_connection_after_the_retries_should_be_unavailable() {
+            wireMock.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+
+            assertFailure(CpDependencyException.Kind.UNAVAILABLE);
+            wireMock.verify(ATTEMPTS, getRequestedFor(urlPathEqualTo(PATH)));
+        }
+
+        @Test
+        void hearing_with_a_server_error_after_the_retries_should_fail() {
+            wireMock.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(500)));
+
+            assertFailure(CpDependencyException.Kind.BAD_RESPONSE);
+            wireMock.verify(ATTEMPTS, getRequestedFor(urlPathEqualTo(PATH)));
         }
     }
 }
