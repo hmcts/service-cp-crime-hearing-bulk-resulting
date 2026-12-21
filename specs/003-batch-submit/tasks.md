@@ -80,7 +80,7 @@ mapping: no answer after the retries â†’ 503 `DEPENDENCY_UNAVAILABLE`; 401/403 â
   Checkstyle and PMD): 67 tests, 0 failed (`BatchSubmitIT`'s 23 unchanged: its stubs already carry
   `courtCentre` and `hearingDays`). `hearingDays` absent or null is not an array (502), as the
   response checks require it
-- [ ] T006 [P] Red: listed hearing ids for the submit (consumed read 5) in
+- [x] T006 [P] Red: listed hearing ids for the submit (consumed read 5) in
   `{test}/cp/ListingClientTest.java`: query `allocated=true`, `jurisdictionType=MAGISTRATES`,
   `ouCode`, `startDate` = `endDate`, `businessType`, `useMaxPageSize=true`, no courtroom or session;
   every `hearings[].id` counted with or without a hearing day; `pageCount` 2 under this service's cap
@@ -89,7 +89,12 @@ mapping: no answer after the retries â†’ 503 `DEPENDENCY_UNAVAILABLE`; 401/403 â
   an entry without a UUID `id` â†’ 502. Seams: `{main}/submit/port/BulkListings.java`
   (`ListedHearings listed(String ouCode, LocalDate date, String businessType, CallerContext)`),
   record `{main}/submit/ListedHearings.java` (`Set<UUID> hearingIds`, `boolean truncated`),
-  `ListingClient.listed` returning an empty answer
+  `ListingClient.listed` returning an empty answer. Red (`./gradlew test --tests '*ListingClientTest'
+  --tests '*ClientsTest' -Dtest.noFailFast=true`): 46 tests, 21 failed, each on an assertion in
+  `ListingClientTest` (WireMock's `Expected at least one request matching` for the query; `Expected
+  size: 2 but was: 0`; `Expecting value to be true but was false` for `pageCount` 2; `Expecting code
+  to raise a throwable.` for the 16 malformed answers); the three answers with no hearings passed
+  against the seam (pins); the search's `ClientsTest` 22/22 unchanged
 - [ ] T007 Green: `ListingClient.listed` (the search's candidate mapping and its cap untouched)
 - [ ] T008 [P] Red: result definitions by ids (template read 1, consumed read 6) in
   `ReferenceDataClientSubmitTest`: `result-definitions?on={date}&ids={a,b}` (distinct, comma kept),
