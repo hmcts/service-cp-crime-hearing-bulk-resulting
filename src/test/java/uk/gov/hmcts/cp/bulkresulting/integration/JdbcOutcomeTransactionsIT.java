@@ -12,6 +12,8 @@ import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D1;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D2;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.USER;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.spi.ILoggingEvent;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -40,6 +42,7 @@ import uk.gov.hmcts.cp.bulkresulting.events.KeptEventKey;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeBatchFacts;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeRules;
 import uk.gov.hmcts.cp.bulkresulting.events.SharedReadClaim;
+import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcKeptEventStore;
 import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcOutcomeTransactions;
 import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpOutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
@@ -49,6 +52,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpPipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.StatusChange;
+import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
 /**
@@ -838,6 +842,65 @@ class JdbcOutcomeTransactionsIT {
         assertThat(claim(key)).containsEntry("state", "RECEIVED").containsEntry("reason", "READ_CLAIMED")
                 .containsEntry("read_claim_token", token);
         verifyNoInteractions(observer);
+    }
+
+    private static List<ILoggingEvent> about(final List<ILoggingEvent> lines, final KeptEventKey key) {
+        return lines.stream().filter(line -> key.eventId().toString().equals(line.getMDCPropertyMap().get("eventId")))
+                .toList();
+    }
+
+    @Test
+    void an_error_decision_should_mark_the_event_error_and_log_one_warn_line_with_its_ids() {
+        final UUID hearing = UUID.randomUUID();
+        atTheSave(hearing, "IN_PROGRESS", "");
+        final KeptEventKey key = keepSaved(hearing);
+        final List<ILoggingEvent> lines;
+
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+            assertThat(observed(mock(OutcomeEventObserver.class)).applyOnce(key,
+                    (event, row) -> new Decision.Error("PAYLOAD_MISMATCH"))).isEqualTo(OutcomeTransactions.Result.DONE);
+            lines = capture.quietEvents();
+        }
+
+        assertThat(claim(key)).containsEntry("state", "ERROR").containsEntry("reason", "PAYLOAD_MISMATCH");
+        final List<ILoggingEvent> found = about(lines, key);
+        assertThat(found).as("one line about the event").hasSize(1);
+        assertThat(found.getFirst().getLevel()).isEqualTo(Level.WARN);
+        assertThat(found.getFirst().getFormattedMessage())
+                .isEqualTo("Kept event in ERROR: event=" + SAVED + ", reason=PAYLOAD_MISMATCH");
+        assertThat(found.getFirst().getMDCPropertyMap()).containsEntry("eventName", SAVED)
+                .containsEntry("batchRef", BATCH_REF.toString()).containsEntry("hearingId", hearing.toString())
+                .containsEntry("step", "save").containsEntry("attempt", "1")
+                .containsEntry("commandRef", BATCH_REF + ":" + hearing + ":" + PipelineRows.DAY + ":1:save")
+                .containsEntry("fromStatus", "IN_PROGRESS").containsEntry("toStatus", "IN_PROGRESS")
+                .doesNotContainKey("bulkId");
+    }
+
+    @Test
+    void a_failure_counted_to_the_limit_on_an_id_not_in_bulk_form_should_log_one_warn_line_by_event_only() {
+        final UUID eventId = UUID.randomUUID();
+        jdbc.sql("""
+                        INSERT INTO bulk_event_inbox (event_id, event_name, correlation_id, bulk_id, hearing_id,
+                                                      hearing_day, attempt, step)
+                        VALUES (:e, :n, 'not-in-bulk-form', :b, :h, DATE '2026-12-01', 1, 'save')""")
+                .param("e", eventId).param("n", SAVED).param("b", BULK).param("h", UUID.randomUUID()).update();
+        final KeptEventKey key = new KeptEventKey(eventId, SAVED);
+        final JdbcKeptEventStore store = new JdbcKeptEventStore(jdbc, new TransactionTemplate(transactionManager),
+                Duration.ofMinutes(1), 1);
+        final List<ILoggingEvent> lines;
+
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+            assertThat(store.countFailure(key)).isEqualTo("ERROR");
+            lines = capture.quietEvents();
+        }
+
+        final List<ILoggingEvent> found = about(lines, key);
+        assertThat(found).as("one line about the event").hasSize(1);
+        assertThat(found.getFirst().getLevel()).isEqualTo(Level.WARN);
+        assertThat(found.getFirst().getFormattedMessage())
+                .isEqualTo("Kept event in ERROR: event=" + SAVED + ", reason=FAILED_REPEATEDLY");
+        assertThat(found.getFirst().getMDCPropertyMap()).containsOnlyKeys("eventId", "eventName")
+                .containsEntry("eventName", SAVED);
     }
 
     private Map<String, Object> batch() {
