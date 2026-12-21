@@ -2,9 +2,11 @@ package uk.gov.hmcts.cp.bulkresulting.events;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -102,5 +104,17 @@ class EventIntakeTest {
         verify(observer).messageReceived(ATTENDANCE, false, Duration.ofSeconds(5));
         verify(observer).messageReceived(ATTENDANCE, true, Duration.ofSeconds(5));
         verify(observer).messageReceived(ATTENDANCE, false, null);
+    }
+
+    @Test
+    void a_name_outside_the_six_should_be_told_as_other_so_the_value_stays_bounded() {
+        final Instant created = NOW.minusSeconds(2);
+
+        intake().accept(new ReceivedEvent(UUID.randomUUID(), "public.hearing.other", attendanceId(D1), GOOD, created));
+        intake().accept(new ReceivedEvent(UUID.randomUUID(), null, "ui-session-1", GOOD, created));
+
+        verify(observer, times(2)).messageReceived("other", false, Duration.ofSeconds(2));
+        verify(observer, never()).messageReceived(eq("public.hearing.other"), anyBoolean(), any());
+        verifyNoInteractions(lookup, store, applier);
     }
 }
