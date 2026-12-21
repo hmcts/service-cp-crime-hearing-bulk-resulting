@@ -35,10 +35,11 @@ and its permission rule with the UI stub (FR-031, FR-031a, FR-036a), and `Templa
 
 ## Phase 1: Setup
 
-- [ ] T001 Record the baseline in this file's header (main `c56890a`, full build green) and create
+- [x] T001 Record the baseline in this file's header (main `c56890a`, full build green) and create
   the empty packages `{main}/telemetry` and `{test}/telemetry` with `package-info.java` stating their
   responsibility (default adapters of 003's observer ports; may depend on `submit.port` and
-  `template.port` only)
+  `template.port` only). The header already records the baseline; the tasked branch starts at
+  `17602c2` (tasks.md only on top of `c56890a`). No behaviour, so no red run
 
 ## Phase 2: Foundational — the Common Platform reads (blocks Phases 3 and 4)
 
