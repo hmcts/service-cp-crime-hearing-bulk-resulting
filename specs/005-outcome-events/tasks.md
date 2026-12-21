@@ -182,15 +182,29 @@ correlation id makes it DRAFT_SAVED and due now, and writes the ownership record
   `recordOwnership` and `upsertOwnership`): line 3649/3714, 98.2%; branch 1435/1546, 92.8%. The
   figures first quoted here (line 3601/3666, branch 1394/1501) came from a report written before
   T007's classes and were T005's (`06e1809`)
-  Gate round 1 pins (each passed on its first run, being existing behaviour; each was shown to fail
-  by turning the rule it pins into `NoChange`, 6 failed, then restored): `OutcomeRulesTest`
+  Gate round 1 pins (each passed on its first run, being existing behaviour; the `RulesNotBuilt` and
+  share-answer pins were shown to fail by turning the rule they pin into `NoChange`, 6 failed, then
+  restored): `OutcomeRulesTest`
   `RulesNotBuilt` (a save's manage-results-failed and each of the four share answers stay
   `Wait[RULE_NOT_BUILT]`; T009, T011 and T013 replace these with their spec outcomes) and
   `OutcomeEventsIT` `a_share_answer_should_be_kept_waiting_for_its_rules_and_change_no_row`
   (`be40aca`); `SaveRules` attempt 2's draft-saved on a row in attempt 3 is `NoChange[ROW_MOVED_ON]`
-  (only attempt 1's save is recorded as sent in a later attempt, data-model rule order) (`5922aa2`).
-  Full `./gradlew build -Dtest.noFailFast=true` on `4d0f2fa`: exit 0, 1224 tests, 0 failed; line
-  3651/3714, 98.3%; branch 1437/1546, 92.9%
+  (only attempt 1's save is recorded as sent in a later attempt, data-model rule order) (`5922aa2`),
+  shown to fail by widening `saveRecordedAsSent`'s earlier-attempt test to `id.attempt() <
+  row.attempt()` (1 failed: expected `NoChange[ROW_MOVED_ON]`, was `RecordOwnership[ROW_MOVED_ON, 7,
+  4]`), then restored. The figures first quoted for `4d0f2fa` (1224 tests; line 3651/3714, branch
+  1437/1546) had no build results left on disk to check them; they are superseded by round 2's run
+  below.
+  Gate round 2: `SaveRules` split into one scenario a method, named `judge_<scenario>_should_<expectation>`
+  (12 methods to 19, every assertion kept; `a_saves_late_draft_saved_after_the_row_moved_on_...` keeps
+  the name T006's tick gives it) (`14894a5`). Pin: `OutcomeEventsIT`
+  `a_draft_saved_for_a_recorded_save_with_no_version_read_should_be_counted_and_write_nothing` (a
+  DRAFT_SENT row holding the save's id with `version_read` NULL: `failure_count` 1, the row unchanged,
+  no ownership record) (`cd50122`); it passed on its first run, being existing behaviour, and was
+  shown to fail with the unit fault pin by making `versionWritten` return 1 for a missing version read
+  (2 failed), then restored. Full `./gradlew clean build jacocoTestReport -Dtest.noFailFast=true` on
+  `cd50122` (results and report left in `build/`): exit 0, 182 result files, 1232 tests, 0 failed, 0
+  skipped; Checkstyle, PMD and the coverage gate passed; line 3661/3714, 98.6%; branch 1438/1546, 93.0%
 
 **Checkpoint**: a save is confirmed only by hearing's draft-saved, and only then is bulk's ownership
 recorded; STE-42's waiting events carry on after deployment.
