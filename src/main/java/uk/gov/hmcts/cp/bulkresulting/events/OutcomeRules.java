@@ -117,12 +117,10 @@ public final class OutcomeRules {
         final CorrelationId id = event.correlationId();
         final boolean recorded = row.shareCorrelationIds().contains(id.value());
         final Decision decision;
-        if (event.name() != OutcomeEventName.HEARING_RESULTED_SUCCESS) {
-            decision = judgeRejection(event, row, recorded, waitingOnShare(id, row));
-        } else if (recorded) {
-            decision = recordedSuccess(row);
+        if (event.name() == OutcomeEventName.HEARING_RESULTED_SUCCESS) {
+            decision = recorded ? recordedSuccess(row) : notRecorded(id, row);
         } else {
-            decision = notRecorded(id, row);
+            decision = judgeRejection(event, row, recorded, waitingOnShare(id, row));
         }
         return decision;
     }

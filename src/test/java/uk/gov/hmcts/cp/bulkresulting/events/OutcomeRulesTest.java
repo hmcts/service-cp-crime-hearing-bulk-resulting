@@ -664,17 +664,25 @@ class OutcomeRulesTest {
 
         @Test
         void judge_a_success_on_a_parked_row_should_be_a_late_success() {
+            final Decision late = new Decision.LateSuccess(7);
+            final KeptEvent answer = success(share(1));
+            final List<String> sent = List.of(share(1).value());
+
             for (final String park : List.of("CONFLICT_PENDING", "ALL_TARGETS_SHARED_PENDING")) {
-                assertThat(OutcomeRules.judge(success(share(1)), rowAt("UNCONFIRMED", park, Step.SHARE_SENT, 1,
-                        share(1).value(), List.of(share(1).value())))).as(park).isEqualTo(new Decision.LateSuccess(7));
+                assertThat(OutcomeRules.judge(answer, rowAt("UNCONFIRMED", park, Step.SHARE_SENT, 1,
+                        share(1).value(), sent))).as(park).isEqualTo(late);
             }
         }
 
         @Test
         void judge_an_earlier_attempts_success_on_a_row_not_shared_or_failed_should_be_a_late_success() {
+            final Decision late = new Decision.LateSuccess(7);
+            final KeptEvent answer = success(share(1));
+            final List<String> sent = List.of(share(1).value());
+
             for (final String status : FAILED) {
-                assertThat(OutcomeRules.judge(success(share(1)), rowAt(status, "SYNTHETIC_CODE", Step.ATTENDANCE_SENT,
-                        2, "x", List.of(share(1).value())))).as(status).isEqualTo(new Decision.LateSuccess(7));
+                assertThat(OutcomeRules.judge(answer, rowAt(status, "SYNTHETIC_CODE", Step.ATTENDANCE_SENT, 2, "x",
+                        sent))).as(status).isEqualTo(late);
             }
         }
 
@@ -705,10 +713,12 @@ class OutcomeRulesTest {
         @Test
         void judge_a_success_not_recorded_should_follow_rules_4_to_6() {
             final KeptEvent answer = success(share(1));
+            final Decision rowFinal = new Decision.NoChange(OutcomeRules.ROW_FINAL);
+            final List<String> none = List.of();
 
             for (final String status : FAILED) {
                 assertThat(OutcomeRules.judge(answer, rowAt(status, null, Step.SHARE_SENT, 1, share(1).value(),
-                        List.of()))).as(status).isEqualTo(new Decision.NoChange(OutcomeRules.ROW_FINAL));
+                        none))).as(status).isEqualTo(rowFinal);
             }
             assertThat(OutcomeRules.judge(answer, rowAt("UNCONFIRMED", "CONFLICT_PENDING", Step.ATTENDANCE_SENT, 1,
                     "x", List.of()))).isEqualTo(new Decision.NoChange(OutcomeRules.ROW_PARKED));
