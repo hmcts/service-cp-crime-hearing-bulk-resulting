@@ -205,10 +205,13 @@ hearing fails each check in turn; check the code, the hearings named and that no
   Green (`./gradlew test --tests '*CourtConsistencyCheckTest' --tests '*StoredBatchSubmissionServiceTest'
   --tests '*BatchSubmitIT' --tests '*BulkJourneyIT' --tests '*BatchSubmitDisabledIT' --tests
   '*HearingSearchIT' -Dtest.noFailFast=true`, with Checkstyle and PMD): 149 tests, 0 failed (T012's
-  91, with `BatchSubmitDisabledIT`'s 4 and `HearingSearchIT`'s 54 unchanged)
+  91, with `BatchSubmitDisabledIT`'s 4 and `HearingSearchIT`'s 54 unchanged) (`4e3e5a8`)
 
 **Checkpoint**: no hearing is taken unless the CP APIs show it at the court, on the date, in a bulk
 session (Principle VI, the court-consistency gate).
+Full build after T013 on `4e3e5a8` (`./gradlew build -Dtest.noFailFast=true`): exit 0; 1,783 tests,
+0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report regenerated on that commit
+(`./gradlew jacocoTestReport`) gives line 0.9914, branch 0.9468.
 
 ## Phase 4: User Story 3 — only the bulk results, exactly as reference data defines them (P1)
 
