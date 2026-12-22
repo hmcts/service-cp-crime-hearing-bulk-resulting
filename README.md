@@ -14,7 +14,8 @@ The context path is `/bulkresulting`. Through the gateway the UI calls `/api/bul
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/hearings` | Allocated magistrates' enforcement hearings of the bulk business types (the rota business types reference data flags for bulk resulting) at a court that are eligible for bulk resulting: hearings that failed to share first, by the defendant's surname, then the rest grouped by courtroom, 100 rows per page, with the caller's in-flight count and the "failed to share" flag |
-| POST | `/batches` | By default a UI stub: returns 202 for valid, authorised submissions, and no hearings are saved, queued or shared. With `BULK_SUBMIT_ENABLED=true` it takes and stores the hearings; keep it `false` in every deployed environment until the court consistency and template checks are built |
+| POST | `/batches` | By default a UI stub: returns 202 for valid, authorised submissions, and no hearings are saved, queued or shared. With `BULK_SUBMIT_ENABLED=true` it checks the request, the court consistency of every hearing and the template against reference data, reading each as the submitter, then takes and stores the hearings (202, or a problem detail naming the refusal). The checks are built; set it `true` in an environment only once 003 is on `main` and its final gate has passed |
+| GET | `/batches/{bulkId}`, `/batches?court=&days=` | A batch and its hearing rows, or a court's recent batches, from the batch store only, with no Common Platform call; admitted by the "Bulk resulting for Enforcement" permission or membership of the usersgroups group "Second Line Support" |
 | GET | `/config` | `maxBatchSize` |
 | GET | `/actuator/health` | Liveness and readiness (no user needed) |
 
@@ -45,7 +46,8 @@ The hearing date may be any date, past or future: there is no date-range restric
 | `SERVER_PORT` | `4550` | HTTP port |
 | `SERVER_SERVLET_CONTEXT_PATH` | `/bulkresulting` | Context path |
 | `BULK_MAX_BATCH_SIZE` | `100` | Published by `GET /config` |
-| `BULK_SUBMIT_ENABLED` | `false` | `true` or `false` only. `false`: the UI stub answers `POST /batches`; `true`: the submit takes hearings |
+| `BULK_SUBMIT_ENABLED` | `false` | `true` or `false` only. `false`: the UI stub answers `POST /batches`; `true`: the submit checks and takes hearings. The local compose stack sets it `true` |
+| `BULK_TEMPLATE_VALIDATION_MODE` | `enforce` | `enforce`, `log-only` or `off`: how the submit's template consistency checks act (any other value stops start-up); `AECB` and the bulk guards refuse in every mode |
 | `BULK_LISTING_MAX_RESULTS` | `4000` | Listing result count that is refused as too broad |
 | `CP_CONNECT_TIMEOUT`, `CP_READ_TIMEOUT`, `CP_MAX_ATTEMPTS`, `CP_PARALLELISM` | `2s`, `30s`, `3`, `10` | Common Platform client settings |
 

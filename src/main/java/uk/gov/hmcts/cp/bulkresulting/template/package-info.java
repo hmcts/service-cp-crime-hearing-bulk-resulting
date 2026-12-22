@@ -11,5 +11,11 @@
  * {@code TemplateCheckRecorder}. May depend on {@code submit} (the template line and level),
  * {@code template.port}, {@code search.port} (the caller and the dependency failure) and
  * {@code search}'s {@code BoundedParallel}; never on HTTP, JDBC, Spring Web or generated contract types.
+ *
+ * <p>Every check of FR-012 to FR-018 and both reference data reads they need (the result definitions by
+ * ids and the notepad definition per short code, through {@code cp}'s {@code ReferenceDataClient} and
+ * {@code NotepadDefinitionsClient}) are built, so the submit's {@code bulkresulting.submit.enabled}
+ * ({@code BULK_SUBMIT_ENABLED}) may be set true once this feature is on {@code main} and its final gate
+ * has passed; its default stays false.
  */
 package uk.gov.hmcts.cp.bulkresulting.template;

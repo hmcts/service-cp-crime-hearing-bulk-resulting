@@ -119,9 +119,10 @@ bulkresulting:
     court-cache-ttl: ${BULK_COURT_CACHE_TTL:60m}
   submit:
     # POST /batches takes hearings only when true; otherwise the UI stub answers 202 and stores
-    # nothing. Only true or false: any other value, or an empty one, stops start-up. It stays false in
-    # every deployed environment until the court consistency (003 FR-007 to FR-011) and template checks
-    # (FR-012 to FR-018) are built.
+    # nothing. Only true or false: any other value, or an empty one, stops start-up. The default stays
+    # false. The court consistency (003 FR-007 to FR-011) and template checks (FR-012 to FR-018) and
+    # their reads are built, so an environment may set it true once 003 is on main and its final gate
+    # has passed.
     # Submitting also needs the "Bulk resulting for Enforcement" permission (acl/bulkresulting-rules.drl).
     enabled: ${BULK_SUBMIT_ENABLED:false}
     take:

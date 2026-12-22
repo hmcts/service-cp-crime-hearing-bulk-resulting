@@ -10,10 +10,15 @@ import java.util.UUID;
 /**
  * How one submit ended, for {@link uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitObserver} (003
  * plan, Logging). Identifiers and counts only: never the submitter's id, the clerk's name, a prompt
- * value, a body or a defendant field. A replay, and a {@code BULK_ID_REUSED} refusal, read no hearing,
- * so they carry no court centre or hearing date and no Common Platform calls. A replay carries the
- * reference its take decided; a {@code BULK_ID_REUSED} refusal never carries the {@code bulkId}, only
- * the {@code batch_ref} kept with the batch found, if any (FR-033a).
+ * value, a body or a defendant field. A replay, and a {@code BULK_ID_REUSED} refusal found before any
+ * hearing read, read no hearing, so they carry no court centre or hearing date and no Common Platform
+ * calls. A replay carries the reference its take decided. A {@code BULK_ID_REUSED} refusal found
+ * before any hearing read never carries the {@code bulkId}, only the {@code batch_ref} kept with the
+ * batch found, if any: with no hearing read, a {@code bulkId} equal to a requested defendant's id
+ * cannot be told apart (FR-033a). One found after a lost take (another request took the same
+ * {@code bulkId} first) carries the reference decided for this request, its {@code bulkId} or its own
+ * telemetry reference, never the found batch's: this request's hearings were read, so that decision is
+ * FR-033a-safe; it also carries the court centre and date they showed.
  *
  * @param outcome       {@code accepted}, or the problem code the submit answers
  * @param courtCentreId the court centre, once hearing has shown every hearing there on the date; else null

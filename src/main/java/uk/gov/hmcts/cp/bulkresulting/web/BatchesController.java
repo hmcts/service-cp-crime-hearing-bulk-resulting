@@ -15,10 +15,14 @@ import uk.gov.hmcts.cp.bulkresulting.submit.BatchReads;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchSubmissionService;
 
 /**
- * {@code POST /batches} (003 FR-001). Unless {@code bulkresulting.submit.enabled} is true the UI stub
- * answers and no hearing is taken: the court consistency and template checks are not built yet, so no
- * deployed environment may take hearings (constitution Principle VI). Either way a submit needs the
- * "Bulk resulting for Enforcement" permission ({@code acl/bulkresulting-rules.drl}).
+ * {@code POST /batches} (003 FR-001). With {@code bulkresulting.submit.enabled}
+ * ({@code BULK_SUBMIT_ENABLED}) true the submit takes and stores the hearings, after the request checks,
+ * the court consistency checks (FR-007 to FR-011) and the template checks (FR-012 to FR-018), every
+ * Common Platform read among them made as the submitter; otherwise the UI stub answers and no hearing is
+ * taken. Those checks and their reads are built, so the setting may be set true in an environment once
+ * this feature is on {@code main} and its final gate has passed; its default stays false (constitution
+ * Principle VI). Either way a submit needs the "Bulk resulting for Enforcement" permission
+ * ({@code acl/bulkresulting-rules.drl}).
  *
  * <p>{@code GET /batches/{bulkId}} and {@code GET /batches} (003 FR-026 to FR-028) read the batch store
  * only, for support: no Common Platform call, no placement limit, no defendant data. They are admitted by

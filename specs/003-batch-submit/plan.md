@@ -373,8 +373,11 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
   action "Home page link" (`PermissionRuleConstants`, FR-036a). The filter matches a permission on
   `<object>_<action>`, case ignored. No rule admits the batch reads; they join it when they are built.
 - `bulkresulting.submit.enabled` (default false) selects the `BatchSubmissionService` bean:
-  `StubBatchSubmissionService` (202, nothing taken or stored) or `StoredBatchSubmissionService`. It
-  stays false in deployed environments until FR-007 to FR-018 are built.
+  `StubBatchSubmissionService` (202, nothing taken or stored) or `StoredBatchSubmissionService`. Its
+  default stays false. FR-007 to FR-018 and every read they need are built, so
+  `BULK_SUBMIT_ENABLED` may be set true in an environment once this feature is on `main` and its
+  final gate (T037) has passed; the release restriction below still governs who can submit there.
+  The local compose stack sets it true so the quickstart runs against the committed stubs.
 - Under the permission rule every action needs "Bulk resulting for Enforcement" (FR-036, User
   Story 7 scenario 1, SC-008). A second rule, added with the batch reads, admits
   `bulkresulting.get-batch` and `bulkresulting.list-batches` for members of the existing
@@ -428,13 +431,36 @@ so there is never a second line. Never logged: the submitter's id, the clerk's n
 a body, a defendant field. An observer must not throw; should one throw on a refusal, its failure is
 attached to the refusal, which is passed on unchanged; should one throw after an accepted take, its
 failure is passed on (the batch stays stored, and a resend with the same `bulkId` replays the stored
-202). A replay or `BULK_ID_REUSED` reads no hearing, so its summary carries no court or date. A
-replay of the same submitter's same content carries the reference its take decided (the `batch_ref`
-kept with the batch, else the `bulkId`). A `BULK_ID_REUSED` refusal never carries the `bulkId`, since
-with no hearing read it cannot be told apart from the submitter's id or a requested defendant's id
-(FR-033a): it carries the `batch_ref` kept with the batch found, or no reference.
+202). A replay, and a `BULK_ID_REUSED` found before any hearing read, read no hearing, so their
+summaries carry no court or date. A replay of the same submitter's same content carries the
+reference its take decided (the `batch_ref` kept with the batch, else the `bulkId`). A
+`BULK_ID_REUSED` found before any hearing read never carries the `bulkId`, since with no hearing read
+it cannot be told apart from the submitter's id or a requested defendant's id (FR-033a): it carries
+the `batch_ref` kept with the batch found, or no reference. A `BULK_ID_REUSED` found after a lost
+take (another request committed the same `bulkId` first, and its batch is another user's or other
+content) carries the reference decided for this request, its `bulkId` or its own `batch_ref`, never
+the found batch's, with the court and date its hearing reads showed: this request's hearings were
+read, so that decision is FR-033a-safe. The summary's outcome is the problem code the answer carries,
+or `INTERNAL_ERROR` for an unhandled failure: a telemetry-only outcome, for a failure the service
+answers as an HTTP 500 with no problem code. No response carries `INTERNAL_ERROR`, and no catch-all
+handler maps a failure to it.
 
 ### Spec NEEDS CLARIFICATION and assumptions, as built
+
+- Decisions taken by the task list (tasks.md header), as built:
+  - Reference data, no new client class (user decision, 21 Dec 2026): the organisation unit read
+    (consumed read 2) and the result definitions by ids read (consumed read 6) are methods on the
+    existing `cp/ReferenceDataClient`; the notepad read (consumed read 7) is the existing
+    `cp/NotepadDefinitionsClient`'s parse, extended with 003's fields and sent through `CpHttpClient`
+    (FR-029's retries and correlation id) by a submit-side method on that class. The pipeline's cached
+    `definitions` path and its `read` are unchanged.
+  - Contract: built against the released api **0.3.0**, not the draft 0.4.0 this plan names
+    elsewhere. 0.3.0 carries every model and code used here; `HEARING_DATE_OUT_OF_RANGE` is simply
+    never produced. FR-035 (the 0.4.0 variants) stays open until 0.4.0 is released and picked up.
+  - Parity fixtures (Template checks, NEEDS CLARIFICATION on their source): the default is taken.
+    The hearing user interface's lines captured once in a development test environment
+    (`src/test/resources/draft/*.json`, already synthetic) are reused as the parity fixtures under
+    `src/test/resources/parity/`.
 
 - FR-016, template check mode per environment: `enforce` everywhere (code default); an environment
   may set `log-only` through its Helm values without a code change.

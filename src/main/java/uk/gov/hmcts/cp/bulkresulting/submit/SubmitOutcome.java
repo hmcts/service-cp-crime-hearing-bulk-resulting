@@ -8,6 +8,10 @@ import uk.gov.hmcts.cp.bulkresulting.template.TemplateRefusedException;
  * The problem code a refused submit answers, for its summary: the code the problem handler gives the
  * same failure (plan, Refusal mapping), or {@code INTERNAL_ERROR} for a failure the submit does not
  * expect.
+ *
+ * <p>{@code INTERNAL_ERROR} is a telemetry-only outcome: it names, in the summary, an unhandled failure
+ * that the service answers as an HTTP 500 with no problem code. It is not a code any response carries,
+ * and no handler maps a failure to it (plan, Logging).
  */
 final class SubmitOutcome {
 

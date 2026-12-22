@@ -857,6 +857,29 @@ tests, 0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report re
 commit (`./gradlew jacocoTestReport`) gives line 0.9925, branch 0.9518. Still open: the support
 reads' `statement_timeout` (no bound in spec, plan or data model), for the phase gate.
 
+Gate findings closed after Phase 8 (gate round 3 on T030 to T034, all LOW), with Phase 9:
+- `BatchSubmitIT`'s observer-after-take pin also asserts the 500 body carries no exception text
+  (`synthetic observer failure`, `IllegalStateException`) and no stack trace (`trace`, `.java:`,
+  `at uk.gov.`, `at java.`). Pin, passing on arrival.
+- `SubmitLogPrivacyIT`: one user submits with a `bulkId` equal to a defendant's id (accepted, the id
+  withheld), a second user resubmits it: 409 `BULK_ID_REUSED` with no id in the body; the id in no
+  captured line of any logger; one summary line per submit, the reuse's with no `bulkId`, carrying
+  only the `batch_ref` the first batch kept (as built in gate round 2: a `BULK_ID_REUSED` found before
+  any hearing read carries the reference kept with the batch found, if any). Pin, passing on arrival.
+- `SubmitSummary`'s Javadoc and the plan's Logging section: a `BULK_ID_REUSED` found before any
+  hearing read carries no `bulkId`; one found after a lost take carries the reference decided for
+  this request (its `bulkId`, or its own `batch_ref` when withheld), never the found batch's, with its
+  court and date, FR-033a-safe because this request's hearings were read.
+  `StoredBatchSubmissionServiceTest.Observer` pins both cases (a plain `bulkId`: the summary's `bulkId`
+  is it and no reference; a defendant's id: no `bulkId`, the `batch_ref` of the `NewBatch` this request
+  tried to take). Pins, passing on arrival.
+- `SubmitOutcome`'s Javadoc and the plan's Logging section: `INTERNAL_ERROR` is a telemetry-only
+  outcome for an unhandled failure (an HTTP 500 with no problem code), not a code any response
+  carries; no catch-all handler is added.
+Run (`./gradlew checkstyleTest pmdTest test --tests '*StoredBatchSubmissionServiceTest' --tests
+'*SubmitLogPrivacyIT' --tests '*BatchSubmitIT' -Dtest.noFailFast=true`): exit 0; 144 tests, 0 failed
+(`3436b45`).
+
 ## Phase 9: Polish
 
 - [x] T035 [P] Synthetic stubs under `docker/wiremock/mappings/` for the quickstart: organisation
@@ -886,11 +909,17 @@ reads' `statement_timeout` (no bound in spec, plan or data model), for the phase
   the service jar on those stubs in the WireMock image and a `postgres:15` container (the compose
   stack's images and settings, on other host ports because another stack held 5432), answered every
   line as documented
-- [ ] T036 Docs: `submit/package-info.java`, `template/package-info.java` and `BatchesController`
+- [x] T036 Docs: `submit/package-info.java`, `template/package-info.java` and `BatchesController`
   javadoc say FR-007 to FR-018 and the reads are built, so `bulkresulting.submit.enabled`
   (`BULK_SUBMIT_ENABLED`) may be set true once this branch is on `main`; plan.md records the
   decisions above (reads on `ReferenceDataClient` and `NotepadDefinitionsClient`, 0.3.0, the parity
-  fixtures' source); `CLAUDE.md` feature summary; README settings
+  fixtures' source); `CLAUDE.md` feature summary; README settings.
+  Done: the three Javadocs say so (once on `main` and after T037's gate), the default untouched
+  (`false` in `application.yaml`, whose comment now says the same); plan.md's Authorisation bullet
+  likewise, and the three decisions recorded under "Spec NEEDS CLARIFICATION and assumptions, as
+  built"; `CLAUDE.md` (Setup item 3, the "not built yet" paragraph and the Scope Rule); README (the
+  `POST /batches` row, a row for the batch reads, `BULK_SUBMIT_ENABLED` and
+  `BULK_TEMPLATE_VALIDATION_MODE`). Docs only, so no red run
 - [ ] T037 Final phase gate over T002 to T036 and a full `./gradlew build`
 
 ## Dependencies and execution order
