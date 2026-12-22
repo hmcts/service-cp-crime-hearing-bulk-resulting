@@ -127,6 +127,16 @@ class ReferenceDataClientSubmitTest {
         }
 
         @ParameterizedTest
+        @ValueSource(strings = {"", "   ", "null", " null "})
+        void ouCode_from_a_2xx_answer_with_no_body_a_blank_body_or_json_null_should_fail_not_be_absent(
+                final String body) {
+            wireMock.stubFor(unit().willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json").withBody(body)));
+
+            assertFailure(this::read, CpDependencyException.Kind.BAD_RESPONSE);
+        }
+
+        @ParameterizedTest
         @ValueSource(ints = {401, 403})
         void ouCode_refused_should_be_access_denied(final int status) {
             wireMock.stubFor(unit().willReturn(aResponse().withStatus(status)));

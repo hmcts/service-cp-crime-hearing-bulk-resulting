@@ -1001,6 +1001,20 @@ class BatchSubmitIT {
             assertCourtNotFound(okJson("{\"id\": \"" + COURT + "\"}"));
         }
 
+        @ParameterizedTest
+        @ValueSource(strings = {"", "   ", "null"})
+        void a_court_centre_answer_with_no_body_a_blank_body_or_json_null_should_be_502_not_court_not_found(
+                final String body) throws Exception {
+            WIREMOCK.stubFor(get(urlPathEqualTo(UNIT_PATH + COURT)).atPriority(1).willReturn(aResponse()
+                    .withStatus(200).withHeader("Content-Type", "application/json").withBody(body)));
+            stubHearing(1);
+
+            final HttpResponse<String> response = submit(USER, body(UUID.randomUUID(), List.of(hearing(1)), null));
+
+            assertRefused(response, 502, "DEPENDENCY_FAILED");
+            WIREMOCK.verify(0, getRequestedFor(urlPathMatching(HEARING_PATH + ".*")));
+        }
+
         private void assertCourtNotFound(final ResponseDefinitionBuilder answer) throws Exception {
             WIREMOCK.stubFor(get(urlPathEqualTo(UNIT_PATH + COURT)).atPriority(1).willReturn(answer));
             stubHearing(1);
