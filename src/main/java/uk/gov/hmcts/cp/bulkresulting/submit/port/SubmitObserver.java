@@ -9,8 +9,11 @@ import uk.gov.hmcts.cp.bulkresulting.submit.SubmitSummary;
  * {@code LoggingSubmitObserver}; a later feature may supply its own, which replaces it.
  *
  * <p>An implementation MUST NOT throw: it reports, it never decides. Should one throw all the same,
- * the submit attaches the failure to a refusal as suppressed and passes the refusal on, and after an
- * accepted take passes the failure on rather than swallowing it.</p>
+ * the submit attaches the failure to a refusal as suppressed and passes the refusal on. A failure after
+ * an accepted take, or on a request-step refusal, is caught and logged as a WARN naming the exception
+ * class only (its message could carry what the summary withholds), and the answer stands: after a take
+ * the stored 202 is answered, since the batch and its rows are committed (user decision, 22 Dec
+ * 2026).</p>
  */
 public interface SubmitObserver {
 
