@@ -60,6 +60,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.submit.AttendanceType;
 import uk.gov.hmcts.cp.bulkresulting.submit.ResultLevel;
 import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
+import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 
 @ExtendWith(MockitoExtension.class)
 class PipelineWorkerTest {
@@ -768,10 +769,15 @@ class PipelineWorkerTest {
             when(readStep.read(unread)).thenReturn(new ReadDecision.Succeeded(clerk, DAY));
             when(rows.finishSuccess(unread, 3, clerk, DAY)).thenReturn(true);
 
-            worker.run(unread);
+            final List<String> logs = CapturedLogs.during(() -> {
+                worker.run(unread);
+                return null;
+            });
 
             verify(rows).finishSuccess(unread, 3, clerk, DAY);
             verify(observer, never()).writeLost();
+            assertThat(logs).as("the run is logged as SUCCESS, never with who shared it")
+                    .anyMatch(line -> line.contains("result=SUCCESS")).noneMatch(line -> line.contains(clerk.toString()));
             verifyNoInteractions(commands);
         }
 

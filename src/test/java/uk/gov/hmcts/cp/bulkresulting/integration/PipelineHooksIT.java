@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.BULK;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -226,6 +227,19 @@ class PipelineHooksIT {
 
             assertThat(recording.named("finalMove")).singleElement().extracting(call -> call.args().getFirst())
                     .isEqualTo(new StatusChange(StatusChange.WORKER, BATCH, first, "IN_PROGRESS", "SHARED_ELSEWHERE",
+                            null, 1, null, null, null));
+        }
+
+        @Test
+        void a_move_to_success_with_its_sharer_should_be_reported_without_the_sharer() {
+            PipelineRows.row(jdbc, first, "PENDING", null, "");
+            final PipelineRow row = claimOnly(first);
+
+            assertThat(rows.finishSuccess(row, row.rowVersion(), UUID.randomUUID(), LocalDate.of(2026, 12, 1)))
+                    .isTrue();
+
+            assertThat(recording.named("finalMove")).singleElement().extracting(call -> call.args().getFirst())
+                    .isEqualTo(new StatusChange(StatusChange.WORKER, BATCH, first, "IN_PROGRESS", "SUCCESS",
                             null, 1, null, null, null));
         }
 
