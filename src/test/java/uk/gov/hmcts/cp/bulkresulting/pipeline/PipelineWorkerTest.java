@@ -763,6 +763,19 @@ class PipelineWorkerTest {
         }
 
         @Test
+        void a_day_shared_by_this_batch_should_finish_success_with_the_sharer_and_date() {
+            final UUID clerk = UUID.randomUUID();
+            when(readStep.read(unread)).thenReturn(new ReadDecision.Succeeded(clerk, DAY));
+            when(rows.finishSuccess(unread, 3, clerk, DAY)).thenReturn(true);
+
+            worker.run(unread);
+
+            verify(rows).finishSuccess(unread, 3, clerk, DAY);
+            verify(observer, never()).writeLost();
+            verifyNoInteractions(commands);
+        }
+
+        @Test
         void a_day_shared_elsewhere_should_finish_with_the_sharer_and_date() {
             final UUID clerk = UUID.randomUUID();
             when(readStep.read(unread)).thenReturn(new ReadDecision.SharedElsewhere(clerk, DAY));
@@ -1161,6 +1174,18 @@ class PipelineWorkerTest {
             when(rows.recordAttendanceSent(first, attendanceId(D1), D1, WAIT)).thenReturn(Optional.empty());
 
             worker.run(first);
+
+            verify(observer).writeLost();
+        }
+
+        @Test
+        void a_lost_success_move_should_be_reported() {
+            final PipelineRow unread = row(null, null, List.of(), null, 0, false);
+            final UUID clerk = UUID.randomUUID();
+            when(readStep.read(unread)).thenReturn(new ReadDecision.Succeeded(clerk, DAY));
+            when(rows.finishSuccess(unread, 3, clerk, DAY)).thenReturn(false);
+
+            worker.run(unread);
 
             verify(observer).writeLost();
         }

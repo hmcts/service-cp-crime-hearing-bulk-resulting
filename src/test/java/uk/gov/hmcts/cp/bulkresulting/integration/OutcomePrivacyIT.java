@@ -396,7 +396,10 @@ class OutcomePrivacyIT {
         assertThat(row(saveRejected)).containsEntry(STATUS, "TECHNICAL_FAILURE")
                 .containsEntry(FAILURE_CODE, "UNRECOGNISED_HEARING_ERROR");
         assertThat(row(attended)).containsEntry(STATUS, IN_PROGRESS);
-        assertThat(row(shared)).containsEntry(STATUS, "SUCCESS");
+        assertThat(row(shared)).containsEntry(STATUS, "SUCCESS")
+                .containsEntry("shared_by", PipelineRows.USER.toString());
+        assertThat(String.join("\n", logs)).as("the submitter's id, now in shared_by, is never logged")
+                .doesNotContain(PipelineRows.USER.toString());
         assertThat(row(conflict)).containsEntry(STATUS, "UNCONFIRMED").containsEntry(FAILURE_CODE, "CONFLICT_PENDING");
         assertThat(row(locked)).containsEntry(STATUS, "NOT_ELIGIBLE").containsEntry(FAILURE_CODE, "HEARING_LOCKED");
         assertThat(row(shareFailed)).containsEntry(STATUS, "NOT_ELIGIBLE");

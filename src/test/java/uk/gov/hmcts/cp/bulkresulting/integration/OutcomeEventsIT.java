@@ -362,6 +362,12 @@ class OutcomeEventsIT {
                 .query(Integer.class).single()).isZero();
         assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("row_version", version + 1)
                 .containsEntry("status", "SUCCESS").containsEntry("step", "SHARE_SENT");
+        assertThat(jdbc.sql("""
+                        SELECT h.shared_by, h.shared_at = k.received_at AS at_receipt
+                        FROM bulk_resulting_hearing h JOIN bulk_event_inbox k ON k.event_id = :e
+                        WHERE h.hearing_id = :h""").param("e", success).param("h", hearing).query().singleRow())
+                .as("the submitter shared it, when bulk received the success")
+                .containsEntry("shared_by", PipelineRows.USER).containsEntry("at_receipt", true);
     }
 
     @Test

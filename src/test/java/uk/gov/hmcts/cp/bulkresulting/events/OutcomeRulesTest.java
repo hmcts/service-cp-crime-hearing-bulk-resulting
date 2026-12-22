@@ -866,6 +866,8 @@ class OutcomeRulesTest {
         private static final String DETAIL = "step=share;attempt=1;event=manage-results-failed";
         private static final String PARK = "ALL_TARGETS_SHARED_PENDING";
         private static final UUID SHARER = UUID.fromString("99999999-9999-4999-8999-999999999991");
+        private static final UUID OTHER_SHARER = UUID.fromString("99999999-9999-4999-8999-999999999992");
+        private static final Decision.ReadShare READ_SHARE = new Decision.ReadShare(SHARER, DAY);
         /** Two template lines: this batch's line ids are built for indexes 0 and 1. */
         private static final OutcomeBatchFacts TWO_LINES = new OutcomeBatchFacts(UUID.randomUUID(), DAY, "IN_PROGRESS",
                 2, null);
@@ -986,13 +988,14 @@ class OutcomeRulesTest {
         @Test
         void judge_with_this_batchs_lines_on_every_offence_should_settle_success() {
             assertThat(withAnswer(waitingOnShare(), lines(thisBatchs(O1), thisBatchs(O2))))
-                    .isEqualTo(new Decision.Settle(7, "SUCCESS", null, null, null, null));
+                    .isEqualTo(new Decision.Settle(7, "SUCCESS", null, null, null, null, READ_SHARE));
         }
 
         @Test
         void judge_with_this_batchs_lines_mixed_with_others_should_settle_success() {
-            assertThat(withAnswer(waitingOnShare(), lines(others(O1), thisBatchs(O1), others(O2))))
-                    .isEqualTo(new Decision.Settle(7, "SUCCESS", null, null, null, null));
+            assertThat(withAnswer(waitingOnShare(), lines(new ShareLine(UUID.randomUUID(), O1, DAY, OTHER_SHARER),
+                    thisBatchs(O1), others(O2))))
+                    .isEqualTo(new Decision.Settle(7, "SUCCESS", null, null, null, null, READ_SHARE));
         }
 
         @Test
@@ -1058,7 +1061,7 @@ class OutcomeRulesTest {
 
             assertThat(withAnswer(conflict, lines())).isEqualTo(new Decision.Park(7, PARK, DETAIL));
             assertThat(withAnswer(conflict, lines(thisBatchs(O1), thisBatchs(O2))))
-                    .isEqualTo(new Decision.Settle(7, "SUCCESS", null, null, null, null));
+                    .isEqualTo(new Decision.Settle(7, "SUCCESS", null, null, null, null, READ_SHARE));
         }
 
         @Test
@@ -1093,9 +1096,9 @@ class OutcomeRulesTest {
             assertThat(OutcomeRules.judge(conflict, waitingOnShare())).as("102 first")
                     .isEqualTo(new Decision.Park(7, "CONFLICT_PENDING", DETAIL));
             assertThat(withAnswer(parkedConflict, shared)).as("then 207")
-                    .isEqualTo(new Decision.Settle(7, "SUCCESS", null, null, null, null));
+                    .isEqualTo(new Decision.Settle(7, "SUCCESS", null, null, null, null, READ_SHARE));
             assertThat(withAnswer(waitingOnShare(), shared)).as("207 first")
-                    .isEqualTo(new Decision.Settle(7, "SUCCESS", null, null, null, null));
+                    .isEqualTo(new Decision.Settle(7, "SUCCESS", null, null, null, null, READ_SHARE));
             assertThat(OutcomeRules.judge(conflict, success)).as("then 102")
                     .isEqualTo(new Decision.NoChange(OutcomeRules.ROW_FINAL));
             assertThat(withAnswer(parkedConflict, lines())).as("102, then a lagging 207")

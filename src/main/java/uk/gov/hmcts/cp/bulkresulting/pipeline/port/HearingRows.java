@@ -209,6 +209,18 @@ public interface HearingRows {
     boolean finishShared(PipelineRow row, int version, UUID sharedBy, LocalDate sharedOn);
 
     /**
+     * Moves the row to SUCCESS with who shared it and the shared date (start of that day,
+     * Europe/London), as {@link #finish} does otherwise (FR-020).
+     *
+     * @param row      the claimed row
+     * @param version  the version held
+     * @param sharedBy the sharer of the first of this batch's shared lines, or null
+     * @param sharedOn the shared date, or null
+     * @return false when lost
+     */
+    boolean finishSuccess(PipelineRow row, int version, UUID sharedBy, LocalDate sharedOn);
+
+    /**
      * The permission sweep (FR-018b; plan.md, Permission withdrawn): in one transaction, the batch
      * locked, the initiating row validated under its lock, then it and every PENDING or IN_PROGRESS row
      * of the batch not yet past its re-check, claimed or not, moved to NOT_ELIGIBLE

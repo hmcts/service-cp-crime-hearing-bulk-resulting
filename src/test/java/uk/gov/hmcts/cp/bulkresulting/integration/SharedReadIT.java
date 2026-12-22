@@ -171,7 +171,7 @@ class SharedReadIT {
     }
 
     private static String thisBatchs(final UUID hearing, final UUID offence) {
-        return line(ResultLineIds.lineId(BULK, hearing, offence, 0), offence, CLERK);
+        return line(ResultLineIds.lineId(BULK, hearing, offence, 0), offence, USER);
     }
 
     private static String others(final UUID offence) {
@@ -232,7 +232,7 @@ class SharedReadIT {
 
         readOnceAsTheSubmitter(hearing);
         assertThat(row(hearing)).containsEntry("status", "SUCCESS").containsEntry("failure_code", null)
-                .containsEntry("failure_detail", null).containsEntry("shared_by", null)
+                .containsEntry("failure_detail", null).containsEntry("shared_by", USER).containsEntry("shared_day", true)
                 .containsEntry("inflight_slot", null).containsEntry("unclaimed", true).containsEntry("not_due", true);
         assertThat(batch()).isEqualTo("COMPLETED:1:0");
     }
@@ -247,7 +247,8 @@ class SharedReadIT {
         apply207(hearing, "CHANGED");
 
         readOnceAsTheSubmitter(hearing);
-        assertThat(row(hearing)).containsEntry("status", "SUCCESS").containsEntry("shared_by", null);
+        assertThat(row(hearing)).containsEntry("status", "SUCCESS").as("this batch's line's sharer, not the first line's")
+                .containsEntry("shared_by", USER).containsEntry("shared_day", true);
     }
 
     @Test

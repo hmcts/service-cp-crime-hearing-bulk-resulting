@@ -5,7 +5,7 @@ import java.util.UUID;
 
 /** What a read step decided, for the worker to record (row-contract.md). Nothing is written to hearing. */
 public sealed interface ReadDecision permits ReadDecision.Recorded, ReadDecision.Settled,
-        ReadDecision.SharedElsewhere, ReadDecision.BackOff, ReadDecision.PermissionWithdrawn {
+        ReadDecision.Succeeded, ReadDecision.SharedElsewhere, ReadDecision.BackOff, ReadDecision.PermissionWithdrawn {
 
     /**
      * READ recorded: due at once for the save (FR-022).
@@ -24,6 +24,15 @@ public sealed interface ReadDecision permits ReadDecision.Recorded, ReadDecision
      *                SUCCESS and DRAFT_IN_PROGRESS, which are not failures
      */
     record Settled(FinalOutcome outcome, String detail) implements ReadDecision {
+    }
+
+    /**
+     * SUCCESS: the day is shared with one or more of this batch's lines (FR-020).
+     *
+     * @param sharedBy the sharer of the first of this batch's shared lines, or null
+     * @param sharedOn the latest shared date
+     */
+    record Succeeded(UUID sharedBy, LocalDate sharedOn) implements ReadDecision {
     }
 
     /**

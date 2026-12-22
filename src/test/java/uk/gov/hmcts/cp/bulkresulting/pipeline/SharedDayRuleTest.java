@@ -42,6 +42,15 @@ class SharedDayRuleTest {
         }
 
         @Test
+        void judge_with_another_sharers_line_first_should_name_the_sharer_of_this_batchs_first_line() {
+            final List<ShareLine> lines = List.of(line(O1, MONDAY, OTHER_CLERK),
+                    new ShareLine(BULK_LINE, O2, TUESDAY, CLERK));
+
+            assertThat(SharedDayRule.judge(lines, TARGETS, BULKS))
+                    .isEqualTo(new SharedDayRule.Shared(true, CLERK, TUESDAY));
+        }
+
+        @Test
         void judge_with_none_of_this_batchs_lines_should_name_the_first_sharer_and_the_latest_date() {
             final List<ShareLine> lines = List.of(line(O1, MONDAY, CLERK), line(O2, TUESDAY, OTHER_CLERK));
 

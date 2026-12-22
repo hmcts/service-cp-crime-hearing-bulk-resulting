@@ -106,8 +106,18 @@ class ReadStepTest {
             shareLinesAre(new ShareLine(ResultLineIds.lineId(BULK, HEARING, O1, 1), O1, DAY, CLERK),
                     new ShareLine(UUID.randomUUID(), O2, DAY, CLERK));
 
-            assertThat(step.read(row())).isEqualTo(new ReadDecision.Settled(FinalOutcome.SUCCESS, null));
+            assertThat(step.read(row())).isEqualTo(new ReadDecision.Succeeded(CLERK, DAY));
             verify(queries, never()).draft(any(), any(), any());
+        }
+
+        @Test
+        void read_with_another_sharers_line_first_should_be_success_with_this_batchs_sharer_and_the_latest_date() {
+            final UUID otherClerk = UUID.randomUUID();
+            hearingIs(sharedDay());
+            shareLinesAre(new ShareLine(UUID.randomUUID(), O2, DAY.minusDays(1), otherClerk),
+                    new ShareLine(ResultLineIds.lineId(BULK, HEARING, O1, 1), O1, DAY, CLERK));
+
+            assertThat(step.read(row())).isEqualTo(new ReadDecision.Succeeded(CLERK, DAY));
         }
 
         @Test

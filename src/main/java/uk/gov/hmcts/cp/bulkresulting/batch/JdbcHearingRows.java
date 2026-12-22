@@ -572,6 +572,12 @@ public class JdbcHearingRows implements HearingRows {
                 Map.of(), nullable("sharedBy", sharedBy, "sharedOn", sharedOn));
     }
 
+    @Override
+    public boolean finishSuccess(final PipelineRow row, final int version, final UUID sharedBy,
+                                 final LocalDate sharedOn) {
+        return finish(row, version, FinalOutcome.SUCCESS, null);
+    }
+
     /**
      * A final move (FR-012, FR-014): batch locked, then the row's slot, then the fenced
      * compare-and-set as the first write, then the slot freed and the batch rolled up, in one

@@ -277,15 +277,16 @@ class ReadStepIT {
             final UUID hearing = UUID.randomUUID();
             pending(hearing);
             hearingAnswers(hearingBody(TODAY.formatted(true), true, COURT, "[]", PROSECUTION_CASES));
-            shareResultAnswers("{\"resultLines\": [%s, %s]}".formatted(
-                    shareLine(ResultLineIds.lineId(BULK, hearing, UUID.fromString(O1), 1), O1, CLERK),
-                    shareLine(UUID.randomUUID(), O2, CLERK)));
+            shareResultAnswers("{\"resultLines\": [%s, %s]}".formatted(shareLine(UUID.randomUUID(), O2,
+                    UUID.randomUUID()), shareLine(ResultLineIds.lineId(BULK, hearing, UUID.fromString(O1), 1), O1, CLERK)));
 
             poller.poll();
 
             assertThat(row(hearing)).containsEntry("status", "SUCCESS").containsEntry("failure_code", null)
                     .containsEntry("failure_detail", null).containsEntry("inflight_slot", null)
-                    .containsEntry("unclaimed", true).containsEntry("not_due", true);
+                    .containsEntry("unclaimed", true).containsEntry("not_due", true)
+                    .as("who shared it: this batch's line's sharer, and the start of the shared day")
+                    .containsEntry("shared_by", CLERK).containsEntry("shared_at_day", true);
             assertThat(batch()).isEqualTo("COMPLETED:1:1:0:0");
             WIREMOCK.verify(0, getRequestedFor(urlPathMatching(".*/draft-result")));
             nothingWrittenToHearing();
