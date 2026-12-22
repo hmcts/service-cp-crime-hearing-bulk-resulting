@@ -451,13 +451,14 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
      * A one-of's child, typed as the hearing user interface types it (its {@code componentType} when
      * sent, else its {@code type}) and carrying what {@code PROMPT_VALUE} judges it by: its fixed list,
      * {@code multipleAllowed}, {@code futureDate}, duration sequence and duration units, read with the
-     * same response checks as a prompt choice's.
+     * same response checks as a prompt choice's: its {@code minValue} and {@code maxValue} too, as sent
+     * (a string or a number), not as a duration unit's numeric bound.
      */
     private static NotepadDefinition.PromptPart oneOfChild(final JsonNode child) {
         return new NotepadDefinition.PromptPart(text(child, CODE), text(child, PROMPT_REF), text(child, LABEL),
                 submitType(child), text(child, "partName"), JsonFields.isTrue(child, "required"),
-                bound(child, "minLength"), bound(child, "maxLength"), numericBound(child, "minValue"),
-                numericBound(child, "maxValue"), strings(child, "fixedList"), JsonFields.isTrue(child, "multipleAllowed"),
+                bound(child, "minLength"), bound(child, "maxLength"), bound(child, "minValue"),
+                bound(child, "maxValue"), strings(child, "fixedList"), JsonFields.isTrue(child, "multipleAllowed"),
                 JsonFields.isTrue(child, "futureDate"), durationSequence(child),
                 array(child, "children").stream().map(NotepadDefinitionsClient::submitPart).toList());
     }
