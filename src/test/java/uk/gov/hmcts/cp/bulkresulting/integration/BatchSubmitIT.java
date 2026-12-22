@@ -88,6 +88,9 @@ class BatchSubmitIT {
     private static final String ROTA_PATH = "/referencedata-query-api/query/api/rest/referencedata/rota-business-types";
     private static final String LISTING_PATH = "/listing-query-api/query/api/rest/listing/hearings/range-search";
     private static final String OU_CODE = "B01ZZ00";
+    private static final String DEFINITIONS_PATH =
+            "/referencedata-query-api/query/api/rest/referencedata/result-definitions";
+    private static final String NOTEPAD_PATH = "/referencedata-query-api/query/api/rest/referencedata/definition";
     private static final String OTHER_COURT = "11111111-1111-4111-8111-999999999999";
     private static final String CODE = "code";
     private static final String HEARING_IDS = "hearingIds";
@@ -188,6 +191,25 @@ class BatchSubmitIT {
         stubListing(OU_CODE, DAY, "ENF", 1, List.of(hearing(1), hearing(2), hearing(3), hearing(4), hearing(5),
                 hearing(6)));
         stubListing(OU_CODE, DAY, "ENF_AUTO", 1, List.of());
+        stubTemplateReferenceData();
+    }
+
+    /**
+     * Reference data's result definition and notepad definition for the submitted WDN line, matching
+     * it, so the template step (FR-012 to FR-018) passes and this suite judges the rest of the submit.
+     */
+    private static void stubTemplateReferenceData() {
+        WIREMOCK.stubFor(get(urlPathEqualTo(DEFINITIONS_PATH)).atPriority(1).willReturn(okJson("""
+                {"resultDefinitions": [{"id": "22222222-2222-4222-8222-222222222222", "shortCode": "WDN",
+                  "label": "Withdrawn", "level": "O", "category": "F", "financial": "N",
+                  "resultDefinitionGroup": "Enforcement,BulkResulting"}]}""")));
+        WIREMOCK.stubFor(get(urlPathEqualTo(NOTEPAD_PATH)).atPriority(1)
+                .withQueryParam("originalText", equalTo("WDN")).willReturn(okJson("""
+                {"resultDefinitionId": "22222222-2222-4222-8222-222222222222",
+                 "autoPopulateBooleanResult": "33333333-3333-4333-8333-333333333333",
+                 "promptChoices": [{"code": "55555555-5555-4555-8555-555555555555", "promptRef": "reason",
+                   "label": "Reason", "type": "TXT"}],
+                 "childResultDefinitions": []}""")));
     }
 
     private static void stubCourt(final String courtCentreId, final String ouCode) {

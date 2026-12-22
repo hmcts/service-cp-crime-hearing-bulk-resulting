@@ -322,7 +322,7 @@ submit, in each mode, a template that breaks each check.
   removed in gate round 1 below). `template/package-info.java` names the checks as built and not yet applied at submit.
   Green (`./gradlew test --tests '*StructureCheckTest' --tests '*PromptCheckTest'
   -Dtest.noFailFast=true`, with Checkstyle and PMD): 49 tests, 0 failed (`e891c06`)
-- [ ] T024 [US3] Red: `{test}/template/TemplateCheckerTest.java` (read 1 in every mode; AECB decided
+- [x] T024 [US3] Red: `{test}/template/TemplateCheckerTest.java` (read 1 in every mode; AECB decided
   first and alone; read 2 only in `enforce` and `log-only`; a failed read refuses even when a guard
   would also refuse; guards in every mode, consistency problems only in `enforce`; problems in line
   order then check order; each `log-only` difference to the recorder once, without values, before
@@ -343,7 +343,35 @@ submit, in each mode, a template that breaks each check.
   decided here, and stated in the test: `TemplateCheck` follows the contract enum order
   (`NOT_BULK_RESULT` … `STRUCTURE`), while this entry and the plan say line order then check order;
   (2) whether read 1's `excludedFromResults` is also passed into `StructureCheck` (today exclusion
-  is judged from read 2 and the parent's child entry only), which changes its signature
+  is judged from read 2 and the parent's child entry only), which changes its signature.
+  Decided here: (1) problems are listed in line order, then in the plan's check order (`NOT_BULK_RESULT`,
+  `FINANCIAL_RESULT`, `LINE_FIELD`, `PROMPT`, `PROMPT_VALUE`, `TEMPLATE_LINK`, `STRUCTURE`), not the
+  contract enum's (which puts `TEMPLATE_LINK` before `NEXT_HEARING_RESULT`); within a check, in the
+  order the check names them; pinned in `TemplateCheckerTest` and `TemplateChecksIT`. (2) Left as it
+  is, the least change: read 1's `excludedFromResults` is not passed into `StructureCheck`; open for
+  T026. Also landed: `{main}/config/SubmitDefaultsAutoConfiguration.java` (an auto-configuration, as
+  004's defaults are, so `@ConditionalOnMissingBean` is decided after every service bean and 007's
+  bean wins) wiring `TemplateCheckMetrics` as the default recorder; `SubmitConfiguration` gains the
+  `TemplateChecker` bean and passes the recorder to the mode bean; `StoredBatchSubmissionService` takes
+  the checker, not yet called (its field's PMD suppression says so, removed in T025);
+  `ProblemDetailsHandler.templateRefused` answering 501. `BatchSubmitIT` (log-only) and `BulkJourneyIT`
+  (enforce) gain read 1 (and `BatchSubmitIT` the notepad answer) matching their WDN line, so the
+  template step passes there once applied. Red (`./gradlew test --tests '*TemplateCheckerTest'
+  --tests '*TemplateCheckMetricsTest' --tests '*TemplateValidationModeBindingTest' --tests
+  '*TemplateChecksIT' --tests '*StoredBatchSubmissionServiceTest' --tests '*ProblemDetailsHandlerTest'
+  --tests '*BatchSubmitIT' --tests '*BulkJourneyIT' -Dtest.noFailFast=true`, Checkstyle and PMD
+  clean): 169 tests, 65 failed, each on an assertion: `TemplateCheckerTest` 30 of 36 (`Wanted but not
+  invoked: resultDefinitions.validOn(…)`; `Expecting code to raise a throwable.` for every refusal;
+  `Wanted but not invoked: templateCheckRecorder.difference(…)`); `TemplateCheckMetricsTest` 3 of 3
+  (`Expected size: 1 but was: 0`; `expected: 2.0 but was: 0.0`); `TemplateValidationModeBindingTest`
+  3 of 9 (`Wanted but not invoked: templateCheckRecorder.modeInForce(ENFORCE)` and the like; the five
+  misspelt modes and the default passed against the binding already built: pins);
+  `TemplateChecksIT` 24 of 32 (`expected: 400 but was: 202`, `expected: 503 but was: 202`, `Expected
+  size: 2 but was: 0` for the WARN lines; every accepted template passed: pins);
+  `StoredBatchSubmissionServiceTest` 3 of 36 (`Wanted but not invoked: templateChecker.check(…)`;
+  `Expecting code to raise a throwable.`; the hearing refusal reaching no template check is a pin);
+  `ProblemDetailsHandlerTest` 2 of 6 (`expected: 400 but was: 501`); `BatchSubmitIT`'s 46 and
+  `BulkJourneyIT`'s 1 unchanged
 - [ ] T025 [US3] Green: `TemplateChecker`; `StoredBatchSubmissionService` step 10 after the
   telemetry reference; `ProblemDetailsHandler` answers `TemplateRefusalProblem`;
   `TemplateCheckMetrics`; `ServiceConfiguration` wires it `@ConditionalOnMissingBean`, with

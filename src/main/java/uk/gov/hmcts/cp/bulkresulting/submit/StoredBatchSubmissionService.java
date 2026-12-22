@@ -20,6 +20,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.BulkListings;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.CourtCentres;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.Hearings;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitterProfiles;
+import uk.gov.hmcts.cp.bulkresulting.template.TemplateChecker;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
 
 /**
@@ -47,6 +48,9 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
 
     private final Reads reads;
     private final BatchStore store;
+    // Seam until T025, which applies the template checks at step 10.
+    @SuppressWarnings("PMD.UnusedPrivateField")
+    private final TemplateChecker templates;
     private final BoundedParallel parallel;
     private final Settings settings;
 
@@ -75,15 +79,17 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
     /**
      * Creates the service.
      *
-     * @param reads    the Common Platform reads
-     * @param store    the batch store
-     * @param parallel bounded parallel reads
-     * @param settings the settings
+     * @param reads     the Common Platform reads
+     * @param store     the batch store
+     * @param templates the template checks
+     * @param parallel  bounded parallel reads
+     * @param settings  the settings
      */
-    public StoredBatchSubmissionService(final Reads reads, final BatchStore store, final BoundedParallel parallel,
-                                        final Settings settings) {
+    public StoredBatchSubmissionService(final Reads reads, final BatchStore store, final TemplateChecker templates,
+                                        final BoundedParallel parallel, final Settings settings) {
         this.reads = reads;
         this.store = store;
+        this.templates = templates;
         this.parallel = parallel;
         this.settings = settings;
     }

@@ -1,15 +1,21 @@
 package uk.gov.hmcts.cp.bulkresulting.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.InstanceOfAssertFactories.list;
 import static org.mockito.Mockito.mock;
 
+import java.time.LocalDate;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.MissingRequestHeaderException;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateProblem;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidCallerException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
+import uk.gov.hmcts.cp.bulkresulting.template.TemplateCheck;
+import uk.gov.hmcts.cp.bulkresulting.template.TemplateRefusedException;
 
 class ProblemDetailsHandlerTest {
 
@@ -49,5 +55,43 @@ class ProblemDetailsHandlerTest {
         assertThat(problem.getProperties()).containsEntry("code", "DEPENDENCY_UNAVAILABLE");
         assertThat(problem.getDetail() + problem.getTitle() + problem.getProperties())
                 .doesNotContain("internal detail").doesNotContain("connection refused");
+    }
+
+    @Test
+    void a_template_refusal_should_be_400_with_its_code_and_every_problem_in_the_contracts_shape() {
+        final LocalDate day = LocalDate.of(2026, 12, 1);
+        final ProblemDetail problem = handler.templateRefused(new TemplateRefusedException(
+                TemplateRefusedException.Code.TEMPLATE_INVALID, List.of(
+                        new uk.gov.hmcts.cp.bulkresulting.template.TemplateProblem(0, TemplateCheck.NOT_BULK_RESULT,
+                                "resultDefinitionId", null, "d0000000-0000-4000-8000-000000000001", day),
+                        new uk.gov.hmcts.cp.bulkresulting.template.TemplateProblem(2, TemplateCheck.TEMPLATE_LINK,
+                                "childLineIds[0]", null, "d0000000-0000-4000-8000-000000000002", day),
+                        new uk.gov.hmcts.cp.bulkresulting.template.TemplateProblem(2, TemplateCheck.LINE_FIELD,
+                                "resultLabel", "Expected label", "Sent label", day))));
+
+        assertThat(problem.getStatus()).isEqualTo(400);
+        assertThat(problem.getType()).hasToString("about:blank");
+        assertThat(problem.getProperties()).containsEntry("code", "TEMPLATE_INVALID");
+        assertThat(problem.getProperties().get("templateProblems")).asInstanceOf(list(TemplateProblem.class)).containsExactly(
+                new TemplateProblem(0, uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateCheck.NOT_BULK_RESULT,
+                        "resultDefinitionId", null, "d0000000-0000-4000-8000-000000000001", day),
+                new TemplateProblem(2, uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateCheck.TEMPLATE_LINK,
+                        "childLineIds[0]", null, "d0000000-0000-4000-8000-000000000002", day),
+                new TemplateProblem(2, uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateCheck.LINE_FIELD,
+                        "resultLabel", "Expected label", "Sent label", day));
+    }
+
+    @Test
+    void an_aecb_refusal_should_be_400_aecb_not_supported_naming_the_lines_without_values_in_its_detail() {
+        final ProblemDetail problem = handler.templateRefused(new TemplateRefusedException(
+                TemplateRefusedException.Code.AECB_NOT_SUPPORTED, List.of(
+                        new uk.gov.hmcts.cp.bulkresulting.template.TemplateProblem(1,
+                                TemplateCheck.NEXT_HEARING_RESULT, "shortCode", "AECB", "AECB",
+                                LocalDate.of(2026, 12, 1)))));
+
+        assertThat(problem.getStatus()).isEqualTo(400);
+        assertThat(problem.getProperties()).containsEntry("code", "AECB_NOT_SUPPORTED");
+        assertThat(problem.getProperties().get("templateProblems")).asInstanceOf(list(TemplateProblem.class)).hasSize(1);
+        assertThat(problem.getDetail()).doesNotContain("AECB");
     }
 }

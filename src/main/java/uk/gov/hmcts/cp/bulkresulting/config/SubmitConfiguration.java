@@ -13,6 +13,7 @@ import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBatchStore;
 import uk.gov.hmcts.cp.bulkresulting.cp.CpHttpClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ListingClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.NotepadDefinitionsClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.UsersGroupsProfileClient;
 import uk.gov.hmcts.cp.bulkresulting.search.BoundedParallel;
@@ -22,7 +23,9 @@ import uk.gov.hmcts.cp.bulkresulting.submit.StoredBatchSubmissionService;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.Hearings;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitterProfiles;
+import uk.gov.hmcts.cp.bulkresulting.template.TemplateChecker;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
+import uk.gov.hmcts.cp.bulkresulting.template.port.TemplateCheckRecorder;
 
 /**
  * Wires the batch submit (003) from the bound {@code bulkresulting.*} settings. The submit's bulk
@@ -37,10 +40,12 @@ public class SubmitConfiguration {
      * The template check mode in force, parsed and logged at start-up; an unknown value stops it.
      *
      * @param properties the settings
+     * @param recorder   the template check recorder, told the mode once
      * @return the mode
      */
     @Bean
-    public TemplateValidationMode templateValidationMode(final BulkResultingProperties properties) {
+    public TemplateValidationMode templateValidationMode(final BulkResultingProperties properties,
+                                                         final TemplateCheckRecorder recorder) {
         final TemplateValidationMode mode = TemplateValidationMode.fromValue(properties.templateValidation().mode());
         LOGGER.info("Template check mode in force: {}", mode.value());
         return mode;
@@ -87,6 +92,24 @@ public class SubmitConfiguration {
     }
 
     /**
+     * The template checks (FR-012 to FR-018), reading reference data's result definitions and notepad
+     * definitions as the submitter, the notepad reads bounded as the other parallel reads are.
+     *
+     * @param http       the Common Platform HTTP client
+     * @param executor   the executor for parallel reads
+     * @param recorder   where {@code log-only} differences go
+     * @param properties the settings
+     * @return the checker
+     */
+    @Bean
+    public TemplateChecker templateChecker(final CpHttpClient http, final ExecutorService executor,
+                                           final TemplateCheckRecorder recorder,
+                                           final BulkResultingProperties properties) {
+        return new TemplateChecker(new ReferenceDataClient(http), new NotepadDefinitionsClient(http), recorder,
+                new BoundedParallel(executor, properties.cp().parallelism()));
+    }
+
+    /**
      * The batch store's submit side.
      *
      * @param jdbcClient         the JDBC client
@@ -107,6 +130,7 @@ public class SubmitConfiguration {
      *
      * @param reads      the Common Platform reads
      * @param store      the batch store
+     * @param templates  the template checks
      * @param executor   the executor for parallel reads
      * @param mode       the template check mode in force
      * @param properties the settings
@@ -115,10 +139,11 @@ public class SubmitConfiguration {
     @Bean
     @ConditionalOnProperty(prefix = "bulkresulting.submit", name = "enabled", havingValue = "true")
     public BatchSubmissionService batchSubmissionService(final StoredBatchSubmissionService.Reads reads,
-                                                         final BatchStore store, final ExecutorService executor,
+                                                         final BatchStore store, final TemplateChecker templates,
+                                                         final ExecutorService executor,
                                                          final TemplateValidationMode mode,
                                                          final BulkResultingProperties properties) {
-        return new StoredBatchSubmissionService(reads, store,
+        return new StoredBatchSubmissionService(reads, store, templates,
                 new BoundedParallel(executor, properties.cp().parallelism()),
                 new StoredBatchSubmissionService.Settings(properties.search().maxBatchSize(), mode));
     }

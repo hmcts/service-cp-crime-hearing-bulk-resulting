@@ -144,6 +144,12 @@ class BulkJourneyIT {
                     {"id": "%s", "offences": [{"id": "%s"}]},
                     {"id": "%s", "offences": [{"id": "%s"}]}]}]}}"""
                 .formatted(HEARING, COURT_CENTRE, DAY, CASE, DEFENDANT_A, OFFENCE_A, DEFENDANT_B, OFFENCE_B))));
+        // The submit's template step (003 FR-012 to FR-018): the WDN line's result definition on the day.
+        WIREMOCK.stubFor(get(urlPathEqualTo("/referencedata-query-api/query/api/rest/referencedata/result-definitions"))
+                .atPriority(1).willReturn(okJson("""
+                {"resultDefinitions": [{"id": "20000000-0000-4000-8000-000000000001", "shortCode": "WDN",
+                  "label": "Synthetic withdrawn", "level": "O", "category": "F", "financial": "N",
+                  "resultDefinitionGroup": "Enforcement,BulkResulting"}]}""")));
         WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).atPriority(1)
                 .withQueryParam("originalText", equalTo("WDN")).willReturn(okJson(PipelineRows.DEFINITIONS)));
         WIREMOCK.stubFor(post(urlPathMatching(COMMANDS + "(/.*)?")).atPriority(1)

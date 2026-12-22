@@ -26,6 +26,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.HearingCheckRefusedException;
 import uk.gov.hmcts.cp.bulkresulting.submit.NoHearingsTakenException;
 import uk.gov.hmcts.cp.bulkresulting.submit.SubmitRequestRefusedException;
 import uk.gov.hmcts.cp.bulkresulting.submit.SubmitterProfileException;
+import uk.gov.hmcts.cp.bulkresulting.template.TemplateRefusedException;
 
 /**
  * Maps failures to RFC 9457 problem details. Each carries a machine-readable {@code code}.
@@ -110,6 +111,17 @@ public class ProblemDetailsHandler {
         final ProblemDetail problem = problem(HttpStatus.BAD_REQUEST, exception.getCode(), exception.getMessage());
         problem.setProperty(HEARING_IDS, exception.getHearingIds());
         return problem;
+    }
+
+    /**
+     * The template refused the submit. Seam until T025.
+     *
+     * @param exception the failure
+     * @return 501
+     */
+    @ExceptionHandler(TemplateRefusedException.class)
+    public ProblemDetail templateRefused(final TemplateRefusedException exception) {
+        return problem(HttpStatus.NOT_IMPLEMENTED, "NOT_IMPLEMENTED", "The template refusal is not mapped yet");
     }
 
     /**

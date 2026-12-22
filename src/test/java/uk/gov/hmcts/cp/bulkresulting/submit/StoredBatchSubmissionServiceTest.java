@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -40,6 +41,10 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.BulkListings;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.CourtCentres;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.Hearings;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitterProfiles;
+import uk.gov.hmcts.cp.bulkresulting.template.TemplateCheck;
+import uk.gov.hmcts.cp.bulkresulting.template.TemplateChecker;
+import uk.gov.hmcts.cp.bulkresulting.template.TemplateProblem;
+import uk.gov.hmcts.cp.bulkresulting.template.TemplateRefusedException;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
 
 @DisplayName("Batch submit (003 FR-001 to FR-011, FR-020 to FR-024)")
@@ -64,9 +69,10 @@ class StoredBatchSubmissionServiceTest {
     private final BulkBusinessTypes businessTypes = mock(BulkBusinessTypes.class);
     private final BulkListings listings = mock(BulkListings.class);
     private final BatchStore store = mock(BatchStore.class);
+    private final TemplateChecker templates = mock(TemplateChecker.class);
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final StoredBatchSubmissionService service = new StoredBatchSubmissionService(
-            new StoredBatchSubmissionService.Reads(profiles, courts, hearings, businessTypes, listings), store,
+            new StoredBatchSubmissionService.Reads(profiles, courts, hearings, businessTypes, listings), store, templates,
             new BoundedParallel(executor, 2), new StoredBatchSubmissionService.Settings(2, TemplateValidationMode.LOG_ONLY));
 
     /** By default the court has an OU code and both hearings are listed in an {@code ENF} session. */
@@ -542,6 +548,67 @@ class StoredBatchSubmissionServiceTest {
 
             assertThat(service.submit(CALLER, submission(bulkId, List.of(H1, H2))).takenCount()).isEqualTo(2);
             verify(listings).listed(OU_CODE, DAY, "ENF_NEW", CALLER);
+        }
+    }
+
+    @Nested
+    @DisplayName("The template, step 10, after the telemetry reference and the business type (FR-012 to FR-019)")
+    class Template {
+
+        private UUID readyToSubmit(final UUID bulkId) {
+            when(store.find(bulkId)).thenReturn(Optional.empty());
+            when(profiles.profile(CALLER)).thenReturn(CLERK);
+            hearingsFound();
+            when(store.take(any())).thenReturn(Optional.of(new SubmitResult.Accepted(bulkId, 2, List.of())));
+            return bulkId;
+        }
+
+        @Test
+        void submit_should_check_the_template_after_listing_and_before_the_take_with_the_mode_and_bulk_id() {
+            final UUID bulkId = readyToSubmit(UUID.randomUUID());
+            final Submission submission = submission(bulkId, List.of(H1, H2));
+
+            service.submit(CALLER, submission);
+
+            final InOrder order = inOrder(listings, templates, store);
+            order.verify(listings).listed(OU_CODE, DAY, ENF_AUTO, CALLER);
+            order.verify(templates).check(submission.template(), DAY, TemplateValidationMode.LOG_ONLY, bulkId, CALLER);
+            order.verify(store).take(any());
+        }
+
+        @Test
+        void submit_of_a_withheld_bulk_id_should_check_the_template_under_the_telemetry_reference() {
+            readyToSubmit(DEFENDANT);
+
+            service.submit(CALLER, submission(DEFENDANT, List.of(H1)));
+
+            final ArgumentCaptor<NewBatch> taken = ArgumentCaptor.forClass(NewBatch.class);
+            verify(store).take(taken.capture());
+            final UUID reference = taken.getValue().batchRef();
+            assertThat(reference).isNotNull();
+            verify(templates).check(List.of(wdn()), DAY, TemplateValidationMode.LOG_ONLY, reference, CALLER);
+        }
+
+        @Test
+        void submit_whose_template_is_refused_should_pass_the_refusal_on_and_take_nothing() {
+            final UUID bulkId = readyToSubmit(UUID.randomUUID());
+            final TemplateRefusedException refused = new TemplateRefusedException(
+                    TemplateRefusedException.Code.TEMPLATE_INVALID, List.of(new TemplateProblem(0,
+                    TemplateCheck.NOT_BULK_RESULT, "resultDefinitionId", null, null, DAY)));
+            doThrow(refused).when(templates).check(any(), any(), any(), any(), any());
+
+            assertThatThrownBy(() -> service.submit(CALLER, submission(bulkId, List.of(H1, H2)))).isSameAs(refused);
+            verify(store, never()).take(any());
+        }
+
+        @Test
+        void submit_refused_by_a_hearing_check_should_not_check_the_template() {
+            final UUID bulkId = readyToSubmit(UUID.randomUUID());
+            when(listings.listed(eq(OU_CODE), eq(DAY), eq(ENF), any())).thenReturn(new ListedHearings(Set.of(), false));
+
+            assertThatThrownBy(() -> service.submit(CALLER, submission(bulkId, List.of(H1, H2))))
+                    .isInstanceOf(HearingCheckRefusedException.class);
+            verifyNoInteractions(templates);
         }
     }
 }
