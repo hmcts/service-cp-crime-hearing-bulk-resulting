@@ -338,7 +338,12 @@ submit, in each mode, a template that breaks each check.
   stored on any refusal). Seams: `TemplateChecker.java` returning no problem,
   `{main}/template/port/TemplateCheckRecorder.java`, `TemplateDifference.java`,
   `TemplateRefusedException.java` (codes `AECB_NOT_SUPPORTED`, `TEMPLATE_INVALID`),
-  `{main}/telemetry/TemplateCheckMetrics.java` doing nothing
+  `{main}/telemetry/TemplateCheckMetrics.java` doing nothing.
+  Carried into T024 from the gate rounds on T014 to T023: (1) the order problems are listed in is
+  decided here, and stated in the test: `TemplateCheck` follows the contract enum order
+  (`NOT_BULK_RESULT` … `STRUCTURE`), while this entry and the plan say line order then check order;
+  (2) whether read 1's `excludedFromResults` is also passed into `StructureCheck` (today exclusion
+  is judged from read 2 and the parent's child entry only), which changes its signature
 - [ ] T025 [US3] Green: `TemplateChecker`; `StoredBatchSubmissionService` step 10 after the
   telemetry reference; `ProblemDetailsHandler` answers `TemplateRefusalProblem`;
   `TemplateCheckMetrics`; `ServiceConfiguration` wires it `@ConditionalOnMissingBean`, with
@@ -350,7 +355,16 @@ submit, in each mode, a template that breaks each check.
   `parity/boundaries.json` with the plan's boundary cases; every fixture 202 in `enforce` and its
   stored template equal to the fixture's; every boundary case its expected outcome. A fixture that
   contradicts a rule changes the rule and is recorded as a plan amendment. If it passes on its first
-  run it is recorded as a pin of code built
+  run it is recorded as a pin of code built.
+  Carried into T026 from the gate rounds on T014 to T023: (1) the fixtures must show whether
+  reference data sends a `FIXL`, `FIXLM` or `DURATION` one-of child; `PromptPart` carries no fixed
+  list and no duration units, so such a child is always refused in `enforce` today, and if one is
+  sent, `fixedList` and the units are added to `PromptPart` test-first; (2) whether reference data
+  sends `ONEOF` or `HCROOM` only as a `componentType`, which the notepad parse does not read (it
+  recognises them by the choice's `type`); if so the parse reads that field, test-first; (3) whether
+  any `oneOf` or `atleastOneOf` rule relies on a child's `childResultCodes`, which no check reads
+  today (kept in `NotepadDefinition.ChildDefinition` for this question only); (4) several separate
+  one-of groups under one definition are judged together as one set per rule type
 
 **Checkpoint**: a template is applied only when reference data defines it for the date, in every
 mode the bulk guards and AECB hold, and the hearing UI's own lines pass in `enforce`.
