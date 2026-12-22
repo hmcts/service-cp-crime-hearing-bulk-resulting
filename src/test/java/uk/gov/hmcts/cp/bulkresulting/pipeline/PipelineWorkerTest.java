@@ -775,7 +775,9 @@ class PipelineWorkerTest {
 
             verify(rows).finishSuccess(unread, 3, DAY);
             verify(observer, never()).writeLost();
-            assertThat(logs).as("the run is logged as SUCCESS").anyMatch(line -> line.contains("result=SUCCESS"));
+            assertThat(logs).as("the run is logged as SUCCESS, never with who shared it")
+                    .anyMatch(line -> line.contains("result=SUCCESS"))
+                    .noneMatch(line -> line.contains(SUBMITTER.toString()));
             verifyNoInteractions(commands);
         }
 

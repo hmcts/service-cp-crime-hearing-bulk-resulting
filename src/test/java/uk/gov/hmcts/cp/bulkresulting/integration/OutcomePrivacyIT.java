@@ -62,8 +62,9 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
  * answering with a sharer's name or a refusal body. No stored column, failure detail, log line (at any
  * level of the service's loggers, MDC and arguments included) or metric tag holds any of them; the
  * defendant id is stored only in the kept event's {@code correlation_id}, {@code defendant_id} and, for
- * an attendance only, {@code payload_defendant_id}; a sharer's id (another sharer's, the STATE "207" read's own-line sharer or
- * the submitter on a share success) only in the row's {@code shared_by}, never logged. Every
+ * an attendance only, {@code payload_defendant_id}; another sharer's id (SHARED_ELSEWHERE) or the batch's
+ * submitter (every SUCCESS, the STATE "207" read's included, never the line's sharer) only in the row's
+ * {@code shared_by}, never logged. Every
  * fixture is synthetic: the names below are invented markers, not people.
  */
 @Testcontainers
@@ -458,6 +459,10 @@ class OutcomePrivacyIT {
                 .containsEntry("shared_by", SHARER.toString());
         assertThat(row(own)).as("this batch's line: SUCCESS with the submitter stored, not the line's sharer")
                 .containsEntry(STATUS, "SUCCESS").containsEntry("shared_by", PipelineRows.USER.toString());
+        assertThat(String.join("\n", logs)).as("the submitter's id, now in shared_by, is never logged")
+                .doesNotContain(PipelineRows.USER.toString());
+        assertThat(String.join("\n", metricTags())).as("the submitter's id is never a metric tag")
+                .doesNotContain(PipelineRows.USER.toString());
         assertThat(row(refused)).containsEntry(STATUS, "TECHNICAL_FAILURE")
                 .containsEntry(FAILURE_CODE, "REQUEST_REJECTED");
         assertThat(String.join("\n", logs)).as("the failed read is logged").contains("query failed");
