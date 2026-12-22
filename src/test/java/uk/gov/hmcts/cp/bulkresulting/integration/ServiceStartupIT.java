@@ -8,14 +8,17 @@ import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.zaxxer.hikari.HikariDataSource;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -47,6 +50,8 @@ class ServiceStartupIT {
 
     @LocalServerPort
     private int port;
+    @Autowired
+    private DataSource dataSource;
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -74,6 +79,12 @@ class ServiceStartupIT {
             request.header("CJSCPPUID", user);
         }
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void the_connection_pool_should_hold_twenty_connections_by_default() {
+        assertThat(dataSource).isInstanceOf(HikariDataSource.class);
+        assertThat(((HikariDataSource) dataSource).getMaximumPoolSize()).isEqualTo(20);
     }
 
     @Test

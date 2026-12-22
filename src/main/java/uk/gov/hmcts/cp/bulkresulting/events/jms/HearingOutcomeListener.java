@@ -6,6 +6,8 @@ import jakarta.jms.TextMessage;
 import java.time.Duration;
 import org.springframework.jms.annotation.JmsListener;
 import uk.gov.hmcts.cp.bulkresulting.events.EventIntake;
+import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpTerminationPoints;
+import uk.gov.hmcts.cp.bulkresulting.events.port.TerminationPoints;
 
 /**
  * The listener on hearing's public events: one shared durable subscription, no client id, selected
@@ -27,16 +29,30 @@ public class HearingOutcomeListener {
 
     private final EventIntake intake;
     private final RedeliveryPause pause;
+    private final TerminationPoints terminationPoints;
 
     /**
-     * Creates the listener.
+     * Creates the listener, with no termination points.
      *
      * @param intake the intake
      * @param pause  the pause before a rethrow
      */
     public HearingOutcomeListener(final EventIntake intake, final RedeliveryPause pause) {
+        this(intake, pause, new NoOpTerminationPoints());
+    }
+
+    /**
+     * Creates the listener.
+     *
+     * @param intake            the intake
+     * @param pause             the pause before a rethrow
+     * @param terminationPoints told once an event is taken and before its message is acknowledged
+     */
+    public HearingOutcomeListener(final EventIntake intake, final RedeliveryPause pause,
+                                  final TerminationPoints terminationPoints) {
         this.intake = intake;
         this.pause = pause;
+        this.terminationPoints = terminationPoints;
     }
 
     /**
@@ -59,6 +75,7 @@ public class HearingOutcomeListener {
             pause.before(message.getIntProperty("JMSXDeliveryCount"));
             throw new ListenerFailureException(eventName, notKept);
         }
+        terminationPoints.reached(TerminationPoints.Point.AFTER_RECEIPT_BEFORE_ACKNOWLEDGEMENT);
     }
 
     /** Waits min(2^deliveryCount s, cap) before a failed message is thrown back to the broker. */

@@ -1,0 +1,41 @@
+package uk.gov.hmcts.cp.bulkresulting.batch;
+
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+/**
+ * The two locks every final move takes, in 004's order, before its compare-and-set: the batch
+ * {@code FOR UPDATE}, then the row's slot {@code FOR UPDATE} if it holds one. Kept in one place for
+ * 004's worker and 005's outcome events.
+ */
+final class BatchLocks {
+
+    private BatchLocks() {
+    }
+
+    /**
+     * Locks the batch.
+     *
+     * @param jdbcClient the JDBC client, in the caller's transaction
+     * @param bulkId     the batch
+     */
+    /* default */ static void lockBatch(final JdbcClient jdbcClient, final UUID bulkId) {
+        jdbcClient.sql("SELECT bulk_id FROM bulk_resulting WHERE bulk_id = :bulkId FOR UPDATE")
+                .param("bulkId", bulkId).query(UUID.class).single();
+    }
+
+    /**
+     * Locks the row's slot, after the batch.
+     *
+     * @param jdbcClient the JDBC client, in the caller's transaction
+     * @param bulkId     the batch
+     * @param hearingId  the hearing
+     * @return whether the row holds a slot, now locked
+     */
+    /* default */ static boolean lockSlot(final JdbcClient jdbcClient, final UUID bulkId, final UUID hearingId) {
+        return jdbcClient.sql("""
+                        SELECT token_id FROM bulk_inflight
+                        WHERE bulk_id = :bulkId AND hearing_id = :hearingId FOR UPDATE""")
+                .param("bulkId", bulkId).param("hearingId", hearingId).query(Integer.class).optional().isPresent();
+    }
+}

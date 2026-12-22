@@ -92,7 +92,7 @@ Flyway: **V4**.
   date, `bulkId`, template line count) and the writes: `record(Decision)` (slot, row
   compare-and-set, ownership record, roll-up, through 004's `pipeline.port` ports `InflightSlots`,
   `HearingRows`, `DraftOwners` and `BatchRollup`), `markApplied(reason)`, `keepWaiting(reason)` and
-  `claimForRead()`. `KeptEventStore.countFailure(eventKey, kind)` runs in its own transaction. The
+  `claimForRead()`. `KeptEventStore.countFailure(eventKey, claimToken)` runs in its own transaction, counting only while the read claim it held still holds the event (or, with none, while the event is due: no live claim, and no wait or back-off another application wrote since). The
   JDBC adapter implements both with a `TransactionTemplate`; the core imports neither JDBC nor
   Spring transaction types.
 - **Applying** (FR-009 to FR-019). After the receipt commits, the event key is handed to a bounded
@@ -100,7 +100,11 @@ Flyway: **V4**.
   table are in [data-model.md](data-model.md). Lock order: kept event → batch (final changes only)
   → slot → hearing row → ownership record (004's order, kept event first). The hearing row changes
   by compare-and-set on `row_version`; a lost one is re-read and judged again (up to 5 times). A
-  deadlock or serialisation failure is retried (3 times) before counting. Every change clears the
+  deadlock or serialisation failure is retried (3 times), and a lock wait past the transaction's
+  `lock_timeout` (2 s, `bulkresulting.events.lock-timeout`) once, before counting. Each of 005's
+  transactions (the receipt, the application, the read claim, the recording with the read's answer and
+  the failure count) sets `lock_timeout` and `idle_in_transaction_session_timeout` (10 s,
+  `bulkresulting.events.idle-in-transaction-timeout`) transaction-local, in one statement, first. Every change clears the
   claim, so a confirmation leaves the row due now and unclaimed, and the worker that held it loses
   its own compare-and-set and writes nothing (004 row contract).
 - **The send boundary with 004** (FR-013, SC-008, US1 sc 6, US3 sc 4). 004's row contract (Send
@@ -373,9 +377,155 @@ after a failed application rolls back and before the count is written (not count
 
 **Test 35** (`OutcomeConcurrencyIT`): 004's poller and workers run against WireMock while events
 are delivered and the hearing rows are changed as 006 writes them (expired-wait UNCONFIRMED,
-resume, give-up) per 004's row contract, on one batch, with two instances; asserts no lost change,
+resume, give-up) per 004's row contract and in 006's lock order (give-up: batch, slot, row, roll-up;
+UNCONFIRMED move: slot, row), on one batch, with two instances, plus one row whose give-up races its
+share success with no hold-back (either may win; it ends SUCCESS); asserts no lost change,
 no deadlock, counts equal to the rows, and an answer for defendant 1 judged while the row moved to
 defendant 2 leaves the row unchanged. The same run with 006's own job is 006's joint test.
+
+## As built
+
+Decisions taken while building, and where the build differs from the wording above. Each is in
+tasks.md against the task that made it.
+
+- **Draft ownership** (decided 19 Dec 2026). Recorded only once hearing's draft-saved confirms bulk's
+  own save (rule 9). This feature is the only writer of `bulk_draft_owner`; 004's resume claim and
+  006 read it. A save applied whose draft-saved never arrives records nothing: the row goes
+  UNCONFIRMED (006) and stays hidden from bulk search while its draft is unrecorded (fail closed). No
+  looser "version and line ids match" rule is added.
+- **An earlier attempt's late draft-saved records ownership and confirms the resent save** (21 Dec
+  2026, replacing the same day's "records no ownership"). That rule assumed a later attempt's read
+  rewrites `version_read`; none does: a resumed attempt keeps `version_read` and `read_targets` and a
+  save never confirmed is resent at the same version (006, decided 21 Dec 2026). So `version_read` + 1
+  names the earlier save's draft, and recording nothing left a row whose resend hearing refused (VERSION
+  101) parked and hidden although bulk wrote the draft. It is judged as the current attempt's
+  draft-saved would be; a row still at its resent save, waiting or parked CONFLICT_PENDING by that
+  resend's 101 or 102, is confirmed (step DRAFT_SAVED); any other park stays. Only attempt 1 counts as
+  an earlier attempt (006 resumes at most once). Trade-off accepted: after a clerk's later save the
+  unparked row may send attendance before its share is refused 102 and parks again; ownership stays
+  correct and `first_unconfirmed_at` is kept. data-model rules 9 and 10, FR-014, FR-015 and US4 sc 4 say so.
+- **A late success clears `shared_by` and `shared_at`** (decided 21 Dec 2026). A late success on a
+  SHARED_ELSEWHERE row makes it SUCCESS with no sharer and no shared time (data-model's row updated).
+- **The public roll-up entry `OutcomeRollup`** (`batch`). 004's `BatchRollup` stays package-private
+  and unchanged; `OutcomeRollup` locks the batch, then the row's slot (through `BatchLocks`, the same
+  SQL and order as 004's `finalMove`), and after the caller's compare-and-set frees the slot and rolls
+  the batch up by 004's rule, unbounded (the applying transaction has no claim deadline). 004's send
+  path is untouched.
+- **The observer default and `OTHER_EVENT`**. `OutcomeEventObserver` has every method of 007's
+  hook-calls.md as a no-op default; `NoOpOutcomeEventObserver` is bound by
+  `OutcomeEventsDefaultsAutoConfiguration` under `@ConditionalOnMissingBean`, so 007's bean replaces
+  it. `messageReceived` is told a bounded name: one of the six, else `EventIntake.OTHER_EVENT`
+  (`other`), as 007's tag expects.
+- **The read claim is taken in its own short transaction, after judging** (a deviation from the
+  wording of STATE "207" above, where the judging transaction takes it). `applyOnce` judges, writes
+  nothing and returns `NEEDS_READ`; `claimForRead` then claims in a short transaction of its own, only
+  while the event is RECEIVED and due (no live claim, back-off or wait). The effect the plan wants is kept: no
+  transaction spans the read, one read per claim, and the recording re-judges the row as it then
+  stands, only while the event still holds that claim's token. The claim also needs the row still to
+  need the read (not final, not parked ALL_TARGETS_SHARED_PENDING); when the row settled after judging,
+  no claim is taken and the applier judges the event again (`ROW_FINAL`), with no read and nothing counted.
+- **The receipt is kept in its own short transaction** (it was an auto-committed insert), so the
+  `BEFORE_RECEIPT_COMMIT` point exists; an event kept in ERROR has its row and batch read in that
+  transaction for its log line, and only such an event.
+- **The `TerminationPoints` port**, with a no-op default (`NoOpTerminationPoints`, bound under
+  `@ConditionalOnMissingBean`), names six points: `BEFORE_RECEIPT_COMMIT`,
+  `AFTER_RECEIPT_BEFORE_ACKNOWLEDGEMENT`, `DURING_APPLICATION`, `AFTER_SHARED_READ`,
+  `AFTER_APPLICATION_COMMIT` and `BEFORE_FAILURE_COUNT`. Production binds the no-op; only
+  `OutcomeResilienceIT` supplies a bean, which stops the instance at the named point. A seventh,
+  `BEFORE_RECORDING_COMPARE_AND_SET` (a STATE "207" recording's row read, its compare-and-set not yet
+  made), is a pause point for tests only: `SharedReadIT` pauses there to move the row and show the
+  recording lose its compare-and-set and record again with the same answer.
+- **The read-claim start-up check**. `OutcomeEventsConfiguration.requireReadClaim` refuses start-up
+  unless `bulkresulting.events.read-claim` exceeds 004's connect plus read timeout, so a claim outlasts
+  one read.
+- **Logging** (FR-010, FR-025). Each outcome is logged once, after its transaction commits, by
+  `OutcomeLogLine`: `Kept event applied` or `Kept event waiting` at INFO, `Kept event in ERROR` at WARN
+  (at receipt, from the rules, or `FAILED_REPEATEDLY` at the limit). The MDC holds `eventName`,
+  `eventId`, `bulkId` (or `batchRef` alone where it is withheld), `hearingId`, `step`, `attempt`,
+  `commandRef`, `fromStatus`, `toStatus`, `failureCode`, and `hearingErrorType` and `hearingErrorCode`
+  only for a mapped pair. `commandRef` (004 FR-043; 004 has not built a `CommandRef` type, so its form is
+  built here) is written only where it differs from the correlation id as received: an attendance
+  (the defendant replaced by its position among the defendants read) or any command of a withheld
+  batch. For a save or share of a batch whose bulkId is shown it would be the correlation id as
+  received, which FR-025 forbids, so that line carries its parts instead. The message interpolates the
+  event's name and the kept event's bounded reason, as before; the in-ERROR text is one constant,
+  `OutcomeLogLine.IN_ERROR`, for both stores. The applier's own `counted as failed` line stays WARN
+  below the limit and is INFO once the count makes the event ERROR, so an event ending ERROR has one
+  WARN line, the store's, which names it (FR-010). A count that finds the event no longer RECEIVED
+  (`KeptEventStore.SETTLED`) is logged at INFO as `Kept event failure not counted, the event is already
+  settled`, as one another application holds (`NOT_COUNTED`) is, never as counted. An event kept in ERROR at receipt has its row and
+  batch read by a second statement in the receipt's transaction; if that read fails the receipt rolls
+  back and the broker redelivers (fail closed, accepted). The logged `toStatus` of a confirmation is
+  worked out in Java (UNCONFIRMED becomes IN_PROGRESS) beside the same rule in the confirmation's SQL;
+  the confirmations do not return the status written. `JdbcOutcomeTransactionsIT` pins the two
+  copies together: a save and an attendance confirmed on an UNCONFIRMED row log `toStatus`
+  IN_PROGRESS, equal to the status stored, and the waiting, ownership, late-success and
+  shared-elsewhere lines each have their level, message and statuses pinned. `Decision.Error` is built by no rule at
+  application today (events reach ERROR at receipt or by the failure count), and its arm is kept for
+  the exhaustive switch and pinned by `JdbcOutcomeTransactionsIT`.
+- **The bounded applier** (21 Dec 2026, PR review). `EventIntake` hands a kept event with no receipt
+  error to `ApplierWorkers` once its receipt has committed, and returns, so the listener thread
+  acknowledges without waiting on the application or its STATE "207" read. The workers are
+  `applier-parallelism` threads (default 4) over a bounded queue of `applier-queue-capacity`
+  (`BULK_EVENTS_APPLIER_QUEUE_CAPACITY`, default 1000, ≥ 1). A hand-off they refuse (queue full, or
+  stopping) leaves the event RECEIVED and due for the sweep, with one WARN a minute naming the event
+  only (DEBUG between); an application that throws is logged at WARN with the event name and the
+  exception's class name only. The sweep runs on its own one-thread scheduler beside the workers, so an
+  instance runs up to `applier-parallelism` + 1 applications at once. Events for one row may now be
+  applied in parallel and in any order; `FOR UPDATE SKIP LOCKED`, the row's compare-and-set and
+  re-judging already cover that, and no ordering is added. On shutdown the workers, a `SmartLifecycle`
+  one phase below the JMS listener registry, stop after the listener: they take no more, drop the
+  applications still queued (logging how many at INFO, counts only) and wait only for those under way, for
+  up to 004's connect plus read timeout plus 10 s, while the data source and the HTTP client are still
+  there; anything not applied stays RECEIVED for the sweep. Application lag (publication to the application's
+  commit) is now distinct from intake lag (publication to the receipt, what `messageReceived` is told):
+  it adds the queue wait, and the sweep interval for an event the workers refused.
+- **Final review fixes** (21 Dec 2026, PR review; tasks.md T025).
+  - *The sweep's own scheduler.* With `spring.threads.virtual.enabled`, Boot's `SimpleAsyncTaskScheduler`
+    runs every fixed-delay `@Scheduled` task on its one scheduler thread, one after another (checked
+    against Spring Framework 7.1.0 and Boot 4.1.2), so a sweep held in STATE "207" reads held back 004's
+    pipeline poller. The sweep is scheduled on `outcomeEventSweepScheduler`, a one-thread
+    `ThreadPoolTaskScheduler` declared `defaultCandidate = false`, so Boot's scheduler stays in place
+    and the poller's scheduling is unchanged. Its stop interrupts a sweep under way, which ends before its
+    next event.
+  - *A failing event does not end the sweep.* The sweep catches a `RuntimeException` per event and logs it
+    at WARN with the event name and the exception's class name only, as the intake's hand-off does; the
+    events after it are still applied. An `Error` is not caught.
+  - *The failure count commits whatever its log line reads.* The count's statement returns the row's
+    facts as stored; `read_targets` is parsed for the line only after the commit, and a value that cannot
+    be read leaves the targets out of the line (WARN, class name only) instead of rolling the count back.
+    The count is run again by `TransientLockRetry` like the other transactions.
+  - *The tokenless count is fenced by due state.* With no claim token the count matches only an event
+    still due (`next_apply_at <= now()`), as a tokenless application locks only a due event: it counts
+    the caller's own rolled-back failure or an expired claim, never a live claim, nor a wait or back-off
+    another application wrote since (no double count, no overwritten wait). The token branch is unchanged.
+  - *The receipt is bounded.* The receipt's transaction sets the lock and idle bounds too; a receipt
+    waiting on another's uncommitted receipt of the same key fails at `lock_timeout` and is thrown to the
+    listener, so the message is redelivered. It is not retried.
+  - *An interrupted 207 read is not an answer.* The applier checks the interrupt before the claim and
+    straight after the read: interrupted, it takes no claim or does not record the read's answer (which the
+    HTTP client gives as `Unavailable`); the event stays RECEIVED, the claim expires for the sweep, and
+    nothing is counted. 004's `PipelineQueryHttp` still logs that read as a dependency failure; it is
+    004's shared client and is left as it is.
+  - *The connection pool* is set explicitly: `spring.datasource.hikari.maximum-pool-size`
+    (`BULK_DB_MAX_POOL_SIZE`, default 20; Hikari's own default is 10), for 004's 10 pipeline workers,
+    005's 4 applier workers, its sweep and listener, and the requests. `connection-timeout` stays at
+    Hikari's 30 s.
+- **Open question for 007**: `finalChange` is told in the applying transaction before the roll-up,
+  which may still fail and roll that transaction back (the roll-up failure cases show it), so a bean
+  that records on the call would count a change that never committed. 007's bean either defers its
+  work to after commit (a transaction synchronisation) or the call moves after the roll-up; not
+  decided here, and nothing of 007 is built.
+- **`BulkJourneyIT` runs with `bulkresulting.pipeline.dispatch=unguarded`** until 006 supplies the
+  expired-wait pair (`on` refuses start-up while 004's default pair is in place); it waits for this
+  feature's outcome source to be active before the first poll, the half of `on`'s guard 005 owns. Once
+  006 lands, switch it to `on`.
+- **US2 sc 6 waits on 002's T038**. Production search binds `NoBulkDraftVersions` (every draft hides)
+  until 002 binds `JdbcBulkDraftVersions`; this branch's label checks use hearings with no draft, and
+  002's `SearchDraftIT` asserts the scenario once T038 lands, reading the ownership record written here.
+- **quickstart.md checked against the built behaviour** (T024): the local compose stack has no broker
+  (run one of your own), the event body is given inline (there is no fixture file), the tests wait for
+  the subscription to be active (there is no probe barrier), and the expected log line is named.
 
 ## Open points
 
@@ -413,6 +563,19 @@ defendant 2 leaves the row unchanged. The same run with 006's own job is 006's j
   of its own and waits until the row records the command or goes final (before 006 lands, a row
   whose answer never comes may never go final).
 - **Access rule** on `hearing.get-share-result-v2` must admit the bulk submitter (cross-team).
+- **Lock and idle bounds, no statement timeout** (decided 21 Dec 2026). Each of 005's transactions
+  (the receipt included, from the final review fixes) sets `lock_timeout` (2 s) and `idle_in_transaction_session_timeout` (10 s) transaction-local,
+  in one `set_config` statement run first; a value under 1 ms is refused at start-up, as PostgreSQL
+  would read `0ms` as no timeout. Unlike 004's worker, 005 sets no `statement_timeout`: it has no
+  claim deadline to keep, its statements are short single-row changes, and the 207 read runs outside
+  any transaction. The idle bound frees the batch and slot locks a frozen instance would otherwise hold
+  against 004 and 006. A transaction that loses a lock is run again whole (`TransientLockRetry`,
+  classified by the SQLSTATE on the cause chain): 40P01 and 40001 up to 3 times, 55P03 at most once,
+  after a short jittered pause; an interrupted pause stops with the last failure. Each try builds its
+  answer and log line afresh, and the log line and `AFTER_APPLICATION_COMMIT` follow the committed
+  try only. The observer calls stay inside the change's transaction, as 007's hook contract requires
+  (its meters are buffered until commit and its rows written under a savepoint), so a rolled-back try
+  leaves nothing of them. An interrupted application is left RECEIVED for the sweep, not counted.
 
 ## Complexity Tracking
 

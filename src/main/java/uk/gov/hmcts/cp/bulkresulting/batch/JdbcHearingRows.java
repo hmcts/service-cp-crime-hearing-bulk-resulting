@@ -394,25 +394,11 @@ public class JdbcHearingRows implements HearingRows {
      * Reads {@code read_targets}; a row with a step has been read and always has one, so a missing or
      * malformed value is a store fault. A row not yet read has none and is given no targets.
      */
-    @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
     private static ReadTargets readTargets(final String json) {
         if (json == null) {
             throw new IllegalStateException("A row that has been read has no read targets");
         }
-        final List<ReadTargets.CaseTargets> cases = new ArrayList<>();
-        for (final JsonNode caseNode : MAPPER.readTree(json)) {
-            final List<ReadTargets.DefendantTargets> defendants = new ArrayList<>();
-            for (final JsonNode defendant : caseNode.path("defendants")) {
-                final List<UUID> offences = new ArrayList<>();
-                defendant.path("offenceIds").forEach(offence -> offences.add(UUID.fromString(offence.asString())));
-                final JsonNode master = defendant.path("masterDefendantId");
-                defendants.add(new ReadTargets.DefendantTargets(
-                        UUID.fromString(defendant.path("defendantId").asString()),
-                        master.isString() ? UUID.fromString(master.asString()) : null, offences));
-            }
-            cases.add(new ReadTargets.CaseTargets(UUID.fromString(caseNode.path("caseId").asString()), defendants));
-        }
-        return new ReadTargets(cases);
+        return ReadTargetsJson.parse(json);
     }
 
     @Override
@@ -598,13 +584,9 @@ public class JdbcHearingRows implements HearingRows {
         return underClaim(row, false, bounds -> {
             final UUID bulkId = row.ref().bulkId();
             final UUID hearingId = row.ref().hearingId();
-            jdbcClient.sql("SELECT bulk_id FROM bulk_resulting WHERE bulk_id = :bulkId FOR UPDATE")
-                    .param(BULK_ID, bulkId).query(UUID.class).single();
+            BatchLocks.lockBatch(jdbcClient, bulkId);
             bounds.next();
-            final boolean heldSlot = jdbcClient.sql("""
-                            SELECT token_id FROM bulk_inflight
-                            WHERE bulk_id = :bulkId AND hearing_id = :hearingId FOR UPDATE""")
-                    .param(BULK_ID, bulkId).param(HEARING_ID, hearingId).query(Integer.class).optional().isPresent();
+            final boolean heldSlot = BatchLocks.lockSlot(jdbcClient, bulkId, hearingId);
             JdbcClient.StatementSpec update = jdbcClient.sql("UPDATE bulk_resulting_hearing SET " + set + """
 
                             next_attempt_at = NULL, inflight_slot = NULL, updated_at = now(),

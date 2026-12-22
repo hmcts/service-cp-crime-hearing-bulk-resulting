@@ -10,5 +10,10 @@
  * and the core never depends on it. {@code JdbcHearingRows} and {@code BatchRollup} tell 007's hook
  * ({@code PipelineObserver}) of each claim, each final move (the template pass's and the permission
  * sweep's included) and each roll-up that changes the batch, inside the transaction that made it.
+ * {@code OutcomeRollup} is the public entry through which 005's outcome events lock the batch and the
+ * row's slot, free the slot and roll the batch up in their own applying transaction, by
+ * {@code BatchRollup}'s rule and with 004's lock order ({@code BatchLocks}, shared with 004's final move).
+ * {@code ReadTargetsJson} is the one parser of a row's {@code read_targets}, used by 004's row store
+ * and 005's applying transaction.
  */
 package uk.gov.hmcts.cp.bulkresulting.batch;

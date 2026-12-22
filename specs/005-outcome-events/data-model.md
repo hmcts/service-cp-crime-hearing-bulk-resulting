@@ -103,7 +103,7 @@ offence titles, and any other field.
 | (none) | RECEIVED | The receipt commits | null |
 | RECEIVED | RECEIVED | The event names a command the row has not yet recorded as sent and the row is not final (FR-005); not a failure; `next_apply_at` + sweep interval | `AWAITING_COMMAND` |
 | RECEIVED | RECEIVED | A STATE "207" needs the shared-results read; `read_claim_token` set, `next_apply_at` + `read-claim` | `READ_CLAIMED` |
-| RECEIVED | RECEIVED | An application failed; `failure_count` + 1 below the limit; `next_apply_at` + sweep interval | `APPLY_FAILED` (or `DATABASE_UNAVAILABLE`) |
+| RECEIVED | RECEIVED | An application failed; `failure_count` + 1 below the limit; `next_apply_at` + sweep interval. Counted only while the failed application still holds the event: under its read claim's token, or with none while the event is due (never over a live claim, a wait or a back-off written since) | `APPLY_FAILED` (or `DATABASE_UNAVAILABLE`) |
 | RECEIVED | APPLIED | The application committed with a change to the row | `CHANGED` |
 | RECEIVED | APPLIED | Judged with no change | `NOT_AN_ANSWER`, `ROW_FINAL`, `ROW_PARKED`, `ROW_MOVED_ON`, `COMMAND_NOT_SENT`, `ALREADY_RECORDED` |
 | RECEIVED | ERROR | Payload missing a required field or malformed | `MALFORMED_PAYLOAD` |
@@ -142,7 +142,7 @@ payload that differs from the correlation id's makes it ERROR `PAYLOAD_MISMATCH`
 | `next_attempt_at` (due time) | V2 | no | `now()` on a confirmation; null on a move to final or UNCONFIRMED |
 | `inflight_slot` | V3 | yes | cleared when the slot is freed |
 | `failure_code`, `failure_detail` | V1 | yes | set per the outcome table; cleared on a confirmation and on a late success |
-| `shared_by`, `shared_at` | V1 | no | SHARED_ELSEWHERE from a STATE "207" read |
+| `shared_by`, `shared_at` | V1 | no | SHARED_ELSEWHERE from a STATE "207" read; cleared when a late success turns a SHARED_ELSEWHERE row SUCCESS (decided 21 Dec 2026) |
 | `first_unconfirmed_at`, `last_unconfirmed_at` | **V4** | yes | on every park or late move to UNCONFIRMED: `last` = now, `first` = now if null. Kept on a later confirmation |
 | `updated_at` | V1 | no | `now()` on every change this feature makes (004's row contract) |
 
@@ -171,8 +171,9 @@ Judged against the row as it stands in the applying transaction; the first match
 durable record shows it was sent (004's row contract, Send boundary and uncertain sends): the
 command `command_correlation_id` names while its step is that command's sent step (whatever the
 status), and an attendance whose id is `repeat_used_correlation_id`; in the current attempt, a save
-or attendance already recorded as confirmed; attempt 1's save once the row is in a later attempt;
-and a share of any attempt exactly when its id is in `share_correlation_ids` (004 appends it at the
+or attendance already recorded as confirmed; attempt 1's save once the row is in a later attempt
+(006 resumes a row at most once, so the later attempt is 2 and attempt 1, which always sent its save, is
+its only earlier attempt); and a share of any attempt exactly when its id is in `share_correlation_ids` (004 appends it at the
 share's (b) and removes it only when that share is shown not sent, so the array holds the shares
 that may have reached hearing).
 
@@ -180,14 +181,14 @@ that may have reached hearing).
 |---|---|---|
 | 1 | Required field missing or malformed | ERROR `MALFORMED_PAYLOAD` |
 | 2 | Payload hearing id, hearing day or defendant disagrees with the correlation id | ERROR `PAYLOAD_MISMATCH` |
-| 3 | The event does not answer the step named (table below) | APPLIED `NOT_AN_ANSWER` |
+| 3 | The event does not answer the step named (table below), or is an attendance answer for a defendant not among the row's `read_targets` once the row is read (bulk sends attendance only for a defendant it read) | APPLIED `NOT_AN_ANSWER` |
 | 4 | Not recorded as sent, and the row is final or parked | APPLIED `ROW_FINAL` / `ROW_PARKED` |
 | 5 | Not recorded as sent, and the row has moved past the command (earlier attempt, or earlier in the attempt's order save → each defendant's attendance in the order of `read_targets` → share), or `command_correlation_id` is the command's but its step no longer shows it sent (004 rolled an unsent try back) | APPLIED `ROW_MOVED_ON` / `COMMAND_NOT_SENT` |
 | 6 | Not recorded as sent, otherwise | stays RECEIVED `AWAITING_COMMAND`; the sweep judges it again |
 | 7 | Share success for a recorded share | SUCCESS (FR-016) unless already SUCCESS (`ALREADY_RECORDED`) |
 | 8 | STATE "207" for a recorded share | the 207 rule (below) |
-| 9 | Draft-saved for the recorded save | write the ownership record unless the row is SUCCESS or SHARED_ELSEWHERE, then rules 10 to 12 |
-| 10 | Row final or parked | APPLIED `ROW_FINAL` / `ROW_PARKED`, no row change |
+| 9 | Draft-saved for the recorded save | write the ownership record unless the row is SUCCESS or SHARED_ELSEWHERE, then rules 10 to 12. Attempt 1's save, on a row in its resumed attempt (one resume at most), is judged the same way, at the same version (`version_read` + 1); where the row is still at its own resent save (stepped back to READ and waiting by rule 11's statuses; or at DRAFT_SENT under this attempt's save id, waiting, or parked CONFLICT_PENDING by that resend's VERSION 101 or 102), it is the save confirmation of the outcome table (step DRAFT_SAVED), since hearing refused the resend only because the earlier save had landed; any other park stays parked |
+| 10 | Row final or parked | APPLIED `ROW_FINAL` / `ROW_PARKED`, no row change (except rule 9's confirmation of a resent save parked CONFLICT_PENDING) |
 | 11 | Row waiting on this command: IN_PROGRESS, or UNCONFIRMED with no park code; step is the command's sent step (for attendance, `pending_defendant_id` is this defendant); `command_correlation_id` is the command's | apply the outcome table |
 | 12 | Otherwise (answer already recorded, row moved on) | APPLIED `ROW_MOVED_ON` |
 
@@ -291,6 +292,18 @@ ON CONFLICT (hearing_id, hearing_day) DO UPDATE
 
 `version_written` = the row's `version_read` + 1 (the save's version).
 
+An earlier attempt's draft-saved, answered once the row is in a later attempt, writes the record at the
+same version: a resumed attempt never reads the draft again (006, decided 21 Dec 2026: a resume
+restarts at the step where the row stopped, and a save never confirmed is resent by stepping back to
+READ in a new attempt, keeping `version_read` and `read_targets`), so `version_read` is never
+rewritten and `version_read` + 1 names exactly the draft the earlier save wrote. Every save the row
+sends is made at `version_read`, so hearing accepts at most one of them.
+
+Accepted trade-off of unparking a resent save's CONFLICT_PENDING: if a clerk saved the draft after
+attempt 1's save landed, the row confirmed by attempt 1's draft-saved may send attendance before its
+share is refused 102 and parks again. Ownership stays correct (the record names `version_read` + 1,
+and search's exact-version check hides the clerk's newer draft), and `first_unconfirmed_at` is kept.
+
 ## `bulk_resulting` (batch)
 
 Read at intake (status, hearing date) and at the 207 read (submitter `created_by`, template line
@@ -306,8 +319,12 @@ change. A REFUSED batch is never read past intake and never rolled up.
 | `bulkresulting.events.max-failed-applications` | `BULK_EVENTS_MAX_FAILED_APPLICATIONS` | `5` | ≥ 1 |
 | `bulkresulting.events.sweep-batch-size` | `BULK_EVENTS_SWEEP_BATCH_SIZE` | `100` | ≥ 1 |
 | `bulkresulting.events.applier-parallelism` | `BULK_EVENTS_APPLIER_PARALLELISM` | `4` | ≥ 1 |
+| `bulkresulting.events.applier-queue-capacity` | `BULK_EVENTS_APPLIER_QUEUE_CAPACITY` | `1000` | ≥ 1; a kept event handed over when the queue is full is left to the sweep |
 | `bulkresulting.events.redelivery-pause-cap` | `BULK_EVENTS_REDELIVERY_PAUSE_CAP` | `30s` | positive |
 | `bulkresulting.events.read-claim` | `BULK_EVENTS_READ_CLAIM` | `1m` | greater than 004's connect plus read timeout |
+| `bulkresulting.events.lock-timeout` | `BULK_EVENTS_LOCK_TIMEOUT` | `2s` | at least 1ms; each of 005's transactions' transaction-local `lock_timeout` |
+| `bulkresulting.events.idle-in-transaction-timeout` | `BULK_EVENTS_IDLE_IN_TRANSACTION_TIMEOUT` | `10s` | at least 1ms; each of 005's transactions' transaction-local `idle_in_transaction_session_timeout` |
+| `spring.datasource.hikari.maximum-pool-size` | `BULK_DB_MAX_POOL_SIZE` | `20` | the most database connections, shared by 004's pipeline workers, this feature's applier workers, sweep and listener, and the requests; Hikari's own default (10) is not relied on |
 | `spring.artemis.broker-url`, `.user`, `.password` | `ARTEMIS_BROKER_URL`, `ARTEMIS_USER`, `ARTEMIS_PASSWORD` | none | set in each environment from Key Vault through the CSI driver; required only when the listener is enabled. With `bulkresulting.events.enabled` true and `spring.artemis.mode` native, a blank broker URL refuses start-up, naming the setting |
 
 The topic (`public.event`), subscription name and selector are constants in code, pinned by a test,
