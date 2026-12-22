@@ -47,7 +47,8 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
  * gives the outcome the hearing user interface's own validators give for the same input. Each fixture
  * carries the stubbed answer of read 1 ({@code resultDefinitions}) and of read 2 per short code
  * ({@code notepad}); the rest of the submit is stubbed as it answers for one hearing at the court on
- * the date. Every fixture is synthetic.
+ * the date. Read 1 in each capture is reference data's own definition from the CRA-435 reference
+ * data patch of 22 Dec 2026; the rest of every fixture is synthetic.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "bulkresulting.submit.enabled=true", "bulkresulting.cp.initial-backoff=1ms",
@@ -234,6 +235,36 @@ class TemplateParitySuiteIT {
 
         assertThat(response.statusCode()).as(response.body()).isEqualTo(202);
         assertThat(storedTemplate(bulkId)).isEqualTo(fixture.get(TEMPLATE));
+    }
+
+    /**
+     * Read 1 in each capture is reference data's own definition for the short code, as its by-ids
+     * answer carries it (the CRA-435 reference data patch of 22 Dec 2026), not one made up from the
+     * notepad answer: one definition per notepad answer, whose prompts include every prompt choice
+     * the notepad answer names, with the same label, category and groups.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("captured")
+    void each_captures_read_1_answer_should_be_reference_datas_own_definition(final String name) {
+        final JsonNode fixture = resource("parity/" + name + ".json");
+        assertThat(fixture.get("source").asString()).contains("CRA-435 reference data patch of 22 Dec 2026");
+        final JsonNode definitions = fixture.get("resultDefinitions").get("resultDefinitions");
+        assertThat(definitions).hasSize(fixture.get("notepad").size());
+        for (final Map.Entry<String, JsonNode> notepad : fixture.get("notepad").properties()) {
+            final JsonNode answer = notepad.getValue();
+            final JsonNode definition = StreamSupport.stream(definitions.spliterator(), false)
+                    .filter(entry -> entry.get("id").asString().equals(answer.get("resultDefinitionId").asString()))
+                    .findFirst().orElseThrow();
+            assertThat(definition.get("shortCode").asString()).isEqualTo(notepad.getKey());
+            assertThat(definition.get("label").asString()).isEqualTo(answer.get("label").asString());
+            assertThat(definition.get("category").asString()).isEqualTo(answer.get("category").asString());
+            assertThat(definition.get("resultDefinitionGroup").asString())
+                    .isEqualTo(answer.get("resultDefinitionGroup").asString());
+            assertThat(definition.has("prompts")).as("the definition's own prompts").isTrue();
+            final List<String> promptIds = StreamSupport.stream(definition.get("prompts").spliterator(), false)
+                    .map(prompt -> prompt.get("id").asString()).toList();
+            answer.get("promptChoices").forEach(choice -> assertThat(promptIds).contains(choice.get("code").asString()));
+        }
     }
 
     @ParameterizedTest(name = "{0}")
