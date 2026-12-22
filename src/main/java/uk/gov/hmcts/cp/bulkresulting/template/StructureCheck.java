@@ -12,7 +12,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import java.util.stream.Stream;
 import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
 import uk.gov.hmcts.cp.bulkresulting.template.NotepadDefinition.ChildDefinition;
 import uk.gov.hmcts.cp.bulkresulting.template.NotepadDefinition.RuleType;
@@ -25,9 +24,10 @@ import uk.gov.hmcts.cp.bulkresulting.template.NotepadDefinition.RuleType;
  *   <li>Allowed child: a child line is allowed under its parent only when its definition is among the
  *       parent's child result definitions; no line's definition is excluded from results.</li>
  *   <li>Child requirements, against the set of every line's result definition in the template: for
- *       {@code oneOf} and {@code atleastOneOf} at least one listed child is in the set; for
- *       {@code mandatory} every listed child is, unless the line's definition is conditionally
- *       mandatory; {@code optional} children are never required.</li>
+ *       {@code oneOf} and {@code atleastOneOf} at least one listed child's own {@code code} is in the set
+ *       (a code in a child's {@code childResultCodes} does not meet the rule, as in the hearing user
+ *       interface's draft validation); for {@code mandatory} every listed child is, unless the line's
+ *       definition is conditionally mandatory; {@code optional} children are never required.</li>
  *   <li>Optional branch: a line whose subtree is pristine (no child of rule type {@code oneOf} or
  *       {@code atleastOneOf}, none with prompts, each pristine) is in an optional branch when its own
  *       rule type is {@code optional} and it has no prompts, or when its nearest {@code optional}
@@ -121,9 +121,7 @@ public final class StructureCheck {
         for (final RuleType rule : List.of(RuleType.ONE_OF, RuleType.ATLEAST_ONE_OF)) {
             final List<ChildDefinition> listed = notepad.childResultDefinitions().stream()
                     .filter(child -> child.ruleType() == rule).toList();
-            final boolean met = listed.stream()
-                    .flatMap(child -> Stream.concat(Stream.of(child.code()), child.childResultCodes().stream()))
-                    .anyMatch(code -> present.contains(key(code)));
+            final boolean met = listed.stream().anyMatch(child -> present.contains(key(child.code())));
             if (!listed.isEmpty() && !met) {
                 unmet.add(rule.value());
             }
