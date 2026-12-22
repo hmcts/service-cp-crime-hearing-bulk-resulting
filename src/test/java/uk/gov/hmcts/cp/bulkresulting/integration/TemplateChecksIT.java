@@ -68,6 +68,11 @@ class TemplateChecksIT {
     private static final String DEFINITIONS_PATH =
             "/referencedata-query-api/query/api/rest/referencedata/result-definitions";
     private static final String NOTEPAD_PATH = "/referencedata-query-api/query/api/rest/referencedata/definition";
+    /** Read 1 and read 2 answer only the submitter, asking with the exact media type. */
+    private static final String DEFINITIONS_TYPE = "application/vnd.referencedata.query-result-definitions-by-ids+json";
+    private static final String NOTEPAD_TYPE = "application/vnd.referencedata.notepad.parse-result-definition+json";
+    private static final String ACCEPT = "Accept";
+    private static final String CJSCPPUID = "CJSCPPUID";
 
     private static final String WDN = "e0000000-0000-4000-8000-000000000001";
     private static final String TEXT = "e0000000-0000-4000-8000-000000000002";
@@ -157,7 +162,9 @@ class TemplateChecksIT {
 
     private static void stubReferenceData() {
         final String bulk = "Enforcement,BulkResulting";
-        WIREMOCK.stubFor(get(urlPathEqualTo(DEFINITIONS_PATH)).atPriority(1).willReturn(okJson(
+        WIREMOCK.stubFor(get(urlPathEqualTo(DEFINITIONS_PATH)).atPriority(1)
+                .withHeader(CJSCPPUID, equalTo(USER)).withHeader(ACCEPT, equalTo(DEFINITIONS_TYPE))
+                .willReturn(okJson(
                 "{\"resultDefinitions\": [" + String.join(",",
                         definition(WDN, "WDN", "Synthetic withdrawn", "F", "N", bulk),
                         definition(TEXT, "TEXT", "Synthetic text", "A", "N", bulk),
@@ -197,6 +204,7 @@ class TemplateChecksIT {
 
     private static void stubNotepad(final String shortCode, final String answer) {
         WIREMOCK.stubFor(get(urlPathEqualTo(NOTEPAD_PATH)).atPriority(1)
+                .withHeader(CJSCPPUID, equalTo(USER)).withHeader(ACCEPT, equalTo(NOTEPAD_TYPE))
                 .withQueryParam("originalText", equalTo(shortCode))
                 .withQueryParam("orderedDate", equalTo(DAY))
                 .withQueryParam("hearingJurisdiction", equalTo("MAGISTRATES"))
@@ -293,7 +301,7 @@ class TemplateChecksIT {
         HttpResponse<String> submit(final String json) {
             try {
                 return HTTP.send(HttpRequest.newBuilder(URI.create(baseUrl(port) + "/bulkresulting/batches"))
-                        .header("CJSCPPUID", USER).header("Content-Type", "application/json")
+                        .header(CJSCPPUID, USER).header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(json)).build(), HttpResponse.BodyHandlers.ofString());
             } catch (final IOException failed) {
                 throw new UncheckedIOException(failed);

@@ -62,6 +62,11 @@ class TemplateParitySuiteIT {
     private static final String DEFINITIONS_PATH =
             "/referencedata-query-api/query/api/rest/referencedata/result-definitions";
     private static final String NOTEPAD_PATH = "/referencedata-query-api/query/api/rest/referencedata/definition";
+    /** Read 1 and read 2 answer only the submitter, asking with the exact media type. */
+    private static final String DEFINITIONS_TYPE = "application/vnd.referencedata.query-result-definitions-by-ids+json";
+    private static final String NOTEPAD_TYPE = "application/vnd.referencedata.notepad.parse-result-definition+json";
+    private static final String ACCEPT = "Accept";
+    private static final String CJSCPPUID = "CJSCPPUID";
     /**
      * One per bulk result captured, other than AECB. TEXT and BWTD with its courtroom prompt are not here
      * yet: each captured line contradicts a rule the plan does not settle (tasks, T026).
@@ -138,9 +143,11 @@ class TemplateParitySuiteIT {
 
     private static void stubReferenceData(final JsonNode fixture) {
         WIREMOCK.stubFor(get(urlPathEqualTo(DEFINITIONS_PATH)).atPriority(1)
+                .withHeader(CJSCPPUID, equalTo(USER)).withHeader(ACCEPT, equalTo(DEFINITIONS_TYPE))
                 .willReturn(okJson(fixture.get("resultDefinitions").toString())));
         for (final Map.Entry<String, JsonNode> notepad : fixture.get("notepad").properties()) {
             WIREMOCK.stubFor(get(urlPathEqualTo(NOTEPAD_PATH)).atPriority(1)
+                .withHeader(CJSCPPUID, equalTo(USER)).withHeader(ACCEPT, equalTo(NOTEPAD_TYPE))
                     .withQueryParam("originalText", equalTo(notepad.getKey()))
                     .withQueryParam("orderedDate", equalTo(DAY))
                     .withQueryParam("hearingJurisdiction", equalTo("MAGISTRATES"))
@@ -189,7 +196,7 @@ class TemplateParitySuiteIT {
         body.set(TEMPLATE, template);
         try {
             return HTTP.send(HttpRequest.newBuilder(URI.create(baseUrl(port) + "/bulkresulting/batches"))
-                    .header("CJSCPPUID", USER).header("Content-Type", "application/json")
+                    .header(CJSCPPUID, USER).header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body.toString())).build(),
                     HttpResponse.BodyHandlers.ofString());
         } catch (final IOException failed) {
