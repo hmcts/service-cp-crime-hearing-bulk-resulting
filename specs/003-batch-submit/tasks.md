@@ -925,7 +925,14 @@ Full build after T035 and T036 on `70f1560` (`./gradlew build -Dtest.noFailFast=
 tests, 0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report regenerated on that
 commit (`./gradlew jacocoTestReport`) gives line 0.9925, branch 0.9514. Still open: the support
 reads' `statement_timeout` (no bound in spec, plan or data model), for the phase gate (T037).
-- [ ] T037 Final phase gate over T002 to T036 and a full `./gradlew build`
+- [x] T037 Final phase gate over T002 to T036 and a full `./gradlew build`
+  Done: T001 to T036 are ticked and every commit each records is an ancestor of `f6b61f6` on this
+  branch (base `40971dd`, `main`). Full build on `f6b61f6` (`./gradlew build -Dtest.noFailFast=true`):
+  exit 0; 2,377 tests, 0 failed, 0 skipped; Checkstyle (main and test), PMD (main and test) and the
+  JaCoCo gate green; the JaCoCo report regenerated on that commit (`./gradlew jacocoTestReport`)
+  gives line 0.9925, branch 0.9514. No feature code changed. `BULK_SUBMIT_ENABLED` defaults to
+  `false` in `application.yaml` (only the local compose `app` sets it true). The support reads keep
+  no `statement_timeout`: spec, plan and data model name none, so none is added
 
 ## Dependencies and execution order
 
