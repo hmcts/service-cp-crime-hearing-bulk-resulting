@@ -221,10 +221,18 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
         final NewBatch batch = new NewBatch(submission, submitter, requestHash, clerk, settings.mode(), batchRef,
                 caseIds);
         final Optional<SubmitResult> taken = store.take(batch);
-        return taken.orElseGet(() -> replay(store.find(submission.bulkId())
+        if (taken.isPresent()) {
+            return taken.get();
+        }
+        // Another identical submit took the bulkId first: its stored answer is replayed, and only once the
+        // replay succeeds is the summary moved to the batch_ref kept with that batch, never this
+        // request's own reference, which was never stored (plan, Logging).
+        final RecordedBatch found = store.find(submission.bulkId())
                 .orElseThrow(() -> new BatchStoreUnavailableException(
-                        "The batch store lost the take of a bulkId it then could not read back", null)),
-                submitter, requestHash));
+                        "The batch store lost the take of a bulkId it then could not read back", null));
+        final SubmitResult replayed = replay(found, submitter, requestHash);
+        progress.decided(submission.bulkId(), found.batchRef());
+        return replayed;
     }
 
     /**
@@ -288,10 +296,13 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
             this.hearingDate = date;
         }
 
+        /** Records the reference decided, clearing the other: a summary carries one or the other. */
         /* default */ void decided(final UUID submitted, final UUID withheldAs) {
             if (withheldAs == null) {
                 this.bulkId = submitted;
+                this.batchRef = null;
             } else {
+                this.bulkId = null;
                 this.batchRef = withheldAs;
             }
         }

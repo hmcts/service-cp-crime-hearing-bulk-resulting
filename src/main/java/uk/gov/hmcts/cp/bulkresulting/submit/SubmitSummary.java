@@ -18,7 +18,9 @@ import java.util.UUID;
  * cannot be told apart (FR-033a). One found after a lost take (another request took the same
  * {@code bulkId} first) carries the reference decided for this request, its {@code bulkId} or its own
  * telemetry reference, never the found batch's: this request's hearings were read, so that decision is
- * FR-033a-safe; it also carries the court centre and date they showed.
+ * FR-033a-safe; it also carries the court centre and date they showed. A lost take whose found batch
+ * is replayed (the same submitter's same content) carries the reference kept with that batch, as any
+ * replay does, never this request's own, which was never stored; it keeps the court centre and date.
  *
  * @param outcome       {@code accepted}, or the problem code the submit answers
  * @param courtCentreId the court centre, once hearing has shown every hearing there on the date; else null
