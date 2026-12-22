@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
@@ -63,8 +64,11 @@ import uk.gov.hmcts.cp.bulkresulting.cp.CpHttpClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataBulkBusinessTypes;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BulkBusinessTypes;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
+import uk.gov.hmcts.cp.bulkresulting.submit.SubmitSummary;
+import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitObserver;
 import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
+import uk.gov.hmcts.cp.bulkresulting.telemetry.LoggingSubmitObserver;
 
 /**
  * {@code POST /batches} through the service (003 FR-001 to FR-011, FR-024, with the request checks,
@@ -75,7 +79,7 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"bulkresulting.cp.initial-backoff=1ms", "bulkresulting.submit.enabled=true",
             "bulkresulting.search.max-batch-size=5", "bulkresulting.template-validation.mode=log-only"})
-@Import({ControlledTicker.Configuration.class, BatchSubmitIT.GainedTypes.class})
+@Import({ControlledTicker.Configuration.class, BatchSubmitIT.GainedTypes.class, BatchSubmitIT.BreakableObservers.class})
 class BatchSubmitIT {
 
     private static final String USER = "77777777-7777-4777-8777-777777777777";
@@ -119,6 +123,9 @@ class BatchSubmitIT {
     @Autowired
     private GainingBusinessTypes gained;
 
+    @Autowired
+    private BreakableObserver observer;
+
     private final HttpClient http = HttpClient.newHttpClient();
 
     /**
@@ -161,6 +168,42 @@ class BatchSubmitIT {
         }
     }
 
+    /**
+     * 003's default submit observer, which a test may break so that it throws after it is told, as an
+     * observer breaking the port's contract would (plan, Logging).
+     */
+    static final class BreakableObserver implements SubmitObserver {
+
+        private final SubmitObserver logging = new LoggingSubmitObserver();
+        private final AtomicBoolean broken = new AtomicBoolean();
+
+        @Override
+        public void submitFinished(final SubmitSummary summary) {
+            logging.submitFinished(summary);
+            if (broken.get()) {
+                throw new IllegalStateException("synthetic observer failure");
+            }
+        }
+
+        void breakIt() {
+            broken.set(true);
+        }
+
+        void mend() {
+            broken.set(false);
+        }
+    }
+
+    /** Binds {@link BreakableObserver} in place of 003's default submit observer. */
+    @TestConfiguration(proxyBeanMethods = false)
+    static class BreakableObservers {
+
+        @Bean
+        BreakableObserver breakableObserver() {
+            return new BreakableObserver();
+        }
+    }
+
     @BeforeAll
     static void startWireMock() {
         WIREMOCK.start();
@@ -192,6 +235,7 @@ class BatchSubmitIT {
         // The bulk business types are read afresh (the hold has passed) and gain nothing.
         ticker.advance(ReferenceDataBulkBusinessTypes.HOLD.plus(Duration.ofMinutes(1)));
         gained.reset();
+        observer.mend();
         stubCourt(COURT, OU_CODE);
         stubListing(OU_CODE, DAY, "ENF", 1, List.of(hearing(1), hearing(2), hearing(3), hearing(4), hearing(5),
                 hearing(6)));
@@ -591,6 +635,32 @@ class BatchSubmitIT {
             }
             assertThat(jdbcClient.sql("SELECT count(*) FROM bulk_resulting_hearing").query(Integer.class).single())
                     .isEqualTo(2);
+        }
+
+        @Test
+        void an_observer_failing_after_the_take_should_leave_the_batch_stored_and_a_resend_replay_its_202()
+                throws Exception {
+            stubHearing(1);
+            stubHearing(2);
+            final UUID bulkId = UUID.randomUUID();
+            observer.breakIt();
+
+            final HttpResponse<String> failed = submit(USER, body(bulkId, List.of(hearing(1), hearing(2)), null));
+
+            assertThat(failed.statusCode()).isEqualTo(500);
+            assertThat(batchCount()).isOne();
+            assertThat(jdbcClient.sql("SELECT count(*) FROM bulk_resulting_hearing").query(Integer.class).single())
+                    .isEqualTo(2);
+            observer.mend();
+            WIREMOCK.resetRequests();
+
+            final HttpResponse<String> resent = submit(USER, body(bulkId, List.of(hearing(2), hearing(1)), null));
+
+            assertThat(resent.statusCode()).isEqualTo(202);
+            assertThat(json(resent).get("bulkId").asString()).isEqualTo(bulkId.toString());
+            assertThat(json(resent).get("takenCount").asInt()).isEqualTo(2);
+            assertThat(batchCount()).isOne();
+            WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/(usersgroups|hearing)-query-api/.*/(logged-in-user|hearings/.*)")));
         }
     }
 

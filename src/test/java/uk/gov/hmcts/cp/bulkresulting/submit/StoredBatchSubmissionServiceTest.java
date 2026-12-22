@@ -936,5 +936,20 @@ class StoredBatchSubmissionServiceTest {
             assertThat(thrown).isInstanceOf(BulkIdReusedException.class);
             assertThat(thrown.getSuppressed()).containsExactly(observerFailure);
         }
+
+        @Test
+        void an_observer_failing_after_an_accepted_take_should_be_passed_on_with_the_batch_taken_once() {
+            final UUID bulkId = readyToSubmit();
+            when(store.take(any())).thenReturn(Optional.of(new SubmitResult.Accepted(bulkId, 1, List.of())));
+            final IllegalStateException observerFailure = new IllegalStateException("observer");
+            doThrow(observerFailure).when(observer).submitFinished(any());
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1))));
+
+            assertThat(thrown).isSameAs(observerFailure);
+            assertThat(thrown.getSuppressed()).isEmpty();
+            verify(store, times(1)).take(any());
+            assertThat(told().outcome()).isEqualTo(SubmitSummary.ACCEPTED);
+        }
     }
 }
