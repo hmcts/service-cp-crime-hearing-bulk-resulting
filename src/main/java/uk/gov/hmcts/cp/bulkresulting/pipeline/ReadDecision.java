@@ -17,13 +17,26 @@ public sealed interface ReadDecision permits ReadDecision.Recorded, ReadDecision
     }
 
     /**
-     * A final status with its code.
+     * A final status other than SUCCESS, with its code. SUCCESS is {@link Succeeded}, which carries who
+     * shared the day and when.
      *
-     * @param outcome the status and code
+     * @param outcome the status and code; never SUCCESS
      * @param detail  the bounded detail (step, dependency, status or failure kind only); null for
-     *                SUCCESS and DRAFT_IN_PROGRESS, which are not failures
+     *                DRAFT_IN_PROGRESS, which is not a failure
      */
     record Settled(FinalOutcome outcome, String detail) implements ReadDecision {
+
+        /**
+         * Refuses SUCCESS.
+         *
+         * @param outcome the status and code
+         * @param detail  the bounded detail
+         */
+        public Settled {
+            if (FinalOutcome.SUCCESS.equals(outcome)) {
+                throw new IllegalArgumentException("A settled read is never SUCCESS: it is Succeeded");
+            }
+        }
     }
 
     /**
