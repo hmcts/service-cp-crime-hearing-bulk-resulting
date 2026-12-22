@@ -695,7 +695,7 @@ with the authorisation filter off until T030/T031 map and admit them.
   checkstyleMain checkstyleTest pmdMain pmdTest test --tests '*ActionHeaderFilterTest' --tests
   '*BulkResultingRulesTest' --tests '*AuthorisationIT' --tests '*BatchReadsIT' --tests
   '*HearingSearchIT' --tests '*BatchSubmitIT' --tests '*ConfigIT' -Dtest.noFailFast=true`): exit 0;
-  244 tests, 0 failed (T030's 132, with `HearingSearchIT`, `BatchSubmitIT` and `ConfigIT` unchanged)
+  244 tests, 0 failed (T030's 132, with `HearingSearchIT`, `BatchSubmitIT` and `ConfigIT` unchanged) (`6d26ae0`)
 
 Gate findings closed with Phase 7 (LOW, from the gate on T027 to T029):
 - `BatchesController`'s parameter-naming suppressions now state their reason (the upper-case names
@@ -774,7 +774,7 @@ Gate findings closed with Phase 7 (LOW, from the gate on T027 to T029):
   '*SubmitLogPrivacyIT' --tests '*BatchSubmitIT' --tests '*TemplateChecksIT' --tests '*TemplatePassIT'
   --tests '*SubmitTimingIT' --tests '*BatchSubmitDisabledIT' -Dtest.noFailFast=true`): exit 0; 218
   tests, 0 failed (T032's 105, with `BatchSubmitIT`'s 53, `TemplateChecksIT`'s 41, `TemplatePassIT`'s 14,
-  `SubmitTimingIT`'s 1 and `BatchSubmitDisabledIT`'s 4 unchanged)
+  `SubmitTimingIT`'s 1 and `BatchSubmitDisabledIT`'s 4 unchanged) (`55a9899`)
 - [x] T034 Pins: `BatchSubmitIT` dependency matrix — result definitions and notepad each refusing
   (403), not answering (503) and failing (502), nothing stored; `ProblemDetailsHandlerTest` checks
   every new refusal body against its 0.3.0 variant (SC-006).
@@ -791,7 +791,12 @@ Gate findings closed with Phase 7 (LOW, from the gate on T027 to T029):
   `DEPENDENCY_UNAVAILABLE`, `BATCH_NOT_FOUND` and `UNAUTHENTICATED`, each with its status and type
   `about:blank`. Run (`./gradlew checkstyleMain checkstyleTest pmdMain pmdTest test --tests
   '*ProblemDetailsHandlerTest' --tests '*BatchSubmitIT' -Dtest.noFailFast=true`): exit 0; 98 tests, 0
-  failed (`BatchSubmitIT` 73, `ProblemDetailsHandlerTest` 25)
+  failed (`BatchSubmitIT` 73, `ProblemDetailsHandlerTest` 25) (`9162ce8`)
+
+Full build after T030 to T034 on `9162ce8` (`./gradlew build -Dtest.noFailFast=true`): exit 0; 2,360
+tests, 0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report regenerated on that
+commit (`./gradlew jacocoTestReport`) gives line 0.9924, branch 0.9514. The batch reads now run with
+the authorisation filter on in every suite.
 
 ## Phase 9: Polish
 
