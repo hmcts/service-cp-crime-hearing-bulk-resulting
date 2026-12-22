@@ -26,6 +26,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcDraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.FinalOutcome;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
@@ -121,7 +122,7 @@ class PipelineHooksIT {
         PipelineRows.batch(jdbc, "NOT_PRESENT");
         rows = new JdbcHearingRows(jdbc, new TransactionTemplate(transactionManager), new JdbcHearingRows.Settings(
                 Duration.ofMinutes(2), Duration.ofSeconds(90), Duration.ofMinutes(15), Duration.ofSeconds(5),
-                Duration.ofSeconds(1), 10), recording);
+                Duration.ofSeconds(1), 10), recording, new JdbcDraftOwners(jdbc));
     }
 
     private void holdSlot(final UUID hearingId, final int slot) {

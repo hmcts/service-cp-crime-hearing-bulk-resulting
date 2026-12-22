@@ -140,20 +140,6 @@ public class JdbcHearingRows implements HearingRows {
     }
 
     /**
-     * Creates the store.
-     *
-     * @param jdbcClient   the JDBC client
-     * @param transactions the transactions to run in (READ COMMITTED)
-     * @param settings     the timings
-     * @param observer     the pipeline's hook, called in the claim and final-move transactions and at each
-     *                     roll-up that changes the batch
-     */
-    public JdbcHearingRows(final JdbcClient jdbcClient, final TransactionTemplate transactions,
-                           final Settings settings, final PipelineObserver observer) {
-        this(jdbcClient, transactions, settings, observer, new JdbcDraftOwners(jdbcClient));
-    }
-
-    /**
      * Creates the store with the draft-ownership record a resumed attempt's claim checks.
      *
      * @param jdbcClient   the JDBC client
@@ -331,7 +317,12 @@ public class JdbcHearingRows implements HearingRows {
         return claimed;
     }
 
-    /** The resumed attempt's check: the record names this batch at the version read plus one. */
+    /**
+     * The resumed attempt's check: the record names this batch at the version read plus one. The record's
+     * {@code FOR SHARE} read is the one wait in the claim transaction, bounded by its {@code lock_timeout}
+     * (the write reserve): a record held past it ends this poll's claim with the error, and the next poll
+     * claims again.
+     */
     private boolean ownsDraft(final HearingRowRef ref, final Resumed resumed) {
         return resumed.versionRead() != null && draftOwners.namesBatchAt(ref.hearingId(), resumed.hearingDate(),
                 ref.bulkId(), resumed.versionRead() + 1);

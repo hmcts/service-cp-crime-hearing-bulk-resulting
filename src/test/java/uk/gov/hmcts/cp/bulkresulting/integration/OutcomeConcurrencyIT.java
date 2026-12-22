@@ -60,6 +60,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBatches;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcDraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
 import uk.gov.hmcts.cp.bulkresulting.batch.OutcomeRollup;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
@@ -199,7 +200,7 @@ class OutcomeConcurrencyIT {
 
         PausingRows() {
             super(jdbc, new TransactionTemplate(transactionManager), new JdbcHearingRows.Settings(CLAIM_LENGTH,
-                    DEADLINE, Duration.ofMinutes(15), RESERVE, IDLE, 10), new NoOpPipelineObserver());
+                    DEADLINE, Duration.ofMinutes(15), RESERVE, IDLE, 10), new NoOpPipelineObserver(), new JdbcDraftOwners(jdbc));
         }
 
         PausingRows pausing(final Pause where) {
