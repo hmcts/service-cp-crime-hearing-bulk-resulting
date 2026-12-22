@@ -426,9 +426,13 @@ when withheld), requested, taken and not-taken counts, calls per dependency and 
 one INFO summary line with field names from 007's telemetry contract, and 007's bean replaces it,
 so there is never a second line. Never logged: the submitter's id, the clerk's name, a prompt value,
 a body, a defendant field. An observer must not throw; should one throw on a refusal, its failure is
-attached to the refusal, which is passed on unchanged. A replay or `BULK_ID_REUSED` reads no hearing,
-so its summary carries no court or date, and its reference is the one kept with the batch found; a
-`bulkId` equal to the submitter's id is never carried.
+attached to the refusal, which is passed on unchanged; should one throw after an accepted take, its
+failure is passed on (the batch stays stored, and a resend with the same `bulkId` replays the stored
+202). A replay or `BULK_ID_REUSED` reads no hearing, so its summary carries no court or date. A
+replay of the same submitter's same content carries the reference its take decided (the `batch_ref`
+kept with the batch, else the `bulkId`). A `BULK_ID_REUSED` refusal never carries the `bulkId`, since
+with no hearing read it cannot be told apart from the submitter's id or a requested defendant's id
+(FR-033a): it carries the `batch_ref` kept with the batch found, or no reference.
 
 ### Spec NEEDS CLARIFICATION and assumptions, as built
 
