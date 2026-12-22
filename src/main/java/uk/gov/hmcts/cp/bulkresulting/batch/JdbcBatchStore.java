@@ -60,7 +60,8 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
  *
  * <p>It also serves the support reads (003 FR-026 to FR-028, {@link BatchRecords}): read-only, with
  * {@code days} judged against the database's clock; the values are returned as stored, for the web
- * mapper to judge. Every read (the batch with its rows, the batches at a court, the replay read and the
+ * mapper to judge, the hearing and not-taken counts included (no arithmetic on them here, so a count
+ * that would overflow is judged, not a store failure). Every read (the batch with its rows, the batches at a court, the replay read and the
  * read back) runs under its own {@code statement_timeout} and {@code idle_in_transaction_session_timeout}
  * ({@link ReadTimeouts}, {@code bulkresulting.submit.reads.*}; user decision, 22 Dec 2026), so a read held
  * up by a lock answers 503 instead of holding a pooled connection.</p>
@@ -261,7 +262,7 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
                                              FROM jsonb_array_elements(template) WITH ORDINALITY AS l(line, n)
                                              ORDER BY n)
                                    END AS short_codes,
-                                   hearing_count - not_taken_count AS taken_count, not_taken_count
+                                   hearing_count, not_taken_count
                             FROM bulk_resulting WHERE bulk_id = :bulkId""")
                     .param(BULK_ID, bulkId)
                     .query((rs, rowNum) -> new BatchView(rs.getObject("bulk_id", UUID.class),
@@ -269,7 +270,7 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
                             rs.getObject("created_by", UUID.class), rs.getObject("court_centre_id", UUID.class),
                             rs.getObject("hearing_date", LocalDate.class), rs.getString(STATUS),
                             rs.getString("attendance_type"), rs.getString("template_validation_mode"),
-                            asStored(rs.getArray("short_codes"), String[].class), rs.getInt("taken_count"),
+                            asStored(rs.getArray("short_codes"), String[].class), rs.getInt("hearing_count"),
                             rs.getInt("not_taken_count"), rows(bulkId)))
                     .optional());
         } catch (final DataAccessException | TransactionException failure) {
@@ -304,8 +305,7 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
         try {
             return readOnly.execute(status -> boundRead().sql("""
                             SELECT bulk_id, COALESCE(batch_ref, bulk_id)::text AS reference, created_at, created_by,
-                                   hearing_date, status, hearing_count - not_taken_count AS taken_count,
-                                   not_taken_count
+                                   hearing_date, status, hearing_count, not_taken_count
                             FROM bulk_resulting
                             WHERE court_centre_id = :court AND created_at >= now() - make_interval(hours => 24 * :days)
                             ORDER BY created_at DESC, bulk_id""")
@@ -314,7 +314,7 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
                     .query((rs, rowNum) -> new BatchSummaryView(rs.getObject("bulk_id", UUID.class),
                             rs.getString("reference"), rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                             rs.getObject("created_by", UUID.class), rs.getObject("hearing_date", LocalDate.class),
-                            rs.getString(STATUS), rs.getInt("taken_count"), rs.getInt("not_taken_count")))
+                            rs.getString(STATUS), rs.getInt("hearing_count"), rs.getInt("not_taken_count")))
                     .list());
         } catch (final DataAccessException | TransactionException failure) {
             throw new BatchStoreUnavailableException("The batch store could not be read", failure);

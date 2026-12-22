@@ -114,16 +114,22 @@ final class BatchModelMapper {
         return shortCodes;
     }
 
-    /** The taken count, once both counts are known to be the contract's (0 or more). */
-    private static int takenCount(final String reference, final int takenCount, final int notTakenCount) {
+    /**
+     * The taken count, the stored hearing count less the not-taken count, once both are 0 or more and the
+     * not-taken count is not above the hearing count; so the subtraction cannot overflow.
+     */
+    private static int takenCount(final String reference, final int hearingCount, final int notTakenCount) {
+        if (hearingCount < 0) {
+            throw new BatchDataCorruptedException(reference, HEARING_COUNT, HEARING_COUNT + " is negative");
+        }
         if (notTakenCount < 0) {
             throw new BatchDataCorruptedException(reference, NOT_TAKEN_COUNT, NOT_TAKEN_COUNT + " is negative");
         }
-        if (takenCount < 0) {
+        if (notTakenCount > hearingCount) {
             throw new BatchDataCorruptedException(reference, HEARING_COUNT,
                     HEARING_COUNT + " is less than not_taken_count");
         }
-        return takenCount;
+        return hearingCount - notTakenCount;
     }
 
     /** The row's case ids, none of them null. */
