@@ -400,7 +400,7 @@ submit, in each mode, a template that breaks each check.
   --tests '*BulkJourneyIT' --tests '*BatchSubmitDisabledIT' --tests '*NextHearingCheckTest'
   -Dtest.noFailFast=true`): exit 0; 190 tests, 0 failed (T024's 169, with `BatchSubmitDisabledIT`'s 4
   and `NextHearingCheckTest`'s 17 unchanged) (`8b08719`)
-- [ ] T026 [US3] Parity gate (US3 sc 8, SC-005): `{test}/integration/TemplateParitySuiteIT.java` and
+- [x] T026 [US3] Parity gate (US3 sc 8, SC-005): `{test}/integration/TemplateParitySuiteIT.java` and
   `src/test/resources/parity/<shortCode>.json` built from the synthetic STE-42 captures in
   `src/test/resources/draft/` (template as sent, a synthetic read 1 answer consistent with the
   captured notepad answer, the captured notepad answer) for each bulk result other than AECB, plus
@@ -483,9 +483,23 @@ submit, in each mode, a template that breaks each check.
     renaming cases; the boundary cases `expected: 202 but was: 400` and `expected: 400 but was: 202`)
     (`e3337ad`); green (with `--tests '*TemplateChecksIT' --tests
     'uk.gov.hmcts.cp.bulkresulting.template.*'`): 502 tests, 0 failed (`724d941`).
-  Still open, so this task stays unticked: `BWTU`, `NBWT` (a `FIXL` prompt with no `fixedList` in the
-  captured notepad answer) and `TEXT` (`nonStandaloneAncillaryResult` sent `true`, notepad `false`),
-  each waiting on a user decision recorded as a plan amendment.
+  Settled by the user on 22 Dec 2026, no rule changed: the open points were faults in the captures,
+  not in the rules. Reference data's notepad answer on STE-42 gives `TEXT`
+  `nonStandaloneAncillaryResult` `true`, as the line sends, and gives `BWTD`, `BWTU` and `NBWT` the
+  same nine-value `enforcerCode` fixed list. Reference data's result-definitions data patch of
+  16 Dec 2026 agrees: `TEXT` is `isNonStandaloneAncillaryResult` `true`, and fixed list
+  `9977200c-…` has those nine distinct values. `LINE_FIELD` still compares the flag with the notepad
+  answer, and `FIXL` stays strict: a `FIXL` prompt with no list is a reference data fault, pinned as
+  refused in `PromptValueCheckTest`, with no plan rule added. Red (`--tests '*TemplateParitySuiteIT'
+  --tests '*PromptValueCheckTest'`): 148 tests, 3 failed, each on an assertion (`BWTU`, `NBWT`:
+  `expected: 202` with `PROMPT_VALUE prompts[n].value`; `TEXT`: `expected: 202` with `LINE_FIELD
+  nonStandaloneAncillaryResult`) (`a0b01c8`); green, the captures corrected in `draft/` and
+  `parity/`: the suite 28 tests, 0 failed (`cb59bde`). The trimmed captures (`ACNOTE`, `BWTU`,
+  `NBWT`, `TEXT`, `WDN`) then had each prompt's `required`, `hidden` and bounds, and each address
+  part's, filled from that data patch, as the full `BWTD` capture carries them, never overwriting a
+  captured value; the suite, `TemplateChecksIT` and `DraftBuilderTest` stay green (`7145a69`). The
+  parity suite accepts all seven captures (`ACNOTE`, `BWTD`, `BWTD` with `HCROOM`, `BWTU`, `NBWT`,
+  `TEXT`, `WDN`) in `enforce` and gives the 21 boundary cases their outcomes.
 
 **Checkpoint**: a template is applied only when reference data defines it for the date, in every
 mode the bulk guards and AECB hold, and the hearing UI's own lines pass in `enforce`.
@@ -510,6 +524,9 @@ regenerated on that commit (`./gradlew jacocoTestReport`) gives line 0.9922, bra
 checkpoint is not yet met: the parity suite accepts `ACNOTE`, `BWTD`, `BWTD` with `HCROOM` and `WDN`
 and gives the 21 boundary cases their outcomes; `BWTU`, `NBWT` and `TEXT` are open captures pinned to
 today's refusal (T026).
+Full build after T026 on `cb59bde` (`./gradlew build -Dtest.noFailFast=true`): exit 0; 2,183 tests,
+0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report regenerated on that commit
+(`./gradlew jacocoTestReport`) gives line 0.9922, branch 0.9507. The checkpoint is met.
 Gate round 1 on T014 to T023, each fix red then green (`./gradlew test --tests <the class>
 -Dtest.noFailFast=true`, with Checkstyle and PMD):
 - A prompt choice, or a one-of child, with no `type` is resolved as a plain choice and not
