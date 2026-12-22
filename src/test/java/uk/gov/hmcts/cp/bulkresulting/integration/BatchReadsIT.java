@@ -448,6 +448,31 @@ class BatchReadsIT {
     }
 
     @Nested
+    @DisplayName("The batch store lost (FR-030: a store failure is 503, never a 500 or an empty answer)")
+    class StoreLost {
+
+        @Test
+        void both_reads_should_be_503_dependency_unavailable_while_the_batch_table_is_gone() throws Exception {
+            seedMixed();
+            final HttpResponse<String> detail;
+            final HttpResponse<String> list;
+            jdbcClient.sql("ALTER TABLE bulk_resulting RENAME TO bulk_resulting_lost").update();
+            try {
+                detail = read(USER, "/batches/" + MIXED);
+                list = read(USER, "/batches?court=" + COURT);
+            } finally {
+                jdbcClient.sql("ALTER TABLE bulk_resulting_lost RENAME TO bulk_resulting").update();
+            }
+
+            assertProblem(detail, 503, "DEPENDENCY_UNAVAILABLE");
+            assertProblem(list, 503, "DEPENDENCY_UNAVAILABLE");
+            assertThat(detail.body()).doesNotContain("bulk_resulting").doesNotContain(MIXED.toString());
+            assertThat(list.body()).doesNotContain("bulk_resulting").doesNotContain(COURT.toString());
+            assertNoCommonPlatformCall();
+        }
+    }
+
+    @Nested
     @DisplayName("A NOT_TAKEN row hides nothing, counts in no banner and labels nothing (User Story 4 sc 4)")
     class NotTakenInSearch {
 

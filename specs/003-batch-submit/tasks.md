@@ -682,7 +682,7 @@ with the authorisation filter off until T030/T031 map and admit them.
   `expected: "bulkresulting.get-batch" but was: null`); `BulkResultingRulesTest` 6 (`Expecting value
   to be true but was false`; `Wanted but not invoked: userAndGroupProvider.hasPermission(…)`);
   `AuthorisationIT` 2 (`expected: 200 but was: 403` for both reads, with the permission and as a
-  member); `BatchReadsIT` 20 of 22 (`expected: 200`, `404`, `400`, `401` or `503` `but was: 403`).
+  member); `BatchReadsIT` 20 of 21 (`expected: 200`, `404`, `400`, `401` or `503` `but was: 403`).
   `AuthorisationIT`'s "no permission", "permissions read failing" and "another method on a batch
   path" cases (9) passed on arrival: no rule admitted the reads, so they pin the refusal the green
   task must keep (`41907de`)
@@ -696,6 +696,19 @@ with the authorisation filter off until T030/T031 map and admit them.
   '*BulkResultingRulesTest' --tests '*AuthorisationIT' --tests '*BatchReadsIT' --tests
   '*HearingSearchIT' --tests '*BatchSubmitIT' --tests '*ConfigIT' -Dtest.noFailFast=true`): exit 0;
   244 tests, 0 failed (T030's 132, with `HearingSearchIT`, `BatchSubmitIT` and `ConfigIT` unchanged)
+
+Gate findings closed with Phase 7 (LOW, from the gate on T027 to T029):
+- `BatchesController`'s parameter-naming suppressions now state their reason (the upper-case names
+  are the generated 0.3.0 interface's header names), and its Javadoc says who the reads admit
+  (`8d123db`).
+- Pin, passing on arrival: `BatchReadsIT.StoreLost` — with the batch table gone (renamed for the
+  test and restored after it), `GET /batches/{bulkId}` and `GET /batches` each answer 503
+  `DEPENDENCY_UNAVAILABLE` with no table name or id in the body and no Common Platform call. Run
+  (`./gradlew checkstyleTest pmdTest test --tests '*BatchReadsIT' -Dtest.noFailFast=true`): exit 0;
+  22 tests, 0 failed.
+- Not changed: the support reads run with no `statement_timeout`. The plan bounds only the take
+  (`lock_timeout`, `statement_timeout`, `idle_in_transaction_session_timeout`, Taking the hearings)
+  and names no bound for the reads, so none is added here; left open for the phase gate.
 
 ## Phase 8: Across the feature — FR-029 to FR-037 for the new calls
 
