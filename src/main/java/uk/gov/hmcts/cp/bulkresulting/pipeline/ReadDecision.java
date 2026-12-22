@@ -17,8 +17,9 @@ public sealed interface ReadDecision permits ReadDecision.Recorded, ReadDecision
     }
 
     /**
-     * A final status other than SUCCESS, with its code. SUCCESS is {@link Succeeded}, which carries who
-     * shared the day and when.
+     * A final status other than SUCCESS, with its code. SUCCESS is {@link Succeeded}, which carries only the
+     * shared day; the batch's submitter is recorded as who shared it by {@code HearingRows.finishSuccess}'s
+     * own update.
      *
      * @param outcome the status and code; never SUCCESS
      * @param detail  the bounded detail (step, dependency, status or failure kind only); null for
@@ -27,21 +28,22 @@ public sealed interface ReadDecision permits ReadDecision.Recorded, ReadDecision
     record Settled(FinalOutcome outcome, String detail) implements ReadDecision {
 
         /**
-         * Refuses SUCCESS.
+         * Refuses any outcome whose status is SUCCESS.
          *
          * @param outcome the status and code
          * @param detail  the bounded detail
          */
         public Settled {
-            if (FinalOutcome.SUCCESS.equals(outcome)) {
+            if (outcome != null && FinalOutcome.SUCCESS.status().equals(outcome.status())) {
                 throw new IllegalArgumentException("A settled read is never SUCCESS: it is Succeeded");
             }
         }
     }
 
     /**
-     * SUCCESS: the day is shared with one or more of this batch's lines (FR-020). The batch's submitter
-     * is recorded as who shared it.
+     * SUCCESS: the day is shared with one or more of this batch's lines (FR-020). It carries only the
+     * date; the batch's submitter, recorded as who shared it, is read in {@code HearingRows.finishSuccess}'s
+     * update.
      *
      * @param sharedOn the latest shared date of this batch's own lines
      */

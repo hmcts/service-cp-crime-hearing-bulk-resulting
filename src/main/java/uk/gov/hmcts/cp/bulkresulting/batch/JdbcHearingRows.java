@@ -555,8 +555,8 @@ public class JdbcHearingRows implements HearingRows {
 
     @Override
     public boolean finish(final PipelineRow row, final int version, final FinalOutcome outcome, final String detail) {
-        if (FinalOutcome.SUCCESS.equals(outcome)) {
-            throw new IllegalArgumentException("SUCCESS is written by finishSuccess, with its sharer and day");
+        if (FinalOutcome.SUCCESS.status().equals(outcome.status())) {
+            throw new IllegalArgumentException("SUCCESS is written by finishSuccess, with the submitter and day");
         }
         return finalMove(row, version, outcome.status(), outcome.failureCode(), """
                         status = :status, failure_code = CAST(:code AS text),
