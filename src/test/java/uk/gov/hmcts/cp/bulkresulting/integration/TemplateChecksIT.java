@@ -11,6 +11,7 @@ import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -217,6 +218,11 @@ class TemplateChecksIT {
                 .withQueryParam("originalText", equalTo(shortCode)).willReturn(aResponse().withStatus(503)));
     }
 
+    /** Read 1 answers the submitter with this response, whatever the ids asked for. */
+    private static void definitionsAnswer(final ResponseDefinitionBuilder answer) {
+        WIREMOCK.stubFor(get(urlPathEqualTo(DEFINITIONS_PATH)).atPriority(0).willReturn(answer));
+    }
+
     private static int notepadReads() {
         return WIREMOCK.findAll(getRequestedFor(urlPathEqualTo(NOTEPAD_PATH))).size();
     }
@@ -260,6 +266,14 @@ class TemplateChecksIT {
         answer.get(PROBLEMS).forEach(problem -> named.add(problem.get("lineIndex").asInt() + " "
                 + problem.get("check").asString() + " " + problem.get("field").asString()));
         return named;
+    }
+
+    /** Read 1 failing at submit: refused by reference data, down after the retries, or unreadable. */
+    static List<Arguments> definitionsFailures() {
+        return List.of(
+                Arguments.of("refused", aResponse().withStatus(403), 403, "DEPENDENCY_ACCESS_DENIED"),
+                Arguments.of("down after the retries", aResponse().withStatus(503), 503, "DEPENDENCY_UNAVAILABLE"),
+                Arguments.of("unreadable", okJson("{\"resultDefinitions\": {}}"), 502, "DEPENDENCY_FAILED"));
     }
 
     /**
@@ -367,6 +381,21 @@ class TemplateChecksIT {
 
             refused(submit(body(UUID.randomUUID(), aecb, nextHearing, withdrawn())), "AECB_NOT_SUPPORTED",
                     "0 NEXT_HEARING_RESULT shortCode", "1 NEXT_HEARING_RESULT shortCode");
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("uk.gov.hmcts.cp.bulkresulting.integration.TemplateChecksIT#definitionsFailures")
+        void a_failed_result_definitions_read_should_refuse_the_submit_in_every_mode(
+                final String failure, final ResponseDefinitionBuilder answer, final int status, final String code) {
+            definitionsAnswer(answer);
+
+            final HttpResponse<String> response = submit(body(UUID.randomUUID(), plain(FINE, "FINE", "Synthetic fine"),
+                    withdrawn()));
+
+            assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+            assertThat(MAPPER.readTree(response.body()).get(CODE).asString()).isEqualTo(code);
+            assertThat(batches()).as("nothing stored").isZero();
+            assertThat(notepadReads()).as("no notepad read after a failed read 1").isZero();
         }
 
         @Test
