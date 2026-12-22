@@ -1048,8 +1048,11 @@ class NotepadDefinitionsClientTest {
             "{\"childResultDefinitions\": [{\"code\": \" \", \"ruleType\": \"optional\"}]}",
             "{\"promptChoices\": [{\"code\": \"P\", \"fixedList\": {}}]}",
             "{\"promptChoices\": [{\"code\": \"P\", \"fixedList\": [1]}]}",
-            "{\"childResultDefinitions\": [{\"code\": \"C\", \"ruleType\": \"optional\", \"childResultCodes\": \"x\"}]}",
-            "{\"childResultDefinitions\": [{\"code\": \"C\", \"ruleType\": \"optional\", \"childResultCodes\": [2]}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"type\": \"ONEOF\", \"children\": [{\"code\": \"C\", \"fixedList\": {}}]}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"type\": \"ONEOF\", \"children\": [{\"code\": \"C\", \"fixedList\": [1]}]}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"type\": \"ONEOF\", \"children\": [{\"code\": \"C\", \"durationSequence\": \"two\"}]}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"type\": \"ONEOF\", \"children\": [{\"code\": \"C\", \"children\": {}}]}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"type\": \"ONEOF\", \"children\": [{\"code\": \"C\", \"children\": [{\"label\": \"Weeks\", \"minValue\": \"one\"}]}]}]}",
             "{\"promptChoices\": [{\"code\": \"P\", \"durationSequence\": \"two\"}]}",
             "{\"promptChoices\": [{\"code\": \"P\", \"durationSequence\": 1.5}]}"})
         void an_answer_failing_the_response_checks_should_fail(final String body) {
@@ -1057,6 +1060,52 @@ class NotepadDefinitionsClientTest {
                     ? "{\"resultDefinitionId\": \"" + PARENT + "\", " + body.substring(1) : body));
 
             assertFailure(CpDependencyException.Kind.BAD_RESPONSE);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"\"x\"", "[2]", "[\"40000000-0000-4000-8000-000000000001\"]"})
+        void a_child_definitions_child_result_codes_should_not_be_read(final String codes) {
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"childResultDefinitions\": [{\"code\": \""
+                    + CHILD + "\", \"ruleType\": \"oneOf\", \"childResultCodes\": " + codes + "}]}"));
+
+            assertThat(submitRead().childResultDefinitions()).extracting(NotepadDefinition.ChildDefinition::code)
+                    .containsExactly(CHILD.toString());
+        }
+
+        @Test
+        void a_one_ofs_children_should_carry_their_component_type_fixed_list_units_future_date_and_multiple_allowed() {
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
+                    + ROOM_PROMPT + "\", \"promptRef\": \"reason\", \"type\": \"ONEOF\", \"children\": ["
+                    + "{\"code\": \"C1\", \"promptRef\": \"refList\", \"label\": \"List\", \"type\": \"TXT\","
+                    + " \"componentType\": \"FIXL\", \"fixedList\": [\"First\", \"Second\"]},"
+                    + " {\"code\": \"C2\", \"promptRef\": \"refPeriod\", \"label\": \"Period\", \"type\": \"DURATION\","
+                    + " \"multipleAllowed\": true, \"durationSequence\": \"2\", \"children\": [{\"label\": \"Weeks\","
+                    + " \"minValue\": \"1\", \"maxValue\": \"12\"}]},"
+                    + " {\"code\": \"C3\", \"promptRef\": \"refDate\", \"label\": \"Date\", \"type\": \"DATE\","
+                    + " \"futureDate\": true}]}]}"));
+
+            assertThat(submitRead().promptChoices().getFirst().children()).containsExactly(
+                    new NotepadDefinition.PromptPart("C1", "refList", "List", "FIXL", null, false, null, null, null, null,
+                            List.of("First", "Second"), false, false, null, List.of()),
+                    new NotepadDefinition.PromptPart("C2", "refPeriod", "Period", "DURATION", null, false, null, null,
+                            null, null, List.of(), true, false, 2, List.of(new NotepadDefinition.PromptPart(null, null,
+                                    "Weeks", null, null, false, null, null, "1", "12"))),
+                    new NotepadDefinition.PromptPart("C3", "refDate", "Date", "DATE", null, false, null, null, null, null,
+                            List.of(), false, true, null, List.of()));
+        }
+
+        @Test
+        void the_parts_of_a_name_and_address_should_carry_no_one_of_fields() {
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
+                    + ADDRESS_PROMPT + "\", \"promptRef\": \"addr\", \"type\": \"NAMEADDRESS\", \"children\": ["
+                    + "{\"code\": \"" + ADDRESS_PROMPT + "\", \"promptRef\": \"addrLine1\", \"type\": \"TXT\","
+                    + " \"componentType\": \"FIXL\", \"fixedList\": {}, \"futureDate\": true}]}]}"));
+
+            assertThat(submitRead().promptChoices().getFirst().children()).singleElement().satisfies(part -> {
+                assertThat(part.type()).isEqualTo("TXT");
+                assertThat(part.fixedList()).isEmpty();
+                assertThat(part.futureDate()).isFalse();
+            });
         }
 
         @Test

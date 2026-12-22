@@ -99,23 +99,88 @@ public record NotepadDefinition(UUID resultDefinitionId, boolean nonStandaloneAn
     }
 
     /**
-     * One part of a prompt choice: a duration's unit or an address's part. Bounds as in
-     * {@link PromptChoice}; a duration unit's {@code minValue} and {@code maxValue} are numeric.
+     * One part of a prompt choice: a duration's unit, an address's part or a one-of's child. Bounds as in
+     * {@link PromptChoice}; a duration unit's {@code minValue} and {@code maxValue} are numeric. Only a
+     * one-of's child carries a fixed list, {@code multipleAllowed}, {@code futureDate}, a duration
+     * sequence or units of its own; a unit or an address part has none (empty, false or null).
      *
-     * @param code      the part's code; null when absent
-     * @param promptRef its reference
-     * @param label     its label (a duration's unit)
-     * @param type      its type
-     * @param partName  its address part name
-     * @param required  whether it is required
-     * @param minLength its minimum length
-     * @param maxLength its maximum length
-     * @param minValue  its minimum value
-     * @param maxValue  its maximum value
+     * @param code             the part's code; null when absent
+     * @param promptRef        its reference
+     * @param label            its label (a duration's unit)
+     * @param type             its type; for a one-of's child, reference data's {@code componentType} when
+     *                         sent, else its {@code type}
+     * @param partName         its address part name
+     * @param required         whether it is required
+     * @param minLength        its minimum length
+     * @param maxLength        its maximum length
+     * @param minValue         its minimum value
+     * @param maxValue         its maximum value
+     * @param fixedList        a one-of child's fixed list values, in order
+     * @param multipleAllowed  whether a one-of child's duration may carry several pairs
+     * @param futureDate       whether a one-of child's date must be after the hearing date
+     * @param durationSequence a one-of child's duration sequence; null when absent
+     * @param children         a one-of child's duration units
      */
     public record PromptPart(String code, String promptRef, String label, String type, String partName,
                              boolean required, String minLength, String maxLength, String minValue,
-                             String maxValue) {
+                             String maxValue, List<String> fixedList, boolean multipleAllowed, boolean futureDate,
+                             Integer durationSequence, List<PromptPart> children) {
+
+        /**
+         * Copies the lists.
+         *
+         * @param code             the code
+         * @param promptRef        the reference
+         * @param label            the label
+         * @param type             the type
+         * @param partName         the address part name
+         * @param required         whether required
+         * @param minLength        the minimum length
+         * @param maxLength        the maximum length
+         * @param minValue         the minimum value
+         * @param maxValue         the maximum value
+         * @param fixedList        the fixed list
+         * @param multipleAllowed  whether it may repeat
+         * @param futureDate       whether a future date
+         * @param durationSequence the duration sequence
+         * @param children         the duration units
+         */
+        public PromptPart {
+            fixedList = List.copyOf(fixedList);
+            children = List.copyOf(children);
+        }
+
+        /**
+         * A duration's unit or an address's part, which carries no fixed list, flags, sequence or units.
+         *
+         * @param code      the code
+         * @param promptRef the reference
+         * @param label     the label
+         * @param type      the type
+         * @param partName  the address part name
+         * @param required  whether required
+         * @param minLength the minimum length
+         * @param maxLength the maximum length
+         * @param minValue  the minimum value
+         * @param maxValue  the maximum value
+         */
+        public PromptPart(final String code, final String promptRef, final String label, final String type,
+                          final String partName, final boolean required, final String minLength,
+                          final String maxLength, final String minValue, final String maxValue) {
+            this(code, promptRef, label, type, partName, required, minLength, maxLength, minValue, maxValue,
+                    List.of(), false, false, null, List.of());
+        }
+
+        /**
+         * The part under another reference, everything else kept.
+         *
+         * @param reference the reference
+         * @return the part
+         */
+        public PromptPart withPromptRef(final String reference) {
+            return new PromptPart(code, reference, label, type, partName, required, minLength, maxLength, minValue,
+                    maxValue, fixedList, multipleAllowed, futureDate, durationSequence, children);
+        }
     }
 
     /**

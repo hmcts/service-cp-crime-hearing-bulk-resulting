@@ -513,4 +513,116 @@ class PromptValueCheckTest {
             assertThat(welsh(choice("FIXL").fixedList(LIST), "Alpha", "Alffa")).isEmpty();
         }
     }
+
+    @Nested
+    @DisplayName("One-of children judged by their own type, fixed list, units and future date; hidden choices taken as sent")
+    class OneOfChildren {
+
+        private static final UUID CHILD_CODE = id(33);
+
+        private static NotepadDefinition.PromptPart child(final String type, final List<String> fixedList,
+                                                          final boolean multipleAllowed, final boolean futureDate,
+                                                          final Integer durationSequence,
+                                                          final List<NotepadDefinition.PromptPart> units) {
+            return new NotepadDefinition.PromptPart(CHILD_CODE.toString(), "refC", "Child", type, null, false, null, null,
+                    null, null, fixedList, multipleAllowed, futureDate, durationSequence, units);
+        }
+
+        private static NotepadDefinition.PromptChoice oneOf(final boolean hiddenChoice,
+                                                            final NotepadDefinition.PromptPart part) {
+            return new NotepadDefinition.PromptChoice(id(15).toString(), "refOneOf", "One of", "ONEOF", hiddenChoice,
+                    true, false, List.of(), null, null, null, null, false, null, List.of(part));
+        }
+
+        private static List<TemplateProblem> chosen(final NotepadDefinition.PromptPart part, final String value) {
+            return check(oneOf(false, part), new TemplatePrompt(CHILD_CODE, "refC", "Child", value, null));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"Alpha", "Charlie"})
+        void problems_with_a_fixl_child_value_of_its_list_should_be_empty(final String value) {
+            assertThat(chosen(child("FIXL", LIST, false, false, null, List.of()), value)).isEmpty();
+        }
+
+        @Test
+        void problems_with_a_fixl_child_value_not_of_its_list_should_refuse_it() {
+            assertThat(chosen(child("FIXL", LIST, false, false, null, List.of()), "Delta"))
+                    .containsExactly(refused("FIXL", "Delta"));
+        }
+
+        @Test
+        void problems_with_fixlm_child_values_of_its_list_should_be_empty() {
+            assertThat(chosen(child("FIXLM", LIST, false, false, null, List.of()), "Alpha###Charlie")).isEmpty();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"Alpha###Delta", "Alpha###Alpha"})
+        void problems_with_fixlm_child_values_repeated_or_not_of_its_list_should_refuse_them(final String value) {
+            assertThat(chosen(child("FIXLM", LIST, false, false, null, List.of()), value))
+                    .containsExactly(refused("FIXLM", value));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"3 Weeks", "12 Weeks", "40 Days"})
+        void problems_with_a_duration_child_of_its_units_should_be_empty(final String value) {
+            assertThat(chosen(child("DURATION", List.of(), false, false, null, List.of(WEEKS, DAYS)), value)).isEmpty();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"13 Weeks", "3 Months", "3 Weeks 2 Days", "Weeks"})
+        void problems_with_a_duration_child_out_of_its_units_should_refuse_it(final String value) {
+            assertThat(chosen(child("DURATION", List.of(), false, false, null, List.of(WEEKS, DAYS)), value))
+                    .containsExactly(refused("DURATION", value));
+        }
+
+        @Test
+        void problems_with_several_pairs_in_a_duration_child_allowing_them_should_be_empty() {
+            assertThat(chosen(child("DURATION", List.of(), true, false, null, List.of(WEEKS, DAYS)), "3 Weeks 2 Days"))
+                    .isEmpty();
+        }
+
+        @Test
+        void problems_with_a_duration_child_of_sequence_two_should_refuse_an_amount_of_a_thousand() {
+            assertThat(chosen(child("DURATION", List.of(), false, false, 2, List.of(DAYS)), "999 Days")).isEmpty();
+            assertThat(chosen(child("DURATION", List.of(), false, false, 2, List.of(DAYS)), "1000 Days"))
+                    .containsExactly(refused("DURATION", "1000 Days"));
+        }
+
+        @Test
+        void problems_with_a_future_date_child_after_the_hearing_date_should_be_empty() {
+            assertThat(chosen(child("DATE", List.of(), false, true, null, List.of()), "2026-12-02")).isEmpty();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"2026-11-30", "2026-12-01"})
+        void problems_with_a_future_date_child_not_after_the_hearing_date_should_refuse_it(final String value) {
+            assertThat(chosen(child("DATE", List.of(), false, true, null, List.of()), value))
+                    .containsExactly(refused("DATE", value));
+        }
+
+        @Test
+        void problems_with_a_past_date_in_a_date_child_that_is_not_a_future_date_should_be_empty() {
+            assertThat(chosen(child("DATE", List.of(), false, false, null, List.of()), "2026-11-30")).isEmpty();
+        }
+
+        @Test
+        void problems_with_a_child_of_a_hidden_one_of_should_take_the_value_as_sent() {
+            final NotepadDefinition.PromptChoice hiddenOneOf = oneOf(true, child("INT", List.of(), false, false, null,
+                    List.of()));
+
+            assertThat(check(hiddenOneOf, new TemplatePrompt(CHILD_CODE, "refC", "Child", "not a number", null))).isEmpty();
+        }
+
+        @Test
+        void problems_with_a_part_of_a_hidden_address_should_take_the_value_as_sent() {
+            final NotepadDefinition.PromptPart line1 = new NotepadDefinition.PromptPart(id(21).toString(), "refL1",
+                    "Address line 1", "TXT", "AddressLine1", true, null, "14", null, null);
+            final NotepadDefinition.PromptChoice hiddenAddress = new NotepadDefinition.PromptChoice(id(14).toString(),
+                    "refAddress", "Address", "NAMEADDRESS", true, true, false, List.of(), null, null, null, null,
+                    false, null, List.of(line1));
+
+            assertThat(check(hiddenAddress, new TemplatePrompt(id(21), "refL1", "Address line 1", "11 Synthetic St",
+                    null))).isEmpty();
+        }
+    }
 }

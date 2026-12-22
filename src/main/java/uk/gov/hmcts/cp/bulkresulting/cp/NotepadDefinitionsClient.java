@@ -421,9 +421,7 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
                 && parts.get(0).promptRef().equals(parts.get(1).promptRef())) {
             named = IntStream.range(0, parts.size()).mapToObj(index -> {
                 final NotepadDefinition.PromptPart part = parts.get(index);
-                return new NotepadDefinition.PromptPart(part.code(), part.promptRef() + (index + 1), part.label(),
-                        part.type(), part.partName(), part.required(), part.minLength(), part.maxLength(),
-                        part.minValue(), part.maxValue());
+                return part.withPromptRef(part.promptRef() + (index + 1));
             }).toList();
         } else {
             named = parts;
