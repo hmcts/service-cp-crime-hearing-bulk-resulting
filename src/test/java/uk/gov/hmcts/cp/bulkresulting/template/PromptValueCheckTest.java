@@ -343,6 +343,13 @@ class PromptValueCheckTest {
             assertThat(check(choice("FIXL").fixedList(LIST), value)).containsExactly(refused("FIXL", value));
         }
 
+        /** A FIXL prompt reference data sends with no list is its fault: nothing passes, so enforce refuses it. */
+        @ParameterizedTest
+        @ValueSource(strings = {"Bravo", "Any text"})
+        void problems_with_a_fixl_prompt_that_has_no_list_should_refuse_every_value(final String value) {
+            assertThat(check(choice("FIXL"), value)).containsExactly(refused("FIXL", value));
+        }
+
         @ParameterizedTest
         @ValueSource(strings = {"Bravo", "The user's own text"})
         void problems_with_a_fixlo_value_of_the_list_or_own_text_should_be_empty(final String value) {

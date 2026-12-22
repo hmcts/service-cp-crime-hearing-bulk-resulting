@@ -67,15 +67,9 @@ class TemplateParitySuiteIT {
     private static final String NOTEPAD_TYPE = "application/vnd.referencedata.notepad.parse-result-definition+json";
     private static final String ACCEPT = "Accept";
     private static final String CJSCPPUID = "CJSCPPUID";
-    /** The captures accepted in {@code enforce}: one per bulk result captured, other than AECB and those open. */
-    private static final List<String> FIXTURES = List.of("ACNOTE", "BWTD", "BWTD-HCROOM", "WDN");
-    /**
-     * The captures {@code enforce} still refuses, each because its captured line or notepad answer contradicts
-     * a rule that the spec, plan and data model do not settle (tasks, T026). Each fixture names the open
-     * point in its {@code open} field and pins today's refusal, so a change of outcome shows here; when the
-     * rule is settled it moves to {@link #FIXTURES}.
-     */
-    private static final List<String> OPEN = List.of("BWTU", "NBWT", "TEXT");
+    /** The captures accepted in {@code enforce}: one per bulk result captured, other than AECB (SC-005). */
+    private static final List<String> FIXTURES = List.of("ACNOTE", "BWTD", "BWTD-HCROOM", "BWTU", "NBWT", "TEXT",
+            "WDN");
     private static final String TEMPLATE = "template";
     private static final String PROBLEMS = "templateProblems";
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
@@ -135,10 +129,6 @@ class TemplateParitySuiteIT {
 
     static List<String> captured() {
         return FIXTURES;
-    }
-
-    static List<String> stillOpen() {
-        return OPEN;
     }
 
     static List<Arguments> boundaries() {
@@ -244,23 +234,6 @@ class TemplateParitySuiteIT {
 
         assertThat(response.statusCode()).as(response.body()).isEqualTo(202);
         assertThat(storedTemplate(bulkId)).isEqualTo(fixture.get(TEMPLATE));
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("stillOpen")
-    void each_open_capture_should_be_refused_as_today_until_its_rule_is_settled(final String name) {
-        final JsonNode fixture = resource("parity/" + name + ".json");
-        assertThat(fixture.get("open").asString()).as("the open point named").isNotBlank();
-        stubReferenceData(fixture);
-
-        final HttpResponse<String> response = submit(UUID.randomUUID(), fixture.get(TEMPLATE));
-
-        assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
-        final JsonNode answer = MAPPER.readTree(response.body());
-        assertThat(answer.get("code").asString()).isEqualTo("TEMPLATE_INVALID");
-        assertThat(named(answer)).containsExactlyElementsOf(StreamSupport.stream(
-                fixture.get("problems").spliterator(), false).map(JsonNode::asString).toList());
-        assertThat(batches()).as("nothing stored").isZero();
     }
 
     @ParameterizedTest(name = "{0}")
