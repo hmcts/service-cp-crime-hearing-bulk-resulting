@@ -1263,6 +1263,56 @@ fixtures only; nothing is changed on STE-42.
   1436. Test forks: the machine's global Gradle init script sets four forks after any `-I` script, so
   `-DtestForks` through that script alone never took effect (a `-DtestForks=5` run ran four); applied after it, eight forks
   gave 2 m 58 s, five 3 m 19 s, four 3 m 6 s to 3 m 7 s (three runs), no test flaky at any count
+- [x] T079 [US6] Red (final review): `{test}/web/BatchModelMapperTest.java`, `{test}/submit/BatchReadsTest.java`
+  and `{test}/integration/BatchReadsIT.java` (group Corrupted, both reads): the batch reads judge the
+  stored hearing and not-taken counts themselves and compute the taken count from them; a negative
+  hearing count, a negative not-taken count and a not-taken count above the hearing count answer 503
+  `BATCH_DATA_CORRUPTED` on `GET /batches/{bulkId}` and `GET /batches`, including
+  `hearing_count = -2147483648, not_taken_count = 1` and `hearing_count = 2147483647, not_taken_count
+  = -1`, which the SQL subtraction overflowed into 503 `DEPENDENCY_UNAVAILABLE`. Seam: `BatchView` and
+  `BatchSummaryView` carry the stored hearing count in place of a taken count, the store still passing
+  the SQL difference through it. Red (`9c2180a`, run at `c30f3a6` with T081, T083 and T085's tests): 18
+  failed, each on its assertion: the mapper took the stored count as the taken count (5 for 3, 2 for
+  0), a negative hearing count read as "less than not_taken_count", and the two overflow values
+  answered `DEPENDENCY_UNAVAILABLE` on both reads
+- [x] T080 [US6] Green: `JdbcBatchStore.batch` and `atCourt` select the raw `hearing_count` and
+  `not_taken_count`, with no arithmetic in SQL; `BatchModelMapper` refuses a negative hearing count,
+  a negative not-taken count or more not taken than hearings as `BATCH_DATA_CORRUPTED`, then computes
+  the taken count (`b5e8faf`)
+- [x] T081 [US6] Red: `{test}/integration/BatchReadsIT.java`, group Corrupted: a `case_ids` array that
+  is not one-dimensional (`ARRAY[ARRAY[case_ids[1]]]`, which the `uuid[]` column admits) answers 503
+  `BATCH_DATA_CORRUPTED` on `GET /batches/{bulkId}`, reason "bulk_resulting_hearing.case_ids is not
+  a one-dimensional array of case ids". Red (`0d83cbf`, run at `c30f3a6`): 1 failed, on its
+  assertion: an uncoded 500 (the store's `ClassCastException`)
+- [x] T082 [US6] Green: `JdbcBatchStore.asStored` checks the array's shape and throws
+  `BatchDataCorruptedException` naming the batch reference and the column when it is not a
+  one-dimensional array of the expected type (`b983286`)
+- [x] T083 [US1] Red: `{test}/cp/ReferenceDataClientSubmitTest.java` (parameterised: `""`, `"   "`,
+  `null`, `" null "`) and `{test}/integration/BatchSubmitIT.java` (parameterised: `""`, `"   "`,
+  `null`): a 2xx organisation unit answer (read 2) with no body, a blank body or a JSON `null` is a bad
+  response, 502 `DEPENDENCY_FAILED` with nothing stored and no hearing read, never 400
+  `COURT_NOT_FOUND`; a 404 stays `COURT_NOT_FOUND`. Red (`84c8ecf`, run at `c30f3a6`): 7 failed, each
+  on its assertion: the client's four "Expecting code to raise a throwable" and the submit's three
+  400 `COURT_NOT_FOUND` for 502
+- [x] T084 [US1] Green: `ReferenceDataClient.ouCode` reads with `CpHttpClient.getJsonOrNotFound`, as
+  `HearingClient` does (T069) (`eb556ef`)
+- [x] T085 [US6] `{test}/integration/BatchReadsIT.java`, group Corrupted: `assertCorrupted` also
+  asserts that neither the body nor any log line names the withheld `bulkId` when the reference is a
+  `batch_ref`, as its Javadoc says. Test only, green on its first run (`c30f3a6`). Red run for T079 to
+  T085 at `c30f3a6` (the five changed test classes, `-Dtest.noFailFast=true`, JDK 25): 26 of 251
+  failed. Green at `eb556ef`: 251 of 251; Checkstyle and PMD (main and test) green
+- [x] T086 Docs for T079 to T085: contracts/consumed-apis.md (reads 2 and 3 use `getJsonOrNotFound`),
+  spec.md FR-028, plan.md (Batch reads, Project Structure) and the `BatchModelMapper.toDetail` Javadoc
+  worded as built: an unknown status, step, attendance or mode, and a missing status or mode, are
+  corrupted; a missing step means no step is recorded yet; a missing attendance reads as
+  `NOT_PRESENT`; the counts are judged raw. The `StoredBatchSubmissionService.requestRefused`
+  `@param requested` reads "null when the count is unknown" (T071). Decision recorded in plan.md,
+  Batch reads (user decision, 22 Dec 2026): the corrupted-batch detail's reference is the
+  `batch_ref`, or the `bulkId` when no `batch_ref` was generated, as the caller's own key
+  (`e704f31`). Full `./gradlew clean` then `./gradlew build --parallel -Dtest.noFailFast=true` on
+  `e704f31` (JDK 25, eight test forks applied after the global init script, see T078): BUILD
+  SUCCESSFUL in 2 m 59 s; 2,598 tests, 0 failed, 0 skipped; Checkstyle (main and test), PMD (main
+  and test) and the JaCoCo gate green; `SubmitTimingIT elapsed_ms=1423`
 
 ## Dependencies and execution order
 
