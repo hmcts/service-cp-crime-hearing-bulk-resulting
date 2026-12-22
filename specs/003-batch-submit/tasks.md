@@ -825,6 +825,11 @@ Gate findings closed after Phase 8 (gate round 1 on T030 to T034):
   (`1fd69bc`); the plan and T033's title name `SubmitDefaultsAutoConfiguration` as the home of both
   003 defaults.
 
+Full build after gate round 1 on `388d429` (`./gradlew build -Dtest.noFailFast=true`): exit 0; 2,369
+tests, 0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report regenerated on that
+commit (`./gradlew jacocoTestReport`) gives line 0.9925, branch 0.9519. Still open: the support
+reads' `statement_timeout` (no bound in spec, plan or data model), for the phase gate.
+
 ## Phase 9: Polish
 
 - [ ] T035 [P] Synthetic stubs under `docker/wiremock/mappings/` for the quickstart: organisation
