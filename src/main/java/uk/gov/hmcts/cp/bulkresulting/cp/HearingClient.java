@@ -17,7 +17,8 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.Hearings;
 
 /**
  * Reads one hearing from hearing's {@code hearing.get.hearing}, as the submitter (003 consumed API 3).
- * A 404, or a 200 without {@code hearing}, means hearing does not return it to the submitter.
+ * A 404, or a 200 object without {@code hearing}, means hearing does not return it to the submitter; a
+ * 200 whose body is not an object is unreadable (502).
  *
  * <p>Read: {@code hearing.courtCentre.id} and each {@code hearing.hearingDays[].sittingDay}'s date
  * (its first ten characters) for the court checks; {@code hearing.prosecutionCases[].id} (in
@@ -50,9 +51,17 @@ public class HearingClient implements Hearings {
     @Override
     public Optional<HearingFacts> hearing(final UUID hearingId, final CallerContext caller) {
         return http.getJsonOrAbsent(DEPENDENCY, http.uri(PATH, Map.of(), hearingId), ACCEPT, caller)
-                .map(body -> body.get("hearing"))
+                .map(HearingClient::hearingOf)
                 .filter(hearing -> !hearing.isNull())
                 .map(hearing -> facts(hearingId, hearing));
+    }
+
+    /** The answer's {@code hearing}; an answer that is not an object is unreadable (502), never "no hearing". */
+    private static JsonNode hearingOf(final JsonNode body) {
+        if (!body.isObject()) {
+            throw malformed("hearing answered with a body that is not an object");
+        }
+        return body.get("hearing");
     }
 
     private static HearingFacts facts(final UUID hearingId, final JsonNode hearing) {
