@@ -20,6 +20,7 @@ import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchHearingStatus;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchHearingStep;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchList;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchStatus;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchSubmission;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchSummary;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.NotTakenBatchHearing;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.TakenBatchHearing;
@@ -27,6 +28,7 @@ import uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateValidationMode;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchSummaryView;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchView;
+import uk.gov.hmcts.cp.bulkresulting.submit.SubmitRequestRefusedException;
 
 @DisplayName("The support reads' models (003 FR-026, FR-027)")
 class BatchModelMapperTest {
@@ -154,6 +156,36 @@ class BatchModelMapperTest {
                     .isInstanceOf(BatchStoreUnavailableException.class)
                     .hasMessageContaining(REFERENCE).hasMessageContaining("status")
                     .hasMessageNotContaining(BULK.toString());
+        }
+    }
+
+    @Nested
+    @DisplayName("POST /batches: a request missing a required field (FR-002)")
+    class MissingField {
+
+        private BatchSubmission complete() {
+            return new BatchSubmission().bulkId(BULK).courtCentreId(COURT).hearingDate(DAY).hearingIds(List.of(H1));
+        }
+
+        private void assertInvalidRequest(final BatchSubmission body) {
+            assertThatThrownBy(() -> BatchModelMapper.toSubmission(body))
+                    .isInstanceOfSatisfying(SubmitRequestRefusedException.class, refused -> assertThat(refused.getCode())
+                            .isEqualTo(SubmitRequestRefusedException.Code.INVALID_REQUEST));
+        }
+
+        @Test
+        void a_request_with_no_bulk_id_should_refuse_as_an_invalid_request() {
+            assertInvalidRequest(complete().bulkId(null));
+        }
+
+        @Test
+        void a_request_with_no_court_centre_id_should_refuse_as_an_invalid_request() {
+            assertInvalidRequest(complete().courtCentreId(null));
+        }
+
+        @Test
+        void a_request_with_no_hearing_date_should_refuse_as_an_invalid_request() {
+            assertInvalidRequest(complete().hearingDate(null));
         }
     }
 }
