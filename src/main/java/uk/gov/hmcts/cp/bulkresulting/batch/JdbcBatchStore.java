@@ -23,6 +23,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchDataCorruptedException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchSummaryView;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchView;
@@ -73,6 +74,7 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
     private static final String BULK_ID = "bulkId";
     private static final String HEARING_ID = "hearingId";
     private static final String STATUS = "status";
+    private static final String REFERENCE = "reference";
     private static final String IN_FLIGHT = "('PENDING', 'IN_PROGRESS', 'UNCONFIRMED')";
     /** PostgreSQL orders uuid by unsigned bytes, which is the order of their lowercase text. */
     private static final Comparator<UUID> POSTGRES_ORDER =
@@ -246,7 +248,8 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
      * line not an object; the submit never stores one, as the contract requires it) gives a null entry,
      * and a template that is not an array gives no list at all, so the web mapper refuses the batch as
      * corrupted (503 {@code BATCH_DATA_CORRUPTED}; user decision, 22 Dec 2026) rather than leaving the
-     * line out or failing here. A null case id is passed on the same way.
+     * line out or failing here. A null case id is passed on the same way; a {@code case_ids} array of
+     * another shape cannot be, so it is refused here as corrupted ({@link #asStored}).
      */
     @Override
     public Optional<BatchView> batch(final UUID bulkId) {
@@ -266,26 +269,29 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
                             FROM bulk_resulting WHERE bulk_id = :bulkId""")
                     .param(BULK_ID, bulkId)
                     .query((rs, rowNum) -> new BatchView(rs.getObject("bulk_id", UUID.class),
-                            rs.getString("reference"), rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+                            rs.getString(REFERENCE), rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                             rs.getObject("created_by", UUID.class), rs.getObject("court_centre_id", UUID.class),
                             rs.getObject("hearing_date", LocalDate.class), rs.getString(STATUS),
                             rs.getString("attendance_type"), rs.getString("template_validation_mode"),
-                            asStored(rs.getArray("short_codes"), String[].class), rs.getInt("hearing_count"),
-                            rs.getInt("not_taken_count"), rows(bulkId)))
+                            asStored(rs.getArray("short_codes"), String[].class, rs.getString(REFERENCE),
+                                    "bulk_resulting.template", "short codes"),
+                            rs.getInt("hearing_count"), rs.getInt("not_taken_count"),
+                            rows(bulkId, rs.getString(REFERENCE))))
                     .optional());
         } catch (final DataAccessException | TransactionException failure) {
             throw new BatchStoreUnavailableException("The batch store could not be read", failure);
         }
     }
 
-    private List<BatchView.Row> rows(final UUID bulkId) {
+    private List<BatchView.Row> rows(final UUID bulkId, final String reference) {
         hooks.beforeRows();
         return jdbcClient.sql("""
                         SELECT hearing_id, status, case_ids, taken_by_bulk_id, step, failure_code, updated_at
                         FROM bulk_resulting_hearing WHERE bulk_id = :bulkId ORDER BY hearing_id""")
                 .param(BULK_ID, bulkId)
                 .query((rs, rowNum) -> new BatchView.Row(rs.getObject("hearing_id", UUID.class),
-                        rs.getString(STATUS), asStored(rs.getArray("case_ids"), UUID[].class),
+                        rs.getString(STATUS), asStored(rs.getArray("case_ids"), UUID[].class, reference,
+                                "bulk_resulting_hearing.case_ids", "case ids"),
                         rs.getObject("taken_by_bulk_id", UUID.class), rs.getString("step"),
                         rs.getString("failure_code"), rs.getObject("updated_at", OffsetDateTime.class).toInstant()))
                 .list();
@@ -293,10 +299,24 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
 
     /**
      * A SQL array as stored, its null entries kept and a SQL NULL kept as null, for the web mapper to
-     * judge; {@link List#of} would throw on either.
+     * judge; {@link List#of} would throw on either. An array of another shape (a multi-dimensional
+     * {@code case_ids}, which the column type admits) cannot be passed on as a list, so the batch is
+     * refused here as corrupted (503 {@code BATCH_DATA_CORRUPTED}), never a 500.
      */
-    private static <T> List<T> asStored(final Array array, final Class<T[]> type) throws SQLException {
-        return array == null ? null : Arrays.asList(type.cast(array.getArray()));
+    private static <T> List<T> asStored(final Array array, final Class<T[]> type, final String reference,
+                                        final String column, final String entries) throws SQLException {
+        final List<T> stored;
+        if (array == null) {
+            stored = null;
+        } else {
+            final Object values = array.getArray();
+            if (!type.isInstance(values)) {
+                throw new BatchDataCorruptedException(reference, column,
+                        column + " is not a one-dimensional array of " + entries);
+            }
+            stored = Arrays.asList(type.cast(values));
+        }
+        return stored;
     }
 
     /** Reads the batches at the court created in the {@code days} × 24 hours before the database's now. */
@@ -312,7 +332,7 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
                     .param("court", courtCentreId)
                     .param("days", days)
                     .query((rs, rowNum) -> new BatchSummaryView(rs.getObject("bulk_id", UUID.class),
-                            rs.getString("reference"), rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+                            rs.getString(REFERENCE), rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                             rs.getObject("created_by", UUID.class), rs.getObject("hearing_date", LocalDate.class),
                             rs.getString(STATUS), rs.getInt("hearing_count"), rs.getInt("not_taken_count")))
                     .list());
