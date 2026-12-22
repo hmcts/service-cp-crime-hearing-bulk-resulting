@@ -207,10 +207,21 @@ class PromptCheckTest {
         }
 
         @Test
-        void problems_with_a_reference_no_part_of_the_code_has_should_name_it() {
+        void problems_with_a_reference_no_part_of_the_code_has_should_name_it_and_the_part_it_repeats() {
             assertThat(sharedProblems(prompt(ORGANISATION, "Synthetic Court"), prompt(LINE_1, "1 Synthetic Street"),
                     new TemplatePrompt(SHARED, "refOther", "Organisation name", "x", null)))
-                    .containsExactly(problem("prompts[2].promptRef", "refOrg", "refOther"));
+                    .containsExactly(problem("prompts[2].promptRef", "refOrg", "refOther"),
+                            problem("prompts[2].id", null, SHARED.toString()));
+        }
+
+        @Test
+        void problems_with_two_unknown_references_resolving_to_one_part_should_name_the_repeat_too() {
+            assertThat(sharedProblems(new TemplatePrompt(SHARED, "refOther1", "Organisation name", "x", null),
+                    new TemplatePrompt(SHARED, "refOther2", "Organisation name", "y", null),
+                    prompt(LINE_1, "1 Synthetic Street")))
+                    .containsExactly(problem("prompts[0].promptRef", "refOrg", "refOther1"),
+                            problem("prompts[1].promptRef", "refOrg", "refOther2"),
+                            problem("prompts[1].id", null, SHARED.toString()));
         }
     }
 
