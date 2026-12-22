@@ -318,7 +318,7 @@ compare-and-set (→ draft-ownership record, under the alternative only) → bat
 
 | State | Checked | Moves to |
 |---|---|---|
-| `UNVERIFIED` | at most once per run, least recently checked first | `VERIFIED` (NOT_SHARED; under the alternative, at DRAFT_SENT only once the draft read also succeeds, writing the ownership record by the same rule), `VERIFIED` (SHARED, none of this batch's lines: stays NOT_SHARED), `CORRECTED` (SHARED with this batch's lines: row SUCCESS), unchanged (PARTLY_SHARED, or a failed or refused read), `EXPIRED` (period ended) |
+| `UNVERIFIED` | at most once per run, least recently checked first | `VERIFIED` (NOT_SHARED; under the alternative, at DRAFT_SENT only once the draft read also succeeds, writing the ownership record by the same rule), `VERIFIED` (SHARED, none of this batch's lines: stays NOT_SHARED), `CORRECTED` (SHARED with this batch's lines: row SUCCESS, `shared_by` the batch's `created_by`, `shared_at` the start of the latest shared date of this batch's lines, Europe/London), unchanged (PARTLY_SHARED, or a failed or refused read), `EXPIRED` (period ended) |
 | `VERIFIED`, `CORRECTED`, `EXPIRED` | never | – |
 
 A run reserves checks before the UNCONFIRMED pass (sized from the backlog, between
