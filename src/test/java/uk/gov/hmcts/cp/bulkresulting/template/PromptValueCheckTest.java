@@ -391,7 +391,7 @@ class PromptValueCheckTest {
         @Test
         void problems_with_address_parts_should_check_them_as_text() {
             final NotepadDefinition.PromptPart line1 = new NotepadDefinition.PromptPart(id(21).toString(), "refL1",
-                    "Address line 1", "TXT", "AddressLine1", true, null, "10", null, null);
+                    "Address line 1", "TXT", "AddressLine1", true, null, "14", null, null);
             final NotepadDefinition.PromptChoice address = new NotepadDefinition.PromptChoice(id(14).toString(),
                     "refAddress", "Address", "NAMEADDRESS", false, true, false, List.of(), null, null, null, null,
                     false, null, List.of(line1));

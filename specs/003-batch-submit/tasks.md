@@ -272,7 +272,16 @@ submit, in each mode, a template that breaks each check.
   every refused value, `… field=prompts[0].welshValue …` for the Welsh text); every accepted value,
   the hidden and unknown types and the prompt the definition does not hold passed against the seam
   (pins)
-- [ ] T019 [US3] Green: `PromptValueCheck`, one validator per type
+- [x] T019 [US3] Green: `PromptValueCheck`, one validator per type. Built as a map from the type to
+  its validator; a missing value is judged as an empty one; bounds are read as numbers, a bound that
+  is not one not limiting; a duration unit is matched by its whole label (a label with a space
+  included); a hidden choice, `HIDDEN` and a type not in the table are taken as sent; a one-of's
+  child is judged by its own type and bounds, an address part as `TXT` with the part's lengths and
+  the address's type named as `expected` (every value problem names the type in `expected`); a
+  `welshValue` is judged only for `TXT`, `HCROOM` and address parts. The fixture's address part
+  bound in the red test was corrected (its own accepted value was longer than it). Green (`./gradlew
+  test --tests '*PromptValueCheckTest' --tests '*PromptCheckTest' -Dtest.noFailFast=true`, with
+  Checkstyle and PMD): 129 tests, 0 failed
 - [ ] T020 [P] [US3] Red: `{test}/template/TemplateLinkCheckTest.java` new group `Problems`:
   `TemplateLinkCheck.problems(lines, hearingDate)` names the line index and field for a repeated id,
   a link to no line, a second parent and a cycle; `intact` stays true exactly when there is no
