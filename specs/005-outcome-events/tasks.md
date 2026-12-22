@@ -1190,6 +1190,19 @@ recorded; STE-42's waiting events carry on after deployment.
   with `IllegalArgumentException` (javadocs of `FinalOutcome`, `HearingRows.finish` and
   `ReadDecision.Settled` updated): 271 tests across the touched classes, 0 failed.
   Full `./gradlew build`: exit 0, 1581 tests, 0 failed, 0 skipped.
+  Read-path SUCCESS settled (Sachin, technical decision, 22 Dec 2026; plan.md's entry). On both read
+  paths `shared_by` is the batch's `created_by` (from the row's batch in the row's one compare-and-set,
+  never a line's sharer, never empty) and `shared_at` the start (Europe/London) of the latest shared
+  date of this batch's own shared target lines; SHARED_ELSEWHERE unchanged. The own-line sharer is
+  removed from `SharedDayRule.Shared`, `ReadDecision.Succeeded`, `Decision.ReadShare` and
+  `HearingRows.finishSuccess`; the null-sharer `JdbcOutcomeTransactionsIT` test is dropped (a read's
+  sharer no longer reaches the write). Red (`e485670`, `SharedDayRuleTest`, `ReadStepTest`,
+  `OutcomeRulesTest`, `ReadStepIT`, `SharedReadIT`, `PipelineHooksIT`, `JdbcOutcomeTransactionsIT`,
+  `OutcomePrivacyIT`): 307 tests, 18 failed, every one an assertion (`shared_by` the line's sharer or
+  null, expected the submitter; `shared_at` 2026-12-01, expected this batch's 2026-11-30 where another
+  sharer's line is later). Green (`cd3fc82`, those plus `PipelineWorkerTest`, `FaultIT`,
+  `OutcomeEventsIT`, `ReadDecisionTest`): 544 tests, 0 failed; Checkstyle and PMD clean. Full
+  `./gradlew clean` then `./gradlew build`: exit 0, 1585 tests, 0 failed, 0 skipped.
 
 ## Not in this feature's build
 

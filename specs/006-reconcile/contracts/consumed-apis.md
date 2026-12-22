@@ -44,7 +44,7 @@ rules below and writes the one line for a failed or refused read.
   `delegatedPowers.userId` and `shared_at` = the latest `sharedDate` at the start of that day,
   Europe/London, as a `TIMESTAMPTZ`; each null when absent. Hearing gives no other sharer field.
   Neither is ever logged.
-- For SUCCESS, `shared_by` = the sharer of the first of this batch's shared lines and `shared_at` = the latest `sharedDate` at the start of that day, Europe/London, each where hearing gives them (Sachin, technical decision, 22 Dec 2026).
+- For SUCCESS, `shared_by` = the batch's `created_by` (the submitter, never a line's sharer) and `shared_at` = the latest `sharedDate` of this batch's shared lines at the start of that day, Europe/London (Sachin, technical decision, 22 Dec 2026).
 - The query's schema declares `minItems: 1`; hearing does not enforce it on the answer, so an
   empty list is handled as above.
 

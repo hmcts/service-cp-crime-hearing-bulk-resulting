@@ -69,7 +69,7 @@ offence ids in `read_targets`; at the read step, those `get.hearing` returned):
 
 | Answer | When | 004 read step | 005 STATE "207" | 006 settling |
 |---|---|---|---|---|
-| SHARED, this batch's | every target offence has a shared line, one of them this batch's | SUCCESS (sharer of this batch's first shared line, date) | SUCCESS (sharer, date) | (a) SUCCESS (sharer, date) |
+| SHARED, this batch's | every target offence has a shared line, one of them this batch's | SUCCESS (the batch's submitter, latest date of this batch's lines) | SUCCESS (submitter, own date) | (a) SUCCESS (submitter, own date) |
 | SHARED, others' | every target offence has a shared line, none this batch's | SHARED_ELSEWHERE (sharer, date) | SHARED_ELSEWHERE | (b) SHARED_ELSEWHERE |
 | PARTLY_SHARED | some shared line, some target offence without one | NOT_ELIGIBLE (PARTLY_SHARED) | park ALL_TARGETS_SHARED_PENDING (read lags hearing's 207) | not settled by (a) or (b); counts as not shared for (c) and (e); never resumed |
 | NOT_SHARED | no shared line | flag set: back off; flag not set: not reached | park ALL_TARGETS_SHARED_PENDING | not shared: (c), (d), (e) |
