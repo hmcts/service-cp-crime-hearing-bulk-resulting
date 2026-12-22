@@ -32,6 +32,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.Batches;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingCommands;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.InflightSlots;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ResultDefinitions;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 
@@ -66,6 +67,8 @@ class PipelineConfigurationTest {
     private UnconfirmedMove move;
     @Mock
     private ObjectProvider<Clock> clock;
+    @Mock
+    private InflightSlots slots;
 
     @Test
     void the_worker_should_ask_for_connect_plus_read_timeout_plus_the_write_reserve_and_send_in_the_set_window() {
@@ -103,5 +106,13 @@ class PipelineConfigurationTest {
 
         verify(definitions).definitions(any(), any(), any(), any(),
                 eq(row.deadlineNanos() - Duration.ofSeconds(6).toNanos() - Duration.ofSeconds(1).toNanos()));
+    }
+
+    @Test
+    void start_up_should_make_sure_of_the_slots_up_to_the_configured_cap() {
+        new PipelineConfiguration().inflightSlotsAtStartUp(slots, new InflightProperties(15))
+                .afterSingletonsInstantiated();
+
+        verify(slots).ensure(15);
     }
 }

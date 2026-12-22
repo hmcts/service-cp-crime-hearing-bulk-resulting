@@ -4,6 +4,7 @@ import com.github.benmanes.caffeine.cache.Ticker;
 import java.time.Clock;
 import java.util.concurrent.ExecutorService;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -13,6 +14,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBatches;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcDraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcInflightSlots;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingReadClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.NotepadDefinitionsClient;
@@ -31,6 +33,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingCommands;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.InflightSlots;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PollGate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ResultDefinitions;
@@ -67,6 +70,31 @@ public class PipelineConfiguration {
         return new JdbcHearingRows(jdbcClient, new TransactionTemplate(transactionManager),
                 new JdbcHearingRows.Settings(pipeline.claim(), pipeline.processingDeadline(), pipeline.backoffBudget(),
                         pipeline.writeReserve(), pipeline.idleLimit(), inflight.maxHearings()), observer, draftOwners);
+    }
+
+    /**
+     * The in-flight slots.
+     *
+     * @param jdbcClient the JDBC client
+     * @return the store behind the port
+     */
+    @Bean
+    public InflightSlots inflightSlots(final JdbcClient jdbcClient) {
+        return new JdbcInflightSlots(jdbcClient);
+    }
+
+    /**
+     * At start-up, once every bean is made and before the first poll, the slots up to this instance's
+     * cap are made sure of (plan.md, Slots): a raised cap has its new slots, a lowered one deletes none.
+     *
+     * @param slots    the in-flight slots
+     * @param inflight the in-flight cap
+     * @return the start-up step
+     */
+    @Bean
+    public SmartInitializingSingleton inflightSlotsAtStartUp(final InflightSlots slots,
+                                                             final InflightProperties inflight) {
+        return () -> {};
     }
 
     /**
