@@ -79,7 +79,7 @@ compliance after implementation.
 
 ## Scope Rule
 Constitution Principle X. Built: `001-hearing-search`; `002-search-alignment` phases 1 to 7 on its
-branch; `003-batch-submit` T001 to T037 on its branch. Next, in order, each a separate feature with
+branch; `003-batch-submit` T001 to T074 on its branch, except T057 and T058 (open). Next, in order, each a separate feature with
 its own `specs/<NNN>-<slug>/` folder: `002-search-alignment`, `003-batch-submit`,
 `004-hearing-pipeline`, `005-outcome-events`, `006-reconcile`, `007-observability`,
 `008-aec-slot-booking`. None of their
@@ -151,11 +151,13 @@ Features, in order (constitution 1.2.0, Increments):
    Open: T001 (past dates confirmed in a test environment, a merge gate), User Story 5's gate
    (reference data's bulk flag released and set in every environment before merge), phases 7a and 7b (wait for 004's V3 and the ownership decision).
 3. `003-batch-submit` — submit a batch: validate, take the hearings, hand over. Tasked; T001 to
-   T037 done on its branch (`dev/003-submit-checks`): `POST /batches` with the request, court
+   T074 done on its branch (`dev/003-submit-checks`), except T057 and T058: `POST /batches` with the request, court
    consistency (FR-007 to FR-011) and template (FR-012 to FR-018) checks and their reads as the
    submitter, the take, the batch reads and one summary per submit. `BULK_SUBMIT_ENABLED` may be set
    true in an environment once the branch is on `main` (T037's final gate is done); its default stays
-   false. Open: FR-035 until api 0.4.0 is released (built against 0.3.0).
+   false. Open: T057 (the informational p95 run on STE-42, once #37 is deployed
+   there) and T058 (the api 0.4.0 bump, with FR-035 and SC-006, once 0.4.0 is released; built against
+   0.3.0).
 4. `004-hearing-pipeline` — per-hearing pipeline: save draft, attendance, share, as the submitter.
    Specified and planned; next: `/speckit-tasks`.
 5. `005-outcome-events` — learn each step's outcome from hearing's public events. Tasked; T001 to

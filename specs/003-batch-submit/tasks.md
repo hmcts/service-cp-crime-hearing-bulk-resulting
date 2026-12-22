@@ -1146,7 +1146,77 @@ fixtures only; nothing is changed on STE-42.
   body against its 0.4.0 variant (`HEARING_DATE_OUT_OF_RANGE` gone from `POST /batches`), and tick
   FR-035 and SC-006. Waiting for the 0.4.0 release
 - [x] T059 Integration of T038 to T056 on `dev/003-submit-checks`: the area branches applied in order
-  (submit, store, template, timing) with no conflict; full `./gradlew clean` then `./gradlew build --parallel -DtestForks=5 -Dtest.noFailFast=true` on the integrated code (JDK 25): BUILD SUCCESSFUL; 2,524 tests, 0 failed, 0 skipped (the five tests red at `e647a42` included); Checkstyle (main and test), PMD (main and test) and the JaCoCo gate green; `SubmitTimingIT elapsed_ms=1438`
+  (submit, store, template, timing) with no conflict; full `./gradlew clean` then `./gradlew build --parallel -Dtest.noFailFast=true` on the integrated code (JDK 25), with five test forks set by a local Gradle init script kept outside the repository (no build file in the repository reads `testForks`, so the `-DtestForks=5` passed alongside takes effect only through that script): BUILD SUCCESSFUL; 2,524 tests, 0 failed, 0 skipped (the five tests red at `e647a42` included); Checkstyle (main and test), PMD (main and test) and the JaCoCo gate green; `SubmitTimingIT elapsed_ms=1438`
+
+- [x] T060 [US4] Red (second review of PR #37): `{test}/integration/BatchTakeConcurrencyIT.java`, group
+  Uncertain commit: a read back made before the unacknowledged `COMMIT` lands finds no batch and
+  answers 503 saying the batch may still be recorded, and a resend once the commit lands replays the
+  202; a resend while that `COMMIT` is still in flight waits on the `bulk_id` key, then replays. Red
+  (`759e99c`, run at `5ad9993` with T062 to T070's tests): 2 of 8 in the group failed, each on its
+  assertion: the 503's message read "no batch is kept under its bulkId", not "may still be recorded"
+- [x] T061 [US4] Green: an uncertain commit whose read back finds no batch, or fails, answers 503 worded
+  as the batch may still be recorded (a read finding nothing cannot prove the original `COMMIT` will
+  not complete after it), and a resend with the same `bulkId` settles it as a replay; the
+  `JdbcBatchStore` and `BatchStoreUnavailableException` Javadoc say the same. This corrects T052's
+  "not found → 503, nothing was written" (`1cd0fe1`)
+- [x] T062 [US3] Red: `{test}/template/TemplateCheckerTest.java`, group FR-014: read 1 is made first in
+  every mode, also for a template sent with an AECB short code; with read 1 answering, every
+  next-hearing line is listed, by its sent short code or by its definition, with its values; with
+  read 1 failing, the sent short codes alone decide `AECB_NOT_SUPPORTED` (no expected value), and with
+  no such line the read failure is passed on. Red (`cd8d5ff`): 6 of 13 in the group failed, each on
+  its assertion: three modes with no `validOn` call (`WantedButNotInvoked`), and three modes listing
+  only the sent AECB line with no expected value
+- [x] T063 [US3] Green: `TemplateChecker` reads read 1 first; only when it fails is
+  `AECB_NOT_SUPPORTED` decided from the sent short codes, else the failure is passed on; when read 1
+  answers, the next-hearing check lists every line whose sent short code or definition on the date is
+  a next-hearing result (FR-017). Supersedes T055's "decides `AECB_NOT_SUPPORTED` from the sent short
+  codes before read 1" (`c0778fe`)
+- [x] T064 [US3] Red: `{test}/cp/NotepadDefinitionsClientTest.java`: a one-of child's `minValue` and
+  `maxValue` are read as sent (a string or a number), as a prompt choice's are. Red (`21e81db`): 1 of
+  1 failed: the parse refused the body as a notepad definition the template checks cannot read
+  (502), since the child's bounds were read as numeric duration bounds
+- [x] T065 [US3] Green: the submit's notepad parse reads a one-of child's `minValue` and `maxValue` as
+  sent, with a prompt choice's response check, not a duration unit's numeric one; consumed read 7
+  updated (`b7c281b`)
+- [x] T066 [US1] Red: `{test}/web/ProblemDetailsHandlerTest.java`: a `POST /batches` refused at the
+  request step is reported once when its path matches only once normalised
+  (`/bulkresulting/batches;v=1`, `/bulkresulting/%62atches`, `/bulkresulting//batches`). Red
+  (`9636e0b`): 3 of 3 failed, each `WantedButNotInvoked` on `requestRefused`
+- [x] T067 [US1] Green: `ProblemDetailsHandler` reads the path as `ActionHeaderFilter` does
+  (`UrlPathHelper.getPathWithinApplication`: no context path, path parameters removed,
+  percent-encoding decoded, repeated slashes merged), so every request that filter names as the submit
+  is reported (`32b9942`)
+- [x] T068 [US2] Red: `{test}/cp/HearingClientTest.java`: a 2xx hearing answer with no body, a blank
+  body or a JSON `null` is a bad response (502 `DEPENDENCY_FAILED`), never "no hearing" (400
+  `HEARING_NOT_FOUND`). Red (`97fa945`): 4 of 4 failed (`""`, `"   "`, `null`, `" null "`), each
+  "Expecting code to raise a throwable"
+- [x] T069 [US2] Green: `CpHttpClient.getJsonOrNotFound`, where only a 404 is absent, used by
+  `HearingClient`; consumed read 3 updated (`73714e8`)
+- [x] T070 [US1] Red (user decision, 22 Dec 2026: requested=unknown for parameter-level refusals):
+  `{test}/telemetry/LoggingSubmitObserverTest.java`, `{test}/web/ProblemDetailsHandlerTest.java` and
+  `{test}/submit/StoredBatchSubmissionServiceTest.java`: a `POST /batches` refused by `badParameter`
+  (before any body is bound) is reported with its requested count unknown and logged
+  `requested=unknown`. Seam: `BatchSubmissionService.requestRefused(Integer)` and
+  `SubmitSummary.requested` as `Integer`. Red (`5ad9993`): 2 failed, each on its assertion:
+  `LoggingSubmitObserverTest` (logged `requested=null`) and `ProblemDetailsHandlerTest`
+  (`requestRefused(0)`, not `requestRefused(null)`); the `StoredBatchSubmissionServiceTest` pin
+  passed on its first run, the seam carrying the null through
+- [x] T071 [US1] Green: `badParameter` reports `requestRefused(null)` and `LoggingSubmitObserver`
+  writes `requested=unknown` for it (`cd28348`)
+- [x] T072 [US1] `{test}/integration/SubmitTimingIT.java`: the context is warmed by an untimed submit
+  refused before the take, so the 5 s check (T056) does not time a cold start. Test only, green on
+  its first run (`4c9aed9`)
+- [x] T073 `submit/port/SubmitObserver` Javadoc states the current failure rule: a failure after an
+  accepted take or on a request-step refusal is logged at WARN naming its exception class only, and
+  the stored 202 (or the refusal) is answered (`004e322`)
+- [x] T074 Docs for T060 to T073: spec.md (FR-014, FR-017, FR-019's uncertain commit), plan.md
+  (Order of work step 10, Template checks, Uncertain commit, Logging, Decisions),
+  contracts/consumed-apis.md (reads 3 and 7) and the repository's CLAUDE.md. Decisions recorded
+  (user decisions, 22 Dec 2026): the stored 202 answered after an observer failure is kept;
+  `requested=unknown` for parameter-level refusals is built (T070, T071); the 5 s statement limit
+  also on the replay read is kept (T050). Green for T060 to T072 (the nine changed test classes,
+  `-Dtest.noFailFast=true`, JDK 25): 360 tests, 0 failed (18 failed at `5ad9993`);
+  `SubmitTimingIT elapsed_ms=1464`
 
 ## Dependencies and execution order
 
@@ -1157,6 +1227,7 @@ fixtures only; nothing is changed on STE-42.
 - Phase 8 needs Phases 3 and 4 (the summary carries their outcomes). Phase 9 last.
 - `BULK_SUBMIT_ENABLED` stays false in every deployed environment until T037 is ticked on `main`.
 - Phase 10 after Phase 9. T057 waits for #37's deploy to STE-42; T058 waits for the api 0.4.0 release.
+- T060 to T074 (second review of PR #37) after T059: each red task before its green one.
 
 ## Parallel examples
 

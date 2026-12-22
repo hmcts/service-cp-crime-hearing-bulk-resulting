@@ -74,9 +74,9 @@ live there), as well as User Story 7 and the parity gate below.
     confirmed when its id is in any answer's `hearings[]`. Unconfirmed hearings → 400
     `HEARING_NOT_BULK_BUSINESS_TYPE` naming each, unless any answer has further pages
     (`pageCount` above 1), then 422 `TOO_MANY_RESULTS`.
-10. **Template** (FR-012 to FR-018): the next-hearing check on the sent short codes
-    (`AECB_NOT_SUPPORTED`, before any read) → result definitions for the date (every mode) → the
-    next-hearing check on their short codes → notepad definitions (`enforce`, `log-only`) → bulk guards and the
+10. **Template** (FR-012 to FR-018): result definitions for the date (every mode; should the read
+    fail, the next-hearing check on the sent short codes alone decides `AECB_NOT_SUPPORTED`, else the
+    failure refuses) → the next-hearing check on the sent and the read short codes → notepad definitions (`enforce`, `log-only`) → bulk guards and the
     consistency checks, collected into one `TEMPLATE_INVALID`. Log-only differences go to the
     `TemplateCheckRecorder` before step 11, whether the submit is then accepted or refused.
 11. **Take and hand over** (FR-020 to FR-025): one transaction; 202 or 409 `NO_HEARINGS_TAKEN`.
@@ -86,11 +86,14 @@ in-flight slot. Each CP read goes through `CpHttpClient` with its timeouts and b
 its adapter's response checks (contracts/consumed-apis.md). Whatever step decides the answer, from
 step 2 on, `SubmitObserver.submitFinished` is called once with it (Logging, below).
 A refusal decided before the service is entered (the body reader, Bean Validation or
-`BatchModelMapper`) is reported through `BatchSubmissionService.requestRefused(int)`: by
+`BatchModelMapper`) is reported through `BatchSubmissionService.requestRefused(Integer)`: by
 `BatchesController` for a mapper refusal, and by `ProblemDetailsHandler.unreadableBody` and
-`badParameter` for `POST /batches` only. It is reported once, as `INVALID_REQUEST` with no court, date
-or reference, the requested count (0 when the body could not be read, or when the refusal does not
-expose the bound body), no calls and zero elapsed time. A refusal from `checkRequest` (empty lists, a
+`badParameter` for `POST /batches` only, its path read as `ActionHeaderFilter` reads it
+(`UrlPathHelper.getPathWithinApplication`: no context path, path parameters removed,
+percent-encoding decoded, repeated slashes merged). It is reported once, as `INVALID_REQUEST` with no
+court, date or reference, the requested count (0 when the body could not be read, or when the refusal
+does not expose the bound body; unknown, logged `requested=unknown`, for a `badParameter` refusal,
+which comes before any body is bound: user decision, 22 Dec 2026), no calls and zero elapsed time. A refusal from `checkRequest` (empty lists, a
 repeated id) is reported by the submit itself, never again by the handler.
 
 ### Fingerprint and replay (FR-003)
@@ -158,12 +161,13 @@ unreadable body or a missing or blank field → 502 `DEPENDENCY_FAILED`. Never 4
 - **Next-hearing check, every mode, decided first**: a line whose sent `shortCode`, or whose
   definition's `shortCode`, is `AECB`, `NEXH`, `NHMC` or `NHCCS` (case ignored) →
   400 `AECB_NOT_SUPPORTED`, one `NEXT_HEARING_RESULT` problem per such line and no other problem.
-  Amendment (review of PR #37, user decision, 22 Dec 2026): the sent short codes are judged before
-  read 1, so a template sent with an AECB or next-hearing short code is answered
-  `AECB_NOT_SUPPORTED` even when read 1 fails, and with no reference data read; its problems carry no
-  expected value. Read 1's short codes are judged after read 1, for a line whose definition, not its
-  sent short code, is a next-hearing result. When a sent short code decides, a line sent under
-  another short code whose definition is a next-hearing result is not listed.
+  Amendment (review of PR #37, user decision, 22 Dec 2026; order corrected at the second review):
+  read 1 is made first, in every mode. When it answers, the check is decided with read 1's
+  definitions and lists every line whose sent short code, or whose definition on the date, is a
+  next-hearing result (FR-017). Only when read 1 fails are the sent short codes judged alone: a
+  template sent with an AECB or next-hearing short code is then answered `AECB_NOT_SUPPORTED`, naming
+  those lines with no expected value, so a read 1 failure never answers it; with no such line the
+  read 1 failure refuses the submit (FR-030).
 - **Read 2, `enforce` and `log-only` only**: the notepad definition once per distinct short code
   among lines that have a definition on the date, with `originalText` = the definition's short
   code, `orderedDate` = `hearingDate`, `hearingJurisdiction=MAGISTRATES`. A failure of read 1 or
@@ -346,10 +350,13 @@ acknowledged, the service cannot tell whether the take committed. It then reads 
 `bulkId` on a fresh connection: found with the same `created_by` and `request_hash` → the recorded
 answer (202 or 409 `NO_HEARINGS_TAKEN`), exactly as a replay; found with another `created_by` or
 `request_hash` (another submit with that `bulkId` committed in between) → 409 `BULK_ID_REUSED`, as
-a replay would answer; not found → 503 `DEPENDENCY_UNAVAILABLE` (nothing was written, so a resend
-is checked afresh); that read failing too → 503, and the user's resend with the same `bulkId`
-settles it as a replay. So the blanket "503 wrote nothing" holds for every store failure except
-this last one, where the batch may have been recorded. Consequences: the 0.4.0 text of `POST
+a replay would answer; not found → 503 `DEPENDENCY_UNAVAILABLE`, and the batch may still be recorded:
+a read that finds nothing cannot prove the original `COMMIT` will not complete after it, so the
+user's resend with the same `bulkId` settles it as a replay (it finds the batch once that commit has
+landed, or waits on the `bulk_id` key until it has); that read failing too → 503, settled the same
+way. So the blanket "503 wrote nothing" holds for every store failure except these last two, where
+the batch may still be recorded (second review of PR #37: the earlier "not found, nothing was
+written" was wrong). Consequences: the 0.4.0 text of `POST
 /batches` ("a refused request (400, 403, 422, 502 or 503) records nothing") gains this exception
 (Contract points, below), and the hearing UI keeps the `bulkId` of a submit answered 503 and resends
 with the same `bulkId`, never a new one, so the replay rule settles it (Release restriction,
@@ -452,7 +459,7 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
 | `bulkId` kept for another user or other content | 409 `BULK_ID_REUSED` | `BulkIdReusedProblem` |
 | Listing truncated and a requested hearing unconfirmed | 422 `TOO_MANY_RESULTS` | `CodedProblem` |
 | Profile refused, 404, error, unreadable or incomplete | 502 `DEPENDENCY_FAILED` | `CodedProblem` |
-| Other CP error; an unreadable or malformed body (consumed-apis.md, response checks); no bulk business type; listing without integer `results` or `pageCount` | 502 `DEPENDENCY_FAILED` | `CodedProblem` |
+| Other CP error; an unreadable or malformed body (consumed-apis.md, response checks), a hearing answer with no body, a blank body or a JSON `null` included; no bulk business type; listing without integer `results` or `pageCount` | 502 `DEPENDENCY_FAILED` | `CodedProblem` |
 | Profile read gets no answer | 503 `AUTHORISATION_UNAVAILABLE` | `CodedProblem` |
 | Other CP read gets no answer; batch store failure (lock, statement or idle timeout included, a batch read past its statement or idle timeout too); take loop exhausted; uncertain commit with no batch found | 503 `DEPENDENCY_UNAVAILABLE` | `CodedProblem` |
 | `GET /batches/{bulkId}` unknown | 404 `BATCH_NOT_FOUND` | `CodedProblem` |
@@ -463,7 +470,9 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
 once per submit, accepted or refused, after the answer is decided and before it is written, and
 never changing it. `SubmitSummary` carries: outcome (`accepted` or the problem code), court centre
 id and hearing date where they were checked, the reference once decided (`bulkId`, or `batch_ref`
-when withheld), requested, taken and not-taken counts, calls per dependency and elapsed time.
+when withheld), requested (unknown, written `requested=unknown`, for a request-step refusal made
+before any body was bound: user decision, 22 Dec 2026), taken and not-taken counts, calls per
+dependency and elapsed time.
 `StoredBatchSubmissionService` writes no summary line itself: the default bean `LoggingSubmitObserver`
 (in `telemetry`, wired `@ConditionalOnMissingBean` in `SubmitDefaultsAutoConfiguration`) writes the
 one INFO summary line with field names from 007's telemetry contract, and 007's bean replaces it,
@@ -517,7 +526,13 @@ handler maps a failure to it.
   `BULK_TEMPLATE_VALIDATION_MODE` (property `bulkresulting.template-validation.mode`) in its deployment
   configuration, without a code change.
 - Batch reads' bounds: 5 s `statement_timeout` and idle-in-transaction bound, configurable (user
-  decision, 22 Dec 2026).
+  decision, 22 Dec 2026). The 5 s statement limit also applies to the replay read and the uncertain
+  commit's read back, and is kept there (user decision, 22 Dec 2026).
+- An observer that throws after an accepted take: the stored 202 is answered and the failure logged
+  at WARN naming its exception class only; kept (user decision, 22 Dec 2026).
+- A `POST /batches` parameter-level refusal (`badParameter`, before any body is bound) is reported
+  with its requested count unknown and logged `requested=unknown`; built (user decision,
+  22 Dec 2026).
 - A stored template line with no short code is left out of `resultShortCodes` (user decision,
   22 Dec 2026).
 - FR-005, hearing dates: no range check (business-confirmed, 8 Dec 2026); any past or future date
