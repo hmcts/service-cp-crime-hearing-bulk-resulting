@@ -316,6 +316,17 @@ class ProblemDetailsHandlerTest {
             verify(submissions).requestRefused(0);
         }
 
+        @ParameterizedTest
+        @ValueSource(strings = {"/bulkresulting/batches;v=1", "/bulkresulting/%62atches", "/bulkresulting//batches"})
+        void a_submit_whose_path_matches_only_once_normalised_should_be_reported_once(final String uri) {
+            final MockHttpServletRequest request = new MockHttpServletRequest("POST", uri);
+            request.setContextPath("/bulkresulting");
+
+            reporting.unreadableBody(new HttpMessageNotReadableException("bad", mock(HttpInputMessage.class)), request);
+
+            verify(submissions).requestRefused(0);
+        }
+
         @Test
         void a_refusal_of_another_route_should_not_be_reported() throws Exception {
             final MethodParameter bulkId = new MethodParameter(BatchesApi.class.getMethod("getBatch", String.class,
