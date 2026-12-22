@@ -176,8 +176,9 @@ unreadable body or a missing or blank field → 502 `DEPENDENCY_FAILED`. Never 4
     Amendment (T026, the parity captures): reference data gives every part of a name and address
     the address's own `code`, and the hearing UI sends each part under that code with the part's
     own `promptRef` and label; a part is therefore the one of the prompt's code with the prompt's
-    `promptRef` (the first of that code when none has it), and a part repeats only when its code
-    and `promptRef` are both sent again.
+    `promptRef` (the first of that code when none has it), and a part repeats only when a prompt
+    resolves to a part already sent (its code and `promptRef` sent again, or a reference no part has
+    falling back to a part already sent).
   - `PROMPT_VALUE`, one validator per hearing UI prompt type, matching how the UI serialises it:
     | Type | Value accepted |
     |---|---|

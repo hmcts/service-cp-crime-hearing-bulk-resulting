@@ -20,7 +20,8 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplatePrompt;
  * one child), unless the line is in an optional branch; a hidden prompt is accepted, and never
  * required. The parts of a name and address may all carry the address's own code, as reference data
  * gives them, so a part sent is told apart by its code and {@code promptRef}, and repeats only when
- * both are sent again. Pure.
+ * a prompt resolves to a part already sent (a reference no part has resolves to the first part of the
+ * code). Pure.
  */
 public final class PromptCheck {
 
@@ -65,7 +66,7 @@ public final class PromptCheck {
                 }
                 present.add(named.identity());
                 final String sentKey = named.kind() == PromptIndex.Kind.ADDRESS_PART
-                        ? PromptIndex.key(id) + "|" + prompt.promptRef() : PromptIndex.key(id);
+                        ? named.identity() : PromptIndex.key(id);
                 final boolean repeated = !sent.add(sentKey)
                         || named.kind() == PromptIndex.Kind.ONE_OF_CHILD
                         && !chosenOneOfs.add(PromptIndex.key(named.choice().code()));
