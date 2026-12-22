@@ -67,6 +67,7 @@ class BatchStateRepositoryIT {
     void emptyStore() {
         jdbcClient.sql("DELETE FROM bulk_resulting_hearing").update();
         jdbcClient.sql("DELETE FROM bulk_resulting").update();
+        jdbcClient.sql("DELETE FROM bulk_draft_owner").update();
     }
 
     @Nested
@@ -146,6 +147,46 @@ class BatchStateRepositoryIT {
             assertThat(snapshot.versionsWritten()).isEmpty();
             assertThat(snapshot.inFlightCount()).isEqualTo(1);
         }
+    }
+
+    @Nested
+    @DisplayName("The ownership reader, inside the snapshot")
+    class BulksDraftVersions {
+
+        @Test
+        void snapshot_should_read_the_versions_bulk_recorded_for_the_searched_day_only() {
+            final UUID batch = batch(USER, DAY);
+            owner(FAILED, DAY, 3, batch);
+            owner(PLAIN, DAY.minusDays(1), 4, batch);
+            owner(SHARED, DAY, 7, batch);
+
+            final BatchSnapshot snapshot = repository(new JdbcBulkDraftVersions(jdbcClient))
+                    .snapshot(List.of(FAILED, PLAIN, IN_FLIGHT), DAY, USER);
+
+            assertThat(snapshot.versionsWritten()).containsExactlyInAnyOrderEntriesOf(Map.of(FAILED, 3));
+        }
+
+        @Test
+        void snapshot_of_no_hearings_should_read_no_versions() {
+            owner(FAILED, DAY, 3, UUID.randomUUID());
+
+            final BatchSnapshot snapshot = repository(new JdbcBulkDraftVersions(jdbcClient))
+                    .snapshot(List.of(), DAY, USER);
+
+            assertThat(snapshot.versionsWritten()).isEmpty();
+        }
+    }
+
+    private void owner(final UUID hearingId, final LocalDate day, final int version, final UUID bulkId) {
+        jdbcClient.sql("""
+                        INSERT INTO bulk_draft_owner (hearing_id, hearing_day, version_written, bulk_id)
+                        VALUES (:h, :d, :v, :b)
+                        """)
+                .param("h", hearingId)
+                .param("d", day)
+                .param("v", version)
+                .param("b", bulkId)
+                .update();
     }
 
     private BatchStateRepository repository(final BulkDraftVersions versions) {

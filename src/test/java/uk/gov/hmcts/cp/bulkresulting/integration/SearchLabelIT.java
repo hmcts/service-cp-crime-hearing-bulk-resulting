@@ -34,6 +34,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -50,11 +51,13 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
  * whose hearing answer
  * reports every stubbed hearing day unshared unless the stub says otherwise. Eligible with no batch
  * rows: hearings 1, 2, 3, 8, 9 and 10; hearing 6 is shared, hearing 7 has an application and
- * hearing 11 has a draft.
+ * hearing 11 has a draft. The ownership reader over {@code bulk_draft_owner} is bound in this
+ * context only ({@link OwnershipReader}, phase 7a).
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"bulkresulting.cp.initial-backoff=1ms", "bulkresulting.search.candidate-cache-ttl=0s"})
+@Import(OwnershipReader.class)
 class SearchLabelIT {
 
     private static final String USER_A = "77777777-7777-4777-8777-777777777777";
@@ -113,6 +116,7 @@ class SearchLabelIT {
         WIREMOCK.resetRequests();
         jdbcClient.sql("DELETE FROM bulk_resulting_hearing").update();
         jdbcClient.sql("DELETE FROM bulk_resulting").update();
+        jdbcClient.sql("DELETE FROM bulk_draft_owner").update();
     }
 
     @Nested
@@ -207,6 +211,27 @@ class SearchLabelIT {
         void search_should_keep_the_label_when_a_later_batch_only_did_not_take_the_hearing() throws Exception {
             row(batch(UUID.randomUUID(), USER_A, EARLIER, DAY), hearing(1), "TECHNICAL_FAILURE");
             row(batch(UUID.randomUUID(), USER_B, LATER, DAY), hearing(1), "NOT_TAKEN");
+
+            assertThat(label(search(USER_B), hearing(1))).contains(true);
+        }
+
+        @Test
+        void search_should_label_a_hearing_whose_latest_attempt_failed_validation() throws Exception {
+            row(batch(UUID.randomUUID(), USER_A, EARLIER, DAY), hearing(1), "NOT_SHARED");
+            row(batch(UUID.randomUUID(), USER_A, LATER, DAY), hearing(1), "VALIDATION_FAILED");
+
+            assertThat(label(search(USER_B), hearing(1))).contains(true);
+        }
+
+        @Test
+        void search_should_label_a_hearing_that_failed_validation_on_bulks_own_draft() throws Exception {
+            final UUID batch = batch(UUID.randomUUID(), USER_A, EARLIER, DAY);
+            row(batch, hearing(1), "VALIDATION_FAILED");
+            owner(hearing(1), 2, batch);
+            WIREMOCK.stubFor(get(urlPathEqualTo(HEARINGS + "/" + hearing(1) + "/2026-12-01/draft-result"))
+                    .atPriority(1).willReturn(okJson("{\"version\":2,\"hearingId\":\"x\","
+                            + "\"targets\":[{\"targetId\":\"t\"}],"
+                            + "\"resultLines\":{\"99999999-9999-4999-8999-000000000001\":{}}}")));
 
             assertThat(label(search(USER_B), hearing(1))).contains(true);
         }
@@ -542,6 +567,18 @@ class SearchLabelIT {
                 .param("hearingDay", hearingDay)
                 .update();
         return bulkId;
+    }
+
+    private void owner(final UUID hearingId, final int version, final UUID bulkId) {
+        jdbcClient.sql("""
+                        INSERT INTO bulk_draft_owner (hearing_id, hearing_day, version_written, bulk_id)
+                        VALUES (:h, :d, :v, :b)
+                        """)
+                .param("h", hearingId)
+                .param("d", DAY)
+                .param("v", version)
+                .param("b", bulkId)
+                .update();
     }
 
     private void row(final UUID bulkId, final UUID hearingId, final String status) {
