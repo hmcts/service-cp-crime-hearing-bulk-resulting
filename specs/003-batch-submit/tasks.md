@@ -218,12 +218,18 @@ Full build after T013 on `4e3e5a8` (`./gradlew build -Dtest.noFailFast=true`): e
 **Goal**: FR-012 to FR-018. **Independent test**: stub reference data for the hearing date and
 submit, in each mode, a template that breaks each check.
 
-- [ ] T014 [P] [US3] Red: `{test}/template/NextHearingCheckTest.java` (sent or reference data short
+- [x] T014 [P] [US3] Red: `{test}/template/NextHearingCheckTest.java` (sent or reference data short
   code AECB, NEXH, NHMC, NHCCS, case ignored; only those lines named, `NEXT_HEARING_RESULT`) and
   `{test}/template/BulkGuardsTest.java` (`BulkResulting` among split, trimmed, case-ignored groups,
   never a substring; no definition on the date names the date; `financial` `Y`/`y`). Seams:
   `{main}/template/TemplateProblem.java`, `TemplateCheck.java` (enum, contract order),
-  `NextHearingCheck.java`, `BulkGuards.java` returning no problem
+  `NextHearingCheck.java`, `BulkGuards.java` returning no problem. Also a shared
+  synthetic fixture helper, `{test}/template/TemplateFixtures.java`. Red (`./gradlew test --tests
+  '*NextHearingCheckTest' --tests '*BulkGuardsTest' -Dtest.noFailFast=true`, Checkstyle and PMD
+  clean): 36 tests, 24 failed, each on an assertion (`Expecting actual: [] to contain exactly (and in
+  same order): [TemplateProblem[lineIndex=1, check=NEXT_HEARING_RESULT, field=shortCode, …]]`;
+  `Expecting actual: [] to contain exactly … NOT_BULK_RESULT` and `… FINANCIAL_RESULT`); the cases
+  with no problem passed against the seam (pins)
 - [ ] T015 [US3] Green: `NextHearingCheck`, `BulkGuards`
 - [ ] T016 [P] [US3] Red: `{test}/template/LineFieldCheckTest.java` (each field; level C/D/O;
   `autoPopulateBooleanResult` absent/absent, same, different, one absent; `nonStandaloneAncillaryResult`
