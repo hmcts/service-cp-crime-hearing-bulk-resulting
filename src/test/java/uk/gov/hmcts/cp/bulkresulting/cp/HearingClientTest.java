@@ -175,6 +175,14 @@ class HearingClientTest {
             assertMalformed();
         }
 
+        @ParameterizedTest
+        @ValueSource(strings = {"[]", "[{\"hearing\": {}}]", "\"hearing\"", "42", "true"})
+        void answer_that_is_not_an_object_should_fail_not_be_read_as_no_hearing(final String body) {
+            wireMock.stubFor(get(urlPathEqualTo(PATH)).willReturn(okJson(body)));
+
+            assertMalformed();
+        }
+
         @Test
         void hearing_that_hearing_does_not_return_should_be_absent() {
             wireMock.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(404)));

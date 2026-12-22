@@ -167,6 +167,15 @@ class ListingClientTest {
         }
 
         @ParameterizedTest
+        @ValueSource(strings = {"{\"results\": -1, \"pageCount\": -1, \"hearings\": []}",
+            "{\"results\": -1, \"pageCount\": 1, \"hearings\": []}", "{\"results\": 0, \"pageCount\": -1}"})
+        void listed_with_a_negative_results_or_page_count_should_fail(final String body) {
+            answer(body);
+
+            assertMalformed();
+        }
+
+        @ParameterizedTest
         @ValueSource(strings = {"[{\"hearingDays\": []}]", "[{\"id\": \"not-a-uuid\"}]", "[{\"id\": null}]",
             "[{\"id\": 42}]", "[\"aaaaaaaa-0000-4000-8000-000000000001\"]", "{\"id\": \"aaaaaaaa-0000-4000-8000-000000000001\"}"})
         void listed_with_an_entry_without_a_uuid_id_or_hearings_not_an_array_should_fail(final String hearings) {

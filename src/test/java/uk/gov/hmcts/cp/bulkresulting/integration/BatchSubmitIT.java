@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -176,9 +177,11 @@ class BatchSubmitIT {
 
         private final SubmitObserver logging = new LoggingSubmitObserver();
         private final AtomicBoolean broken = new AtomicBoolean();
+        private final List<SubmitSummary> summaries = new CopyOnWriteArrayList<>();
 
         @Override
         public void submitFinished(final SubmitSummary summary) {
+            summaries.add(summary);
             logging.submitFinished(summary);
             if (broken.get()) {
                 throw new IllegalStateException("synthetic observer failure");
@@ -191,6 +194,14 @@ class BatchSubmitIT {
 
         void mend() {
             broken.set(false);
+        }
+
+        void forget() {
+            summaries.clear();
+        }
+
+        List<SubmitSummary> told() {
+            return List.copyOf(summaries);
         }
     }
 
@@ -236,6 +247,7 @@ class BatchSubmitIT {
         ticker.advance(ReferenceDataBulkBusinessTypes.HOLD.plus(Duration.ofMinutes(1)));
         gained.reset();
         observer.mend();
+        observer.forget();
         stubCourt(COURT, OU_CODE);
         stubListing(OU_CODE, DAY, "ENF", 1, List.of(hearing(1), hearing(2), hearing(3), hearing(4), hearing(5),
                 hearing(6)));
@@ -638,7 +650,7 @@ class BatchSubmitIT {
         }
 
         @Test
-        void an_observer_failing_after_the_take_should_leave_the_batch_stored_and_a_resend_replay_its_202()
+        void an_observer_failing_after_the_take_should_answer_the_stored_202_and_a_resend_replay_it()
                 throws Exception {
             stubHearing(1);
             stubHearing(2);
@@ -647,10 +659,10 @@ class BatchSubmitIT {
 
             final HttpResponse<String> failed = submit(USER, body(bulkId, List.of(hearing(1), hearing(2)), null));
 
-            assertThat(failed.statusCode()).isEqualTo(500);
-            assertThat(failed.body()).as("no exception text and no stack trace in the 500 body")
-                    .doesNotContain("synthetic observer failure", "IllegalStateException", "trace", ".java:",
-                            "at uk.gov.", "at java.");
+            assertThat(failed.statusCode()).isEqualTo(202);
+            assertThat(json(failed).get("bulkId").asString()).isEqualTo(bulkId.toString());
+            assertThat(failed.body()).as("no exception text in the answer")
+                    .doesNotContain("synthetic observer failure", "IllegalStateException");
             assertThat(batchCount()).isOne();
             assertThat(jdbcClient.sql("SELECT count(*) FROM bulk_resulting_hearing").query(Integer.class).single())
                     .isEqualTo(2);
@@ -739,6 +751,30 @@ class BatchSubmitIT {
                 assertThat(json(response).get("code").asString()).isEqualTo("INVALID_REQUEST");
             }
             assertThat(batchCount()).isZero();
+        }
+
+        @Test
+        void each_request_step_refusal_should_be_reported_once_as_an_invalid_request_with_no_reference()
+                throws Exception {
+            final UUID bulkId = UUID.randomUUID();
+            final String valid = body(bulkId, List.of(hearing(1), hearing(2)), null);
+            final List<String> refused = List.of(valid.replace("\"bulkId\"", "\"unexpected\": 1, \"bulkId\""),
+                    "not json", valid.replace("\"childLineIds\": []", "\"childLineIds\": [null]"),
+                    valid.replaceFirst("\"hearingDate\": \"[^\"]*\",", ""),
+                    body(bulkId, List.of(hearing(1), hearing(1)), null));
+            for (final String json : refused) {
+                observer.forget();
+
+                final HttpResponse<String> response = submit(USER, json);
+
+                assertThat(response.statusCode()).as(json).isEqualTo(400);
+                assertThat(observer.told()).as(json).singleElement().satisfies(summary -> {
+                    assertThat(summary.outcome()).isEqualTo("INVALID_REQUEST");
+                    assertThat(summary.bulkId()).isNull();
+                    assertThat(summary.batchRef()).isNull();
+                    assertThat(summary.courtCentreId()).isNull();
+                });
+            }
         }
 
         @Test

@@ -13,4 +13,16 @@ public interface BatchSubmissionService {
      * @return the accepted batch
      */
     SubmitResult.Accepted submit(CallerContext caller, Submission submission);
+
+    /**
+     * Told of a submit refused at the request step (plan, Order of work, step 2) before it reached
+     * {@link #submit}: an unreadable body, a property the contract does not declare, a missing or
+     * malformed field, or a model the controller cannot map. Nothing is decided yet, so the report
+     * carries no court, date or reference. By default nothing is reported (the UI stub reports nothing).
+     *
+     * @param requested the hearing ids the request named, or 0 when the body could not be read
+     */
+    default void requestRefused(final int requested) {
+        // The UI stub reports no submit.
+    }
 }

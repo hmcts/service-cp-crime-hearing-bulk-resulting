@@ -992,18 +992,44 @@ class StoredBatchSubmissionServiceTest {
         }
 
         @Test
-        void an_observer_failing_after_an_accepted_take_should_be_passed_on_with_the_batch_taken_once() {
+        void an_observer_failing_after_an_accepted_take_should_not_change_the_stored_answer() {
             final UUID bulkId = readyToSubmit();
-            when(store.take(any())).thenReturn(Optional.of(new SubmitResult.Accepted(bulkId, 1, List.of())));
-            final IllegalStateException observerFailure = new IllegalStateException("observer");
-            doThrow(observerFailure).when(observer).submitFinished(any());
+            final SubmitResult.Accepted taken = new SubmitResult.Accepted(bulkId, 1, List.of());
+            when(store.take(any())).thenReturn(Optional.of(taken));
+            doThrow(new IllegalStateException("observer")).when(observer).submitFinished(any());
 
-            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1))));
+            assertThat(service.submit(CALLER, submission(bulkId, List.of(H1)))).isSameAs(taken);
 
-            assertThat(thrown).isSameAs(observerFailure);
-            assertThat(thrown.getSuppressed()).isEmpty();
             verify(store, times(1)).take(any());
             assertThat(told().outcome()).isEqualTo(SubmitSummary.ACCEPTED);
+        }
+
+        @Test
+        void a_withheld_bulk_id_replayed_after_a_lost_take_should_be_reported_as_the_stored_batch_ref() {
+            final Submission submission = submission(DEFENDANT, List.of(H1));
+            final UUID storedRef = UUID.fromString("bbbbbbbb-0000-4000-8000-0000000000ff");
+            when(store.find(DEFENDANT)).thenReturn(Optional.empty()).thenReturn(Optional.of(new RecordedBatch(
+                    USER, RequestFingerprint.compute(submission), new SubmitResult.Accepted(DEFENDANT, 1, List.of()),
+                    storedRef)));
+            when(profiles.profile(CALLER)).thenReturn(CLERK);
+            hearingsFound();
+            when(store.take(any())).thenReturn(Optional.empty());
+
+            service.submit(CALLER, submission);
+
+            final SubmitSummary summary = told();
+            assertThat(summary.outcome()).isEqualTo(SubmitSummary.ACCEPTED);
+            assertThat(summary.bulkId()).isNull();
+            assertThat(summary.batchRef()).isEqualTo(storedRef);
+        }
+
+        @Test
+        void a_request_refused_before_the_submit_should_be_reported_once_as_an_invalid_request() {
+            service.requestRefused(2);
+
+            final SubmitSummary summary = told();
+            assertThat(summary).isEqualTo(new SubmitSummary("INVALID_REQUEST", null, null, null, null, 2, 0, 0,
+                    Map.of(), summary.elapsed()));
         }
     }
 }
