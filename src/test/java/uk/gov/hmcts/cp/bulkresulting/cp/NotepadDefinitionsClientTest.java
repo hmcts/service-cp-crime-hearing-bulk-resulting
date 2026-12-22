@@ -939,6 +939,17 @@ class NotepadDefinitionsClientTest {
                                     NotepadDefinition.RuleType.ATLEAST_ONE_OF, List.of(), false))));
         }
 
+        @ParameterizedTest
+        @CsvSource({"INT, HCROOM, HCROOM", "TXT, ONEOF, ONEOF", "INT, , INT", "INT, '', INT"})
+        void a_prompt_choice_should_take_its_component_type_as_its_type_as_the_hearing_user_interface_does(
+                final String type, final String componentType, final String read) {
+            final String component = componentType == null ? "" : ", \"componentType\": \"" + componentType + "\"";
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
+                    + ROOM_PROMPT + "\", \"promptRef\": \"HCROOM\", \"type\": \"" + type + "\"" + component + "}]}"));
+
+            assertThat(submitRead().promptChoices()).extracting(NotepadDefinition.PromptChoice::type).containsExactly(read);
+        }
+
         @Test
         void a_reference_data_shaped_answer_whose_prompt_choices_carry_no_rule_type_should_be_accepted() {
             answer(okJson(BODY));

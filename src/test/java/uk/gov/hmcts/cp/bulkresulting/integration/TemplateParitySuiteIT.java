@@ -68,7 +68,7 @@ class TemplateParitySuiteIT {
     private static final String ACCEPT = "Accept";
     private static final String CJSCPPUID = "CJSCPPUID";
     /** The captures accepted in {@code enforce}: one per bulk result captured, other than AECB and those open. */
-    private static final List<String> FIXTURES = List.of("ACNOTE", "BWTD", "WDN");
+    private static final List<String> FIXTURES = List.of("ACNOTE", "BWTD", "BWTD-HCROOM", "WDN");
     /**
      * The captures {@code enforce} still refuses, each because its captured line or notepad answer contradicts
      * a rule that the spec, plan and data model do not settle (tasks, T026). Each fixture names the open
