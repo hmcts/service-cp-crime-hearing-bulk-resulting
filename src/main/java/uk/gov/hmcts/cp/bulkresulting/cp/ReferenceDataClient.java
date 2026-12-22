@@ -24,7 +24,8 @@ import uk.gov.hmcts.cp.bulkresulting.template.port.ResultDefinitions;
  * Reference data, as the calling user: an OU code's court centre id and courtroom names, from
  * {@code GET /courtrooms?oucode=} (the search); and, for the submit (003 contracts/consumed-apis.md),
  * a court centre's OU code from {@code GET /organisation-units/{id}} (read 2), where a 404 or an
- * answer without {@code oucode} is absent and any other malformed answer is a bad response (502); and
+ * object without {@code oucode} is absent and any other answer, a 2xx with no body, a blank body or a
+ * JSON {@code null} included, is a bad response (502); and
  * the template's result definitions valid on the hearing date from
  * {@code GET /result-definitions?on=&ids=} (read 6), where an id missing from the answer has no
  * definition on the date and an answer failing read 6's response checks is a bad response (502).
@@ -77,11 +78,11 @@ public class ReferenceDataClient implements Courts, CourtCentres, ResultDefiniti
      *
      * @param courtCentreId the court centre
      * @param caller        the submitter
-     * @return the OU code, or empty when reference data has none
+     * @return the OU code, or empty for a 404 or a unit with no OU code
      */
     @Override
     public Optional<String> ouCode(final UUID courtCentreId, final CallerContext caller) {
-        return http.getJsonOrAbsent(DEPENDENCY, http.uri(UNIT_PATH, Map.of(), courtCentreId), UNIT_ACCEPT, caller)
+        return http.getJsonOrNotFound(DEPENDENCY, http.uri(UNIT_PATH, Map.of(), courtCentreId), UNIT_ACCEPT, caller)
                 .flatMap(ReferenceDataClient::toOuCode);
     }
 
