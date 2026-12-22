@@ -16,6 +16,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
@@ -81,6 +82,7 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
     private static final String CODE = "code";
     private static final String PROMPT_REF = "promptRef";
     private static final String COMPONENT_TYPE = "componentType";
+    private static final String ONE_OF = "ONEOF";
     private static final long MAX_HELD = 10_000;
     private static final String DEFINITION_ID = "resultDefinitionId";
     private static final String DEADLINE = "failure=deadline";
@@ -395,13 +397,38 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
     }
 
     private static NotepadDefinition.PromptChoice submitChoice(final JsonNode choice) {
+        final String type = submitType(choice);
+        final boolean hidden = JsonFields.isTrue(choice, "hidden");
+        final List<NotepadDefinition.PromptPart> parts =
+                array(choice, "children").stream().map(NotepadDefinitionsClient::submitPart).toList();
         return new NotepadDefinition.PromptChoice(nonBlank(choice, CODE), text(choice, PROMPT_REF),
-                text(choice, "label"), submitType(choice), JsonFields.isTrue(choice, "hidden"),
+                text(choice, "label"), type, hidden,
                 JsonFields.isTrue(choice, "required"), JsonFields.isTrue(choice, "multipleAllowed"),
                 strings(choice, "fixedList"), bound(choice, "minLength"), bound(choice, "maxLength"),
                 bound(choice, "minValue"), bound(choice, "maxValue"), JsonFields.isTrue(choice, "futureDate"),
                 durationSequence(choice),
-                array(choice, "children").stream().map(NotepadDefinitionsClient::submitPart).toList());
+                ONE_OF.equals(type) && !hidden ? oneOfChildren(parts) : parts);
+    }
+
+    /**
+     * A one-of's children as the hearing user interface names them (its results core patch): when the
+     * first two share a {@code promptRef}, every child's reference gains its 1-based index, and the line
+     * carries those names. A hidden choice is typed {@code HIDDEN} there first, so it is never renamed.
+     */
+    private static List<NotepadDefinition.PromptPart> oneOfChildren(final List<NotepadDefinition.PromptPart> parts) {
+        final List<NotepadDefinition.PromptPart> named;
+        if (parts.size() > 1 && parts.get(0).promptRef() != null
+                && parts.get(0).promptRef().equals(parts.get(1).promptRef())) {
+            named = IntStream.range(0, parts.size()).mapToObj(index -> {
+                final NotepadDefinition.PromptPart part = parts.get(index);
+                return new NotepadDefinition.PromptPart(part.code(), part.promptRef() + (index + 1), part.label(),
+                        part.type(), part.partName(), part.required(), part.minLength(), part.maxLength(),
+                        part.minValue(), part.maxValue());
+            }).toList();
+        } else {
+            named = parts;
+        }
+        return named;
     }
 
     /**
