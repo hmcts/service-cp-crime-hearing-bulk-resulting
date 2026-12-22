@@ -121,8 +121,10 @@ public class SubmitConfiguration {
     public JdbcBatchStore batchStore(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager,
                                      final BulkResultingProperties properties) {
         final BulkResultingProperties.Take take = properties.submit().take();
+        final BulkResultingProperties.Reads reads = properties.submit().reads();
         return new JdbcBatchStore(jdbcClient, new TransactionTemplate(transactionManager),
-                new JdbcBatchStore.Timeouts(take.lockTimeout(), take.statementTimeout(), take.idleTimeout()));
+                new JdbcBatchStore.Timeouts(take.lockTimeout(), take.statementTimeout(), take.idleTimeout()),
+                new JdbcBatchStore.ReadTimeouts(reads.statementTimeout(), reads.idleTimeout()));
     }
 
     /**

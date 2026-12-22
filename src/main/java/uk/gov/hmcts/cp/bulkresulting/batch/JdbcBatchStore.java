@@ -14,6 +14,8 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
@@ -67,6 +69,8 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
     private final TransactionTemplate transactions;
     private final TransactionTemplate readOnly;
     private final Timeouts timeouts;
+    private final ReadTimeouts readTimeouts;
+    private final Hooks hooks;
 
     /**
      * The take's bounds.
@@ -79,6 +83,66 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
     }
 
     /**
+     * The batch reads' bounds: {@link #batch}, with its rows, {@link #atCourt}, the replay read and the
+     * read back after an uncertain commit.
+     *
+     * @param statementTimeout PostgreSQL {@code statement_timeout}, for example {@code 5s}
+     * @param idleTimeout      PostgreSQL {@code idle_in_transaction_session_timeout}
+     */
+    public record ReadTimeouts(String statementTimeout, String idleTimeout) {
+    }
+
+    /**
+     * The store test hook: points at which a test fails the store's connection or changes what another
+     * batch holds, so that the take's bounds, its passes and the uncertain commit can be shown against a
+     * real database. The service runs with {@link #NONE}.
+     */
+    public interface Hooks {
+
+        /** Does nothing at any point. */
+        Hooks NONE = new Hooks() {
+        };
+
+        /**
+         * Called at the start of each pass of the take.
+         *
+         * @param pass the pass, from 1
+         */
+        default void beforePass(final int pass) {
+            // nothing by default
+        }
+
+        /**
+         * Called when a hearing's row was not inserted, before its holder is read.
+         *
+         * @param hearingId the hearing
+         */
+        default void onConflict(final UUID hearingId) {
+            // nothing by default
+        }
+
+        /** Called once the take's work is done, just before its {@code COMMIT} is sent. */
+        default void beforeCommit() {
+            // nothing by default
+        }
+
+        /** Called once the take's {@code COMMIT} has succeeded, before its answer is returned. */
+        default void afterCommit() {
+            // nothing by default
+        }
+
+        /** Called before the batch is read back after an uncertain commit. */
+        default void beforeReadBack() {
+            // nothing by default
+        }
+
+        /** Called by {@link JdbcBatchStore#batch} between reading the batch and reading its rows. */
+        default void beforeRows() {
+            // nothing by default
+        }
+    }
+
+    /**
      * Creates the store.
      *
      * @param jdbcClient   the JDBC client
@@ -86,6 +150,33 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
      * @param timeouts     the take's bounds
      */
     public JdbcBatchStore(final JdbcClient jdbcClient, final TransactionTemplate transactions, final Timeouts timeouts) {
+        this(jdbcClient, transactions, timeouts, new ReadTimeouts(timeouts.statementTimeout(), timeouts.idleTimeout()));
+    }
+
+    /**
+     * Creates the store.
+     *
+     * @param jdbcClient   the JDBC client
+     * @param transactions the transactions the take runs in (READ COMMITTED)
+     * @param timeouts     the take's bounds
+     * @param readTimeouts the batch reads' bounds
+     */
+    public JdbcBatchStore(final JdbcClient jdbcClient, final TransactionTemplate transactions, final Timeouts timeouts,
+                          final ReadTimeouts readTimeouts) {
+        this(jdbcClient, transactions, timeouts, readTimeouts, Hooks.NONE);
+    }
+
+    /**
+     * Creates the store with a test hook.
+     *
+     * @param jdbcClient   the JDBC client
+     * @param transactions the transactions the take runs in (READ COMMITTED)
+     * @param timeouts     the take's bounds
+     * @param readTimeouts the batch reads' bounds
+     * @param hooks        the store test hook; {@link Hooks#NONE} outside tests
+     */
+    public JdbcBatchStore(final JdbcClient jdbcClient, final TransactionTemplate transactions, final Timeouts timeouts,
+                          final ReadTimeouts readTimeouts, final Hooks hooks) {
         this.jdbcClient = jdbcClient;
         this.transactions = new TransactionTemplate(transactions.getTransactionManager(), transactions);
         this.transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -93,6 +184,8 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
         this.readOnly.setReadOnly(true);
         this.readOnly.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
         this.timeouts = timeouts;
+        this.readTimeouts = readTimeouts;
+        this.hooks = hooks;
     }
 
     @Override
@@ -165,6 +258,7 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
     }
 
     private List<BatchView.Row> rows(final UUID bulkId) {
+        hooks.beforeRows();
         return jdbcClient.sql("""
                         SELECT hearing_id, status, case_ids, taken_by_bulk_id, step, failure_code, updated_at
                         FROM bulk_resulting_hearing WHERE bulk_id = :bulkId ORDER BY hearing_id""")
@@ -208,6 +302,13 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
                 if (insertBatch(batch)) {
                     result = Optional.of(insertRows(batch));
                 }
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        hooks.afterCommit();
+                    }
+                });
+                hooks.beforeCommit();
                 return result;
             });
         } catch (final DataAccessException | TransactionException failure) {
@@ -258,12 +359,14 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
         final List<UUID> notTaken = new ArrayList<>();
         int taken = 0;
         for (int pass = 1; pass <= MAX_PASSES && !remaining.isEmpty(); pass++) {
+            hooks.beforePass(pass);
             final List<UUID> retry = new ArrayList<>();
             for (final UUID hearingId : remaining) {
                 final List<UUID> caseIds = batch.caseIdsByHearing().getOrDefault(hearingId, List.of());
                 if (insertPending(bulkId, hearingId, caseIds)) {
                     taken++;
                 } else {
+                    hooks.onConflict(hearingId);
                     final Optional<UUID> holder = holder(hearingId);
                     if (holder.isPresent()) {
                         insertNotTaken(bulkId, hearingId, caseIds, holder.get());
