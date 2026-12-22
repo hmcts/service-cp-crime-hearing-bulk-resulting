@@ -51,7 +51,10 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
  *
  * <p>It also serves the support reads (003 FR-026 to FR-028, {@link BatchRecords}): read-only, with
  * {@code days} judged against the database's clock; the values are returned as stored, for the web
- * mapper to judge.</p>
+ * mapper to judge. Every read (the batch with its rows, the batches at a court, the replay read and the
+ * read back) runs under its own {@code statement_timeout} and {@code idle_in_transaction_session_timeout}
+ * ({@link ReadTimeouts}, {@code bulkresulting.submit.reads.*}; user decision, 22 Dec 2026), so a read held
+ * up by a lock answers 503 instead of holding a pooled connection.</p>
  */
 public class JdbcBatchStore implements BatchStore, BatchRecords {
 
@@ -191,7 +194,7 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
     @Override
     public Optional<RecordedBatch> find(final UUID bulkId) {
         try {
-            return readOnly.execute(status -> jdbcClient.sql(
+            return readOnly.execute(status -> boundRead().sql(
                             "SELECT created_by, request_hash, status, batch_ref FROM bulk_resulting"
                                     + " WHERE bulk_id = :bulkId")
                     .param(BULK_ID, bulkId)
@@ -236,7 +239,7 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
     @Override
     public Optional<BatchView> batch(final UUID bulkId) {
         try {
-            return readOnly.execute(status -> jdbcClient.sql("""
+            return readOnly.execute(status -> boundRead().sql("""
                             SELECT bulk_id, COALESCE(batch_ref, bulk_id)::text AS reference, created_at, created_by,
                                    court_centre_id, hearing_date, status,
                                    COALESCE(attendance_type, 'NOT_PRESENT') AS attendance_type,
@@ -278,7 +281,7 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
     @Override
     public List<BatchSummaryView> atCourt(final UUID courtCentreId, final int days) {
         try {
-            return readOnly.execute(status -> jdbcClient.sql("""
+            return readOnly.execute(status -> boundRead().sql("""
                             SELECT bulk_id, COALESCE(batch_ref, bulk_id)::text AS reference, created_at, created_by,
                                    hearing_date, status, hearing_count - not_taken_count AS taken_count,
                                    not_taken_count
@@ -330,6 +333,24 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
                 .param("idle", timeouts.idleTimeout())
                 .query((rs, rowNum) -> rowNum)
                 .list();
+    }
+
+    /**
+     * Bounds the read-only transaction it is called in, as {@link #bound()} bounds the take: a statement
+     * running past {@code statement_timeout}, or the transaction left idle past
+     * {@code idle_in_transaction_session_timeout}, ends with a store failure (503).
+     *
+     * @return the JDBC client, for the read that follows
+     */
+    private JdbcClient boundRead() {
+        jdbcClient.sql("""
+                        SELECT set_config('statement_timeout', :statement, true),
+                               set_config('idle_in_transaction_session_timeout', :idle, true)""")
+                .param("statement", readTimeouts.statementTimeout())
+                .param("idle", readTimeouts.idleTimeout())
+                .query((rs, rowNum) -> rowNum)
+                .list();
+        return jdbcClient;
     }
 
     private boolean insertBatch(final NewBatch batch) {

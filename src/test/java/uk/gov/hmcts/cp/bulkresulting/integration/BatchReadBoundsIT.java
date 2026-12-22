@@ -22,6 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -168,12 +169,15 @@ class BatchReadBoundsIT {
     @Test
     @DisplayName("A batch read left idle in its transaction past the bound is ended, and answers 503")
     void a_batch_read_left_idle_in_its_transaction_should_be_ended_and_be_unavailable() {
+        final AtomicBoolean idleOnce = new AtomicBoolean(true);
         final JdbcBatchStore store = new JdbcBatchStore(jdbcClient, new TransactionTemplate(transactionManager),
                 new JdbcBatchStore.Timeouts("2s", "5s", "5s"),
                 new JdbcBatchStore.ReadTimeouts("5s", BOUND_MILLIS + "ms"), new JdbcBatchStore.Hooks() {
                     @Override
                     public void beforeRows() {
-                        pause(Duration.ofMillis(BOUND_MILLIS * 3L));
+                        if (idleOnce.getAndSet(false)) {
+                            pause(Duration.ofMillis(BOUND_MILLIS * 3L));
+                        }
                     }
                 });
 
