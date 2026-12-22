@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 
 import jakarta.validation.ConstraintViolationException;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -173,7 +174,7 @@ class ProblemDetailsHandlerTest {
         return body;
     }
 
-    /** Reads the body as its 0.3.0 variant, so a code outside the variant's enum fails, and checks it. */
+    /** Reads the body as its 0.4.0 variant, so a code outside the variant's enum fails, and checks it. */
     private static <T> T asVariant(final ProblemDetail problem, final Class<T> variant, final int status) {
         assertThat(problem.getStatus()).isEqualTo(status);
         assertThat(problem.getType()).hasToString("about:blank");
@@ -182,10 +183,19 @@ class ProblemDetailsHandlerTest {
     }
 
     @Nested
-    @DisplayName("Every refusal 003 adds, read as its 0.3.0 variant (SC-006)")
+    @DisplayName("Every refusal 003 adds, read as its 0.4.0 variant (SC-006)")
     class Variants {
 
         private static final UUID HEARING = UUID.fromString("aaaaaaaa-0000-4000-8000-000000000001");
+
+        @Test
+        @DisplayName("The 0.4.0 SubmitRequestProblem has no HEARING_DATE_OUT_OF_RANGE, and every code it has is produced")
+        void the_submit_request_problem_should_carry_exactly_the_request_refusals_and_no_hearing_date_range() {
+            assertThat(Arrays.stream(SubmitRequestProblem.CodeEnum.values()).map(SubmitRequestProblem.CodeEnum::getValue))
+                    .containsExactlyInAnyOrderElementsOf(Arrays.stream(SubmitRequestRefusedException.Code.values())
+                            .map(Enum::name).toList())
+                    .doesNotContain("HEARING_DATE_OUT_OF_RANGE");
+        }
 
         @ParameterizedTest
         @EnumSource(SubmitRequestRefusedException.Code.class)
