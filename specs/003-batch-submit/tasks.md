@@ -685,9 +685,17 @@ with the authorisation filter off until T030/T031 map and admit them.
   member); `BatchReadsIT` 20 of 22 (`expected: 200`, `404`, `400`, `401` or `503` `but was: 403`).
   `AuthorisationIT`'s "no permission", "permissions read failing" and "another method on a batch
   path" cases (9) passed on arrival: no rule admitted the reads, so they pin the refusal the green
-  task must keep
-- [ ] T031 [US7] Green: the two routes in `ActionHeaderFilter`; the reads added to the permission
-  rule and a second rule for "Second Line Support" in `src/main/resources/acl/bulkresulting-rules.drl`
+  task must keep (`41907de`)
+- [x] T031 [US7] Green: the two routes in `ActionHeaderFilter`; the reads added to the permission
+  rule and a second rule for "Second Line Support" in `src/main/resources/acl/bulkresulting-rules.drl`.
+  Built: GET (and HEAD) `/batches` → `bulkresulting.list-batches` and `/batches/[^/]+` →
+  `bulkresulting.get-batch` in `ActionHeaderFilter`'s route list; in the rule file, both reads join
+  "Allow - bulk resulting for enforcement", and "Allow - batch reads - second line support" admits
+  them alone for `isMemberOfAnyOfTheSuppliedGroups(…, "Second Line Support")`. Green (`./gradlew
+  checkstyleMain checkstyleTest pmdMain pmdTest test --tests '*ActionHeaderFilterTest' --tests
+  '*BulkResultingRulesTest' --tests '*AuthorisationIT' --tests '*BatchReadsIT' --tests
+  '*HearingSearchIT' --tests '*BatchSubmitIT' --tests '*ConfigIT' -Dtest.noFailFast=true`): exit 0;
+  244 tests, 0 failed (T030's 132, with `HearingSearchIT`, `BatchSubmitIT` and `ConfigIT` unchanged)
 
 ## Phase 8: Across the feature — FR-029 to FR-037 for the new calls
 

@@ -31,8 +31,9 @@ import uk.gov.moj.cpp.authz.http.config.HttpAuthzProperties;
  * and that (3) is always the service's own choice:</p>
  * <ul>
  *   <li><b>Method-aware actions.</b> The action comes from the method and the path within the
- *   application together ({@code GET /hearings}, {@code GET /config}, {@code GET /}, each also for
- *   HEAD, which Spring serves as GET, and {@code POST /batches}), never from the caller: an action header the caller sent is
+ *   application together ({@code GET /hearings}, {@code GET /config}, {@code GET /},
+ *   {@code GET /batches} and {@code GET /batches/{one segment}}, each also for HEAD, which Spring
+ *   serves as GET, and {@code POST /batches}), never from the caller: an action header the caller sent is
  *   replaced, or removed when the method and path have no action. A request with no action (for example {@code POST /hearings}) is then
  *   named {@code "<METHOD> <path>"} by the authorisation filter, which no rule admits, so it is
  *   refused with 403.</li>
@@ -91,7 +92,9 @@ public class ActionHeaderFilter extends OncePerRequestFilter {
             new Route(READ, Pattern.compile("/hearings"), SEARCH_HEARINGS),
             new Route(READ, Pattern.compile("/config"), GET_CONFIG),
             new Route(READ, Pattern.compile("/"), ROOT),
-            new Route(Set.of("POST"), Pattern.compile("/batches"), SUBMIT_BATCH));
+            new Route(Set.of("POST"), Pattern.compile("/batches"), SUBMIT_BATCH),
+            new Route(READ, Pattern.compile("/batches"), LIST_BATCHES),
+            new Route(READ, Pattern.compile("/batches/[^/]+"), GET_BATCH));
 
     private final UrlPathHelper urlPathHelper = new UrlPathHelper();
     private final List<String> excludePathPrefixes;
