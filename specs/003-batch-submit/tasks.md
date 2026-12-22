@@ -299,11 +299,18 @@ submit, in each mode, a template that breaks each check.
   line of the cycle; problems sorted by line index (stable). `intact` is `problems` being empty, so
   004's template pass judges as before. Green (`./gradlew test --tests '*TemplateLinkCheckTest'
   --tests '*TemplatePassTest' -Dtest.noFailFast=true`, with Checkstyle and PMD): 39 tests, 0 failed
-- [ ] T022 [P] [US3] Red: `{test}/template/StructureCheckTest.java`: allowed child; `excludedFromResults`;
+- [x] T022 [P] [US3] Red: `{test}/template/StructureCheckTest.java`: allowed child; `excludedFromResults`;
   `oneOf`, `atleastOneOf`, `mandatory`, `conditionalMandatory`; a requirement met by a line that is
   not a direct child; optional branch at one and two levels; a `conditionalMandatory` optional
   ancestor; a `oneOf` child breaking pristineness; the plan's two nested optional-branch boundary
-  cases. Seam: `StructureCheck.java` returning no problem
+  cases. Seam: `StructureCheck.java` returning no problem, with `inOptionalBranch(lines, notepads)`
+  (the lines `PromptCheck` exempts from the required-prompt rule) returning none; each line's
+  notepad definition is passed in line order, null for a line not judged. Red (`./gradlew test
+  --tests '*StructureCheckTest' -Dtest.noFailFast=true`, Checkstyle and PMD clean): 26 tests, 17
+  failed, each on an assertion (`Expecting actual: [] to contain exactly (and in same order):
+  [TemplateProblem[lineIndex=0, check=STRUCTURE, field=childLineIds, expected=oneOf, …]]` and the
+  like for each fault; `Expecting actual: [] to contain exactly … [1, 2]` for the optional branches);
+  every accepted structure passed against the seam (pins)
 - [ ] T023 [US3] Green: `StructureCheck`
 - [ ] T024 [US3] Red: `{test}/template/TemplateCheckerTest.java` (read 1 in every mode; AECB decided
   first and alone; read 2 only in `enforce` and `log-only`; a failed read refuses even when a guard

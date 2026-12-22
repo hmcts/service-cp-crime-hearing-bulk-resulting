@@ -33,7 +33,7 @@ public final class PromptCheck {
      * @param lineIndex          the line's index in the template
      * @param line               the line
      * @param notepad            its notepad definition, the line's own ({@link LineFieldCheck#comparable})
-     * @param inOptionalBranch   whether the line is in an optional branch ({@code StructureCheck}), so
+     * @param inOptionalBranch   whether the line is in an optional branch ({@link StructureCheck}), so
      *                           exempt from the required-prompt rule
      * @param hearingDate        the hearing date
      * @return the problems, in prompt order then the missing prompts in the definition's order
