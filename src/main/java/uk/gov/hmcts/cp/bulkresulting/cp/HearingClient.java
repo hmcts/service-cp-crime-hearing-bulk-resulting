@@ -18,7 +18,8 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.Hearings;
 /**
  * Reads one hearing from hearing's {@code hearing.get.hearing}, as the submitter (003 consumed API 3).
  * A 404, or a 200 object without {@code hearing}, means hearing does not return it to the submitter; a
- * 200 whose body is not an object is unreadable (502).
+ * 200 whose body is not an object, or is empty, blank or a JSON {@code null}, is unreadable (502
+ * {@code DEPENDENCY_FAILED}), never "no hearing" (400 {@code HEARING_NOT_FOUND}).
  *
  * <p>Read: {@code hearing.courtCentre.id} and each {@code hearing.hearingDays[].sittingDay}'s date
  * (its first ten characters) for the court checks; {@code hearing.prosecutionCases[].id} (in
@@ -50,7 +51,7 @@ public class HearingClient implements Hearings {
 
     @Override
     public Optional<HearingFacts> hearing(final UUID hearingId, final CallerContext caller) {
-        return http.getJsonOrAbsent(DEPENDENCY, http.uri(PATH, Map.of(), hearingId), ACCEPT, caller)
+        return http.getJsonOrNotFound(DEPENDENCY, http.uri(PATH, Map.of(), hearingId), ACCEPT, caller)
                 .map(HearingClient::hearingOf)
                 .filter(hearing -> !hearing.isNull())
                 .map(hearing -> facts(hearingId, hearing));
