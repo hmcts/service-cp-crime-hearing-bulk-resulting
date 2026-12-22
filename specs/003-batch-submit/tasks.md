@@ -472,8 +472,20 @@ submit, in each mode, a template that breaks each check.
     assertion (the repeat's `prompts[n].id` not found; the existing unknown-reference case now also
     expects its repeat) (`ce8f355`); green (`--tests 'uk.gov.hmcts.cp.bulkresulting.template.*'
     --tests '*TemplateParitySuiteIT' --tests '*TemplateChecksIT'`): 377 tests, 0 failed (`34d91d8`).
+  Gate round 2 on T024 to T026, red then green (with Checkstyle and PMD):
+  - The submit's notepad parse applies the hearing UI's one-of patch: when a `ONEOF` choice's first
+    two children share a `promptRef`, every child's reference gains its 1-based index (a hidden
+    choice is not renamed), recorded as a plan amendment to `PROMPT`. No STE-42 capture has a one-of,
+    so `parity/boundaries.json` gains two cases (the second child under `reason2` accepted; a child
+    under the shared `reason` refused, `0 PROMPT prompts[0].promptRef`). Red (`--tests
+    '*NotepadDefinitionsClientTest' --tests '*TemplateParitySuiteIT'`): 151 tests, 5 failed, each on an
+    assertion (`Expecting actual: ["refA", "refA"] to contain exactly … ["refA1", "refA2"]` for three
+    renaming cases; the boundary cases `expected: 202 but was: 400` and `expected: 400 but was: 202`)
+    (`e3337ad`); green (with `--tests '*TemplateChecksIT' --tests
+    'uk.gov.hmcts.cp.bulkresulting.template.*'`): 502 tests, 0 failed (`724d941`).
   Still open, so this task stays unticked: `BWTU`, `NBWT` (a `FIXL` prompt with no `fixedList` in the
-  captured notepad answer) and `TEXT` (`nonStandaloneAncillaryResult` sent `true`, notepad `false`).
+  captured notepad answer) and `TEXT` (`nonStandaloneAncillaryResult` sent `true`, notepad `false`),
+  each waiting on a user decision recorded as a plan amendment.
 
 **Checkpoint**: a template is applied only when reference data defines it for the date, in every
 mode the bulk guards and AECB hold, and the hearing UI's own lines pass in `enforce`.
@@ -491,6 +503,12 @@ exit 0; 2,172 tests, 0 failed; Checkstyle, PMD and the JaCoCo gate green; the Ja
 regenerated on that commit (`./gradlew jacocoTestReport`) gives line 0.9921, branch 0.9510. The
 checkpoint is not yet met: the parity suite accepts `ACNOTE`, `BWTD`, `BWTD` with `HCROOM` and `WDN`
 and gives the 19 boundary cases their outcomes; `BWTU`, `NBWT` and `TEXT` are open captures pinned to
+today's refusal (T026).
+Full build after gate round 2 on T024 to T026 on `724d941` (`./gradlew build -Dtest.noFailFast=true`):
+exit 0; 2,181 tests, 0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report
+regenerated on that commit (`./gradlew jacocoTestReport`) gives line 0.9922, branch 0.9507. The
+checkpoint is not yet met: the parity suite accepts `ACNOTE`, `BWTD`, `BWTD` with `HCROOM` and `WDN`
+and gives the 21 boundary cases their outcomes; `BWTU`, `NBWT` and `TEXT` are open captures pinned to
 today's refusal (T026).
 Gate round 1 on T014 to T023, each fix red then green (`./gradlew test --tests <the class>
 -Dtest.noFailFast=true`, with Checkstyle and PMD):
