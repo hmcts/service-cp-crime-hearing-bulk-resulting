@@ -1,8 +1,11 @@
 package uk.gov.hmcts.cp.bulkresulting.batch;
 
+import java.sql.Array;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -237,10 +240,12 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
 
     /**
      * Reads the batch and its rows in one read-only snapshot. The short codes are taken from the stored
-     * template in the database, so no prompt value is read; the court clerk is not read. A stored line
-     * with no short code (absent or null; the submit never stores one, as the contract requires it) is
-     * left out of the short codes, whose items the contract requires to be strings (user decision,
-     * 22 Dec 2026).
+     * template in the database, so no prompt value is read; the court clerk is not read. Every line gives
+     * one entry, in template order: a line with no short code string (absent, null, not a string, or the
+     * line not an object; the submit never stores one, as the contract requires it) gives a null entry,
+     * and a template that is not an array gives no list at all, so the web mapper refuses the batch as
+     * corrupted (503 {@code BATCH_DATA_CORRUPTED}; user decision, 22 Dec 2026) rather than leaving the
+     * line out or failing here. A null case id is passed on the same way.
      */
     @Override
     public Optional<BatchView> batch(final UUID bulkId) {
@@ -250,10 +255,12 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
                                    court_centre_id, hearing_date, status,
                                    COALESCE(attendance_type, 'NOT_PRESENT') AS attendance_type,
                                    template_validation_mode,
-                                   ARRAY(SELECT line ->> 'shortCode'
-                                         FROM jsonb_array_elements(template) WITH ORDINALITY AS l(line, n)
-                                         WHERE line ->> 'shortCode' IS NOT NULL
-                                         ORDER BY n) AS short_codes,
+                                   CASE WHEN jsonb_typeof(template) = 'array' THEN
+                                       ARRAY(SELECT CASE WHEN jsonb_typeof(line -> 'shortCode') = 'string'
+                                                         THEN line ->> 'shortCode' END
+                                             FROM jsonb_array_elements(template) WITH ORDINALITY AS l(line, n)
+                                             ORDER BY n)
+                                   END AS short_codes,
                                    hearing_count - not_taken_count AS taken_count, not_taken_count
                             FROM bulk_resulting WHERE bulk_id = :bulkId""")
                     .param(BULK_ID, bulkId)
@@ -262,7 +269,7 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
                             rs.getObject("created_by", UUID.class), rs.getObject("court_centre_id", UUID.class),
                             rs.getObject("hearing_date", LocalDate.class), rs.getString(STATUS),
                             rs.getString("attendance_type"), rs.getString("template_validation_mode"),
-                            List.of((String[]) rs.getArray("short_codes").getArray()), rs.getInt("taken_count"),
+                            asStored(rs.getArray("short_codes"), String[].class), rs.getInt("taken_count"),
                             rs.getInt("not_taken_count"), rows(bulkId)))
                     .optional());
         } catch (final DataAccessException | TransactionException failure) {
@@ -277,10 +284,18 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
                         FROM bulk_resulting_hearing WHERE bulk_id = :bulkId ORDER BY hearing_id""")
                 .param(BULK_ID, bulkId)
                 .query((rs, rowNum) -> new BatchView.Row(rs.getObject("hearing_id", UUID.class),
-                        rs.getString(STATUS), List.of((UUID[]) rs.getArray("case_ids").getArray()),
+                        rs.getString(STATUS), asStored(rs.getArray("case_ids"), UUID[].class),
                         rs.getObject("taken_by_bulk_id", UUID.class), rs.getString("step"),
                         rs.getString("failure_code"), rs.getObject("updated_at", OffsetDateTime.class).toInstant()))
                 .list();
+    }
+
+    /**
+     * A SQL array as stored, its null entries kept and a SQL NULL kept as null, for the web mapper to
+     * judge; {@link List#of} would throw on either.
+     */
+    private static <T> List<T> asStored(final Array array, final Class<T[]> type) throws SQLException {
+        return array == null ? null : Arrays.asList(type.cast(array.getArray()));
     }
 
     /** Reads the batches at the court created in the {@code days} × 24 hours before the database's now. */

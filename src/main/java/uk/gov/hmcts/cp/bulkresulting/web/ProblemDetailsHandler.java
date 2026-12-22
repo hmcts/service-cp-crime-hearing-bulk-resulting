@@ -244,15 +244,21 @@ public class ProblemDetailsHandler {
     }
 
     /**
-     * The stored batch holds data the contract does not define.
+     * The stored batch holds data the contract does not define, so it is corrupted and cannot be read
+     * (003 FR-028; user decision, 22 Dec 2026). The detail gives the reason and the batch's reference
+     * ({@code COALESCE(batch_ref, bulk_id)}), so a withheld {@code bulkId} (FR-033a) is never shown; the
+     * ERROR line names the same reference and the column, and no stored value.
      *
      * @param exception the failure
-     * @return 503
+     * @return 503 {@code BATCH_DATA_CORRUPTED}
      */
     @ExceptionHandler(BatchDataCorruptedException.class)
     public ProblemDetail batchDataCorrupted(final BatchDataCorruptedException exception) {
-        LOGGER.error("The batch store failed: {}", exception.getMessage());
-        return problem(HttpStatus.SERVICE_UNAVAILABLE, "DEPENDENCY_UNAVAILABLE", "The batch store is unavailable");
+        LOGGER.error("The stored batch {} is corrupted in {}: {}", exception.getReference(), exception.getColumn(),
+                exception.getReason());
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "BATCH_DATA_CORRUPTED",
+                "The stored batch is corrupted and cannot be read: " + exception.getReason()
+                        + ". Contact support with batch reference " + exception.getReference());
     }
 
     /**
