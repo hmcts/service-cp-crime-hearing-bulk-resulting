@@ -118,7 +118,11 @@ public record NotepadDefinition(UUID resultDefinitionId, boolean nonStandaloneAn
     }
 
     /**
-     * A result definition allowed as a child.
+     * A result definition allowed as a child. No check reads {@code childResultCodes} today: a
+     * {@code oneOf} or {@code atleastOneOf} rule is met only by a listed child's own {@code code}
+     * ({@link StructureCheck}). It is kept on purpose, parsed as reference data sends it, so that the
+     * parity gate (T026) can show whether reference data relies on it; if it does not, it is dropped
+     * from this record and from the notepad parse.
      *
      * @param code                the child's result definition id, as reference data sends it
      * @param shortCode           its short code; null when absent
