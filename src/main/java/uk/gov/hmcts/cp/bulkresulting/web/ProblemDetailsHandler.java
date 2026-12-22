@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.util.UrlPathHelper;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchSubmission;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateCheck;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateProblem;
@@ -53,6 +54,7 @@ public class ProblemDetailsHandler {
     private static final String BATCHES = "/batches";
 
     private final BatchSubmissionService submissions;
+    private final UrlPathHelper urlPathHelper = new UrlPathHelper();
 
     /** Creates the handler with no submit to tell of request-step refusals. */
     public ProblemDetailsHandler() {
@@ -310,10 +312,14 @@ public class ProblemDetailsHandler {
     /**
      * Tells the submit of a {@code POST /batches} refused at the request step, before it reached the
      * controller (003 plan, Logging): once, with the hearing ids the bound body named, or 0 when the body
-     * could not be read. Any other route is not a submit and is not reported.
+     * could not be read. The path is
+     * read as {@code ActionHeaderFilter} reads it ({@link UrlPathHelper#getPathWithinApplication}: without
+     * the context path, path parameters removed, percent-encoding decoded and repeated slashes merged), so
+     * a request that filter names as the submit is reported. Any other route is not a submit and is not
+     * reported.
      */
     private void reportIfSubmit(final HttpServletRequest request, final Exception exception) {
-        final String path = request.getRequestURI().substring(request.getContextPath().length());
+        final String path = urlPathHelper.getPathWithinApplication(request);
         if (POST.equals(request.getMethod()) && BATCHES.equals(path)) {
             submissions.requestRefused(requested(exception));
         }
