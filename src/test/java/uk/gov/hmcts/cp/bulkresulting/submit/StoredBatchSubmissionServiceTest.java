@@ -746,7 +746,7 @@ class StoredBatchSubmissionServiceTest {
         }
 
         @Test
-        void a_reused_bulk_id_should_be_reported_as_bulk_id_reused() {
+        void a_reused_bulk_id_should_be_reported_as_bulk_id_reused_with_no_bulk_id() {
             final UUID bulkId = UUID.randomUUID();
             when(store.find(bulkId)).thenReturn(Optional.of(new RecordedBatch(UUID.randomUUID(), "other",
                     new SubmitResult.Accepted(bulkId, 1, List.of()))));
@@ -755,7 +755,23 @@ class StoredBatchSubmissionServiceTest {
 
             assertThat(thrown).isInstanceOf(BulkIdReusedException.class);
             assertRefusal(thrown, "BULK_ID_REUSED", 1);
-            assertThat(told().bulkId()).isEqualTo(bulkId);
+            // FR-033a: no hearing is read on this path, so a bulkId equal to a requested defendant's id
+            // could not be told apart; the refusal never carries the bulkId.
+            assertThat(told().bulkId()).isNull();
+            assertThat(told().batchRef()).isNull();
+        }
+
+        @Test
+        void a_reused_bulk_id_equal_to_a_requested_defendants_id_should_never_be_reported() {
+            when(store.find(DEFENDANT)).thenReturn(Optional.of(new RecordedBatch(USER, "other content",
+                    new SubmitResult.Accepted(DEFENDANT, 1, List.of()))));
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(DEFENDANT, List.of(H1))));
+
+            assertRefusal(thrown, "BULK_ID_REUSED", 1);
+            assertThat(told().bulkId()).isNull();
+            assertThat(told().batchRef()).isNull();
+            verifyNoInteractions(hearings);
         }
 
         @Test
