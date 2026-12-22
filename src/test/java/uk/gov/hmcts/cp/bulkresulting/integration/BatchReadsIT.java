@@ -552,7 +552,9 @@ class BatchReadsIT {
             "UPDATE bulk_resulting_hearing SET status = 'NOT_TAKEN'"
                 + "| bulk_resulting_hearing.taken_by_bulk_id holds no value for a NOT_TAKEN row",
             "UPDATE bulk_resulting_hearing SET case_ids = ARRAY[NULL]::uuid[]"
-                + "| bulk_resulting_hearing.case_ids holds a null case id"})
+                + "| bulk_resulting_hearing.case_ids holds a null case id",
+            "UPDATE bulk_resulting_hearing SET case_ids = ARRAY[ARRAY[case_ids[1]]]"
+                + "| bulk_resulting_hearing.case_ids is not a one-dimensional array of case ids"})
         void the_batch_read_should_be_503_batch_data_corrupted(final String update, final String reason)
                 throws Exception {
             seedReadable(REFERENCE);
