@@ -371,7 +371,7 @@ submit, in each mode, a template that breaks each check.
   `StoredBatchSubmissionServiceTest` 3 of 36 (`Wanted but not invoked: templateChecker.check(…)`;
   `Expecting code to raise a throwable.`; the hearing refusal reaching no template check is a pin);
   `ProblemDetailsHandlerTest` 2 of 6 (`expected: 400 but was: 501`); `BatchSubmitIT`'s 46 and
-  `BulkJourneyIT`'s 1 unchanged
+  `BulkJourneyIT`'s 1 unchanged (`79a42f3`)
 - [x] T025 [US3] Green: `TemplateChecker`; `StoredBatchSubmissionService` step 10 after the
   telemetry reference; `ProblemDetailsHandler` answers `TemplateRefusalProblem`;
   `TemplateCheckMetrics`; `ServiceConfiguration` wires it `@ConditionalOnMissingBean`, with
@@ -399,7 +399,7 @@ submit, in each mode, a template that breaks each check.
   '*StoredBatchSubmissionServiceTest' --tests '*ProblemDetailsHandlerTest' --tests '*BatchSubmitIT'
   --tests '*BulkJourneyIT' --tests '*BatchSubmitDisabledIT' --tests '*NextHearingCheckTest'
   -Dtest.noFailFast=true`): exit 0; 190 tests, 0 failed (T024's 169, with `BatchSubmitDisabledIT`'s 4
-  and `NextHearingCheckTest`'s 17 unchanged)
+  and `NextHearingCheckTest`'s 17 unchanged) (`8b08719`)
 - [ ] T026 [US3] Parity gate (US3 sc 8, SC-005): `{test}/integration/TemplateParitySuiteIT.java` and
   `src/test/resources/parity/<shortCode>.json` built from the synthetic STE-42 captures in
   `src/test/resources/draft/` (template as sent, a synthetic read 1 answer consistent with the
@@ -438,6 +438,7 @@ submit, in each mode, a template that breaks each check.
   `nonStandaloneAncillaryResult: true`, the captured notepad answer says `false`: a `LINE_FIELD`
   difference) and `BWTD` with `HCROOM` (reference data sends the courtroom prompt as `type: INT` with
   `componentType: HCROOM`; the parse reads `type`, so `Courtroom 02` is a `PROMPT_VALUE` difference)
+  (`93a2105`)
   Green (`./gradlew checkstyleMain checkstyleTest pmdMain pmdTest test --tests '*PromptCheckTest'
   --tests '*PromptValueCheckTest' --tests '*TemplateParitySuiteIT' --tests '*TemplateCheckerTest'
   --tests '*TemplateChecksIT' -Dtest.noFailFast=true`): exit 0; 240 tests, 0 failed. `PromptIndex`
@@ -445,7 +446,7 @@ submit, in each mode, a template that breaks each check.
   it); `PromptCheck` counts a part present by that identity and a repeat by code and `promptRef`;
   `PromptValueCheck` judges the part so resolved by its own bounds. Recorded as an amendment to the
   plan's `PROMPT` rule. Left open, so this task stays unticked: `TEXT` and `BWTD` with `HCROOM`
-  (above), which keep the parity gate (US3 sc 8, SC-005) short of every bulk result.
+  (above), which keep the parity gate (US3 sc 8, SC-005) short of every bulk result (`3f09c21`).
 
 **Checkpoint**: a template is applied only when reference data defines it for the date, in every
 mode the bulk guards and AECB hold, and the hearing UI's own lines pass in `enforce`.
@@ -453,6 +454,11 @@ Full build after T023 on `e891c06` (`./gradlew build -Dtest.noFailFast=true`): e
 0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report regenerated on that commit
 (`./gradlew jacocoTestReport`) gives line 0.9920, branch 0.9428. T014 to T023 are pure units, not yet
 applied at submit (T024/T025), so no submit answer changed.
+Full build after T024 to T026 on `3f09c21` (`./gradlew build -Dtest.noFailFast=true`): exit 0;
+2,155 tests, 0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report regenerated on
+that commit (`./gradlew jacocoTestReport`) gives line 0.9921, branch 0.9505. The checkpoint is not yet
+met: the parity suite holds `ACNOTE`, `BWTD`, `BWTU`, `NBWT` and `WDN` and the 19 boundary cases, and
+`TEXT` and `BWTD` with `HCROOM` stay open (T026).
 Gate round 1 on T014 to T023, each fix red then green (`./gradlew test --tests <the class>
 -Dtest.noFailFast=true`, with Checkstyle and PMD):
 - A prompt choice, or a one-of child, with no `type` is resolved as a plain choice and not
