@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.BULK;
 
 import java.time.Duration;
@@ -271,6 +272,19 @@ class PipelineHooksIT {
                             FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", first).query().singleRow())
                     .containsEntry("status", "SUCCESS").containsEntry("shared_by", null)
                     .containsEntry("day_start", true);
+        }
+
+        @Test
+        void a_finish_to_success_should_be_refused_with_nothing_written_or_reported() {
+            PipelineRows.row(jdbc, first, "PENDING", null, "");
+            final PipelineRow row = claimOnly(first);
+
+            assertThatThrownBy(() -> rows.finish(row, row.rowVersion(), FinalOutcome.SUCCESS, null))
+                    .as("SUCCESS goes through finishSuccess, with its sharer and day")
+                    .isInstanceOf(IllegalArgumentException.class);
+
+            assertThat(PipelineRows.read(jdbc, first)).containsEntry("status", "IN_PROGRESS");
+            assertThat(recording.named("finalMove")).isEmpty();
         }
 
         @Test
