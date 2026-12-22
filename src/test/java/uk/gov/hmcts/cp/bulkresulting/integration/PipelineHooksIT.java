@@ -1,9 +1,11 @@
 package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.BULK;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -227,6 +229,72 @@ class PipelineHooksIT {
             assertThat(recording.named("finalMove")).singleElement().extracting(call -> call.args().getFirst())
                     .isEqualTo(new StatusChange(StatusChange.WORKER, BATCH, first, "IN_PROGRESS", "SHARED_ELSEWHERE",
                             null, 1, null, null, null));
+        }
+
+        @Test
+        void a_move_to_success_should_be_reported_without_a_sharer() {
+            PipelineRows.row(jdbc, first, "PENDING", null, "");
+            final PipelineRow row = claimOnly(first);
+
+            assertThat(rows.finishSuccess(row, row.rowVersion(), LocalDate.of(2026, 12, 1)))
+                    .isTrue();
+
+            assertThat(recording.named("finalMove")).singleElement().extracting(call -> call.args().getFirst())
+                    .isEqualTo(new StatusChange(StatusChange.WORKER, BATCH, first, "IN_PROGRESS", "SUCCESS",
+                            null, 1, null, null, null));
+        }
+
+        @Test
+        void a_move_to_success_on_a_british_summer_time_day_should_record_its_start_in_london() {
+            PipelineRows.row(jdbc, first, "PENDING", null, "");
+            final PipelineRow row = claimOnly(first);
+            assertThat(rows.finishSuccess(row, row.rowVersion(), LocalDate.of(2026, 7, 1))).isTrue();
+
+            assertThat(jdbc.sql("""
+                            SELECT status, shared_by, shared_at = TIMESTAMPTZ '2026-06-30 23:00:00+00' AS london_midnight
+                            FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", first).query().singleRow())
+                    .containsEntry("status", "SUCCESS").containsEntry("shared_by", PipelineRows.USER)
+                    .containsEntry("london_midnight", true);
+        }
+
+        @Test
+        void a_move_to_success_should_record_the_batchs_submitter_and_the_start_of_the_shared_day() {
+            PipelineRows.row(jdbc, first, "PENDING", null, "");
+            final PipelineRow row = claimOnly(first);
+
+            assertThat(rows.finishSuccess(row, row.rowVersion(), LocalDate.of(2026, 12, 1))).isTrue();
+
+            assertThat(jdbc.sql("""
+                            SELECT status, shared_by,
+                                   shared_at = TIMESTAMP '2026-12-01 00:00' AT TIME ZONE 'Europe/London' AS day_start
+                            FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", first).query().singleRow())
+                    .containsEntry("status", "SUCCESS").containsEntry("shared_by", PipelineRows.USER)
+                    .containsEntry("day_start", true);
+        }
+
+        @Test
+        void a_finish_to_success_should_be_refused_with_nothing_written_or_reported() {
+            PipelineRows.row(jdbc, first, "PENDING", null, "");
+            final PipelineRow row = claimOnly(first);
+
+            assertThatThrownBy(() -> rows.finish(row, row.rowVersion(), FinalOutcome.SUCCESS, null))
+                    .as("SUCCESS goes through finishSuccess, with its sharer and day")
+                    .isInstanceOf(IllegalArgumentException.class);
+
+            assertThat(PipelineRows.read(jdbc, first)).containsEntry("status", "IN_PROGRESS");
+            assertThat(recording.named("finalMove")).isEmpty();
+        }
+
+        @Test
+        void a_finish_to_any_outcome_whose_status_is_success_should_be_refused_with_nothing_written() {
+            PipelineRows.row(jdbc, first, "PENDING", null, "");
+            final PipelineRow row = claimOnly(first);
+
+            assertThatThrownBy(() -> rows.finish(row, row.rowVersion(), new FinalOutcome("SUCCESS", "PARTLY_SHARED"),
+                    null)).as("SUCCESS with a code").isInstanceOf(IllegalArgumentException.class);
+
+            assertThat(PipelineRows.read(jdbc, first)).containsEntry("status", "IN_PROGRESS");
+            assertThat(recording.named("finalMove")).isEmpty();
         }
 
         @Test

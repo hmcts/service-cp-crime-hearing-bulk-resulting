@@ -157,12 +157,13 @@ public interface HearingRows {
     boolean rollBackNotSent(PipelineRow row, int version, Duration delay, Duration budget, String detail);
 
     /**
-     * Moves the row to a final status, releasing its slot and rolling the batch up (FR-012, FR-014).
-     * A status with no failure code (SUCCESS, DRAFT_IN_PROGRESS) clears the failure detail (FR-042).
+     * Moves the row to a final status other than SUCCESS, releasing its slot and rolling the batch up
+     * (FR-012, FR-014). A status with no failure code (DRAFT_IN_PROGRESS) clears the failure detail
+     * (FR-042). SUCCESS goes through {@link #finishSuccess}, with who shared the day and when.
      *
      * @param row     the claimed row
      * @param version the version held
-     * @param outcome the status and code
+     * @param outcome the status and code; never SUCCESS (refused with {@link IllegalArgumentException})
      * @param detail  the bounded detail, or null to keep the recorded one
      * @return false when lost
      */
@@ -207,6 +208,18 @@ public interface HearingRows {
      * @return false when lost
      */
     boolean finishShared(PipelineRow row, int version, UUID sharedBy, LocalDate sharedOn);
+
+    /**
+     * Moves the row to SUCCESS with the batch's submitter as who shared it, read from the batch in the
+     * same compare-and-set, and the shared date (start of that day, Europe/London), as {@link #finish}
+     * does otherwise (FR-020).
+     *
+     * @param row      the claimed row
+     * @param version  the version held
+     * @param sharedOn the latest shared date of this batch's own lines
+     * @return false when lost
+     */
+    boolean finishSuccess(PipelineRow row, int version, LocalDate sharedOn);
 
     /**
      * The permission sweep (FR-018b; plan.md, Permission withdrawn): in one transaction, the batch

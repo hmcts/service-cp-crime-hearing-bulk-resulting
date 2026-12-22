@@ -27,11 +27,24 @@ public final class SharedDayRule {
     /**
      * Every target offence has a shared line.
      *
-     * @param thisBatchs whether one of those shared lines is this batch's
-     * @param sharedBy   the first shared line's sharer, or null when absent
-     * @param sharedOn   the latest shared date
+     * @param thisBatchs  whether one of those shared lines is this batch's
+     * @param sharedBy    the first shared line's sharer, or null when absent (SHARED_ELSEWHERE)
+     * @param sharedOn    the latest shared date of every shared target line (SHARED_ELSEWHERE)
+     * @param ownSharedOn the latest shared date of this batch's shared target lines, or null when there is none
      */
-    public record Shared(boolean thisBatchs, UUID sharedBy, LocalDate sharedOn) implements Answer {
+    public record Shared(boolean thisBatchs, UUID sharedBy, LocalDate sharedOn, LocalDate ownSharedOn)
+            implements Answer {
+
+        /**
+         * The day a SUCCESS records as shared: the latest shared date of this batch's own shared target
+         * lines, not another sharer's later line (Sachin, technical decision, 22 Dec 2026). Who shared it is
+         * always the batch's submitter, never a line's sharer, so the rule names no sharer for SUCCESS.
+         *
+         * @return the shared date
+         */
+        public LocalDate successSharedOn() {
+            return ownSharedOn;
+        }
     }
 
     /** Some target offence has a shared line and some has none. */
@@ -60,11 +73,16 @@ public final class SharedDayRule {
         if (shared.isEmpty()) {
             answer = new NotShared();
         } else if (covered.containsAll(targetOffenceIds)) {
-            answer = new Shared(shared.stream().anyMatch(thisBatchsLine), shared.getFirst().sharerId(),
-                    shared.stream().map(ShareLine::sharedDate).max(Comparator.naturalOrder()).orElseThrow());
+            final List<ShareLine> own = shared.stream().filter(thisBatchsLine).toList();
+            answer = new Shared(!own.isEmpty(), shared.getFirst().sharerId(), latest(shared),
+                    own.isEmpty() ? null : latest(own));
         } else {
             answer = new PartlyShared();
         }
         return answer;
+    }
+
+    private static LocalDate latest(final List<ShareLine> lines) {
+        return lines.stream().map(ShareLine::sharedDate).max(Comparator.naturalOrder()).orElseThrow();
     }
 }

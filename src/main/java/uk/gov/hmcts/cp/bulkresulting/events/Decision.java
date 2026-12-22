@@ -73,9 +73,37 @@ public sealed interface Decision permits Decision.Error, Decision.NoChange, Deci
      * @param failureDetail the bounded detail (data-model, {@code failure_detail}), or null for SUCCESS
      * @param errorType     hearing's error type, only for a pair the outcome table maps, or null
      * @param errorCode     hearing's error code, only for a pair the outcome table maps, or null
+     * @param readShare     for a SUCCESS a STATE "207" read found, the shared day it showed; null otherwise (a
+     *                      share success records the kept event's receipt time). Either way the batch's
+     *                      submitter is recorded as who shared it
      */
     record Settle(int rowVersion, String status, String failureCode, String failureDetail, String errorType,
-                  String errorCode) implements Decision {
+                  String errorCode, ReadShare readShare) implements Decision {
+
+        /**
+         * A settle with no read share: a failure, or a SUCCESS from a share success.
+         *
+         * @param rowVersion    the version judged
+         * @param status        the final status
+         * @param failureCode   the failure code, or null for SUCCESS
+         * @param failureDetail the bounded detail, or null for SUCCESS
+         * @param errorType     hearing's error type, or null
+         * @param errorCode     hearing's error code, or null
+         */
+        public Settle(final int rowVersion, final String status, final String failureCode,
+                      final String failureDetail, final String errorType, final String errorCode) {
+            this(rowVersion, status, failureCode, failureDetail, errorType, errorCode, null);
+        }
+    }
+
+    /**
+     * The day a STATE "207" read showed the hearing shared with this batch's lines (004's shared-day rule).
+     * Who shared it is the batch's submitter, read from the row's batch in the same compare-and-set.
+     *
+     * @param sharedOn the latest shared date of this batch's own lines; stored as the start of that day,
+     *                 Europe/London
+     */
+    record ReadShare(LocalDate sharedOn) {
     }
 
     /**
@@ -92,7 +120,8 @@ public sealed interface Decision permits Decision.Error, Decision.NoChange, Deci
     /**
      * A share success for a share the row records as sent, on a row that is not IN_PROGRESS: an
      * UNCONFIRMED row (an expired wait or a park), or a final status other than SUCCESS (rule 7, FR-016:
-     * "a late success always wins"). The row becomes SUCCESS with its failure cleared, the slot freed if
+     * "a late success always wins"). The row becomes SUCCESS with its failure cleared and the submitter and
+     * the kept event's receipt recorded as who shared it and when, the slot freed if
      * held and the batch rolled up again whatever its status (FR-023).
      *
      * @param rowVersion the version judged

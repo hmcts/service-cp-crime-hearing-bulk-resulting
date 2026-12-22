@@ -1,7 +1,10 @@
 package uk.gov.hmcts.cp.bulkresulting.pipeline;
 
 /**
- * A final status the worker moves a row to, with its bounded failure code.
+ * A final status the worker moves a row to, with its bounded failure code. {@link #SUCCESS} names the
+ * status only: a read step's SUCCESS is {@code ReadDecision.Succeeded}, written by
+ * {@code HearingRows.finishSuccess} with who shared the day and when, never through {@code finish} or a
+ * {@code ReadDecision.Settled}.
  *
  * @param status      the row status
  * @param failureCode the failure code, or null for SUCCESS and DRAFT_IN_PROGRESS
@@ -20,7 +23,7 @@ public record FinalOutcome(String status, String failureCode) {
             new FinalOutcome(TECHNICAL_FAILURE, "DEPENDENCY_UNAVAILABLE");
     /** A 2xx that cannot be read or lacks what the step needs. */
     public static final FinalOutcome UNREADABLE_RESPONSE = new FinalOutcome(TECHNICAL_FAILURE, "UNREADABLE_RESPONSE");
-    /** The day is shared on every offence read, with one of this batch's lines. */
+    /** The day is shared on every offence read, with one of this batch's lines (its status only; see above). */
     public static final FinalOutcome SUCCESS = new FinalOutcome("SUCCESS", null);
     /** Someone else's draft. */
     public static final FinalOutcome DRAFT_IN_PROGRESS = new FinalOutcome("DRAFT_IN_PROGRESS", null);

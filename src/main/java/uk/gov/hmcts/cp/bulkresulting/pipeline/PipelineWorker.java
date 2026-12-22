@@ -189,6 +189,12 @@ public class PipelineWorker {
                     yield settled.outcome().failureCode() == null ? settled.outcome().status()
                             : settled.outcome().status() + ";code=" + settled.outcome().failureCode();
                 }
+                case ReadDecision.Succeeded succeeded -> {
+                    if (!rows.finishSuccess(row, row.rowVersion(), succeeded.sharedOn())) {
+                        lost(row, "finish");
+                    }
+                    yield "SUCCESS";
+                }
                 case ReadDecision.SharedElsewhere shared -> {
                     if (!rows.finishShared(row, row.rowVersion(), shared.sharedBy(), shared.sharedOn())) {
                         lost(row, "finish");

@@ -362,6 +362,12 @@ class OutcomeEventsIT {
                 .query(Integer.class).single()).isZero();
         assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("row_version", version + 1)
                 .containsEntry("status", "SUCCESS").containsEntry("step", "SHARE_SENT");
+        assertThat(jdbc.sql("""
+                        SELECT h.shared_by, h.shared_at = k.received_at AS at_receipt
+                        FROM bulk_resulting_hearing h JOIN bulk_event_inbox k ON k.event_id = :e
+                        WHERE h.hearing_id = :h""").param("e", success).param("h", hearing).query().singleRow())
+                .as("the submitter shared it, when bulk received the success")
+                .containsEntry("shared_by", PipelineRows.USER).containsEntry("at_receipt", true);
     }
 
     @Test
@@ -1053,9 +1059,20 @@ class OutcomeEventsIT {
             return jdbc.sql("""
                             SELECT status, failure_code, failure_detail, row_version, inflight_slot,
                                    claim_token IS NULL AS unclaimed, next_attempt_at IS NULL AS not_due,
-                                   command_correlation_id, array_to_string(share_correlation_ids, ',') AS share_ids
+                                   command_correlation_id, array_to_string(share_correlation_ids, ',') AS share_ids,
+                                   shared_by, shared_at
                             FROM bulk_resulting_hearing WHERE bulk_id = :b AND hearing_id = :h""")
                     .param("b", bulkId).param("h", hearing).query().singleRow();
+        }
+
+        /** Whether the row records the submitter as its sharer and the kept event's receipt as its shared time. */
+        private boolean sharedBySubmitterAtReceipt(final UUID eventId, final UUID hearing) {
+            return jdbc.sql("""
+                            SELECT h.shared_by = b.created_by AND h.shared_at = k.received_at
+                            FROM bulk_resulting_hearing h JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
+                                 JOIN bulk_event_inbox k ON k.event_id = :e
+                            WHERE h.hearing_id = :h""").param("e", eventId).param("h", hearing)
+                    .query(Boolean.class).single();
         }
 
         private Map<String, Object> slot(final int token) {
@@ -1084,6 +1101,7 @@ class OutcomeEventsIT {
             assertThat(row).containsEntry("status", "SUCCESS").containsEntry("unclaimed", true)
                     .containsEntry("not_due", true).containsEntry("command_correlation_id", PipelineRows.shareId(hearing))
                     .containsEntry("share_ids", PipelineRows.shareId(hearing));
+            assertThat(sharedBySubmitterAtReceipt(eventId, hearing)).isTrue();
             assertThat(row.get("failure_code")).isNull();
             assertThat(row.get("failure_detail")).isNull();
             assertThat(row.get("inflight_slot")).isNull();
@@ -1114,7 +1132,8 @@ class OutcomeEventsIT {
             publish(second, SUCCESS, PipelineRows.shareId(hearing), savedPayload(hearing));
 
             appliedAs(second, "ALREADY_RECORDED");
-            assertThat(rowOf(PipelineRows.BULK, hearing)).isEqualTo(row);
+            assertThat(rowOf(PipelineRows.BULK, hearing)).as("shared_by and shared_at included").isEqualTo(row);
+            assertThat(sharedBySubmitterAtReceipt(first, hearing)).as("still the first success's receipt").isTrue();
             assertThat(batch(PipelineRows.BULK)).isEqualTo(rolledUp);
         }
 
@@ -1131,6 +1150,7 @@ class OutcomeEventsIT {
             final Map<String, Object> row = rowOf(PipelineRows.BULK, hearing);
             assertThat(row).containsEntry("status", "SUCCESS")
                     .containsEntry("command_correlation_id", shareId(PipelineRows.BULK, hearing, 2));
+            assertThat(sharedBySubmitterAtReceipt(eventId, hearing)).isTrue();
             assertThat(row.get("failure_code")).isNull();
             assertThat(row.get("failure_detail")).isNull();
             assertThat(batch(PipelineRows.BULK)).containsEntry("status", "COMPLETED").containsEntry("done_count", 1)

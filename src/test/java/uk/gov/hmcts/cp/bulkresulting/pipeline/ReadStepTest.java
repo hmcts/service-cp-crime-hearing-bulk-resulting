@@ -106,8 +106,43 @@ class ReadStepTest {
             shareLinesAre(new ShareLine(ResultLineIds.lineId(BULK, HEARING, O1, 1), O1, DAY, CLERK),
                     new ShareLine(UUID.randomUUID(), O2, DAY, CLERK));
 
-            assertThat(step.read(row())).isEqualTo(new ReadDecision.Settled(FinalOutcome.SUCCESS, null));
+            assertThat(step.read(row())).isEqualTo(new ReadDecision.Succeeded(DAY));
             verify(queries, never()).draft(any(), any(), any());
+        }
+
+        @Test
+        void read_with_another_sharers_line_first_should_be_success_on_this_batchs_date() {
+            final UUID otherClerk = UUID.randomUUID();
+            hearingIs(sharedDay());
+            shareLinesAre(new ShareLine(UUID.randomUUID(), O2, DAY.minusDays(1), otherClerk),
+                    new ShareLine(ResultLineIds.lineId(BULK, HEARING, O1, 1), O1, DAY, CLERK));
+
+            assertThat(step.read(row())).isEqualTo(new ReadDecision.Succeeded(DAY));
+        }
+
+        @Test
+        void read_with_several_of_this_batchs_lines_should_be_success_on_the_latest_of_them() {
+            hearingIs(sharedDay());
+            shareLinesAre(new ShareLine(ResultLineIds.lineId(BULK, HEARING, O1, 1), O1, DAY.minusDays(2), CLERK),
+                    new ShareLine(ResultLineIds.lineId(BULK, HEARING, O2, 1), O2, DAY, CLERK),
+                    new ShareLine(ResultLineIds.lineId(BULK, HEARING, O1, 2), O1, DAY.minusDays(3), CLERK),
+                    new ShareLine(UUID.randomUUID(), O2, DAY.plusDays(1), UUID.randomUUID()));
+
+            assertThat(step.read(row())).as("neither the first, the last, the earliest nor another sharer's later one")
+                    .isEqualTo(new ReadDecision.Succeeded(DAY));
+        }
+
+        @Test
+        void read_with_this_batchs_line_dated_before_another_sharers_should_be_success_on_this_batchs_date() {
+            hearingIs(sharedDay());
+            shareLinesAre(new ShareLine(ResultLineIds.lineId(BULK, HEARING, O1, 1), O1, DAY.minusDays(1), CLERK),
+                    new ShareLine(UUID.randomUUID(), O2, DAY, UUID.randomUUID()));
+
+            final ReadDecision decision = step.read(row());
+
+            assertThat(decision).isInstanceOf(ReadDecision.Succeeded.class);
+            assertThat(((ReadDecision.Succeeded) decision).sharedOn()).as("this batch's own latest date")
+                    .isEqualTo(DAY.minusDays(1));
         }
 
         @Test

@@ -195,8 +195,13 @@ taken:
   in no failure detail or log line. The spec's SC-007 now says this.
 - **A STATE "207" answering a save.** Hearing raises 207 only for a share; on a save it is an
   unrecognised pair: TECHNICAL_FAILURE, UNRECOGNISED_HEARING_ERROR.
-- **"Shared at" for SHARED_ELSEWHERE.** Hearing's shared-results answer gives a shared date, not a
-  time: `shared_at` is the start of that day, Europe/London.
+- **"Shared at" from a STATE "207" read.** Hearing's shared-results answer gives a shared date, not a
+  time: `shared_at` is the start of that day, Europe/London, for SHARED_ELSEWHERE (the latest of every
+  shared line) and for SUCCESS (the latest of this batch's own lines).
+- **"Shared by" and "shared at" for a share success.** The success names no sharer and no time bulk
+  keeps: `shared_by` is the batch's `created_by` (bulk shares as the submitter) and `shared_at` the
+  kept event's `received_at`. The envelope's `_metadata.createdAt` is read for the lag only and not
+  stored, so keeping it would need a migration (Sachin, technical decision, 22 Dec 2026).
 - **An answer whose command 004 rolled back as not sent.** APPLIED with no change
   (`COMMAND_NOT_SENT`); the re-sent command draws its own answer.
 - **An unrecognised rejection with an unusual type or code.** Any type and code that are non-empty
@@ -333,12 +338,12 @@ seeded by writing the hearing row as 004 (and, where named, 006) writes it, per 
 | Scenario | Class | Level |
 |---|---|---|
 | FR-012 table, every row (SC-001): status, failure code, slot freed, ownership record; correlation id on all six events | `RejectionMappingTest`, `OutcomeRulesTest`; `OutcomeEventsIT` | U, B |
-| US1 sc 1: share success with an empty payload; SUCCESS, slot freed, in-flight count down | `OutcomeEventsIT` | B |
+| US1 sc 1: share success with an empty payload; SUCCESS, slot freed, in-flight count down; `shared_by` the batch's `created_by` and `shared_at` the kept event's `received_at`, unchanged by a second success | `OutcomeEventsIT` | B |
 | US1 sc 1 and 4: after SUCCESS, and after SHARED_ELSEWHERE, 002's search does not list the hearing while the hearing stub still reports the day unshared (stale read model) | `OutcomeEventsIT` | B, J (002's search, after 002's rule, Open points) |
 | US1 sc 2 and 4: hearing stub reports the day unshared; an older batch's row ends SUCCESS (late success) or SHARED_ELSEWHERE while a newer batch's row for the same hearing and day is a terminal failure (TECHNICAL_FAILURE, VALIDATION_FAILED) or NOT_TAKEN: 002's search does not list the hearing | `OutcomeEventsIT` | B, J (002's search, after 002's rule, Open points) |
-| US1 sc 2: late success on UNCONFIRMED, parked, NOT_SHARED and each failure status, from an earlier attempt's kept share id; batch recomputed (COMPLETED, PARTIAL, FAILED) | `OutcomeRulesTest`; `OutcomeEventsIT` | U, B |
+| US1 sc 2: late success on UNCONFIRMED, parked, NOT_SHARED and each failure status, from an earlier attempt's kept share id; batch recomputed (COMPLETED, PARTIAL, FAILED); `shared_by` the batch's `created_by` and `shared_at` the kept event's `received_at`, replacing a SHARED_ELSEWHERE row's; a lost late success writes neither | `OutcomeRulesTest`; `JdbcOutcomeTransactionsIT`; `OutcomeEventsIT` | U, B |
 | US1 sc 3: batch 1's late success after batch 2 took the hearing and reused the same slot number; batch 2's row, slot and count untouched | `OutcomeConcurrencyIT` | B |
-| US1 sc 4 and 5: 207 read, this batch's lines only; this batch's mixed with another batch's (SUCCESS); another batch's or a clerk's only (SHARED_ELSEWHERE, sharer and date); 401, 403; 400, 404, 409, 415; timeout, reset, 408, 429, 5xx, unreadable 2xx; no shared line (lagging read): park; every `read_targets` offence but one shared, with this batch's lines (partly shared): park, never SUCCESS | `SharedReadIT` | W |
+| US1 sc 4 and 5: 207 read, this batch's lines only; this batch's mixed with another batch's (SUCCESS, `shared_by` the submitter, whatever sharer this batch's line names or none, and `shared_at` the start of the latest shared date of this batch's lines, Europe/London, also when another sharer's line is later, on a conflict-pending park and a re-recorded answer); another batch's or a clerk's only (SHARED_ELSEWHERE, sharer and date); 401, 403; 400, 404, 409, 415; timeout, reset, 408, 429, 5xx, unreadable 2xx; no shared line (lagging read): park; every `read_targets` offence but one shared, with this batch's lines (partly shared): park, never SUCCESS | `SharedReadIT` | W |
 | Late success only for a share that may have been sent: a share rolled back as not sent (id removed by 004) and then a forged success with its id: APPLIED `COMMAND_NOT_SENT`, row unchanged; a share left possibly sent by a lost rollback, then the row given up: its success makes the row SUCCESS | `OutcomeRulesTest`; `OutcomeEventsIT` | U, B |
 | Outcome source: `active()` false before the listener starts and with `BULK_EVENTS_ENABLED=false`, true once it has started; 004's dispatch gate claims nothing until then; a test adapter feeding `ReceivedEvent`s to the same intake gives the same rows as the JMS adapter | `SubscriptionOutcomeSourceTest`; `OutcomeEventsIT` | U, B, J (004's gate) |
 | US1 sc 6: 207 on a resumed row and on a CONFLICT_PENDING park; 207 and VERSION "102" for one share in both orders; 207 on a final row: no read (WireMock journal empty) | `OutcomeRulesTest`; `SharedReadIT` | U, W |
@@ -404,8 +409,27 @@ tasks.md against the task that made it.
   an earlier attempt (006 resumes at most once). Trade-off accepted: after a clerk's later save the
   unparked row may send attendance before its share is refused 102 and parks again; ownership stays
   correct and `first_unconfirmed_at` is kept. data-model rules 9 and 10, FR-014, FR-015 and US4 sc 4 say so.
-- **A late success clears `shared_by` and `shared_at`** (decided 21 Dec 2026). A late success on a
-  SHARED_ELSEWHERE row makes it SUCCESS with no sharer and no shared time (data-model's row updated).
+- **A late success clears `shared_by` and `shared_at`** (decided 21 Dec 2026; superseded on 22 Dec
+  2026, next entry). A late success on a SHARED_ELSEWHERE row makes it SUCCESS with no sharer and no
+  shared time (data-model's row updated).
+- **A SUCCESS records who shared the hearing and when** (Sachin, technical decision, 22 Dec 2026, superseding the 21 Dec 2026
+  rule above). A share success, in time or late,
+  writes the batch's `created_by` and the kept event's `received_at`; a late success over
+  SHARED_ELSEWHERE replaces that row's sharer and time rather than clearing them. A SUCCESS from a
+  STATE "207" read or 004's read step is settled by the next entry. Existing SUCCESS rows are not
+  backfilled. A late success over SHARED_ELSEWHERE
+  replaces the other sharer with the submitter, keeping no record of the earlier one. data-model's row
+  and outcome tables say so.
+- **A SUCCESS from a read records the submitter and this batch's own shared day** (Sachin, technical decision, 22 Dec 2026; settles
+  the two points the entry above left open). On both read paths (STATE "207" through
+  `SharedReadOutcome`, and 004's read step through `ReadDecision.Succeeded` and
+  `HearingRows.finishSuccess`) `shared_by` is the batch's `created_by`, as for a share success: never
+  the sharer a line names and never empty. It is read from the row's batch in the row's one
+  compare-and-set (the settle's parameter from the row's batch; `finalMove`'s update by a subquery on
+  `bulk_resulting`). `shared_at` is the start (Europe/London) of the latest shared date among this
+  batch's own shared target lines, not a later date of another sharer's line. SHARED_ELSEWHERE keeps the
+  first shared line's sharer and the latest date of every shared line. `SharedDayRule.Shared` no longer
+  carries an own-line sharer; `successSharedOn()` returns the own-line latest date.
 - **The public roll-up entry `OutcomeRollup`** (`batch`). 004's `BatchRollup` stays package-private
   and unchanged; `OutcomeRollup` locks the batch, then the row's slot (through `BatchLocks`, the same
   SQL and order as 004's `finalMove`), and after the caller's compare-and-set frees the slot and rolls
