@@ -251,7 +251,14 @@ submit, in each mode, a template that breaks each check.
   (and in same order): [TemplateProblem[lineIndex=3, check=LINE_FIELD, field=shortCode, …]]`;
   `Expecting value to be false but was true` for `comparable`; `… check=PROMPT, field=prompts[3].id …`
   and `… field=prompts …` for each prompt fault); every matching case passed against the seam (pins)
-- [ ] T017 [US3] Green: `LineFieldCheck`, `PromptCheck`
+- [x] T017 [US3] Green: `LineFieldCheck`, `PromptCheck`. Built as pure static functions; the prompt
+  resolution they and `PromptValueCheck` share is the package-private `PromptIndex` (a choice whose
+  `type` is `NAMEADDRESS` or `ADDRESS` with parts arrives only as its parts, one whose `type` is
+  `ONEOF` only as its chosen child, every other choice whole; codes compared case ignored). A
+  `LINE_FIELD` difference's `level` is the contract's `CASE`/`DEFENDANT`/`OFFENCE`; a missing
+  required prompt is named on `prompts` with the missing prompt's `promptRef` as `expected`; a
+  hidden choice is never required. Green (`./gradlew test --tests '*LineFieldCheckTest' --tests
+  '*PromptCheckTest' -Dtest.noFailFast=true`, with Checkstyle and PMD): 49 tests, 0 failed
 - [ ] T018 [P] [US3] Red: `{test}/template/PromptValueCheckTest.java`: one valid and one invalid case
   per row of the plan's type table (`TXT`/`HCROOM` lengths, `INT`/`INTM`, `CURR` two places, `DATE`
   with `futureDate` after the hearing date, `TIME` `0:00`, `9:30`, `23:59` accepted and `24:00`,

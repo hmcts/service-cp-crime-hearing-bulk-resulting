@@ -1,7 +1,9 @@
 package uk.gov.hmcts.cp.bulkresulting.template;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
 
 /**
@@ -31,7 +33,23 @@ public final class LineFieldCheck {
     public static List<TemplateProblem> problems(final int lineIndex, final TemplateLine line,
                                                  final ResultDefinitionFacts definition,
                                                  final NotepadDefinition notepad, final LocalDate hearingDate) {
-        return List.of();
+        final List<TemplateProblem> problems = new ArrayList<>();
+        final Differences differences = new Differences(lineIndex, hearingDate, problems);
+        differences.compare("shortCode", definition.shortCode(), line.shortCode());
+        differences.compare("resultLabel", definition.label(), line.resultLabel());
+        differences.compare("level", text(definition.level()), text(line.level()));
+        differences.compare("category", definition.category(), line.category());
+        if (comparable(line, notepad)) {
+            differences.compare("nonStandaloneAncillaryResult",
+                    String.valueOf(notepad.nonStandaloneAncillaryResult()),
+                    String.valueOf(Boolean.TRUE.equals(line.nonStandaloneAncillaryResult())));
+            differences.compare("autoPopulateBooleanResult", text(notepad.autoPopulateBooleanResult()),
+                    text(line.autoPopulateBooleanResult()));
+        } else {
+            differences.compare("resultDefinitionId", text(notepad.resultDefinitionId()),
+                    text(line.resultDefinitionId()));
+        }
+        return List.copyOf(problems);
     }
 
     /**
@@ -43,6 +61,22 @@ public final class LineFieldCheck {
      * @return true when the notepad definition names the line's result definition
      */
     public static boolean comparable(final TemplateLine line, final NotepadDefinition notepad) {
-        return true;
+        return notepad.resultDefinitionId() != null
+                && notepad.resultDefinitionId().equals(line.resultDefinitionId());
+    }
+
+    private static String text(final Object value) {
+        return value == null ? null : value.toString();
+    }
+
+    /** Adds a difference for each field whose sent value is not the expected one. */
+    private record Differences(int lineIndex, LocalDate hearingDate, List<TemplateProblem> problems) {
+
+        /* default */ void compare(final String field, final String expected, final String sent) {
+            if (!Objects.equals(expected, sent)) {
+                problems.add(new TemplateProblem(lineIndex, TemplateCheck.LINE_FIELD, field, expected, sent,
+                        hearingDate));
+            }
+        }
     }
 }

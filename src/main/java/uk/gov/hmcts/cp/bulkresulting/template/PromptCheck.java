@@ -1,8 +1,14 @@
 package uk.gov.hmcts.cp.bulkresulting.template;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
+import uk.gov.hmcts.cp.bulkresulting.submit.TemplatePrompt;
 
 /**
  * The {@code PROMPT} check (FR-015; plan, template checks): each prompt's {@code id} is the
@@ -15,6 +21,8 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
  * required. Pure.
  */
 public final class PromptCheck {
+
+    private static final String PROMPTS = "prompts";
 
     private PromptCheck() {
     }
@@ -33,6 +41,63 @@ public final class PromptCheck {
     public static List<TemplateProblem> problems(final int lineIndex, final TemplateLine line,
                                                  final NotepadDefinition notepad, final boolean inOptionalBranch,
                                                  final LocalDate hearingDate) {
-        return List.of();
+        final List<TemplateProblem> problems = new ArrayList<>();
+        final Set<String> sent = new HashSet<>();
+        final Set<String> chosenOneOfs = new HashSet<>();
+        for (int index = 0; index < line.prompts().size(); index++) {
+            final TemplatePrompt prompt = line.prompts().get(index);
+            final String field = PROMPTS + "[" + index + "]";
+            final String id = prompt.id() == null ? null : prompt.id().toString();
+            final Optional<PromptIndex.Resolved> resolved = PromptIndex.resolve(notepad, prompt.id());
+            if (resolved.isEmpty()) {
+                problems.add(problem(lineIndex, field + ".id", null, id, hearingDate));
+            } else {
+                final PromptIndex.Resolved named = resolved.get();
+                if (!Objects.equals(named.promptRef(), prompt.promptRef())) {
+                    problems.add(problem(lineIndex, field + ".promptRef", named.promptRef(), prompt.promptRef(),
+                            hearingDate));
+                }
+                if (!Objects.equals(named.label(), prompt.label())) {
+                    problems.add(problem(lineIndex, field + ".label", named.label(), prompt.label(), hearingDate));
+                }
+                final boolean repeated = !sent.add(PromptIndex.key(id))
+                        || named.kind() == PromptIndex.Kind.ONE_OF_CHILD
+                        && !chosenOneOfs.add(PromptIndex.key(named.choice().code()));
+                if (repeated && !named.choice().multipleAllowed()) {
+                    problems.add(problem(lineIndex, field + ".id", null, id, hearingDate));
+                }
+            }
+        }
+        if (!inOptionalBranch) {
+            for (final NotepadDefinition.PromptChoice choice : notepad.promptChoices()) {
+                missing(choice, sent).forEach(promptRef -> problems.add(
+                        problem(lineIndex, PROMPTS, promptRef, null, hearingDate)));
+            }
+        }
+        return List.copyOf(problems);
+    }
+
+    /** The references of the choice's required prompts not sent. */
+    private static List<String> missing(final NotepadDefinition.PromptChoice choice, final Set<String> sent) {
+        final List<String> missing = new ArrayList<>();
+        if (choice.required() && !choice.hidden()) {
+            if (PromptIndex.isAddress(choice)) {
+                choice.children().stream()
+                        .filter(part -> part.required() && !sent.contains(PromptIndex.key(part.code())))
+                        .forEach(part -> missing.add(part.promptRef()));
+            } else if (PromptIndex.isOneOf(choice)) {
+                if (choice.children().stream().noneMatch(part -> sent.contains(PromptIndex.key(part.code())))) {
+                    missing.add(choice.promptRef());
+                }
+            } else if (!sent.contains(PromptIndex.key(choice.code()))) {
+                missing.add(choice.promptRef());
+            }
+        }
+        return missing;
+    }
+
+    private static TemplateProblem problem(final int lineIndex, final String field, final String expected,
+                                           final String sent, final LocalDate hearingDate) {
+        return new TemplateProblem(lineIndex, TemplateCheck.PROMPT, field, expected, sent, hearingDate);
     }
 }
