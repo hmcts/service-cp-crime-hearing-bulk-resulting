@@ -183,6 +183,15 @@ class HearingClientTest {
             assertMalformed();
         }
 
+        @ParameterizedTest
+        @ValueSource(strings = {"", "   ", "null", " null "})
+        void empty_or_null_answer_should_fail_not_be_read_as_no_hearing(final String body) {
+            wireMock.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(200)
+                    .withHeader("Content-Type", "application/json").withBody(body)));
+
+            assertMalformed();
+        }
+
         @Test
         void hearing_that_hearing_does_not_return_should_be_absent() {
             wireMock.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(404)));
