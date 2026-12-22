@@ -199,10 +199,12 @@ class PromptValueCheckTest {
         @Test
         void problems_with_an_iso_date_should_be_empty() {
             assertThat(check(choice("DATE"), "2026-11-30")).isEmpty();
+            assertThat(check(choice("DATE"), "2028-02-29")).isEmpty();
         }
 
         @ParameterizedTest
-        @ValueSource(strings = {"01/12/2026", "2026-13-01", "2026-12-1", "tomorrow"})
+        @ValueSource(strings = {"01/12/2026", "2026-13-01", "2026-12-1", "tomorrow", "2026-02-30", "2026-04-31",
+            "2026-00-10", "2026-12-00", "2026-02-29"})
         void problems_with_a_value_that_is_not_an_iso_date_should_refuse_it(final String value) {
             assertThat(check(choice("DATE"), value)).containsExactly(refused("DATE", value));
         }
@@ -270,7 +272,7 @@ class PromptValueCheckTest {
 
         @ParameterizedTest
         @ValueSource(strings = {"0 Weeks", "13 Weeks", "-1 Days", "3 Months", "Weeks 3", "3", "3  Weeks",
-            "3 weeks", "1.5 Days", ""})
+            "3 weeks", "1.5 Days", "", "3 Weeks "})
         void problems_with_a_pair_out_of_its_unit_or_malformed_should_refuse_it(final String value) {
             assertThat(check(duration(), value)).containsExactly(refused("DURATION", value));
         }
@@ -278,6 +280,19 @@ class PromptValueCheckTest {
         @Test
         void problems_with_two_pairs_without_multiple_allowed_should_refuse_it() {
             assertThat(check(duration(), "3 Weeks 2 Days")).containsExactly(refused("DURATION", "3 Weeks 2 Days"));
+        }
+
+        @Test
+        void problems_with_a_trailing_space_after_two_pairs_should_refuse_it() {
+            assertThat(check(duration().multiple(), "3 Weeks 2 Days "))
+                    .containsExactly(refused("DURATION", "3 Weeks 2 Days "));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"3 ", "3  "})
+        void problems_with_a_unit_whose_label_is_null_or_empty_should_never_match_it(final String value) {
+            assertThat(check(choice("DURATION").children(unit(null, null, null), unit("", null, null)), value))
+                    .containsExactly(refused("DURATION", value));
         }
 
         @Test

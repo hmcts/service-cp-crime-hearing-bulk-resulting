@@ -52,6 +52,11 @@ class StructureCheckTest {
             return this;
         }
 
+        LineSpec linksTo(final UUID lineIdOfNoLine) {
+            children.add(lineIdOfNoLine);
+            return this;
+        }
+
         LineSpec allows(final UUID child, final RuleType ruleType, final UUID... listed) {
             allowed.add(new ChildDefinition(child.toString(), "SC" + child.toString().substring(34), ruleType,
                     Arrays.stream(listed).map(UUID::toString).toList(), false));
@@ -344,6 +349,52 @@ class StructureCheckTest {
             assertThat(problems(lines)).containsExactly(structure(1, "childLineIds[0]", null, OTHER.toString()),
                     structure(2, "resultDefinitionId", null, OTHER.toString()));
             assertThat(branch(lines)).containsExactly(1, 2);
+        }
+    }
+
+    @Nested
+    @DisplayName("Broken links, left to TEMPLATE_LINK, still terminate")
+    class BrokenLinks {
+
+        @Test
+        void problems_with_a_link_to_no_line_should_name_no_problem_for_it_and_still_judge_requirements() {
+            final LineSpec[] lines = {new LineSpec(1, ROOT).allows(MAND, RuleType.MANDATORY).linksTo(id(199))};
+
+            assertThat(problems(lines)).containsExactly(structure(0, "childLineIds", shortCode(MAND), null));
+            assertThat(branch(lines)).isEmpty();
+        }
+
+        @Test
+        void problems_with_a_cycle_of_optional_lines_should_terminate_and_keep_the_branch() {
+            final LineSpec first = new LineSpec(1, OPT).allows(INNER, RuleType.OPTIONAL)
+                    .allows(ABSENT, RuleType.MANDATORY);
+            final LineSpec second = new LineSpec(2, INNER).allows(OPT, RuleType.OPTIONAL);
+            first.child(second);
+            second.child(first);
+
+            assertThat(problems(first, second)).isEmpty();
+            assertThat(branch(first, second)).containsExactly(0, 1);
+        }
+
+        @Test
+        void problems_with_a_cycle_of_mandatory_lines_should_terminate_and_judge_requirements() {
+            final LineSpec first = new LineSpec(1, OPT).allows(INNER, RuleType.MANDATORY)
+                    .allows(ABSENT, RuleType.MANDATORY);
+            final LineSpec second = new LineSpec(2, INNER).allows(OPT, RuleType.MANDATORY);
+            first.child(second);
+            second.child(first);
+
+            assertThat(problems(first, second)).containsExactly(structure(0, "childLineIds", shortCode(ABSENT), null));
+            assertThat(branch(first, second)).isEmpty();
+        }
+
+        @Test
+        void problems_with_a_self_linked_line_should_terminate_and_judge_requirements() {
+            final LineSpec self = new LineSpec(1, OPT).allows(OPT, RuleType.MANDATORY).allows(ABSENT, RuleType.MANDATORY);
+            self.child(self);
+
+            assertThat(problems(self)).containsExactly(structure(0, "childLineIds", shortCode(ABSENT), null));
+            assertThat(branch(self)).isEmpty();
         }
     }
 }
