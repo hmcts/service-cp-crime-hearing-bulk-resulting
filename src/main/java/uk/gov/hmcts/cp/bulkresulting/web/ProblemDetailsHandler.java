@@ -102,7 +102,8 @@ public class ProblemDetailsHandler {
      * A parameter that is missing or of the wrong type: a malformed path variable (the {@code bulkId} of
      * {@code GET /batches/{bulkId}}) is {@code INVALID_REQUEST}, a query parameter {@code INVALID_FILTER}
      * (003 FR-026, FR-027). On {@code POST /batches} it is a body the contract refuses, and the submit is
-     * told once.
+     * told once, with the requested count unknown: no body was bound, so no hearing count is known
+     * (user decision, 22 Dec 2026).
      *
      * @param exception the failure
      * @param request   the request
@@ -113,7 +114,7 @@ public class ProblemDetailsHandler {
     public ProblemDetail badParameter(final Exception exception, final HttpServletRequest request) {
         final ProblemDetail problem;
         if (POST.equals(request.getMethod())) {
-            reportIfSubmit(request, exception);
+            reportIfSubmit(request, null);
             problem = invalidRequest("The request body is not in the contract's schema");
         } else if (exception instanceof MethodArgumentTypeMismatchException mismatch
                 && mismatch.getParameter().hasParameterAnnotation(PathVariable.class)) {
@@ -311,17 +312,19 @@ public class ProblemDetailsHandler {
 
     /**
      * Tells the submit of a {@code POST /batches} refused at the request step, before it reached the
-     * controller (003 plan, Logging): once, with the hearing ids the bound body named, or 0 when the body
-     * could not be read. The path is
+     * controller (003 plan, Logging): once, with the hearing ids the bound body named, 0 when the body
+     * could not be read, or unknown (null) when the refusal came before any body was bound. The path is
      * read as {@code ActionHeaderFilter} reads it ({@link UrlPathHelper#getPathWithinApplication}: without
      * the context path, path parameters removed, percent-encoding decoded and repeated slashes merged), so
      * a request that filter names as the submit is reported. Any other route is not a submit and is not
      * reported.
+     *
+     * @param exception the body-level failure, or null when no body was bound
      */
     private void reportIfSubmit(final HttpServletRequest request, final Exception exception) {
         final String path = urlPathHelper.getPathWithinApplication(request);
         if (POST.equals(request.getMethod()) && BATCHES.equals(path)) {
-            submissions.requestRefused(requested(exception));
+            submissions.requestRefused(exception == null ? null : requested(exception));
         }
     }
 
