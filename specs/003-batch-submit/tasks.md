@@ -192,12 +192,20 @@ hearing fails each check in turn; check the code, the hearings named and that no
   `expected: 422`/`403`/`503`/`502 but was: 202` for truncation and the dependency matrix) and the
   reads-only accepted case (`No requests exactly matched` for the organisation unit read); the hearing
   not found before another at another court and the no-placement case passed against the seam (pins);
-  every other existing case, and `BulkJourneyIT`, unchanged
-- [ ] T013 [US2] Green: `CourtConsistencyCheck`; `StoredBatchSubmissionService` steps 6, 7 and 9
+  every other existing case, and `BulkJourneyIT`, unchanged (`b5698b2`)
+- [x] T013 [US2] Green: `CourtConsistencyCheck`; `StoredBatchSubmissionService` steps 6, 7 and 9
   (plan, Order of work), the hearings' reads still completing before any is judged;
   `SubmitConfiguration` wires `CourtCentres`, `BulkListings` and 002's `BulkBusinessTypes` bean
   (the submit then depends on `search.port.BulkBusinessTypes`, FR-010: `submit/package-info.java`
-  names that dependency)
+  names that dependency). Built: the checks run in `CourtConsistencyCheck.Failure`'s order, lazily,
+  the first with any failing hearing naming them all in request order; the bulk types are listed in
+  sorted order, one listing read each, a hearing confirmed by any answer; an empty set from the port
+  is 502 `DEPENDENCY_FAILED` (`referencedata`) with no listing read; truncation refuses (422
+  `TOO_MANY_RESULTS`, the search's `TooManyResultsException`) only when a hearing is unconfirmed.
+  Green (`./gradlew test --tests '*CourtConsistencyCheckTest' --tests '*StoredBatchSubmissionServiceTest'
+  --tests '*BatchSubmitIT' --tests '*BulkJourneyIT' --tests '*BatchSubmitDisabledIT' --tests
+  '*HearingSearchIT' -Dtest.noFailFast=true`, with Checkstyle and PMD): 149 tests, 0 failed (T012's
+  91, with `BatchSubmitDisabledIT`'s 4 and `HearingSearchIT`'s 54 unchanged)
 
 **Checkpoint**: no hearing is taken unless the CP APIs show it at the court, on the date, in a bulk
 session (Principle VI, the court-consistency gate).

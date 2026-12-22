@@ -24,7 +24,10 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.Hearings;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitterProfiles;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
 
-/** Wires the batch submit (003) from the bound {@code bulkresulting.*} settings. */
+/**
+ * Wires the batch submit (003) from the bound {@code bulkresulting.*} settings. The submit's bulk
+ * business types are 002's {@code BulkBusinessTypes} bean, with its shared 5-minute hold (FR-010).
+ */
 @Configuration(proxyBeanMethods = false)
 public class SubmitConfiguration {
 

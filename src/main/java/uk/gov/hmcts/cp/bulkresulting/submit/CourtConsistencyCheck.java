@@ -1,9 +1,11 @@
 package uk.gov.hmcts.cp.bulkresulting.submit;
 
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 /**
  * The hearing checks of the submit (FR-008, constitution Principle VI), judged on what hearing
@@ -58,6 +60,23 @@ public final class CourtConsistencyCheck {
      */
     public static Optional<Refusal> judge(final UUID courtCentreId, final LocalDate hearingDate,
                                           final List<UUID> hearingIds, final List<Optional<HearingFacts>> read) {
-        return Optional.empty();
+        // Lazily, in check order: the first check with any failing hearing decides.
+        return Arrays.stream(Failure.values())
+                .map(failure -> new Refusal(failure, IntStream.range(0, hearingIds.size())
+                        .filter(index -> fails(failure, read.get(index), courtCentreId, hearingDate))
+                        .mapToObj(hearingIds::get)
+                        .toList()))
+                .filter(refusal -> !refusal.hearingIds().isEmpty())
+                .findFirst();
+    }
+
+    // Each check is judged on its own; the order of Failure makes the earlier checks decide.
+    private static boolean fails(final Failure failure, final Optional<HearingFacts> read, final UUID courtCentreId,
+                                 final LocalDate hearingDate) {
+        return switch (failure) {
+            case HEARING_NOT_FOUND -> read.isEmpty();
+            case HEARING_NOT_AT_COURT -> read.filter(facts -> !courtCentreId.equals(facts.courtCentreId())).isPresent();
+            case HEARING_NOT_ON_DATE -> read.filter(facts -> !facts.sittingDates().contains(hearingDate)).isPresent();
+        };
     }
 }
