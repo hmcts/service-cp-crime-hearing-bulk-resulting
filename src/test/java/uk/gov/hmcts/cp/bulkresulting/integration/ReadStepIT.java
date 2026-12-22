@@ -277,18 +277,40 @@ class ReadStepIT {
             final UUID hearing = UUID.randomUUID();
             pending(hearing);
             hearingAnswers(hearingBody(TODAY.formatted(true), true, COURT, "[]", PROSECUTION_CASES));
-            shareResultAnswers("{\"resultLines\": [%s, %s]}".formatted(
-                    shareLine(ResultLineIds.lineId(BULK, hearing, UUID.fromString(O1), 1), O1, CLERK),
-                    shareLine(UUID.randomUUID(), O2, CLERK)));
+            shareResultAnswers("{\"resultLines\": [%s, %s]}".formatted(shareLine(UUID.randomUUID(), O2,
+                    UUID.randomUUID()), shareLine(ResultLineIds.lineId(BULK, hearing, UUID.fromString(O1), 1), O1, CLERK)));
 
             poller.poll();
 
             assertThat(row(hearing)).containsEntry("status", "SUCCESS").containsEntry("failure_code", null)
                     .containsEntry("failure_detail", null).containsEntry("inflight_slot", null)
-                    .containsEntry("unclaimed", true).containsEntry("not_due", true);
+                    .containsEntry("unclaimed", true).containsEntry("not_due", true)
+                    .as("who shared it: the submitter, whoever this batch's line names; and the start of the shared day")
+                    .containsEntry("shared_by", USER).containsEntry("shared_at_day", true);
             assertThat(batch()).isEqualTo("COMPLETED:1:1:0:0");
             WIREMOCK.verify(0, getRequestedFor(urlPathMatching(".*/draft-result")));
             nothingWrittenToHearing();
+        }
+
+        @Test
+        void a_day_shared_with_this_batchs_line_dated_before_another_sharers_should_record_this_batchs_day() {
+            final UUID hearing = UUID.randomUUID();
+            pending(hearing);
+            hearingAnswers(hearingBody(TODAY.formatted(true), true, COURT, "[]", PROSECUTION_CASES));
+            shareResultAnswers("""
+                    {"resultLines": [{"resultLineId": "%s", "offenceId": "%s", "sharedDate": "2026-11-30",
+                                      "delegatedPowers": {"userId": "%s"}}, %s]}""".formatted(
+                    ResultLineIds.lineId(BULK, hearing, UUID.fromString(O1), 1), O1, CLERK,
+                    shareLine(UUID.randomUUID(), O2, UUID.randomUUID())));
+
+            poller.poll();
+
+            assertThat(jdbc.sql("""
+                            SELECT status, shared_by,
+                                   shared_at = TIMESTAMP '2026-11-30 00:00' AT TIME ZONE 'Europe/London' AS own_day
+                            FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", hearing).query()
+                    .singleRow()).as("the start of this batch's own latest shared day, not another sharer's later one")
+                    .containsEntry("status", "SUCCESS").containsEntry("shared_by", USER).containsEntry("own_day", true);
         }
 
         @Test

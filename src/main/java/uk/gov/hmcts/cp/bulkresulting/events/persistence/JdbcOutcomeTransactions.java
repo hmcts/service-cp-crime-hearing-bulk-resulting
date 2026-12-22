@@ -67,6 +67,25 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
     private static final String WRITER = "event";
     private static final String APPLIED_LINE = "Kept event applied: event={}, reason={}";
     private static final String WAITING_LINE = "Kept event waiting: event={}, reason={}";
+    private static final String SUCCESS = "SUCCESS";
+    private static final String SHARED_BY = "sharedBy";
+    private static final String SHARED_ON = "sharedOn";
+    /** A share success: bulk shared as the submitter, when it received the success (the kept event's receipt). */
+    private static final String SHARED_BY_THE_SUBMITTER = """
+            shared_by = CAST(:sharedBy AS uuid),
+            shared_at = (SELECT received_at FROM bulk_event_inbox
+                          WHERE event_id = :eventId AND event_name = :eventName),
+            """;
+    /** A STATE "207" read's SUCCESS: the submitter, and the start of this batch's shared day, Europe/London. */
+    private static final String SUCCESS_AS_READ = """
+            shared_by = CAST(:sharedBy AS uuid),
+            shared_at = CAST(:sharedOn AS date)::timestamp AT TIME ZONE 'Europe/London',
+            """;
+    /** A STATE "207" read's SHARED_ELSEWHERE: the sharer it showed and the start of the shared day, Europe/London. */
+    private static final String SHARED_AS_READ = """
+            shared_by = CAST(:sharedBy AS uuid),
+            shared_at = CAST(:sharedOn AS date)::timestamp AT TIME ZONE 'Europe/London',
+            """;
     /**
      * The 207 read claim on the kept event: only an event RECEIVED and due, whose row still needs the
      * read (rule 8: open, and not parked ALL_TARGETS_SHARED_PENDING; written null-safe for an expired
@@ -421,17 +440,26 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
     }
 
     /**
-     * A final status from a rejection (FR-012, FR-022, FR-023): the batch locked, then the row's slot,
-     * then the row's compare-and-set (claim and due time cleared, the record of the commands sent kept),
-     * then the slot freed by 004's predicate and the batch rolled up by 004's rule, all in this
+     * A final status from a rejection, or SUCCESS (FR-012, FR-016, FR-022, FR-023): the batch locked, then the
+     * row's slot, then the row's compare-and-set (claim and due time cleared, the record of the commands sent
+     * kept; a SUCCESS records who shared the hearing and when: from a share success, the batch's submitter and
+     * the kept event's receipt; from a STATE "207" read, the submitter and the start of this batch's shared
+     * day), then the slot freed by 004's predicate and the batch rolled up by 004's rule, all in this
      * transaction; the observer told in it.
      */
     private Result settle(final KeptEventKey key, final Decision.Settle settle, final CorrelationId id,
                           final HearingRowState row) {
         final boolean heldSlot = rollup.lockBatchAndSlot(id.bulkId(), id.hearingId());
-        final boolean changed = jdbcClient.sql("""
+        final boolean success = SUCCESS.equals(settle.status());
+        final Decision.ReadShare read = settle.readShare();
+        String sharer = "";
+        if (success) {
+            sharer = read == null ? SHARED_BY_THE_SUBMITTER : SUCCESS_AS_READ;
+        }
+        JdbcClient.StatementSpec update = jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET status = :status, failure_code = :code, failure_detail = :detail,
+                        """ + sharer + """
                                claim_owner = NULL, claim_token = NULL, claim_expires_at = NULL,
                                claim_deadline_at = NULL, next_attempt_at = NULL, inflight_slot = NULL,
                                row_version = row_version + 1, updated_at = now()
@@ -441,8 +469,13 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                 .param(DETAIL, settle.failureDetail())
                 .param(BULK_ID, id.bulkId())
                 .param(HEARING_ID, id.hearingId())
-                .param(VERSION, settle.rowVersion())
-                .update() == 1;
+                .param(VERSION, settle.rowVersion());
+        if (success && read == null) {
+            update = sharedBySubmitter(update, key, row);
+        } else if (success) {
+            update = update.param(SHARED_BY, row.batch().createdBy()).param(SHARED_ON, read.sharedOn());
+        }
+        final boolean changed = update.update() == 1;
         Result result = Result.LOST;
         if (changed) {
             observer.finalChange(change(id, row, settle.status(), settle.failureCode(), settle.failureDetail()),
@@ -467,14 +500,13 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
         final boolean changed = jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET status = 'SHARED_ELSEWHERE', failure_code = NULL, failure_detail = NULL,
-                               shared_by = CAST(:sharedBy AS uuid),
-                               shared_at = CAST(:sharedOn AS date)::timestamp AT TIME ZONE 'Europe/London',
+                        """ + SHARED_AS_READ + """
                                claim_owner = NULL, claim_token = NULL, claim_expires_at = NULL,
                                claim_deadline_at = NULL, next_attempt_at = NULL, inflight_slot = NULL,
                                row_version = row_version + 1, updated_at = now()
                          WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version""")
-                .param("sharedBy", shared.sharedBy())
-                .param("sharedOn", shared.sharedOn())
+                .param(SHARED_BY, shared.sharedBy())
+                .param(SHARED_ON, shared.sharedOn())
                 .param(BULK_ID, id.bulkId())
                 .param(HEARING_ID, id.hearingId())
                 .param(VERSION, shared.rowVersion())
@@ -491,25 +523,27 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
 
     /**
      * A late success (rule 7, FR-016, FR-023): the batch locked, then the row's slot if it holds one, then
-     * the row's compare-and-set to SUCCESS whatever its status (failure, a SHARED_ELSEWHERE row's sharer
-     * and shared time, claim and due time cleared; the record of the commands sent and the UNCONFIRMED
-     * times kept), then the slot freed by 004's predicate
+     * the row's compare-and-set to SUCCESS whatever its status (the submitter as the sharer and the kept
+     * event's receipt as the shared time, replacing a SHARED_ELSEWHERE row's; failure, claim and due time
+     * cleared; the record of the commands sent and the UNCONFIRMED times kept), then the slot freed by
+     * 004's predicate
      * and the batch rolled up again by 004's rule, even when it is already COMPLETED, PARTIAL or FAILED;
      * the observer told of the late success in the transaction.
      */
     private Result lateSuccess(final KeptEventKey key, final Decision.LateSuccess late, final CorrelationId id,
                                final HearingRowState row) {
         final boolean heldSlot = rollup.lockBatchAndSlot(id.bulkId(), id.hearingId());
-        final boolean changed = jdbcClient.sql("""
+        final boolean changed = sharedBySubmitter(jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET status = 'SUCCESS', failure_code = NULL, failure_detail = NULL,
-                               shared_by = NULL, shared_at = NULL, claim_owner = NULL, claim_token = NULL, claim_expires_at = NULL,
+                        """ + SHARED_BY_THE_SUBMITTER + """
+                               claim_owner = NULL, claim_token = NULL, claim_expires_at = NULL,
                                claim_deadline_at = NULL, next_attempt_at = NULL, inflight_slot = NULL,
                                row_version = row_version + 1, updated_at = now()
                          WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version""")
                 .param(BULK_ID, id.bulkId())
                 .param(HEARING_ID, id.hearingId())
-                .param(VERSION, late.rowVersion())
+                .param(VERSION, late.rowVersion()), key, row)
                 .update() == 1;
         Result result = Result.LOST;
         if (changed) {
@@ -519,6 +553,14 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
             result = Result.DONE;
         }
         return result;
+    }
+
+    /** The parameters of {@link #SHARED_BY_THE_SUBMITTER}: the batch's submitter and the kept event's key. */
+    private static JdbcClient.StatementSpec sharedBySubmitter(final JdbcClient.StatementSpec update,
+                                                              final KeptEventKey key, final HearingRowState row) {
+        return update.param(SHARED_BY, row.batch().createdBy())
+                .param(EVENT_ID, key.eventId())
+                .param(EVENT_NAME, key.eventName());
     }
 
     /**

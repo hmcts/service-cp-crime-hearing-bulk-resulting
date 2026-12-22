@@ -105,7 +105,7 @@ reconcile change that keeps a row in flight persists the effective times first (
 | From | To | Failure code | When |
 |---|---|---|---|
 | IN_PROGRESS (step sent, wait expired) | UNCONFIRMED | unchanged (none) | 004's poller on UNCONFIRM, through 006's `UnconfirmedMove`; CAS includes `claim_token` and `claim_deadline_at > t` (004's write fence) |
-| UNCONFIRMED (any) | SUCCESS | cleared | SHARED, one or more shared lines this batch's |
+| UNCONFIRMED (any) | SUCCESS | cleared; `shared_by` the batch's `created_by`, `shared_at` the start of the latest shared date of this batch's lines (Sachin, technical decision, 22 Dec 2026) | SHARED, one or more shared lines this batch's |
 | UNCONFIRMED (any) | SHARED_ELSEWHERE | cleared; `shared_by`, `shared_at` where given | SHARED, none of the shared lines this batch's |
 | UNCONFIRMED, CONFLICT_PENDING | CONFLICT | none; 005's detail kept | NOT_SHARED or PARTLY_SHARED, settle delay passed |
 | UNCONFIRMED, not ALL_TARGETS_SHARED_PENDING | NOT_ELIGIBLE | NOT_PERMITTED | Either read refused (401/403) |
@@ -113,12 +113,13 @@ reconcile change that keeps a row in flight persists the effective times first (
 | UNCONFIRMED, not parked, step DRAFT_SENT | IN_PROGRESS (save resend), step READ | unchanged | See "Save resend" |
 | UNCONFIRMED, not ALL_TARGETS_SHARED_PENDING | NOT_SHARED | OUTCOME_NOT_CONFIRMED; a CONFLICT_PENDING park (reached only on a failed read, since (c) settles it otherwise) kept in detail | Deadline passed and not settled |
 | UNCONFIRMED, ALL_TARGETS_SHARED_PENDING | SHARED_ELSEWHERE | UNATTRIBUTED; `shared_by`, `shared_at` NULL; park kept in detail | Deadline passed and not settled (NOT_SHARED, PARTLY_SHARED, failed or refused read) |
-| NOT_SHARED (`UNVERIFIED`) | SUCCESS | cleared | A check shows SHARED with this batch's lines |
+| NOT_SHARED (`UNVERIFIED`) | SUCCESS | cleared; `shared_by` the batch's `created_by`, `shared_at` the start of the latest shared date of this batch's lines | A check shows SHARED with this batch's lines |
 
 SHARED, PARTLY_SHARED and NOT_SHARED are the answers of 004's `SharedDayRule` (Settling). Every
 statement above that changes the status, step or failure code sets `updated_at = now()`. Nothing
 else changes a final row (FR-015). A late share success (005 FR-016) can change any of them,
-SHARED_ELSEWHERE (UNATTRIBUTED) included, and always wins.
+SHARED_ELSEWHERE (UNATTRIBUTED) included, and always wins; it writes the batch's `created_by` and the
+kept event's `received_at` as `shared_by` and `shared_at`.
 
 ## Writes: locks, slots and sent commands
 
@@ -190,7 +191,7 @@ After the share-result read, the first rule that holds:
 
 | | Condition | Result | Before settle delay? |
 |---|---|---|---|
-| a | SHARED, one or more shared lines this batch's | SUCCESS | yes |
+| a | SHARED, one or more shared lines this batch's | SUCCESS, with `shared_by` and `shared_at` as 004's read step writes them | yes |
 | b | SHARED, none this batch's | SHARED_ELSEWHERE | yes |
 | c | CONFLICT_PENDING, NOT_SHARED or PARTLY_SHARED | CONFLICT | no |
 | d | Resumable or a save resend (below; NOT_SHARED only, never PARTLY_SHARED) | resume or save resend | no |
@@ -317,7 +318,7 @@ compare-and-set (→ draft-ownership record, under the alternative only) → bat
 
 | State | Checked | Moves to |
 |---|---|---|
-| `UNVERIFIED` | at most once per run, least recently checked first | `VERIFIED` (NOT_SHARED; under the alternative, at DRAFT_SENT only once the draft read also succeeds, writing the ownership record by the same rule), `VERIFIED` (SHARED, none of this batch's lines: stays NOT_SHARED), `CORRECTED` (SHARED with this batch's lines: row SUCCESS), unchanged (PARTLY_SHARED, or a failed or refused read), `EXPIRED` (period ended) |
+| `UNVERIFIED` | at most once per run, least recently checked first | `VERIFIED` (NOT_SHARED; under the alternative, at DRAFT_SENT only once the draft read also succeeds, writing the ownership record by the same rule), `VERIFIED` (SHARED, none of this batch's lines: stays NOT_SHARED), `CORRECTED` (SHARED with this batch's lines: row SUCCESS, `shared_by` the batch's `created_by`, `shared_at` the start of the latest shared date of this batch's lines, Europe/London), unchanged (PARTLY_SHARED, or a failed or refused read), `EXPIRED` (period ended) |
 | `VERIFIED`, `CORRECTED`, `EXPIRED` | never | – |
 
 A run reserves checks before the UNCONFIRMED pass (sized from the backlog, between

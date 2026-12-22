@@ -424,6 +424,8 @@ class FaultIT {
                         FinalOutcome.DEPENDENCY_UNAVAILABLE, null), true, "TECHNICAL_FAILURE"))),
                 Arguments.of(Named.of("finishShared", new FinalMove((rows, row) -> rows.finishShared(row,
                         row.rowVersion(), USER, LocalDate.of(2026, 12, 1)), true, "SHARED_ELSEWHERE"))),
+                Arguments.of(Named.of("finishSuccess", new FinalMove((rows, row) -> rows.finishSuccess(row,
+                        row.rowVersion(), LocalDate.of(2026, 12, 1)), true, "SUCCESS"))),
                 Arguments.of(Named.of("withdrawPermission", new FinalMove((rows, row) -> rows.withdrawPermission(row,
                         WITHDRAWN_DETAIL), 1, "NOT_ELIGIBLE"))));
     }
@@ -711,6 +713,7 @@ class FaultIT {
                     lost("finish", (rows, row) -> rows.finish(row, row.rowVersion(), FinalOutcome.DEPENDENCY_UNAVAILABLE,
                             null), false),
                     lost("finishShared", (rows, row) -> rows.finishShared(row, row.rowVersion(), USER, day), false),
+                    lost("finishSuccess", (rows, row) -> rows.finishSuccess(row, row.rowVersion(), day), false),
                     lost("withdrawPermission", (rows, row) -> rows.withdrawPermission(row, WITHDRAWN_DETAIL), 0),
                     lost("recordRead", (rows, row) -> rows.recordRead(row, 1, new ReadTargets(List.of())), false),
                     lost("backOff", (rows, row) -> rows.backOff(row, Duration.ofSeconds(5), Duration.ofMinutes(15),

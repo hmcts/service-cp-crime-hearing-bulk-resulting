@@ -95,7 +95,7 @@ failure_code, give_up_check, shared_by, shared_at, resumed_at FROM bulk_resultin
 
 | `seed` | Share-result stub | Expected after the next run |
 |---|---|---|
-| `31 ''` | `200`, `[$OURS1, $CLERK2]`: every offence shared, one line this batch's | SUCCESS; batch COMPLETED |
+| `31 ''` | `200`, `[$OURS1, $CLERK2]`: every offence shared, one line this batch's | SUCCESS, `shared_by` = the batch's `created_by`, `shared_at` = `$OURS1`'s `sharedDate` (1 December 2026) 00:00 Europe/London; batch COMPLETED |
 | `31 ''` | `200`, `[$CLERK1, $CLERK2]`: every offence shared, none this batch's | SHARED_ELSEWHERE, `shared_by` = `bbbbbbbb-…-000000000001`, `shared_at` = 1 December 2026 00:00 Europe/London |
 | `31 ''` | `200`, `[]` | NOT_SHARED (OUTCOME_NOT_CONFIRMED), `give_up_check` = VERIFIED; batch FAILED |
 | `31 ''` | `200`, `[$OURS1]`: partly shared, no 207 from hearing (another clerk's partial share, say) | NOT_SHARED (OUTCOME_NOT_CONFIRMED), `give_up_check` = UNVERIFIED; checked again on later runs; never UNATTRIBUTED |

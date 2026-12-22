@@ -555,6 +555,9 @@ public class JdbcHearingRows implements HearingRows {
 
     @Override
     public boolean finish(final PipelineRow row, final int version, final FinalOutcome outcome, final String detail) {
+        if (FinalOutcome.SUCCESS.status().equals(outcome.status())) {
+            throw new IllegalArgumentException("SUCCESS is written by finishSuccess, with the submitter and day");
+        }
         return finalMove(row, version, outcome.status(), outcome.failureCode(), """
                         status = :status, failure_code = CAST(:code AS text),
                         failure_detail = CASE WHEN CAST(:code AS text) IS NULL THEN NULL
@@ -570,6 +573,15 @@ public class JdbcHearingRows implements HearingRows {
                         shared_by = CAST(:sharedBy AS uuid),
                         shared_at = CAST(:sharedOn AS date)::timestamp AT TIME ZONE 'Europe/London',""",
                 Map.of(), nullable("sharedBy", sharedBy, "sharedOn", sharedOn));
+    }
+
+    @Override
+    public boolean finishSuccess(final PipelineRow row, final int version, final LocalDate sharedOn) {
+        return finalMove(row, version, FinalOutcome.SUCCESS.status(), null, """
+                        status = 'SUCCESS', failure_code = NULL, failure_detail = NULL,
+                        shared_by = (SELECT created_by FROM bulk_resulting WHERE bulk_id = :bulkId),
+                        shared_at = CAST(:sharedOn AS date)::timestamp AT TIME ZONE 'Europe/London',""",
+                Map.of("sharedOn", sharedOn), Map.of());
     }
 
     /**

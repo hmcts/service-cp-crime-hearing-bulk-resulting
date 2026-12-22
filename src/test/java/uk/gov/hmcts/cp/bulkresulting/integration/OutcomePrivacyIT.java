@@ -62,7 +62,9 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
  * answering with a sharer's name or a refusal body. No stored column, failure detail, log line (at any
  * level of the service's loggers, MDC and arguments included) or metric tag holds any of them; the
  * defendant id is stored only in the kept event's {@code correlation_id}, {@code defendant_id} and, for
- * an attendance only, {@code payload_defendant_id}; the sharer's id only in the row's {@code shared_by}, never logged. Every
+ * an attendance only, {@code payload_defendant_id}; another sharer's id (SHARED_ELSEWHERE) or the batch's
+ * submitter (every SUCCESS, the STATE "207" read's included, never the line's sharer) only in the row's
+ * {@code shared_by}, never logged. Every
  * fixture is synthetic: the names below are invented markers, not people.
  */
 @Testcontainers
@@ -396,7 +398,10 @@ class OutcomePrivacyIT {
         assertThat(row(saveRejected)).containsEntry(STATUS, "TECHNICAL_FAILURE")
                 .containsEntry(FAILURE_CODE, "UNRECOGNISED_HEARING_ERROR");
         assertThat(row(attended)).containsEntry(STATUS, IN_PROGRESS);
-        assertThat(row(shared)).containsEntry(STATUS, "SUCCESS");
+        assertThat(row(shared)).containsEntry(STATUS, "SUCCESS")
+                .containsEntry("shared_by", PipelineRows.USER.toString());
+        assertThat(String.join("\n", logs)).as("the submitter's id, now in shared_by, is never logged")
+                .doesNotContain(PipelineRows.USER.toString());
         assertThat(row(conflict)).containsEntry(STATUS, "UNCONFIRMED").containsEntry(FAILURE_CODE, "CONFLICT_PENDING");
         assertThat(row(locked)).containsEntry(STATUS, "NOT_ELIGIBLE").containsEntry(FAILURE_CODE, "HEARING_LOCKED");
         assertThat(row(shareFailed)).containsEntry(STATUS, "NOT_ELIGIBLE");
@@ -422,12 +427,18 @@ class OutcomePrivacyIT {
     // ---------------------------------------------------------------- the STATE "207" read
 
     @Test
-    @DisplayName("The STATE 207 read's sharer and refusal body: only the sharer's id stored, neither logged")
+    @DisplayName("The STATE 207 read's sharers and refusal body: only the sharers' ids stored, none logged")
     void the_207_reads_sharer_and_refusal_body_should_store_only_the_sharers_id_and_log_neither() {
         final UUID elsewhere = UUID.randomUUID();
         final UUID refused = UUID.randomUUID();
+        final UUID own = UUID.randomUUID();
         waitingOnShare(elsewhere);
         waitingOnShare(refused);
+        waitingOnShare(own);
+        WIREMOCK.stubFor(get(urlPathEqualTo(sharedResults(own))).willReturn(okJson("""
+                {"resultLines": [{"resultLineId": "%s", "offenceId": "%s", "sharedDate": "2026-12-01",
+                                  "delegatedPowers": {"userId": "%s", "firstName": "%s", "lastName": "%s"}}]}"""
+                .formatted(ResultLineIds.lineId(BULK, own, OFFENCE, 0), OFFENCE, SHARER, SHARER_NAME, SURNAME))));
         WIREMOCK.stubFor(get(urlPathEqualTo(sharedResults(elsewhere))).willReturn(okJson("""
                 {"resultLines": [{"resultLineId": "%s", "offenceId": "%s", "sharedDate": "2026-12-01",
                                   "resultText": "%s", "offenceTitle": "%s",
@@ -440,11 +451,18 @@ class OutcomePrivacyIT {
         final List<String> logs = logged(() -> {
             publish(MANAGE, shareId(elsewhere), manageFailed(elsewhere, "STATE", "207"));
             publish(MANAGE, shareId(refused), manageFailed(refused, "STATE", "207"));
-            allFinal(2);
+            publish(MANAGE, shareId(own), manageFailed(own, "STATE", "207"));
+            allFinal(3);
         });
 
         assertThat(row(elsewhere)).containsEntry(STATUS, "SHARED_ELSEWHERE")
                 .containsEntry("shared_by", SHARER.toString());
+        assertThat(row(own)).as("this batch's line: SUCCESS with the submitter stored, not the line's sharer")
+                .containsEntry(STATUS, "SUCCESS").containsEntry("shared_by", PipelineRows.USER.toString());
+        assertThat(String.join("\n", logs)).as("the submitter's id, now in shared_by, is never logged")
+                .doesNotContain(PipelineRows.USER.toString());
+        assertThat(String.join("\n", metricTags())).as("the submitter's id is never a metric tag")
+                .doesNotContain(PipelineRows.USER.toString());
         assertThat(row(refused)).containsEntry(STATUS, "TECHNICAL_FAILURE")
                 .containsEntry(FAILURE_CODE, "REQUEST_REJECTED");
         assertThat(String.join("\n", logs)).as("the failed read is logged").contains("query failed");
