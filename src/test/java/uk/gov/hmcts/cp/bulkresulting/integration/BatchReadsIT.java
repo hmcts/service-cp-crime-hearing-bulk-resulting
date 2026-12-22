@@ -2,6 +2,11 @@ package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
@@ -48,14 +53,14 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
  * and decides no label), against batches seeded in a real, Flyway-migrated Postgres. The reads make no
  * Common Platform call: the WireMock journal stays empty. Every fixture is synthetic.
  *
- * <p>Until the batch reads are mapped to actions and admitted by the permission rule (T030, T031), no
- * rule admits them, so this suite runs with the authorisation filter off
- * ({@code authz.http.enabled=false}); the caller identity check still runs.</p>
+ * <p>The authorisation filter is on: each caller holds the "Bulk resulting for Enforcement" permission,
+ * granted by usersgroups' permissions read, which is served by a WireMock server of its own so the
+ * Common Platform journal shows only what the endpoint itself called (User Story 7 and its
+ * "Second Line Support" rule are pinned in {@code AuthorisationIT}).</p>
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"authz.http.enabled=false", "bulkresulting.cp.initial-backoff=1ms",
-            "bulkresulting.search.candidate-cache-ttl=0s"})
+        properties = {"bulkresulting.cp.initial-backoff=1ms", "bulkresulting.search.candidate-cache-ttl=0s"})
 class BatchReadsIT {
 
     private static final String USER = "77777777-7777-4777-8777-777777777777";
@@ -86,6 +91,8 @@ class BatchReadsIT {
               "resultLabel": "Text", "level": "OFFENCE", "category": "A", "prompts": []}]"""
             .formatted(PROMPT_VALUE);
     private static final String CODE = "code";
+    private static final String PERMISSIONS =
+            "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions";
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
     @Container
@@ -94,6 +101,9 @@ class BatchReadsIT {
 
     static final WireMockServer WIREMOCK = new WireMockServer(wireMockOptions()
             .usingFilesUnderDirectory("docker/wiremock"));
+
+    /** usersgroups' permissions read for the authorisation filter, apart from the endpoint's own calls. */
+    static final WireMockServer USERSGROUPS = new WireMockServer(wireMockOptions());
 
     @LocalServerPort
     private int port;
@@ -106,10 +116,12 @@ class BatchReadsIT {
     @BeforeAll
     static void startWireMock() {
         WIREMOCK.start();
+        USERSGROUPS.start();
     }
 
     @AfterAll
     static void stopWireMock() {
+        USERSGROUPS.stop();
         WIREMOCK.stop();
     }
 
@@ -117,12 +129,18 @@ class BatchReadsIT {
     static void cpBaseUrl(final DynamicPropertyRegistry registry) {
         registry.add(Loopback.SERVER_ADDRESS_PROPERTY, () -> Loopback.ADDRESS);
         registry.add("bulkresulting.cp.base-url", () -> baseUrl(WIREMOCK));
+        registry.add("authz.http.identity-url-template", () -> baseUrl(USERSGROUPS) + PERMISSIONS);
     }
 
     @BeforeEach
     void resetState() {
         WIREMOCK.resetToDefaultMappings();
         WIREMOCK.resetRequests();
+        USERSGROUPS.resetAll();
+        USERSGROUPS.stubFor(get(urlPathEqualTo(PERMISSIONS)).willReturn(okJson("""
+                {"groups": [], "switchableRoles": [], "permissions": [{"permissionId":
+                  "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "object": "Bulk resulting for Enforcement",
+                  "action": "Home page link"}]}""")));
         jdbcClient.sql("DELETE FROM bulk_resulting_hearing").update();
         jdbcClient.sql("DELETE FROM bulk_resulting").update();
     }
@@ -256,6 +274,7 @@ class BatchReadsIT {
             assertThat(texts(rows.get(2).get("caseIds"))).containsExactly(C1.toString());
             assertNoClerkNameOrPromptValue(response);
             assertNoCommonPlatformCall();
+            USERSGROUPS.verify(getRequestedFor(urlPathEqualTo(PERMISSIONS)).withHeader("CJSCPPUID", equalTo(OTHER_USER)));
         }
 
         @Test

@@ -650,7 +650,7 @@ with the authorisation filter off until T030/T031 map and admit them.
 
 ## Phase 7: User Story 7 — the batch reads join the permission rule (P2)
 
-- [ ] T030 [US7] Red: `{test}/filters/ActionHeaderFilterTest.java` (GET and HEAD `/batches` →
+- [x] T030 [US7] Red: `{test}/filters/ActionHeaderFilterTest.java` (GET and HEAD `/batches` →
   `bulkresulting.list-batches`; GET and HEAD `/batches/{one segment}` → `bulkresulting.get-batch`;
   `/batches/x/more`, `DELETE /batches` and `PUT /batches/x` unmapped);
   `{test}/filters/BulkResultingRulesTest.java` (the reads admitted by the permission or the
@@ -658,7 +658,34 @@ with the authorisation filter off until T030/T031 map and admit them.
   `{test}/integration/AuthorisationIT.java` (without the permission → 403 from every endpoint, both
   reads included, no stub called, nothing stored; a "Second Line Support" member → 200 from both
   reads, 403 from submit, search and config; the permissions read failing → the filter's 403 from
-  every endpoint)
+  every endpoint).
+  Seams: `ActionHeaderFilter.LIST_BATCHES`/`GET_BATCH` and `PermissionRuleConstants.secondLineSupportGroup()`.
+  `ActionHeaderFilterTest`: GET and HEAD `/batches` (with a path parameter too) and `/batches/{one
+  segment}` (a UUID, a non-UUID and with a path parameter) mapped; PUT, DELETE and PATCH on both
+  paths, GET and HEAD `/batches/x/more`, `GET /batches/` and a lower-case `get` unmapped (GET and
+  HEAD `/batches`, unmapped until now, move to the mapped cases as FR-031 requires).
+  `BulkResultingRulesTest`: both reads admitted with the permission and refused without it (each
+  checked through `hasPermission`); a "Second Line Support" member without it admitted to both reads
+  only, refused for search, config, submit and two unmapped names. `AuthorisationIT` (submit on, one
+  batch seeded, usersgroups' permissions read the only stub): no permission (none, or the same object
+  with another action) → 403 from GET and HEAD search, config, submit, GET and HEAD of both reads, only
+  the permissions read made (as the caller), nothing stored; with the permission both reads 200; a
+  "Second Line Support" member → 200 from GET and HEAD of both reads, 403 from submit, search and
+  config, another method or a longer path on a batch path 403; the permissions read answering 401,
+  403, 404, 500, 503 or a reset → 403 from every endpoint, nothing called or stored. `BatchReadsIT`
+  runs with the filter on, the permission granted by a usersgroups WireMock server of its own (so
+  "no Common Platform call" still means an empty journal), and checks the permissions read is made
+  as the caller. Red (`./gradlew checkstyleMain checkstyleTest pmdMain pmdTest test --tests
+  '*ActionHeaderFilterTest' --tests '*BulkResultingRulesTest' --tests '*AuthorisationIT' --tests
+  '*BatchReadsIT' -Dtest.noFailFast=true`, Checkstyle and PMD clean): 132 tests, 35 failed, each on
+  an assertion: `ActionHeaderFilterTest` 7 (`expected: "bulkresulting.list-batches" but was: null`,
+  `expected: "bulkresulting.get-batch" but was: null`); `BulkResultingRulesTest` 6 (`Expecting value
+  to be true but was false`; `Wanted but not invoked: userAndGroupProvider.hasPermission(…)`);
+  `AuthorisationIT` 2 (`expected: 200 but was: 403` for both reads, with the permission and as a
+  member); `BatchReadsIT` 20 of 22 (`expected: 200`, `404`, `400`, `401` or `503` `but was: 403`).
+  `AuthorisationIT`'s "no permission", "permissions read failing" and "another method on a batch
+  path" cases (9) passed on arrival: no rule admitted the reads, so they pin the refusal the green
+  task must keep
 - [ ] T031 [US7] Green: the two routes in `ActionHeaderFilter`; the reads added to the permission
   rule and a second rule for "Second Line Support" in `src/main/resources/acl/bulkresulting-rules.drl`
 

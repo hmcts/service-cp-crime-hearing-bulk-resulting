@@ -5,7 +5,8 @@ import tools.jackson.databind.node.JsonNodeFactory;
 /**
  * The usersgroups permissions the authorisation rules in {@code acl/bulkresulting-rules.drl} check, each
  * as the {@code {"object":...,"action":...}} JSON that {@code UserAndGroupProvider.hasPermission} reads.
- * usersgroups compares object and action ignoring case.
+ * usersgroups compares object and action ignoring case. Also the usersgroups group the support rule
+ * admits, as {@code UserAndGroupProvider.isMemberOfAnyOfTheSuppliedGroups} reads a group's name.
  */
 public final class PermissionRuleConstants {
 
@@ -13,6 +14,16 @@ public final class PermissionRuleConstants {
     private static final String ACTION = "action";
 
     private PermissionRuleConstants() {
+    }
+
+    /**
+     * The existing usersgroups group "Second Line Support", admitted to the two batch reads only
+     * (003 FR-036, User Story 7 scenario 2).
+     *
+     * @return the group's name
+     */
+    public static String secondLineSupportGroup() {
+        return "Second Line Support";
     }
 
     /**

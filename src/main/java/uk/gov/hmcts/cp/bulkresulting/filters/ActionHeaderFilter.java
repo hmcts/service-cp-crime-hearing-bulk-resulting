@@ -70,6 +70,10 @@ public class ActionHeaderFilter extends OncePerRequestFilter {
     public static final String ROOT = "bulkresulting.root";
     /** The action for {@code POST /batches} (003 FR-031). */
     public static final String SUBMIT_BATCH = "bulkresulting.submit-batch";
+    /** The action for {@code GET /batches} (and HEAD) (003 FR-031). */
+    public static final String LIST_BATCHES = "bulkresulting.list-batches";
+    /** The action for {@code GET /batches/{bulkId}} (and HEAD) (003 FR-031). */
+    public static final String GET_BATCH = "bulkresulting.get-batch";
 
     private static final String CONTENT_TYPE = "Content-Type";
     private static final String ACCEPT = "Accept";
