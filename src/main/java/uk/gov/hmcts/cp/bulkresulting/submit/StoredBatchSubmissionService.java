@@ -254,13 +254,16 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
                 batchRef == null ? submission.bulkId() : batchRef, caller, calls);
         final NewBatch batch = new NewBatch(submission, submitter, requestHash, clerk, settings.mode(), batchRef,
                 caseIds);
-        final Optional<SubmitResult> taken = store.take(batch);
-        if (taken.isPresent()) {
-            return taken.get();
-        }
-        // Another identical submit took the bulkId first: its stored answer is replayed, and only once the
-        // replay succeeds is the summary moved to the batch_ref kept with that batch, never this
-        // request's own reference, which was never stored (plan, Logging).
+        return store.take(batch).orElseGet(() -> replayLostTake(submission, submitter, requestHash, progress));
+    }
+
+    /**
+     * Another submit took the {@code bulkId} first: its stored answer is replayed to the same submitter's
+     * same content, and only once the replay succeeds is the summary moved to the {@code batch_ref} kept
+     * with that batch, never this request's own reference, which was never stored (plan, Logging).
+     */
+    private SubmitResult replayLostTake(final Submission submission, final UUID submitter, final String requestHash,
+                                        final Progress progress) {
         final RecordedBatch found = store.find(submission.bulkId())
                 .orElseThrow(() -> new BatchStoreUnavailableException(
                         "The batch store lost the take of a bulkId it then could not read back", null));
@@ -318,8 +321,9 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
         private final SubmitCalls tally = new SubmitCalls();
         private UUID courtCentreId;
         private LocalDate hearingDate;
-        private UUID bulkId;
-        private UUID batchRef;
+        /** The reference decided: the {@code bulkId}, or the telemetry reference when it is withheld. */
+        private UUID reference;
+        private boolean withheld;
 
         /* default */ SubmitCalls calls() {
             return tally;
@@ -330,21 +334,16 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
             this.hearingDate = date;
         }
 
-        /** Records the reference decided, clearing the other: a summary carries one or the other. */
+        /** Records the reference decided, replacing any earlier one: a summary carries one or the other. */
         /* default */ void decided(final UUID submitted, final UUID withheldAs) {
-            if (withheldAs == null) {
-                this.bulkId = submitted;
-                this.batchRef = null;
-            } else {
-                this.bulkId = null;
-                this.batchRef = withheldAs;
-            }
+            this.withheld = withheldAs != null;
+            this.reference = withheld ? withheldAs : submitted;
         }
 
         /* default */ SubmitSummary summary(final String outcome, final Submission submission, final int taken,
                                             final int notTaken, final long started) {
-            return new SubmitSummary(outcome, courtCentreId, hearingDate, bulkId, batchRef,
-                    submission.hearingIds().size(), taken, notTaken, tally.counts(),
+            return new SubmitSummary(outcome, courtCentreId, hearingDate, withheld ? null : reference,
+                    withheld ? reference : null, submission.hearingIds().size(), taken, notTaken, tally.counts(),
                     Duration.ofNanos(System.nanoTime() - started));
         }
     }

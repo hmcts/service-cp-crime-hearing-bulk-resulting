@@ -32,9 +32,9 @@ import uk.gov.hmcts.cp.bulkresulting.submit.BatchSubmissionService;
 import uk.gov.hmcts.cp.bulkresulting.submit.BulkIdReusedException;
 import uk.gov.hmcts.cp.bulkresulting.submit.HearingCheckRefusedException;
 import uk.gov.hmcts.cp.bulkresulting.submit.NoHearingsTakenException;
+import uk.gov.hmcts.cp.bulkresulting.submit.Submission;
 import uk.gov.hmcts.cp.bulkresulting.submit.SubmitRequestRefusedException;
 import uk.gov.hmcts.cp.bulkresulting.submit.SubmitResult;
-import uk.gov.hmcts.cp.bulkresulting.submit.Submission;
 import uk.gov.hmcts.cp.bulkresulting.submit.SubmitterProfileException;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateRefusedException;
 
