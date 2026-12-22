@@ -306,8 +306,8 @@ and search's exact-version check hides the clerk's newer draft), and `first_unco
 
 ## `bulk_resulting` (batch)
 
-Read at intake (status, hearing date) and at the 207 read (submitter `created_by`, template line
-count). Written only by the roll-up of 004 (counts and COMPLETED, PARTIAL or FAILED) inside a final
+Read at intake (status, hearing date), at the 207 read (submitter `created_by`, template line
+count) and on a share success (`created_by`, written as the row's `shared_by`). Written only by the roll-up of 004 (counts and COMPLETED, PARTIAL or FAILED) inside a final
 change. A REFUSED batch is never read past intake and never rolled up.
 
 ## Configuration

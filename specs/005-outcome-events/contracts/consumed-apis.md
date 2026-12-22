@@ -34,8 +34,8 @@ call, below. The REST contract is unchanged: no endpoint or field is added (api 
 - **SUCCESS**: `shared_by` = the first of this batch's shared lines' `delegatedPowers.userId`,
   `shared_at` = the latest `sharedDate` (start of day, Europe/London), each where hearing gives it
   (Sachin, technical decision, 22 Dec 2026).
-- **SHARED_ELSEWHERE**: `shared_by` = a shared line's `delegatedPowers.userId`, `shared_at` = its
-  `sharedDate` (start of day, Europe/London), each where hearing gives it. The user id is kept on
+- **SHARED_ELSEWHERE**: `shared_by` = the first shared line's `delegatedPowers.userId`, `shared_at` = the
+  latest `sharedDate` (start of day, Europe/London), each where hearing gives it. The user id is kept on
   the row for support and never logged.
 
 The shared-day judgement (`SharedDayRule`) and the line-id recognition (`ResultLineIds`) are 004's,

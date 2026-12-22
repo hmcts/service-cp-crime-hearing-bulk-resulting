@@ -1148,6 +1148,37 @@ recorded; STE-42's waiting events carry on after deployment.
   `./gradlew clean build jacocoTestReport -Dtest.noFailFast=true`: exit 0, 1558 tests, 0 failed, 0
   skipped; line 4242/4278; branch 1739/1837.
 
+- [X] T026 A SUCCESS records who shared the hearing and when (Sachin, technical decision, 22 Dec 2026; supersedes the 21 Dec 2026
+  rule, recorded in T011, that a late success clears `shared_by` and `shared_at`). A share success,
+  in time (`Settle(SUCCESS)`) or late (`LateSuccess`), writes `shared_by` = the batch's `created_by`
+  and `shared_at` = the kept event's `received_at` (read by a subquery on the inbox row in the row's
+  one compare-and-set; `_metadata.createdAt` is not stored, so using it would need a migration); a late
+  success over SHARED_ELSEWHERE replaces that row's values. A SUCCESS from a STATE "207" read
+  (`SharedReadOutcome`, `Decision.ReadShare` on the settle) or from 004's read step
+  (`ReadDecision.Succeeded`, `HearingRows.finishSuccess` through `finalMove`) writes the sharer of the
+  first of this batch's shared lines and the start of the latest shared date, Europe/London.
+  `SharedDayRule.Shared` keeps `sharedBy` for SHARED_ELSEWHERE and adds this batch's first line's
+  sharer and latest date; `successSharedBy()` and `successSharedOn()` hold the two choices still to be
+  confirmed (no sharer given: none recorded; the latest date of every shared target line). Rejection
+  settles leave both columns as they are; `shared_by` is never logged; no migration; existing rows are
+  not backfilled. The T011 test is renamed
+  `a_late_success_on_a_shared_elsewhere_row_should_replace_who_shared_it_and_when`.
+  Red (`efe5ba6`, `./gradlew test --tests '*SharedDayRuleTest' --tests '*ReadStepTest' --tests
+  '*PipelineWorkerTest' --tests '*OutcomeRulesTest' --tests '*ReadStepIT' --tests '*SharedReadIT' --tests
+  '*JdbcOutcomeTransactionsIT' --tests '*OutcomeEventsIT' --tests '*OutcomePrivacyIT' --no-fail-fast`):
+  419 tests, 17 failed, every one an assertion: `SharedDayRuleTest` (sharer `…992`, expected
+  `…991`); `ReadStepTest` ×2 (`Settled[SUCCESS]`, expected `Succeeded[…]`); `OutcomeRulesTest` ×4
+  (`readShare=null`, expected the read's sharer and day); `ReadStepIT`, `SharedReadIT` ×2,
+  `OutcomeEventsIT`, `OutcomePrivacyIT` and `JdbcOutcomeTransactionsIT` ×5 (`shared_by` null,
+  expected the submitter or the read's sharer). Green (`5529abc`, same selection): 419 tests, 0
+  failed. Pins (`a0231d3`, `551dad6`; green on their first run): the own-line sharer apart from the
+  first sharer, an own line naming no sharer; `FaultIT` (final-move fault and lost matrices) and
+  `PipelineHooksIT` for `finishSuccess` (`StatusChange` with no sharer); `OutcomeEventsIT` (a second
+  success keeps the first's values; a late success from NOT_SHARED); `OutcomePrivacyIT` (a 207 own-line
+  SUCCESS stores its sharer, none logged); `PipelineWorkerTest` (logged as SUCCESS, no sharer): 532
+  tests, 0 failed; Checkstyle and PMD clean. Full `./gradlew build`: exit 0, 1573 tests, 0 failed, 0
+  skipped.
+
 ## Not in this feature's build
 
 - SC-002 (three batches of 100 and the busy hour) is a performance test outside the build (plan.md).

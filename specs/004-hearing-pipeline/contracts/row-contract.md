@@ -25,7 +25,7 @@ by any writer, frees the slot (`bulk_id`, `hearing_id`, `taken_at` NULL, matched
 | Resume | 006 (FR-017) | IN_PROGRESS from UNCONFIRMED | ATTENDANCE_SENT with no defendant awaited when any defendant is confirmed, else DRAFT_SAVED; defendant, marker, `attempts`, `step_started_at` cleared; confirmed set, `version_read`, `read_targets` kept (the draft is not read again) | `attempt` + 1; id NULL; `share_correlation_ids` kept | now | none | taken if free |
 | Save resend | 006 (FR-017a) | IN_PROGRESS from UNCONFIRMED, from DRAFT_SENT | READ; defendant, marker, `attempts`, `step_started_at` cleared; `version_read`, `read_targets` kept (not read again) | `attempt` + 1; id NULL; `share_correlation_ids` kept | now | none | taken if free |
 | Final | 004, 005, 006 | new status | unchanged | unchanged; `share_correlation_ids` never cleared | NULL | cleared | released; `inflight_slot` NULL |
-| Late share success | 005 (FR-016), for an id in `share_correlation_ids` | SUCCESS from any status, final included | unchanged; failure code and detail cleared | unchanged | NULL | cleared | released if held, `inflight_slot` NULL (only a PENDING or IN_PROGRESS row can hold one, V3's slot check) |
+| Late share success | 005 (FR-016), for an id in `share_correlation_ids` | SUCCESS from any status, final included | unchanged; failure code and detail cleared; `shared_by` = the batch's `created_by`, `shared_at` = the kept event's `received_at` (Sachin, technical decision, 22 Dec 2026) | unchanged | NULL | cleared | released if held, `inflight_slot` NULL (only a PENDING or IN_PROGRESS row can hold one, V3's slot check) |
 
 Accepted and uncertain write the same row change; they differ in the run's log line
 (`result=accepted|uncertain`). An outcome that arrives before 004's (b) commit is kept by 005
@@ -69,7 +69,7 @@ offence ids in `read_targets`; at the read step, those `get.hearing` returned):
 
 | Answer | When | 004 read step | 005 STATE "207" | 006 settling |
 |---|---|---|---|---|
-| SHARED, this batch's | every target offence has a shared line, one of them this batch's | SUCCESS | SUCCESS | (a) SUCCESS |
+| SHARED, this batch's | every target offence has a shared line, one of them this batch's | SUCCESS (sharer of this batch's first shared line, date) | SUCCESS (sharer, date) | (a) SUCCESS (sharer, date) |
 | SHARED, others' | every target offence has a shared line, none this batch's | SHARED_ELSEWHERE (sharer, date) | SHARED_ELSEWHERE | (b) SHARED_ELSEWHERE |
 | PARTLY_SHARED | some shared line, some target offence without one | NOT_ELIGIBLE (PARTLY_SHARED) | park ALL_TARGETS_SHARED_PENDING (read lags hearing's 207) | not settled by (a) or (b); counts as not shared for (c) and (e); never resumed |
 | NOT_SHARED | no shared line | flag set: back off; flag not set: not reached | park ALL_TARGETS_SHARED_PENDING | not shared: (c), (d), (e) |

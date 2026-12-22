@@ -337,7 +337,7 @@ seeded by writing the hearing row as 004 (and, where named, 006) writes it, per 
 | Scenario | Class | Level |
 |---|---|---|
 | FR-012 table, every row (SC-001): status, failure code, slot freed, ownership record; correlation id on all six events | `RejectionMappingTest`, `OutcomeRulesTest`; `OutcomeEventsIT` | U, B |
-| US1 sc 1: share success with an empty payload; SUCCESS, slot freed, in-flight count down | `OutcomeEventsIT` | B |
+| US1 sc 1: share success with an empty payload; SUCCESS, slot freed, in-flight count down; `shared_by` the batch's `created_by` and `shared_at` the kept event's `received_at`, unchanged by a second success | `OutcomeEventsIT` | B |
 | US1 sc 1 and 4: after SUCCESS, and after SHARED_ELSEWHERE, 002's search does not list the hearing while the hearing stub still reports the day unshared (stale read model) | `OutcomeEventsIT` | B, J (002's search, after 002's rule, Open points) |
 | US1 sc 2 and 4: hearing stub reports the day unshared; an older batch's row ends SUCCESS (late success) or SHARED_ELSEWHERE while a newer batch's row for the same hearing and day is a terminal failure (TECHNICAL_FAILURE, VALIDATION_FAILED) or NOT_TAKEN: 002's search does not list the hearing | `OutcomeEventsIT` | B, J (002's search, after 002's rule, Open points) |
 | US1 sc 2: late success on UNCONFIRMED, parked, NOT_SHARED and each failure status, from an earlier attempt's kept share id; batch recomputed (COMPLETED, PARTIAL, FAILED) | `OutcomeRulesTest`; `OutcomeEventsIT` | U, B |
@@ -408,14 +408,23 @@ tasks.md against the task that made it.
   an earlier attempt (006 resumes at most once). Trade-off accepted: after a clerk's later save the
   unparked row may send attendance before its share is refused 102 and parks again; ownership stays
   correct and `first_unconfirmed_at` is kept. data-model rules 9 and 10, FR-014, FR-015 and US4 sc 4 say so.
-- **A SUCCESS records who shared the hearing and when** (Sachin, technical decision, 22 Dec 2026, replacing the 21 Dec 2026
-  rule that a late success clears `shared_by` and `shared_at`). A share success, in time or late,
+- **A late success clears `shared_by` and `shared_at`** (decided 21 Dec 2026; superseded on 22 Dec
+  2026, next entry). A late success on a SHARED_ELSEWHERE row makes it SUCCESS with no sharer and no
+  shared time (data-model's row updated).
+- **A SUCCESS records who shared the hearing and when** (Sachin, technical decision, 22 Dec 2026, superseding the 21 Dec 2026
+  rule above). A share success, in time or late,
   writes the batch's `created_by` and the kept event's `received_at`; a late success over
   SHARED_ELSEWHERE replaces that row's sharer and time rather than clearing them. A SUCCESS from a
-  STATE "207" read writes the sharer of the first of this batch's shared lines (004's `SharedDayRule`,
-  which now names that line's sharer when the day is this batch's) and the start of the latest shared
-  date, Europe/London. 004's read step writes a SUCCESS the same way. Existing SUCCESS rows are not
-  backfilled. data-model's row and outcome tables say so.
+  STATE "207" read writes the sharer of the first of this batch's shared lines and the start of the
+  latest shared date of every shared target line, Europe/London; 004's read step writes a SUCCESS the
+  same way. 004's `SharedDayRule.Shared` keeps `sharedBy` (the first shared line's, for
+  SHARED_ELSEWHERE) and adds this batch's first line's sharer and latest date; `successSharedBy()` and
+  `successSharedOn()` alone decide what a SUCCESS records. Two points await confirmation and change
+  only those two methods: a SUCCESS whose first own line names no sharer records none (no fallback to
+  `created_by`), and `shared_at` takes the latest date of every shared target line, not of this
+  batch's lines only. Existing SUCCESS rows are not backfilled. A late success over SHARED_ELSEWHERE
+  replaces the other sharer with the submitter, keeping no record of the earlier one. data-model's row
+  and outcome tables say so.
 - **The public roll-up entry `OutcomeRollup`** (`batch`). 004's `BatchRollup` stays package-private
   and unchanged; `OutcomeRollup` locks the batch, then the row's slot (through `BatchLocks`, the same
   SQL and order as 004's `finalMove`), and after the caller's compare-and-set frees the slot and rolls
