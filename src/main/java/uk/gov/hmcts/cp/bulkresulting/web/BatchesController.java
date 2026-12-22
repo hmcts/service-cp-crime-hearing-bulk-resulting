@@ -54,7 +54,7 @@ public class BatchesController implements BatchesApi {
     }
 
     @Override
-    // The upper-case parameter names are the header names of the generated 0.3.0 BatchesApi interface.
+    // The upper-case parameter names are the header names of the generated 0.4.0 BatchesApi interface.
     @SuppressWarnings({"PMD.FormalParameterNamingConventions", "checkstyle:ParameterName"})
     public ResponseEntity<BatchSubmitted> submitBatch(final String CJSCPPUID, final BatchSubmission batchSubmission,
                                                       final String CPPCLIENTCORRELATIONID) {
@@ -82,7 +82,7 @@ public class BatchesController implements BatchesApi {
     }
 
     @Override
-    // The upper-case parameter names are the header names of the generated 0.3.0 BatchesApi interface.
+    // The upper-case parameter names are the header names of the generated 0.4.0 BatchesApi interface.
     @SuppressWarnings({"PMD.FormalParameterNamingConventions", "checkstyle:ParameterName"})
     public ResponseEntity<BatchDetail> getBatch(final String CJSCPPUID, final UUID bulkId,
                                                 final String CPPCLIENTCORRELATIONID) {
@@ -90,7 +90,7 @@ public class BatchesController implements BatchesApi {
     }
 
     @Override
-    // The upper-case parameter names are the header names of the generated 0.3.0 BatchesApi interface.
+    // The upper-case parameter names are the header names of the generated 0.4.0 BatchesApi interface.
     @SuppressWarnings({"PMD.FormalParameterNamingConventions", "checkstyle:ParameterName"})
     public ResponseEntity<BatchList> listBatches(final String CJSCPPUID, final UUID court,
                                                  final String CPPCLIENTCORRELATIONID, final Integer days) {
