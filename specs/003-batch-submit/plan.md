@@ -196,6 +196,9 @@ unreadable body or a missing or blank field → 502 `DEPENDENCY_FAILED`. Never 4
     | address and name-and-address parts | text, as `TXT` |
     A prompt type not in this table is not value-checked and fails the parity suite if a fixture uses
     it. `welshValue` only where the prompt has one.
+    Amendment (T026, the BWTD courtroom capture): a prompt choice's type is its `componentType` when
+    reference data sends one, else its `type`, as the hearing UI types it (and as 004's draft does);
+    reference data sends the courtroom as `type: INT` with `componentType: HCROOM`, judged as `HCROOM`.
   - `TEMPLATE_LINK`: `lineId`s unique; every `childLineIds` entry names a line; at most one parent
     per line; no cycle. A pure function over the stored template, reused by 004.
   - `STRUCTURE`, following the hearing UI's own draft validation. A line's rule type is the

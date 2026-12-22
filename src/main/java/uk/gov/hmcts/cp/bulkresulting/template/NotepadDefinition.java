@@ -54,7 +54,8 @@ public record NotepadDefinition(UUID resultDefinitionId, boolean nonStandaloneAn
      * @param code             the prompt's code, the id the hearing user interface sends
      * @param promptRef        its reference
      * @param label            its label
-     * @param type             its hearing user interface prompt type
+     * @param type             its hearing user interface prompt type: reference data's {@code componentType}
+     *                         when sent (for example {@code HCROOM}, {@code ONEOF}), else its {@code type}
      * @param hidden           whether it is hidden
      * @param required         whether it is required
      * @param multipleAllowed  whether it may repeat

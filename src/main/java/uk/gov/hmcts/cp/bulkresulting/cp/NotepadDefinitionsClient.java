@@ -64,7 +64,8 @@ import uk.gov.hmcts.cp.bulkresulting.template.port.NotepadDefinitions;
  * <p>The submit's template checks (003 consumed read 7) make the same call on an instance built with
  * {@link #NotepadDefinitionsClient(CpHttpClient)}: {@link #definition(String, LocalDate, CallerContext)}
  * goes through the Common Platform HTTP client as the submitter (its timeouts and FR-029's retries, the
- * caller's correlation id when sent), uncached, and reads what the checks compare, failing a 2xx that
+ * caller's correlation id when sent), uncached, and reads what the checks compare (a prompt choice's
+ * type being its {@code componentType} when sent, as the hearing user interface types it), failing a 2xx that
  * misses 003's response checks as a bad response (502). An answer with no {@code resultDefinitionId}
  * is a definition that names none. That instance serves only this read and refuses the pipeline's
  * reads, and the pipeline's instance refuses it, each with an {@link IllegalStateException}.</p>
@@ -79,6 +80,7 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
     private static final String JURISDICTION = "MAGISTRATES";
     private static final String CODE = "code";
     private static final String PROMPT_REF = "promptRef";
+    private static final String COMPONENT_TYPE = "componentType";
     private static final long MAX_HELD = 10_000;
     private static final String DEFINITION_ID = "resultDefinitionId";
     private static final String DEADLINE = "failure=deadline";
@@ -368,7 +370,7 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
 
     private static ResultDefinition.PromptChoice choice(final JsonNode choice) {
         return new ResultDefinition.PromptChoice(uuid(choice, CODE), text(choice, PROMPT_REF),
-                text(choice, "label"), required(choice, "type"), text(choice, "componentType"),
+                text(choice, "label"), required(choice, "type"), text(choice, COMPONENT_TYPE),
                 JsonFields.isTrue(choice, "hidden"),
                 array(choice, "children").stream().map(child -> required(child, PROMPT_REF)).toList());
     }
@@ -394,12 +396,21 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
 
     private static NotepadDefinition.PromptChoice submitChoice(final JsonNode choice) {
         return new NotepadDefinition.PromptChoice(nonBlank(choice, CODE), text(choice, PROMPT_REF),
-                text(choice, "label"), text(choice, "type"), JsonFields.isTrue(choice, "hidden"),
+                text(choice, "label"), submitType(choice), JsonFields.isTrue(choice, "hidden"),
                 JsonFields.isTrue(choice, "required"), JsonFields.isTrue(choice, "multipleAllowed"),
                 strings(choice, "fixedList"), bound(choice, "minLength"), bound(choice, "maxLength"),
                 bound(choice, "minValue"), bound(choice, "maxValue"), JsonFields.isTrue(choice, "futureDate"),
                 durationSequence(choice),
                 array(choice, "children").stream().map(NotepadDefinitionsClient::submitPart).toList());
+    }
+
+    /**
+     * A prompt choice's type as the hearing user interface gives it: its {@code componentType} when
+     * reference data sends one (a courtroom is sent as {@code INT} with {@code HCROOM}), else its
+     * {@code type}, as 004's draft does ({@code ResultDefinition.PromptChoice#draftType}).
+     */
+    private static String submitType(final JsonNode choice) {
+        return JsonFields.text(choice, COMPONENT_TYPE).orElseGet(() -> text(choice, "type"));
     }
 
     private static NotepadDefinition.PromptPart submitPart(final JsonNode part) {
