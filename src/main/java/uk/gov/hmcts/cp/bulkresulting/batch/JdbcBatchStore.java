@@ -228,7 +228,10 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
 
     /**
      * Reads the batch and its rows in one read-only snapshot. The short codes are taken from the stored
-     * template in the database, so no prompt value is read; the court clerk is not read.
+     * template in the database, so no prompt value is read; the court clerk is not read. A stored line
+     * with no short code (absent or null; the submit never stores one, as the contract requires it) is
+     * left out of the short codes, whose items the contract requires to be strings (user decision,
+     * 22 Dec 2026).
      */
     @Override
     public Optional<BatchView> batch(final UUID bulkId) {
@@ -240,6 +243,7 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
                                    template_validation_mode,
                                    ARRAY(SELECT line ->> 'shortCode'
                                          FROM jsonb_array_elements(template) WITH ORDINALITY AS l(line, n)
+                                         WHERE line ->> 'shortCode' IS NOT NULL
                                          ORDER BY n) AS short_codes,
                                    hearing_count - not_taken_count AS taken_count, not_taken_count
                             FROM bulk_resulting WHERE bulk_id = :bulkId""")
