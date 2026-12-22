@@ -233,4 +233,26 @@ class PromptCheckTest {
                     .containsExactly("prompts[1].id", "prompts[2].id", "prompts", "prompts", "prompts");
         }
     }
+
+    @Nested
+    @DisplayName("A choice with no type, resolved as a plain choice")
+    class TypeLess {
+
+        private final NotepadDefinition.PromptChoice untyped = choice(id(17), null, true, false, List.of(),
+                List.of(part(id(41), true)));
+        private final NotepadDefinition notepad = new NotepadDefinition(DEFINITION, false, null, false, false,
+                List.of(untyped), List.of());
+
+        @Test
+        void problems_with_a_choice_with_no_type_sent_whole_should_be_empty() {
+            assertThat(PromptCheck.problems(2, line(List.of(prompt(untyped, "value"))), notepad, false,
+                    HEARING_DATE)).isEmpty();
+        }
+
+        @Test
+        void problems_with_a_required_choice_with_no_type_missing_should_name_it() {
+            assertThat(PromptCheck.problems(2, line(List.of()), notepad, false, HEARING_DATE))
+                    .containsExactly(problem("prompts", untyped.promptRef(), null));
+        }
+    }
 }

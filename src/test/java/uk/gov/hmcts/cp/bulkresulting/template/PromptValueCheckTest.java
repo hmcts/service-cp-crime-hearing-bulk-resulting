@@ -384,6 +384,24 @@ class PromptValueCheckTest {
         }
 
         @Test
+        void problems_with_a_choice_with_no_type_should_not_check_the_value() {
+            assertThat(check(choice(null), "anything")).isEmpty();
+            assertThat(check(choice(null).children(WEEKS), "anything")).isEmpty();
+            assertThat(check(choice(null).build(), new TemplatePrompt(CODE, "ref", "Label", "", "Welsh"))).isEmpty();
+        }
+
+        @Test
+        void problems_with_a_one_of_child_with_no_type_should_not_check_the_value() {
+            final NotepadDefinition.PromptPart untyped = new NotepadDefinition.PromptPart(id(32).toString(), "refU",
+                    "Untyped", null, null, false, null, null, null, null);
+            final NotepadDefinition.PromptChoice oneOf = new NotepadDefinition.PromptChoice(id(15).toString(),
+                    "refOneOf", "One of", "ONEOF", false, true, false, List.of(), null, null, null, null, false,
+                    null, List.of(untyped));
+
+            assertThat(check(oneOf, new TemplatePrompt(id(32), "refU", "Untyped", "", "Welsh"))).isEmpty();
+        }
+
+        @Test
         void problems_with_a_prompt_the_definition_does_not_hold_should_be_empty() {
             assertThat(check(choice("INT").build(), new TemplatePrompt(id(99), "ref", "Label", "x", null))).isEmpty();
         }
