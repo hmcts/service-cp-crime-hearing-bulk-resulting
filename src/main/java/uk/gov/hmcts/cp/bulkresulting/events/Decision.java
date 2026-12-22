@@ -119,7 +119,8 @@ public sealed interface Decision permits Decision.Error, Decision.NoChange, Deci
     /**
      * A share success for a share the row records as sent, on a row that is not IN_PROGRESS: an
      * UNCONFIRMED row (an expired wait or a park), or a final status other than SUCCESS (rule 7, FR-016:
-     * "a late success always wins"). The row becomes SUCCESS with its failure cleared, the slot freed if
+     * "a late success always wins"). The row becomes SUCCESS with its failure cleared and the submitter and
+     * the kept event's receipt recorded as who shared it and when, the slot freed if
      * held and the batch rolled up again whatever its status (FR-023).
      *
      * @param rowVersion the version judged

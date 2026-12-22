@@ -28,7 +28,8 @@ public final class SharedDayRule {
      * Every target offence has a shared line.
      *
      * @param thisBatchs whether one of those shared lines is this batch's
-     * @param sharedBy   the first shared line's sharer, or null when absent
+     * @param sharedBy   the sharer of the first of this batch's shared lines when the day is this batch's,
+     *                   otherwise of the first shared line; null when absent
      * @param sharedOn   the latest shared date
      */
     public record Shared(boolean thisBatchs, UUID sharedBy, LocalDate sharedOn) implements Answer {
@@ -60,7 +61,9 @@ public final class SharedDayRule {
         if (shared.isEmpty()) {
             answer = new NotShared();
         } else if (covered.containsAll(targetOffenceIds)) {
-            answer = new Shared(shared.stream().anyMatch(thisBatchsLine), shared.getFirst().sharerId(),
+            // The sharer: of the first of this batch's shared lines when there is one, else of the first shared line.
+            final ShareLine first = shared.stream().filter(thisBatchsLine).findFirst().orElse(null);
+            answer = new Shared(first != null, first == null ? shared.getFirst().sharerId() : first.sharerId(),
                     shared.stream().map(ShareLine::sharedDate).max(Comparator.naturalOrder()).orElseThrow());
         } else {
             answer = new PartlyShared();

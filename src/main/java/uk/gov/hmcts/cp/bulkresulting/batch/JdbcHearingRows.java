@@ -575,7 +575,11 @@ public class JdbcHearingRows implements HearingRows {
     @Override
     public boolean finishSuccess(final PipelineRow row, final int version, final UUID sharedBy,
                                  final LocalDate sharedOn) {
-        return finish(row, version, FinalOutcome.SUCCESS, null);
+        return finalMove(row, version, FinalOutcome.SUCCESS.status(), null, """
+                        status = 'SUCCESS', failure_code = NULL, failure_detail = NULL,
+                        shared_by = CAST(:sharedBy AS uuid),
+                        shared_at = CAST(:sharedOn AS date)::timestamp AT TIME ZONE 'Europe/London',""",
+                Map.of(), nullable("sharedBy", sharedBy, "sharedOn", sharedOn));
     }
 
     /**

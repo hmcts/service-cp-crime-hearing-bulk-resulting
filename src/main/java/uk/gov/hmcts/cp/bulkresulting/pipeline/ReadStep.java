@@ -44,8 +44,6 @@ public class ReadStep {
     private static final String HEARING = STEP_READ + ";dependency=hearing;";
     private static final String USERSGROUPS = STEP_READ + ";dependency=usersgroups;";
     /** Not a failure, so no failure detail (FR-042). */
-    private static final ReadDecision SETTLED_SUCCESS = new ReadDecision.Settled(FinalOutcome.SUCCESS, null);
-    /** Not a failure, so no failure detail (FR-042). */
     private static final ReadDecision SETTLED_DRAFT_IN_PROGRESS =
             new ReadDecision.Settled(FinalOutcome.DRAFT_IN_PROGRESS, null);
 
@@ -116,7 +114,7 @@ public class ReadStep {
         final ReadDecision decision;
         if (answer instanceof SharedDayRule.Shared shared) {
             decision = shared.thisBatchs()
-                    ? SETTLED_SUCCESS
+                    ? new ReadDecision.Succeeded(shared.sharedBy(), shared.sharedOn())
                     : new ReadDecision.SharedElsewhere(shared.sharedBy(), shared.sharedOn());
         } else if (answer instanceof SharedDayRule.PartlyShared) {
             decision = new ReadDecision.Settled(FinalOutcome.PARTLY_SHARED, STEP_READ);
