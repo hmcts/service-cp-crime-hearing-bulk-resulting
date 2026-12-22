@@ -96,7 +96,7 @@ final class BatchModelMapper {
                 defined(reference, "bulk_resulting.template_validation_mode", batch.templateValidationMode(),
                         TemplateValidationMode::fromValue),
                 shortCodes(reference, batch.resultShortCodes()),
-                takenCount(reference, batch.takenCount(), batch.notTakenCount()), batch.notTakenCount(),
+                takenCount(reference, batch.hearingCount(), batch.notTakenCount()), batch.notTakenCount(),
                 batch.hearings().stream().map(row -> toHearing(reference, row)).toList());
     }
 
@@ -168,7 +168,7 @@ final class BatchModelMapper {
                 .map(batch -> new BatchSummary(batch.bulkId(), batch.createdAt(), batch.createdBy(),
                         batch.hearingDate(),
                         defined(batch.reference(), BATCH_STATUS, batch.status(), BatchStatus::fromValue),
-                        takenCount(batch.reference(), batch.takenCount(), batch.notTakenCount()),
+                        takenCount(batch.reference(), batch.hearingCount(), batch.notTakenCount()),
                         batch.notTakenCount()))
                 .toList());
     }

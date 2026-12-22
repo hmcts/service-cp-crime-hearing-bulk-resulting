@@ -14,9 +14,9 @@ import java.util.UUID;
  * @param createdBy     the submitter's user id
  * @param hearingDate   the hearing date
  * @param status        the stored batch status
- * @param takenCount    the hearings taken
- * @param notTakenCount the hearings not taken
+ * @param hearingCount  the stored hearing count, unjudged
+ * @param notTakenCount the stored not-taken count, unjudged
  */
 public record BatchSummaryView(UUID bulkId, String reference, Instant createdAt, UUID createdBy,
-                               LocalDate hearingDate, String status, int takenCount, int notTakenCount) {
+                               LocalDate hearingDate, String status, int hearingCount, int notTakenCount) {
 }

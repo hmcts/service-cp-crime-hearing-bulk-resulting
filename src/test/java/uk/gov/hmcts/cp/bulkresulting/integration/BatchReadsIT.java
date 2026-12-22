@@ -535,6 +535,12 @@ class BatchReadsIT {
                 + "| bulk_resulting.not_taken_count is negative",
             "UPDATE bulk_resulting SET hearing_count = 0, not_taken_count = 1"
                 + "| bulk_resulting.hearing_count is less than not_taken_count",
+            "UPDATE bulk_resulting SET hearing_count = -1, not_taken_count = 0"
+                + "| bulk_resulting.hearing_count is negative",
+            "UPDATE bulk_resulting SET hearing_count = -2147483648, not_taken_count = 1"
+                + "| bulk_resulting.hearing_count is negative",
+            "UPDATE bulk_resulting SET hearing_count = 2147483647, not_taken_count = -1"
+                + "| bulk_resulting.not_taken_count is negative",
             "UPDATE bulk_resulting SET template = '[{\"lineId\": \"44444444-4444-4444-8444-444444444441\"}]'"
                 + "| bulk_resulting.template line at index 0 has no shortCode",
             "UPDATE bulk_resulting SET template = '{}'"
@@ -563,7 +569,13 @@ class BatchReadsIT {
             "UPDATE bulk_resulting SET not_taken_count = -1"
                 + "| bulk_resulting.not_taken_count is negative",
             "UPDATE bulk_resulting SET hearing_count = 0, not_taken_count = 1"
-                + "| bulk_resulting.hearing_count is less than not_taken_count"})
+                + "| bulk_resulting.hearing_count is less than not_taken_count",
+            "UPDATE bulk_resulting SET hearing_count = -1, not_taken_count = 0"
+                + "| bulk_resulting.hearing_count is negative",
+            "UPDATE bulk_resulting SET hearing_count = -2147483648, not_taken_count = 1"
+                + "| bulk_resulting.hearing_count is negative",
+            "UPDATE bulk_resulting SET hearing_count = 2147483647, not_taken_count = -1"
+                + "| bulk_resulting.not_taken_count is negative"})
         void the_batches_at_court_read_should_be_503_batch_data_corrupted(final String update, final String reason)
                 throws Exception {
             seedReadable(REFERENCE);

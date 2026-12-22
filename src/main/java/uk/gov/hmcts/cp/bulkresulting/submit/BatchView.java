@@ -26,13 +26,13 @@ import java.util.UUID;
  * @param resultShortCodes       the template lines' short codes, in template order: null for a line with
  *                               no short code string, the whole list null when the stored template is
  *                               not an array
- * @param takenCount             the hearings taken
- * @param notTakenCount          the hearings not taken
+ * @param hearingCount           the stored hearing count, unjudged
+ * @param notTakenCount          the stored not-taken count, unjudged
  * @param hearings               one row per requested hearing, by hearing id
  */
 public record BatchView(UUID bulkId, String reference, Instant createdAt, UUID createdBy, UUID courtCentreId,
                         LocalDate hearingDate, String status, String attendanceType, String templateValidationMode,
-                        List<String> resultShortCodes, int takenCount, int notTakenCount, List<Row> hearings) {
+                        List<String> resultShortCodes, int hearingCount, int notTakenCount, List<Row> hearings) {
 
     /**
      * Copies the lists, keeping a null the store read for the web mapper to refuse.

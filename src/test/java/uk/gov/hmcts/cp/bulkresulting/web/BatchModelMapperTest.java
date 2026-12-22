@@ -64,7 +64,7 @@ class BatchModelMapperTest {
     private static BatchView batch(final String status, final String attendance, final String mode,
                                    final List<BatchView.Row> rows) {
         return new BatchView(BULK, REFERENCE, CREATED, USER, COURT, DAY, status, attendance, mode,
-                List.of("WDN", "TEXT"), 2, 1, rows);
+                List.of("WDN", "TEXT"), 3, 1, rows);
     }
 
     @Nested
@@ -174,14 +174,32 @@ class BatchModelMapperTest {
                     "bulk_resulting_hearing.case_ids holds no value");
         }
 
-        @ParameterizedTest(name = "taken {0}, not taken {1}")
+        @ParameterizedTest(name = "hearings {0}, not taken {1}")
+        @CsvSource({
+            "5, 2, 3", "2, 2, 0", "0, 0, 0", "2147483647, 0, 2147483647"})
+        void detail_taken_count_should_be_the_hearing_count_less_the_not_taken_count(final int hearings,
+                                                                                    final int notTaken,
+                                                                                    final int taken) {
+            final BatchDetail detail = BatchModelMapper.toDetail(new BatchView(BULK, REFERENCE, CREATED, USER, COURT,
+                    DAY, "IN_PROGRESS", "IN_PERSON", "enforce", List.of("WDN"), hearings, notTaken, List.of()));
+
+            assertThat(detail.getTakenCount()).isEqualTo(taken);
+            assertThat(detail.getNotTakenCount()).isEqualTo(notTaken);
+        }
+
+        @ParameterizedTest(name = "hearings {0}, not taken {1}")
         @CsvSource({
             "2, -1, bulk_resulting.not_taken_count, bulk_resulting.not_taken_count is negative",
-            "-1, 1, bulk_resulting.hearing_count, bulk_resulting.hearing_count is less than not_taken_count"})
-        void detail_with_a_negative_count_should_be_corrupted(final int taken, final int notTaken,
-                                                             final String column, final String reason) {
+            "2147483647, -1, bulk_resulting.not_taken_count, bulk_resulting.not_taken_count is negative",
+            "-1, 0, bulk_resulting.hearing_count, bulk_resulting.hearing_count is negative",
+            "-1, -2, bulk_resulting.hearing_count, bulk_resulting.hearing_count is negative",
+            "-2147483648, 1, bulk_resulting.hearing_count, bulk_resulting.hearing_count is negative",
+            "0, 1, bulk_resulting.hearing_count, bulk_resulting.hearing_count is less than not_taken_count",
+            "2, 3, bulk_resulting.hearing_count, bulk_resulting.hearing_count is less than not_taken_count"})
+        void detail_with_a_negative_count_or_more_not_taken_than_hearings_should_be_corrupted(
+                final int hearings, final int notTaken, final String column, final String reason) {
             final BatchView batch = new BatchView(BULK, REFERENCE, CREATED, USER, COURT, DAY, "IN_PROGRESS",
-                    "IN_PERSON", "enforce", List.of("WDN"), taken, notTaken, List.of(pending()));
+                    "IN_PERSON", "enforce", List.of("WDN"), hearings, notTaken, List.of(pending()));
 
             assertCorrupted(() -> BatchModelMapper.toDetail(batch), column, reason);
         }
@@ -207,8 +225,8 @@ class BatchModelMapperTest {
             final UUID other = UUID.fromString("b0000000-0000-4000-8000-000000000003");
 
             final BatchList list = BatchModelMapper.toList(List.of(
-                    new BatchSummaryView(BULK, REFERENCE, CHANGED, USER, DAY, "IN_PROGRESS", 3, 1),
-                    new BatchSummaryView(other, other.toString(), CREATED, USER, DAY.minusDays(1), "REFUSED", 0, 2)));
+                    new BatchSummaryView(BULK, REFERENCE, CHANGED, USER, DAY, "IN_PROGRESS", 4, 1),
+                    new BatchSummaryView(other, other.toString(), CREATED, USER, DAY.minusDays(1), "REFUSED", 2, 2)));
 
             assertThat(list).isEqualTo(new BatchList(List.of(
                     new BatchSummary(BULK, CHANGED, USER, DAY, BatchStatus.IN_PROGRESS, 3, 1),
@@ -220,11 +238,16 @@ class BatchModelMapperTest {
             "PAUSED, 3, 1, bulk_resulting.status, bulk_resulting.status holds a value the contract does not define",
             ", 3, 1, bulk_resulting.status, bulk_resulting.status holds no value",
             "IN_PROGRESS, 3, -1, bulk_resulting.not_taken_count, bulk_resulting.not_taken_count is negative",
-            "IN_PROGRESS, -1, 1, bulk_resulting.hearing_count, bulk_resulting.hearing_count is less than not_taken_count"})
+            "IN_PROGRESS, 2147483647, -1, bulk_resulting.not_taken_count, bulk_resulting.not_taken_count is negative",
+            "IN_PROGRESS, -1, 0, bulk_resulting.hearing_count, bulk_resulting.hearing_count is negative",
+            "IN_PROGRESS, -2147483648, 1, bulk_resulting.hearing_count, bulk_resulting.hearing_count is negative",
+            "IN_PROGRESS, 0, 1, bulk_resulting.hearing_count, bulk_resulting.hearing_count is less than not_taken_count"})
         void list_of_a_stored_value_the_contract_does_not_define_should_be_corrupted_naming_the_reference_and_column(
-                final String status, final int taken, final int notTaken, final String column, final String reason) {
+                final String status, final int hearings, final int notTaken, final String column,
+                final String reason) {
             assertCorrupted(() -> BatchModelMapper.toList(List.of(
-                    new BatchSummaryView(BULK, REFERENCE, CHANGED, USER, DAY, status, taken, notTaken))), column, reason);
+                    new BatchSummaryView(BULK, REFERENCE, CHANGED, USER, DAY, status, hearings, notTaken))), column,
+                    reason);
         }
     }
 

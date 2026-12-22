@@ -61,7 +61,7 @@ class BatchReadsTest {
         @Test
         void at_court_without_days_should_look_back_30_days() {
             final List<BatchSummaryView> batches = List.of(new BatchSummaryView(BULK, BULK.toString(), CREATED, USER,
-                    DAY, "REFUSED", 0, 2));
+                    DAY, "REFUSED", 2, 2));
             when(records.atCourt(COURT, 30)).thenReturn(batches);
 
             assertThat(reads.atCourt(COURT, null)).isEqualTo(batches);
