@@ -244,6 +244,36 @@ class PipelineHooksIT {
         }
 
         @Test
+        void a_move_to_success_on_a_british_summer_time_day_should_record_its_start_in_london() {
+            PipelineRows.row(jdbc, first, "PENDING", null, "");
+            final PipelineRow row = claimOnly(first);
+            final UUID sharer = UUID.randomUUID();
+
+            assertThat(rows.finishSuccess(row, row.rowVersion(), sharer, LocalDate.of(2026, 7, 1))).isTrue();
+
+            assertThat(jdbc.sql("""
+                            SELECT status, shared_by, shared_at = TIMESTAMPTZ '2026-06-30 23:00:00+00' AS london_midnight
+                            FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", first).query().singleRow())
+                    .containsEntry("status", "SUCCESS").containsEntry("shared_by", sharer)
+                    .containsEntry("london_midnight", true);
+        }
+
+        @Test
+        void a_move_to_success_naming_no_sharer_should_record_none_and_the_start_of_the_shared_day() {
+            PipelineRows.row(jdbc, first, "PENDING", null, "");
+            final PipelineRow row = claimOnly(first);
+
+            assertThat(rows.finishSuccess(row, row.rowVersion(), null, LocalDate.of(2026, 12, 1))).isTrue();
+
+            assertThat(jdbc.sql("""
+                            SELECT status, shared_by,
+                                   shared_at = TIMESTAMP '2026-12-01 00:00' AT TIME ZONE 'Europe/London' AS day_start
+                            FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", first).query().singleRow())
+                    .containsEntry("status", "SUCCESS").containsEntry("shared_by", null)
+                    .containsEntry("day_start", true);
+        }
+
+        @Test
         void a_lost_final_move_should_report_nothing() {
             PipelineRows.row(jdbc, first, "PENDING", null, "");
             final PipelineRow row = claimOnly(first);
