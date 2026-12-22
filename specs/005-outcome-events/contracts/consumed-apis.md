@@ -31,6 +31,9 @@ call, below. The REST contract is unchanged: no endpoint or field is added (api 
   line, one of this batch's is enough for SUCCESS, whatever other lines (a clerk's, or another
   batch's, whose ids are built from another `bulkId`) are shared with it. A day shared on only some
   of those offences is partly shared and settles nothing (004's shared-day rule).
+- **SUCCESS**: `shared_by` = the first of this batch's shared lines' `delegatedPowers.userId`,
+  `shared_at` = the latest `sharedDate` (start of day, Europe/London), each where hearing gives it
+  (Sachin, technical decision, 22 Dec 2026).
 - **SHARED_ELSEWHERE**: `shared_by` = a shared line's `delegatedPowers.userId`, `shared_at` = its
   `sharedDate` (start of day, Europe/London), each where hearing gives it. The user id is kept on
   the row for support and never logged.

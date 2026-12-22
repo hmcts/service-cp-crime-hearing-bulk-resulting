@@ -142,7 +142,7 @@ payload that differs from the correlation id's makes it ERROR `PAYLOAD_MISMATCH`
 | `next_attempt_at` (due time) | V2 | no | `now()` on a confirmation; null on a move to final or UNCONFIRMED |
 | `inflight_slot` | V3 | yes | cleared when the slot is freed |
 | `failure_code`, `failure_detail` | V1 | yes | set per the outcome table; cleared on a confirmation and on a late success |
-| `shared_by`, `shared_at` | V1 | no | SHARED_ELSEWHERE from a STATE "207" read; cleared when a late success turns a SHARED_ELSEWHERE row SUCCESS (decided 21 Dec 2026) |
+| `shared_by`, `shared_at` | V1 | no | who shared the hearing and when, for SUCCESS and SHARED_ELSEWHERE (Sachin, technical decision, 22 Dec 2026; replaces the 21 Dec 2026 rule that a late success clears them). A share success, in time or late: `shared_by` = the batch's `created_by` (bulk shares as the submitter), `shared_at` = the kept event's `received_at` (the envelope's `_metadata.createdAt` is not stored). A STATE "207" read: SUCCESS with the sharer of the first of this batch's shared lines, SHARED_ELSEWHERE with the first shared line's sharer, each where hearing gives it, and `shared_at` the start of the latest shared date, Europe/London. A late success over SHARED_ELSEWHERE or a failure writes the share success's values; nothing is cleared |
 | `first_unconfirmed_at`, `last_unconfirmed_at` | **V4** | yes | on every park or late move to UNCONFIRMED: `last` = now, `first` = now if null. Kept on a later confirmation |
 | `updated_at` | V1 | no | `now()` on every change this feature makes (004's row contract) |
 
@@ -185,7 +185,7 @@ that may have reached hearing).
 | 4 | Not recorded as sent, and the row is final or parked | APPLIED `ROW_FINAL` / `ROW_PARKED` |
 | 5 | Not recorded as sent, and the row has moved past the command (earlier attempt, or earlier in the attempt's order save → each defendant's attendance in the order of `read_targets` → share), or `command_correlation_id` is the command's but its step no longer shows it sent (004 rolled an unsent try back) | APPLIED `ROW_MOVED_ON` / `COMMAND_NOT_SENT` |
 | 6 | Not recorded as sent, otherwise | stays RECEIVED `AWAITING_COMMAND`; the sweep judges it again |
-| 7 | Share success for a recorded share | SUCCESS (FR-016) unless already SUCCESS (`ALREADY_RECORDED`) |
+| 7 | Share success for a recorded share | SUCCESS (FR-016) unless already SUCCESS (`ALREADY_RECORDED`), with `shared_by` = the batch's `created_by` and `shared_at` = the kept event's `received_at` |
 | 8 | STATE "207" for a recorded share | the 207 rule (below) |
 | 9 | Draft-saved for the recorded save | write the ownership record unless the row is SUCCESS or SHARED_ELSEWHERE, then rules 10 to 12. Attempt 1's save, on a row in its resumed attempt (one resume at most), is judged the same way, at the same version (`version_read` + 1); where the row is still at its own resent save (stepped back to READ and waiting by rule 11's statuses; or at DRAFT_SENT under this attempt's save id, waiting, or parked CONFLICT_PENDING by that resend's VERSION 101 or 102), it is the save confirmation of the outcome table (step DRAFT_SAVED), since hearing refused the resend only because the earlier save had landed; any other park stays parked |
 | 10 | Row final or parked | APPLIED `ROW_FINAL` / `ROW_PARKED`, no row change (except rule 9's confirmation of a resent save parked CONFLICT_PENDING) |
@@ -220,7 +220,7 @@ runs the row. First-UNCONFIRMED time is kept.
 |---|---|
 | Any final status, or UNCONFIRMED with ALL_TARGETS_SHARED_PENDING | APPLIED `ROW_FINAL` / `ROW_PARKED`; no read |
 | Otherwise (IN_PROGRESS in the share's attempt or a later one; UNCONFIRMED with or without CONFLICT_PENDING) | read the day's shared results as the submitter, then: |
-| — shared on every offence in the row's `read_targets`, with one or more of this batch's line ids for the hearing (each shared line's `resultLineId` checked by 004's `ResultLineIds` with its `offenceId`, this `bulkId` and hearing, and the batch's template line count) | SUCCESS |
+| — shared on every offence in the row's `read_targets`, with one or more of this batch's line ids for the hearing (each shared line's `resultLineId` checked by 004's `ResultLineIds` with its `offenceId`, this `bulkId` and hearing, and the batch's template line count) | SUCCESS, `shared_by` the first of this batch's shared lines' sharer where hearing gives it, `shared_at` the start of the latest shared date (Europe/London) |
 | — shared on every offence in `read_targets`, none of the lines this batch's | SHARED_ELSEWHERE, `shared_by` and `shared_at` where hearing gives them |
 | — shared on only some offences in `read_targets` (partly shared) | UNCONFIRMED, ALL_TARGETS_SHARED_PENDING (as a lagging read) |
 | — 401 or 403 | NOT_ELIGIBLE, NOT_PERMITTED |

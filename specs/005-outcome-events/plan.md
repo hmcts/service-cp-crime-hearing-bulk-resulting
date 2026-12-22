@@ -195,8 +195,12 @@ taken:
   in no failure detail or log line. The spec's SC-007 now says this.
 - **A STATE "207" answering a save.** Hearing raises 207 only for a share; on a save it is an
   unrecognised pair: TECHNICAL_FAILURE, UNRECOGNISED_HEARING_ERROR.
-- **"Shared at" for SHARED_ELSEWHERE.** Hearing's shared-results answer gives a shared date, not a
-  time: `shared_at` is the start of that day, Europe/London.
+- **"Shared at" from a STATE "207" read.** Hearing's shared-results answer gives a shared date, not a
+  time: `shared_at` is the start of that day, Europe/London, for SHARED_ELSEWHERE and for SUCCESS.
+- **"Shared by" and "shared at" for a share success.** The success names no sharer and no time bulk
+  keeps: `shared_by` is the batch's `created_by` (bulk shares as the submitter) and `shared_at` the
+  kept event's `received_at`. The envelope's `_metadata.createdAt` is read for the lag only and not
+  stored, so keeping it would need a migration (Sachin, technical decision, 22 Dec 2026).
 - **An answer whose command 004 rolled back as not sent.** APPLIED with no change
   (`COMMAND_NOT_SENT`); the re-sent command draws its own answer.
 - **An unrecognised rejection with an unusual type or code.** Any type and code that are non-empty
@@ -404,8 +408,14 @@ tasks.md against the task that made it.
   an earlier attempt (006 resumes at most once). Trade-off accepted: after a clerk's later save the
   unparked row may send attendance before its share is refused 102 and parks again; ownership stays
   correct and `first_unconfirmed_at` is kept. data-model rules 9 and 10, FR-014, FR-015 and US4 sc 4 say so.
-- **A late success clears `shared_by` and `shared_at`** (decided 21 Dec 2026). A late success on a
-  SHARED_ELSEWHERE row makes it SUCCESS with no sharer and no shared time (data-model's row updated).
+- **A SUCCESS records who shared the hearing and when** (Sachin, technical decision, 22 Dec 2026, replacing the 21 Dec 2026
+  rule that a late success clears `shared_by` and `shared_at`). A share success, in time or late,
+  writes the batch's `created_by` and the kept event's `received_at`; a late success over
+  SHARED_ELSEWHERE replaces that row's sharer and time rather than clearing them. A SUCCESS from a
+  STATE "207" read writes the sharer of the first of this batch's shared lines (004's `SharedDayRule`,
+  which now names that line's sharer when the day is this batch's) and the start of the latest shared
+  date, Europe/London. 004's read step writes a SUCCESS the same way. Existing SUCCESS rows are not
+  backfilled. data-model's row and outcome tables say so.
 - **The public roll-up entry `OutcomeRollup`** (`batch`). 004's `BatchRollup` stays package-private
   and unchanged; `OutcomeRollup` locks the batch, then the row's slot (through `BatchLocks`, the same
   SQL and order as 004's `finalMove`), and after the caller's compare-and-set frees the slot and rolls
