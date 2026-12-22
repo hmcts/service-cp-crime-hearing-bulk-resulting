@@ -40,6 +40,7 @@ class StructureCheckTest {
         private List<TemplatePrompt> prompts = List.of();
         private boolean conditionalMandatory;
         private boolean excludedFromResults;
+        private boolean excludedByDefinition;
         private boolean judged = true;
 
         LineSpec(final int number, final UUID definition) {
@@ -83,6 +84,11 @@ class StructureCheckTest {
             return this;
         }
 
+        LineSpec excludedInResultDefinitions() {
+            excludedByDefinition = true;
+            return this;
+        }
+
         LineSpec notJudged() {
             judged = false;
             return this;
@@ -93,6 +99,11 @@ class StructureCheckTest {
                     prompts);
         }
 
+        ResultDefinitionFacts facts() {
+            return new ResultDefinitionFacts(definition, "SC", "Label", ResultLevel.OFFENCE, "F", "N",
+                    List.of("BulkResulting"), excludedByDefinition);
+        }
+
         NotepadDefinition notepad() {
             return judged ? new NotepadDefinition(definition, false, null, conditionalMandatory, excludedFromResults, List.of(),
                     allowed) : null;
@@ -101,7 +112,8 @@ class StructureCheckTest {
 
     private static List<TemplateProblem> problems(final LineSpec... lines) {
         return StructureCheck.problems(Arrays.stream(lines).map(LineSpec::line).toList(),
-                Arrays.stream(lines).map(LineSpec::notepad).toList(), HEARING_DATE);
+                Arrays.stream(lines).map(LineSpec::notepad).toList(), Arrays.stream(lines).map(LineSpec::facts).toList(),
+                HEARING_DATE);
     }
 
     private static List<Integer> branch(final LineSpec... lines) {
@@ -150,6 +162,26 @@ class StructureCheckTest {
 
             assertThat(problems(new LineSpec(1, ROOT).allowsExcluded(OPT).child(child), child))
                     .containsExactly(structure(1, "resultDefinitionId", null, OPT.toString()));
+        }
+
+        @Test
+        void problems_with_a_top_level_line_its_result_definition_excludes_from_results_should_name_the_line() {
+            assertThat(problems(new LineSpec(1, ROOT).excludedInResultDefinitions(), new LineSpec(2, OTHER)))
+                    .containsExactly(structure(0, "resultDefinitionId", null, ROOT.toString()));
+        }
+
+        @Test
+        void problems_with_a_child_its_result_definition_excludes_from_results_should_name_the_child() {
+            final LineSpec child = new LineSpec(2, OPT).excludedInResultDefinitions();
+
+            assertThat(problems(new LineSpec(1, ROOT).allows(OPT, RuleType.OPTIONAL).child(child), child))
+                    .containsExactly(structure(1, "resultDefinitionId", null, OPT.toString()));
+        }
+
+        @Test
+        void problems_with_a_line_its_result_definition_excludes_should_name_it_even_when_its_notepad_is_not_its_own() {
+            assertThat(problems(new LineSpec(1, ROOT).excludedInResultDefinitions().notJudged()))
+                    .containsExactly(structure(0, "resultDefinitionId", null, ROOT.toString()));
         }
 
         @Test

@@ -50,10 +50,13 @@ public final class StructureCheck {
      *
      * @param lines       the template's lines, in order
      * @param notepads    each line's notepad definition, in line order; null for a line not judged
+     * @param definitions each line's result definition on the hearing date (read 1), in line order; null
+     *                    for a line with none
      * @param hearingDate the hearing date
      * @return the problems, in line order; empty when the structure holds
      */
     public static List<TemplateProblem> problems(final List<TemplateLine> lines, final List<NotepadDefinition> notepads,
+                                                 final List<ResultDefinitionFacts> definitions,
                                                  final LocalDate hearingDate) {
         final Tree tree = Tree.build(lines, notepads);
         final Set<String> present = lines.stream().map(line -> key(line.resultDefinitionId()))

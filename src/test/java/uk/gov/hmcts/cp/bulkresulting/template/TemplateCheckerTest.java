@@ -218,6 +218,32 @@ class TemplateCheckerTest {
                     .containsExactly(tuple(1, TemplateCheck.NEXT_HEARING_RESULT));
         }
 
+        @ParameterizedTest
+        @EnumSource(TemplateValidationMode.class)
+        void check_of_a_sent_aecb_short_code_should_be_aecb_not_supported_without_reading_the_definitions(
+                final TemplateValidationMode mode) {
+            final TemplateRefusedException refused = refusal(List.of(line(WDN, WDN_CODE), line(AECB, "AECB")), mode);
+
+            assertThat(refused.getCode()).isEqualTo(TemplateRefusedException.Code.AECB_NOT_SUPPORTED);
+            assertThat(refused.getProblems()).singleElement().isEqualTo(new TemplateProblem(1,
+                    TemplateCheck.NEXT_HEARING_RESULT, "shortCode", null, "AECB", HEARING_DATE));
+            verifyNoInteractions(resultDefinitions, notepads, recorder);
+        }
+
+        @ParameterizedTest
+        @EnumSource(TemplateValidationMode.class)
+        void check_of_a_sent_next_hearing_short_code_should_be_aecb_not_supported_when_the_definitions_read_fails(
+                final TemplateValidationMode mode) {
+            when(resultDefinitions.validOn(eq(HEARING_DATE), anySet(), eq(CALLER))).thenThrow(new CpDependencyException(
+                    "referencedata", CpDependencyException.Kind.UNAVAILABLE, 503, "no answer"));
+
+            final TemplateRefusedException refused = refusal(List.of(line(NEXH, "nexh")), mode);
+
+            assertThat(refused.getCode()).isEqualTo(TemplateRefusedException.Code.AECB_NOT_SUPPORTED);
+            assertThat(refused.getProblems()).extracting(TemplateProblem::lineIndex, TemplateProblem::check)
+                    .containsExactly(tuple(0, TemplateCheck.NEXT_HEARING_RESULT));
+        }
+
         @Test
         void check_of_a_line_whose_definition_is_a_next_hearing_result_should_name_it_whatever_short_code_was_sent() {
             final TemplateRefusedException refused = refusal(List.of(line(NEXH, WDN_CODE)),
@@ -407,6 +433,18 @@ class TemplateCheckerTest {
             assertThat(refused.getProblems()).extracting(TemplateProblem::lineIndex, TemplateProblem::check,
                     TemplateProblem::field).contains(tuple(0, TemplateCheck.TEMPLATE_LINK, "childLineIds[1]"),
                     tuple(0, TemplateCheck.STRUCTURE, "childLineIds[0]"));
+        }
+
+        @Test
+        void check_should_refuse_a_line_its_result_definition_excludes_from_results_in_enforce() {
+            definitions.put(WDN, new ResultDefinitionFacts(WDN, WDN_CODE, "Label " + WDN_CODE, ResultLevel.OFFENCE, "F",
+                    "N", List.of(BULK_GROUP), true));
+
+            final TemplateRefusedException refused = refusal(List.of(line(WDN, WDN_CODE)), TemplateValidationMode.ENFORCE);
+
+            assertThat(refused.getCode()).isEqualTo(TemplateRefusedException.Code.TEMPLATE_INVALID);
+            assertThat(refused.getProblems()).containsExactly(new TemplateProblem(0, TemplateCheck.STRUCTURE,
+                    "resultDefinitionId", null, WDN.toString(), HEARING_DATE));
         }
 
         @Test

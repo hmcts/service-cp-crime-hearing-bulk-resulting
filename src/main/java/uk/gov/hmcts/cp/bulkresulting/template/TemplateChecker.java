@@ -155,7 +155,7 @@ public class TemplateChecker {
             }
         }
         problems.addAll(TemplateLinkCheck.problems(template, hearingDate));
-        problems.addAll(StructureCheck.problems(template, notepads, hearingDate));
+        problems.addAll(StructureCheck.problems(template, notepads, lineDefinitions, hearingDate));
         return problems;
     }
 
