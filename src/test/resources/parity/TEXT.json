@@ -1,0 +1,61 @@
+{
+  "source": "draft/TEXT.json: template and notepad as captured; resultDefinitions synthetic, from the notepad",
+  "open": "Open (T026): the line sends nonStandaloneAncillaryResult true and the captured notepad answer says false, a LINE_FIELD difference under the plan's rule (compared with read 2, absent and false alike); the spec, plan and data model do not say whether the field is judged from read 1 or left out.",
+  "problems": [
+    "0 LINE_FIELD nonStandaloneAncillaryResult"
+  ],
+  "template": [
+    {
+      "lineId": "10000000-0000-4000-8000-000000000001",
+      "childLineIds": [],
+      "resultDefinitionId": "98138ec8-5dd3-11e8-9c2d-fa7ae01bbebc",
+      "shortCode": "TEXT",
+      "resultLabel": "Text",
+      "level": "OFFENCE",
+      "category": "A",
+      "nonStandaloneAncillaryResult": true,
+      "prompts": [
+        {
+          "id": "b4ac2e46-5dd3-11e8-9c2d-fa7ae01bbebc",
+          "promptRef": "text",
+          "label": "Text",
+          "value": "Defendant agreed payment plan"
+        }
+      ]
+    }
+  ],
+  "resultDefinitions": {
+    "resultDefinitions": [
+      {
+        "id": "98138ec8-5dd3-11e8-9c2d-fa7ae01bbebc",
+        "shortCode": "TEXT",
+        "label": "Text",
+        "level": "O",
+        "category": "A",
+        "financial": "N",
+        "resultDefinitionGroup": "bulkResulting"
+      }
+    ]
+  },
+  "notepad": {
+    "TEXT": {
+      "originalText": "text",
+      "resultDefinitionId": "98138ec8-5dd3-11e8-9c2d-fa7ae01bbebc",
+      "shortCode": "text",
+      "resultLevel": "O",
+      "label": "Text",
+      "resultDefinitionGroup": "bulkResulting",
+      "category": "A",
+      "nonStandaloneAncillaryResult": false,
+      "promptChoices": [
+        {
+          "code": "b4ac2e46-5dd3-11e8-9c2d-fa7ae01bbebc",
+          "promptRef": "text",
+          "label": "Text",
+          "type": "TXT"
+        }
+      ],
+      "unscheduled": false
+    }
+  }
+}
