@@ -156,7 +156,7 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
      * Reports a submit refused at the request step before it reached {@link #submit}: outcome
      * {@code INVALID_REQUEST}, no court, date or reference, no calls and no elapsed time.
      *
-     * @param requested the hearing ids the request named, or 0 when the body could not be read
+     * @param requested the hearing ids the request named, or null when the count is unknown
      */
     @Override
     public void requestRefused(final Integer requested) {

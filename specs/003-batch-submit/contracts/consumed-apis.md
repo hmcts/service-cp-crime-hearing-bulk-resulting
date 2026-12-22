@@ -7,7 +7,9 @@ attempts in all, doubling from 200 ms to a 2 s cap and honouring a delta-seconds
 submit sends no command and consumes no event. The batch reads call nothing.
 
 A Common Platform query whose handler returns no payload answers **404**; the reads below say where
-that means "absent" (`getJsonOrAbsent`) rather than a failure.
+that means "absent" rather than a failure. Reads 2 and 3 use `getJsonOrNotFound`: only a 404 is
+absent, and a 2xx with no body, a blank body or a JSON `null` is a bad response (502
+`DEPENDENCY_FAILED`), never absent.
 
 ## Reads, in the order the submit makes them
 
@@ -25,11 +27,14 @@ that means "absent" (`getJsonOrAbsent`) rather than a failure.
 
 - **1**: the caller's own profile. A 404 (no such user) or a missing or blank field is a failure
   (502), not an absence.
-- **2**: read with `getJsonOrAbsent`: 404 → `COURT_NOT_FOUND`; a 200 without `oucode` is the same.
+- **2**: read with `getJsonOrNotFound`: 404 → `COURT_NOT_FOUND`; a 200 object without `oucode` (or
+  with `oucode` null) is the same; a 2xx with no body, a blank body or a JSON `null` → 502
+  `DEPENDENCY_FAILED`.
   The OU code is used only as listing's `ouCode`.
-- **3**: read with `getJsonOrAbsent`. Hearing answers 200 with no `hearing` for an id it does not
+- **3**: read with `getJsonOrNotFound`. Hearing answers 200 with no `hearing` for an id it does not
   hold, and for a deputy district judge or recorder outside their accessible cases; that, or a 404,
-  is `HEARING_NOT_FOUND`. Hearing refuses (403) a hearing with a court application whose type the
+  is `HEARING_NOT_FOUND`; a 2xx with no body, a blank body or a JSON `null` → 502
+  `DEPENDENCY_FAILED`. Hearing refuses (403) a hearing with a court application whose type the
   user may not view; that refuses the whole submit (403). `sittingDay` is an ISO date-time; its
   first ten characters are compared with `hearingDate`. Case ids are kept in hearing's order.
 - **4**: a pending dependency. The bulk filter and per-entry flag are proposed and not yet in

@@ -373,21 +373,31 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
 ### Batch reads (FR-026 to FR-028)
 
 - `GET /batches/{bulkId}`: the batch and its rows, ordered by hearing id; `takenCount` =
-  `hearing_count - not_taken_count`; `resultShortCodes` from the stored template in order. Every row
+  `hearing_count - not_taken_count`, computed by `BatchModelMapper` from the raw counts the store
+  reads (no arithmetic in SQL, on either read, so a count that would overflow is judged, never a
+  store failure); `resultShortCodes` from the stored template in order. Every row
   carries `hearingId`, `status`, `caseIds` (empty array when none) and `updatedAt`; a taken row is a
   `TakenBatchHearing` adding `step` and `failureCode` when set, a NOT_TAKEN row a
   `NotTakenBatchHearing` adding `takenByBulkId`. A null `attendance_type` reads as `NOT_PRESENT`.
   Unknown → 404 `BATCH_NOT_FOUND`; a `bulkId` that is not a UUID → 400 `INVALID_REQUEST`.
 - Stored data the 0.4.0 contract does not define is never mapped to other data or left out: a batch
-  or row status, step, attendance or template check mode that is unknown or missing (V1's row check
-  still admits `SLOTS_UNAVAILABLE`, which nothing in 003 to 006 writes), a template that is not an
-  array or a line with no `shortCode` string, a null case id, a NOT_TAKEN row with no holder, or a
-  negative count. The store passes such data on as stored (null entries kept); `BatchModelMapper`
+  or row status, step, attendance or template check mode that is unknown (V1's row check still admits
+  `SLOTS_UNAVAILABLE`, which nothing in 003 to 006 writes), a missing batch or row status or template
+  check mode, a template that is not an array or a line with no `shortCode` string, a null case id or
+  a `case_ids` array that is not one-dimensional, a NOT_TAKEN row with no holder, a negative hearing
+  or not-taken count, or a not-taken count above the hearing count. A missing step is not corrupted:
+  it means no step is recorded yet (the row has no `step`); a missing attendance reads as
+  `NOT_PRESENT`. The store passes such data on as stored (null entries kept), except a `case_ids`
+  array of the wrong shape, which it cannot pass on as a list and refuses itself; `BatchModelMapper`
   throws `BatchDataCorruptedException` and both reads answer 503 `BATCH_DATA_CORRUPTED`, detail "The
   stored batch is corrupted and cannot be read: <reason>. Contact support with batch reference
   <reference>" (`COALESCE(batch_ref, bulk_id)`, so a withheld `bulkId` is never shown), and an ERROR
   line names the same reference and the column, never a stored value (user decision, 22 Dec 2026).
   `DEPENDENCY_UNAVAILABLE` stays for a store that cannot be read or times out.
+- Decision: the corrupted-batch detail's reference is the batch's `batch_ref`, or its `bulkId` when
+  no `batch_ref` was generated, as the caller's own key: a `bulkId` with no `batch_ref` is not
+  withheld (FR-033a), so it is the one reference support and the caller share (user decision, 22 Dec
+  2026).
 - `GET /batches?court&days`: batches with `court_centre_id = court` and `created_at >= now() -
   days × 24 h` (database clock), newest first, then `bulk_id`; `days` default 30, 1 to 90. A
   missing or malformed `court` or a `days` outside 1 to 90 → 400 `INVALID_FILTER`.
@@ -737,7 +747,8 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 │                  (default SubmitObserver): adapters of core ports, inside the coverage gate
 ├── batch/         JdbcBatchStore (take with its timeouts, uncertain-commit read, replay read,
 │                  batch reads); BatchStateRepository unchanged
-├── cp/            CpHttpClient (+ getJsonOrAbsent: a 404 is absent), UsersGroupsProfileClient,
+├── cp/            CpHttpClient (+ getJsonOrNotFound for reads 2 and 3: only a 404 is absent),
+│                  UsersGroupsProfileClient,
 │                  OrganisationUnitClient, HearingClient (get.hearing), ResultDefinitionClient,
 │                  NotepadClient; ListingClient (+ listed hearing ids, pageCount); each with its
 │                  response checks
