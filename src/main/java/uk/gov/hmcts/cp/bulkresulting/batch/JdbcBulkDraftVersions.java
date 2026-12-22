@@ -2,6 +2,7 @@ package uk.gov.hmcts.cp.bulkresulting.batch;
 
 import java.time.LocalDate;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -9,8 +10,10 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.BulkDraftVersions;
 
 /**
  * Bulk's own draft versions from the draft-ownership record ({@code bulk_draft_owner}, 004's V3),
- * read inside the search's batch snapshot. Built and tested in phase 7a; bound in production only
- * at phase 7b (plan.md, Activation of the ownership reader).
+ * read inside the search's batch snapshot: it runs on the snapshot's connection, so it sees the same
+ * committed state as the rest of the snapshot. A hearing with no record for the searched day is
+ * absent, so its draft hides it (fail closed). Built and tested in phase 7a; bound in production
+ * only at phase 7b (plan.md, Activation of the ownership reader).
  */
 public class JdbcBulkDraftVersions implements BulkDraftVersions {
 
@@ -34,6 +37,19 @@ public class JdbcBulkDraftVersions implements BulkDraftVersions {
      */
     @Override
     public Map<UUID, Integer> versionsWritten(final Collection<UUID> hearingIds, final LocalDate day) {
-        return Map.of();
+        final Map<UUID, Integer> result = new HashMap<>();
+        if (!hearingIds.isEmpty()) {
+            jdbcClient.sql("""
+                            SELECT hearing_id, version_written FROM bulk_draft_owner
+                            WHERE hearing_day = :hearingDate AND hearing_id IN (:hearingIds)
+                            """)
+                    .param("hearingDate", day)
+                    .param("hearingIds", hearingIds)
+                    .query((resultSet, rowNumber) -> Map.entry(resultSet.getObject("hearing_id", UUID.class),
+                            resultSet.getInt("version_written")))
+                    .list()
+                    .forEach(entry -> result.put(entry.getKey(), entry.getValue()));
+        }
+        return result;
     }
 }
