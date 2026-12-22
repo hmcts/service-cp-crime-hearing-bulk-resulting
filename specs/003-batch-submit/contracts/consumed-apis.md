@@ -7,7 +7,9 @@ attempts in all, doubling from 200 ms to a 2 s cap and honouring a delta-seconds
 submit sends no command and consumes no event. The batch reads call nothing.
 
 A Common Platform query whose handler returns no payload answers **404**; the reads below say where
-that means "absent" (`getJsonOrAbsent`) rather than a failure.
+that means "absent" rather than a failure. Reads 2 and 3 use `getJsonOrNotFound`: only a 404 is
+absent, and a 2xx with no body, a blank body or a JSON `null` is a bad response (502
+`DEPENDENCY_FAILED`), never absent.
 
 ## Reads, in the order the submit makes them
 
@@ -19,17 +21,20 @@ that means "absent" (`getJsonOrAbsent`) rather than a failure.
 | 4 | `referencedata.query.rota-business-types` (002's reader and shared 5-minute cache) | `/referencedata-query-api/query/api/rest/referencedata/rota-business-types?bulkResulting=true` | `application/vnd.referencedata.query.rota-business-types+json` | `rotaBusinessTypes[].typeCode`, only entries flagged bulk resulting (002's contract) |
 | 5 | `listing.range.search.hearings` (once per bulk business type; never from the search's cache) | `/listing-query-api/query/api/rest/listing/hearings/range-search` | `application/vnd.listing.search.hearings+json` | `results` (the full count), `pageCount`, `hearings[].id` |
 | 6 | `referencedata.query-result-definitions-by-ids` (one call, every mode) | `/referencedata-query-api/query/api/rest/referencedata/result-definitions?on={hearingDate}&ids={id,id,…}` | `application/vnd.referencedata.query-result-definitions-by-ids+json` | `resultDefinitions[]`: `id`, `shortCode`, `label`, `level`, `category`, `financial`, `resultDefinitionGroup`, `excludedFromResults` |
-| 7 | `referencedata.notepad.parse-result-definition` (`enforce` and `log-only` only; once per distinct short code with a definition on the date; at most 10 in flight) | `/referencedata-query-api/query/api/rest/referencedata/definition?originalText={shortCode}&orderedDate={hearingDate}&hearingJurisdiction=MAGISTRATES` | `application/vnd.referencedata.notepad.parse-result-definition+json` | `resultDefinitionId`, `shortCode`, `nonStandaloneAncillaryResult`, `autoPopulateBooleanResult` (a result definition id), `excludedFromResults`, `promptChoices[]` (`code`, `promptRef`, `label`, `type`, `hidden`, `required`, `multipleAllowed`, `fixedList`, `minLength`, `maxLength`, `minValue`, `maxValue`, `futureDate`, `durationSequence` (read when present; not carried today), `children` (for a duration: each unit's `label`, `minValue`, `maxValue`, the bounds as numeric strings), and the address part fields), `conditionalMandatory`, `childResultDefinitions[]` (`code`, `shortCode`, `ruleType`, `childResultCodes`, `excludedFromResults`) |
+| 7 | `referencedata.notepad.parse-result-definition` (`enforce` and `log-only` only; once per distinct short code with a definition on the date; at most 10 in flight) | `/referencedata-query-api/query/api/rest/referencedata/definition?originalText={shortCode}&orderedDate={hearingDate}&hearingJurisdiction=MAGISTRATES` | `application/vnd.referencedata.notepad.parse-result-definition+json` | `resultDefinitionId`, `nonStandaloneAncillaryResult`, `autoPopulateBooleanResult` (a result definition id), `excludedFromResults`, `promptChoices[]` (`code`, `promptRef`, `label`, `type`, `hidden`, `required`, `multipleAllowed`, `fixedList`, `minLength`, `maxLength`, `minValue`, `maxValue`, `futureDate`, `durationSequence` (read when present; not carried today), `children` (for a duration: each unit's `label`, `minValue`, `maxValue`, the bounds as numeric strings; the address part fields; for a one-of, each child's `code`, `promptRef`, `label`, `componentType` or else `type`, bounds, `fixedList`, `multipleAllowed`, `futureDate`, `durationSequence` and its own duration `children`)), `conditionalMandatory`, `childResultDefinitions[]` (`code`, `shortCode`, `ruleType`, `excludedFromResults`; `childResultCodes` is not read) |
 
 ### Parameters and matching
 
 - **1**: the caller's own profile. A 404 (no such user) or a missing or blank field is a failure
   (502), not an absence.
-- **2**: read with `getJsonOrAbsent`: 404 → `COURT_NOT_FOUND`; a 200 without `oucode` is the same.
+- **2**: read with `getJsonOrNotFound`: 404 → `COURT_NOT_FOUND`; a 200 object without `oucode` (or
+  with `oucode` null) is the same; a 2xx with no body, a blank body or a JSON `null` → 502
+  `DEPENDENCY_FAILED`.
   The OU code is used only as listing's `ouCode`.
-- **3**: read with `getJsonOrAbsent`. Hearing answers 200 with no `hearing` for an id it does not
+- **3**: read with `getJsonOrNotFound`. Hearing answers 200 with no `hearing` for an id it does not
   hold, and for a deputy district judge or recorder outside their accessible cases; that, or a 404,
-  is `HEARING_NOT_FOUND`. Hearing refuses (403) a hearing with a court application whose type the
+  is `HEARING_NOT_FOUND`; a 2xx with no body, a blank body or a JSON `null` → 502
+  `DEPENDENCY_FAILED`. Hearing refuses (403) a hearing with a court application whose type the
   user may not view; that refuses the whole submit (403). `sittingDay` is an ISO date-time; its
   first ten characters are compared with `hearingDate`. Case ids are kept in hearing's order.
 - **4**: a pending dependency. The bulk filter and per-entry flag are proposed and not yet in
@@ -75,11 +80,11 @@ listed are not read.
 |---|---|---|
 | 1 | an object; `userId` a UUID equal to the caller's id; `firstName`, `lastName` non-blank strings | none (a 404 is 502) |
 | 2 | an object; `oucode`, when present, a non-blank string | 404, or no `oucode` → `COURT_NOT_FOUND` |
-| 3 | an object; when `hearing` is present: an object with `courtCentre.id` a UUID, `hearingDays` an array whose `sittingDay` values are strings of at least ten characters starting with an ISO date, `prosecutionCases` absent or an array whose `id` and each `defendants[].id` are UUIDs (`masterDefendantId` a UUID when present) | 404, or no `hearing` → `HEARING_NOT_FOUND` |
+| 3 | an object; when `hearing` is present: an object with `courtCentre.id` a UUID, `hearingDays` an array whose `sittingDay` values are strings of at least ten characters starting with an ISO date, `prosecutionCases` absent or an array whose `id` and each `defendants[].id` are UUIDs (`masterDefendantId` a UUID when present); a 2xx with no body, a blank body or a JSON `null` is unreadable (502 `DEPENDENCY_FAILED`), never read as no hearing | 404, or no `hearing` → `HEARING_NOT_FOUND` |
 | 4 | as 002's adapter checks it | none |
 | 5 | an object; `results` and `pageCount` integers; `hearings` absent or an array whose entries each have a UUID `id` | none |
 | 6 | an object; `resultDefinitions` an array (possibly empty); each entry an object with a UUID `id`, non-blank `shortCode`, `label` a string, `level` one of C, D, O, `category` a string, `financial` and `resultDefinitionGroup` strings when present, `excludedFromResults` a boolean when present | an id missing from the array → `NOT_BULK_RESULT` |
-| 7 | an object; `resultDefinitionId` a UUID when present; `nonStandaloneAncillaryResult`, `excludedFromResults`, `conditionalMandatory` booleans when present; `autoPopulateBooleanResult` a UUID when present; `promptChoices` an array when present, each entry an object whose `code` is a non-blank string (no `ruleType` is read or required on a prompt; reference data does not send one), its duration `children`, when present, an array whose `minValue` and `maxValue` are numeric strings (reference data sends them as strings) or numbers when present; `childResultDefinitions` an array when present, each entry an object whose `code` is a non-blank string and `ruleType` one of `mandatory`, `optional`, `oneOf`, `atleastOneOf` | no `resultDefinitionId` → a `LINE_FIELD` difference (above) |
+| 7 | an object; `resultDefinitionId` a UUID when present; `nonStandaloneAncillaryResult`, `excludedFromResults`, `conditionalMandatory` booleans when present; `autoPopulateBooleanResult` a UUID when present; `promptChoices` an array when present, each entry an object whose `code` is a non-blank string (no `ruleType` is read or required on a prompt; reference data does not send one), its `fixedList` an array of strings when present, its `minLength`, `maxLength`, `minValue` and `maxValue` strings or numbers when present, its `durationSequence` a whole number or a string of one to nine digits when present, its `children`, when present, an array of objects whose `minLength` and `maxLength` are strings or numbers and whose duration `minValue` and `maxValue` are numeric strings (reference data sends them as strings) or numbers when present (blank sets no bound); `childResultDefinitions` an array when present, each entry an object whose `code` is a non-blank string, `ruleType` one of `mandatory`, `optional`, `oneOf`, `atleastOneOf` (`childResultCodes` is not read, so not checked); a one-of's child, when present, with its `fixedList`, its `minLength`, `maxLength`, `minValue` and `maxValue` (strings or numbers, read as sent, not as a duration unit's numeric bound), `durationSequence` and duration `children` checked as a prompt choice's are (the top-level `shortCode` is not read: the line's short code is compared against read 6) | no `resultDefinitionId` → a `LINE_FIELD` difference (above) |
 
 ## Failure mapping
 
@@ -87,7 +92,7 @@ listed are not read.
 |---|---|---|---|---|
 | 1 | 503 `AUTHORISATION_UNAVAILABLE` | 502 `DEPENDENCY_FAILED` | 502 `DEPENDENCY_FAILED` | 404 or a missing field: 502 `DEPENDENCY_FAILED` |
 | 2 | 503 `DEPENDENCY_UNAVAILABLE` | 403 `DEPENDENCY_ACCESS_DENIED` | 502 `DEPENDENCY_FAILED` | 400 `COURT_NOT_FOUND` |
-| 3 | 503 | 403 (even for one hearing) | 502 | 400 `HEARING_NOT_FOUND` |
+| 3 | 503 | 403 (even for one hearing) | 502 (a 2xx with no body, a blank body or a JSON `null` included) | 400 `HEARING_NOT_FOUND` (a 404, or no `hearing`) |
 | 4 | 503 | 403 | 502 | no bulk type: 502 |
 | 5 | 503 | 403 | 502 | hearing absent: 400 `HEARING_NOT_BULK_BUSINESS_TYPE`, or 422 `TOO_MANY_RESULTS` when an answer was truncated |
 | 6 | 503 | 403 | 502 | id absent: a `NOT_BULK_RESULT` problem |

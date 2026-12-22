@@ -1,0 +1,106 @@
+{
+  "source": "draft/WDN.json: template and notepad as captured; resultDefinitions as reference data's by-ids answer carries the definition in the CRA-435 reference data patch of 22 Dec 2026",
+  "template": [
+    {
+      "lineId": "10000000-0000-4000-8000-000000000001",
+      "childLineIds": [],
+      "resultDefinitionId": "9cf32c02-3851-4c3b-83c3-f0861cf00a01",
+      "shortCode": "WDN",
+      "resultLabel": "Enforcement warrant withdrawn",
+      "level": "OFFENCE",
+      "category": "F",
+      "nonStandaloneAncillaryResult": false,
+      "prompts": [
+        {
+          "id": "3595a98f-283a-45c5-b2d0-6ce854a2dd81",
+          "promptRef": "reasonForWithdrawingWarrant",
+          "label": "Reason for withdrawing warrant",
+          "value": "Fine paid in full"
+        }
+      ]
+    }
+  ],
+  "resultDefinitions": {
+    "resultDefinitions": [
+      {
+        "id": "9cf32c02-3851-4c3b-83c3-f0861cf00a01",
+        "label": "Enforcement warrant withdrawn",
+        "shortCode": "WDN",
+        "level": "O",
+        "rank": 195800,
+        "isBooleanResult": false,
+        "unpaidWorkExtensionCommunityOrdYro": false,
+        "isAvailableForCourtExtract": true,
+        "financial": "N",
+        "unscheduled": false,
+        "canBeSubjectOfBreach": false,
+        "canBeSubjectOfVariation": false,
+        "isDeemedServed": false,
+        "publishedAsAPrompt": false,
+        "excludedFromResults": false,
+        "alwaysPublished": false,
+        "rollUpPrompts": true,
+        "publishedForNows": false,
+        "lifeDuration": false,
+        "adjournment": "N",
+        "category": "F",
+        "urgent": false,
+        "convicted": "N",
+        "d20": false,
+        "resultDefinitionGroup": "Enforcement,bulkResulting",
+        "cjsCode": "2509",
+        "postHearingCustodyStatus": "A",
+        "jurisdiction": "B",
+        "libraCode": "WDN",
+        "sentToCC": false,
+        "committedToCC": false,
+        "resultTextTemplate": "Enforcement warrant withdrawn. Reason: {reasonForWithdrawingWarrant}.",
+        "terminatesOffenceProceedings": false,
+        "prompts": [
+          {
+            "id": "3595a98f-283a-45c5-b2d0-6ce854a2dd81",
+            "label": "Reason for withdrawing warrant",
+            "resultPromptRule": "mandatory",
+            "type": "TXT",
+            "nameEmail": false,
+            "hidden": false,
+            "associateToReferenceData": false,
+            "sequence": 100,
+            "userGroups": [],
+            "courtExtract": "Y",
+            "financial": "N",
+            "jurisdiction": "B",
+            "min": "1",
+            "max": "4000",
+            "reference": "reasonForWithdrawingWarrant"
+          }
+        ]
+      }
+    ]
+  },
+  "notepad": {
+    "WDN": {
+      "originalText": "wdn",
+      "resultDefinitionId": "9cf32c02-3851-4c3b-83c3-f0861cf00a01",
+      "shortCode": "wdn",
+      "resultLevel": "O",
+      "label": "Enforcement warrant withdrawn",
+      "resultDefinitionGroup": "Enforcement,bulkResulting",
+      "category": "F",
+      "nonStandaloneAncillaryResult": false,
+      "promptChoices": [
+        {
+          "code": "3595a98f-283a-45c5-b2d0-6ce854a2dd81",
+          "promptRef": "reasonForWithdrawingWarrant",
+          "label": "Reason for withdrawing warrant",
+          "type": "TXT",
+          "required": true,
+          "hidden": false,
+          "minLength": "1",
+          "maxLength": "4000"
+        }
+      ],
+      "unscheduled": false
+    }
+  }
+}

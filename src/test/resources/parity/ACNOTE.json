@@ -1,0 +1,240 @@
+{
+  "source": "draft/ACNOTE.json: template and notepad as captured; resultDefinitions as reference data's by-ids answer carries the definition in the CRA-435 reference data patch of 22 Dec 2026",
+  "template": [
+    {
+      "lineId": "10000000-0000-4000-8000-000000000001",
+      "childLineIds": [],
+      "resultDefinitionId": "4a2a7a63-c5cb-4285-947e-5e7ec35d44c5",
+      "shortCode": "ACNOTE",
+      "resultLabel": "Account note",
+      "level": "OFFENCE",
+      "category": "A",
+      "nonStandaloneAncillaryResult": false,
+      "prompts": [
+        {
+          "id": "4234cbf6-ab25-44c3-a7ba-5c84840e488b",
+          "promptRef": "accountNoteLine1",
+          "label": "Account note line1",
+          "value": "Payment plan agreed at court"
+        }
+      ]
+    }
+  ],
+  "resultDefinitions": {
+    "resultDefinitions": [
+      {
+        "id": "4a2a7a63-c5cb-4285-947e-5e7ec35d44c5",
+        "label": "Account note",
+        "shortCode": "ACNOTE",
+        "level": "O",
+        "rank": 4200,
+        "isBooleanResult": false,
+        "unpaidWorkExtensionCommunityOrdYro": false,
+        "isAvailableForCourtExtract": true,
+        "financial": "N",
+        "unscheduled": false,
+        "canBeSubjectOfBreach": false,
+        "canBeSubjectOfVariation": false,
+        "isDeemedServed": false,
+        "publishedAsAPrompt": false,
+        "excludedFromResults": false,
+        "alwaysPublished": true,
+        "rollUpPrompts": false,
+        "publishedForNows": false,
+        "lifeDuration": false,
+        "adjournment": "N",
+        "category": "A",
+        "urgent": false,
+        "convicted": "N",
+        "d20": false,
+        "resultDefinitionGroup": "bulkResulting",
+        "postHearingCustodyStatus": "A",
+        "jurisdiction": "B",
+        "libraCode": "ACNOTE",
+        "sentToCC": false,
+        "committedToCC": false,
+        "resultTextTemplate": "Account note: {accountNoteLine1}[, {accountNoteLine2}][, {accountNoteLine3}][, {accountNoteLine4}][, {accountNoteLine5}][, {accountNoteLine6}]",
+        "terminatesOffenceProceedings": false,
+        "prompts": [
+          {
+            "id": "4234cbf6-ab25-44c3-a7ba-5c84840e488b",
+            "label": "Account note line1",
+            "resultPromptRule": "mandatory",
+            "type": "TXT",
+            "nameEmail": false,
+            "hidden": false,
+            "associateToReferenceData": false,
+            "sequence": 100,
+            "userGroups": [],
+            "courtExtract": "N",
+            "financial": "N",
+            "jurisdiction": "B",
+            "min": "1",
+            "max": "28",
+            "reference": "accountNoteLine1"
+          },
+          {
+            "id": "c881af6e-d93b-458e-96e7-ac7750215784",
+            "label": "Account note line 2",
+            "resultPromptRule": "optional",
+            "type": "TXT",
+            "nameEmail": false,
+            "hidden": false,
+            "associateToReferenceData": false,
+            "sequence": 200,
+            "userGroups": [],
+            "courtExtract": "N",
+            "financial": "N",
+            "jurisdiction": "B",
+            "min": "1",
+            "max": "28",
+            "reference": "accountNoteLine2"
+          },
+          {
+            "id": "a2b8b08c-9ced-4797-9924-19d1fe21a873",
+            "label": "Account note line 3",
+            "resultPromptRule": "optional",
+            "type": "TXT",
+            "nameEmail": false,
+            "hidden": false,
+            "associateToReferenceData": false,
+            "sequence": 300,
+            "userGroups": [],
+            "courtExtract": "N",
+            "financial": "N",
+            "jurisdiction": "B",
+            "min": "1",
+            "max": "28",
+            "reference": "accountNoteLine3"
+          },
+          {
+            "id": "baa49cda-9b6d-4736-b0a3-98c16fa38f2b",
+            "label": "Account note line 4",
+            "resultPromptRule": "optional",
+            "type": "TXT",
+            "nameEmail": false,
+            "hidden": false,
+            "associateToReferenceData": false,
+            "sequence": 400,
+            "userGroups": [],
+            "courtExtract": "N",
+            "financial": "N",
+            "jurisdiction": "B",
+            "min": "1",
+            "max": "28",
+            "reference": "accountNoteLine4"
+          },
+          {
+            "id": "1a9729dd-45f5-464c-8611-8ba1cd504f90",
+            "label": "Account note line 5",
+            "resultPromptRule": "optional",
+            "type": "TXT",
+            "nameEmail": false,
+            "hidden": false,
+            "associateToReferenceData": false,
+            "sequence": 500,
+            "userGroups": [],
+            "courtExtract": "N",
+            "financial": "N",
+            "jurisdiction": "B",
+            "min": "1",
+            "max": "28",
+            "reference": "accountNoteLine5"
+          },
+          {
+            "id": "6b6c846e-8642-4aff-8f24-39e24e68b985",
+            "label": "Account note line 6",
+            "resultPromptRule": "optional",
+            "type": "TXT",
+            "nameEmail": false,
+            "hidden": false,
+            "associateToReferenceData": false,
+            "sequence": 600,
+            "userGroups": [],
+            "courtExtract": "N",
+            "financial": "N",
+            "jurisdiction": "B",
+            "min": "1",
+            "max": "28",
+            "reference": "accountNoteLine6"
+          }
+        ]
+      }
+    ]
+  },
+  "notepad": {
+    "ACNOTE": {
+      "originalText": "acnote",
+      "resultDefinitionId": "4a2a7a63-c5cb-4285-947e-5e7ec35d44c5",
+      "shortCode": "acnote",
+      "resultLevel": "O",
+      "label": "Account note",
+      "resultDefinitionGroup": "bulkResulting",
+      "category": "A",
+      "nonStandaloneAncillaryResult": false,
+      "promptChoices": [
+        {
+          "code": "4234cbf6-ab25-44c3-a7ba-5c84840e488b",
+          "promptRef": "accountNoteLine1",
+          "label": "Account note line1",
+          "type": "TXT",
+          "required": true,
+          "hidden": false,
+          "minLength": "1",
+          "maxLength": "28"
+        },
+        {
+          "code": "c881af6e-d93b-458e-96e7-ac7750215784",
+          "promptRef": "accountNoteLine2",
+          "label": "Account note line 2",
+          "type": "TXT",
+          "required": false,
+          "hidden": false,
+          "minLength": "1",
+          "maxLength": "28"
+        },
+        {
+          "code": "a2b8b08c-9ced-4797-9924-19d1fe21a873",
+          "promptRef": "accountNoteLine3",
+          "label": "Account note line 3",
+          "type": "TXT",
+          "required": false,
+          "hidden": false,
+          "minLength": "1",
+          "maxLength": "28"
+        },
+        {
+          "code": "baa49cda-9b6d-4736-b0a3-98c16fa38f2b",
+          "promptRef": "accountNoteLine4",
+          "label": "Account note line 4",
+          "type": "TXT",
+          "required": false,
+          "hidden": false,
+          "minLength": "1",
+          "maxLength": "28"
+        },
+        {
+          "code": "1a9729dd-45f5-464c-8611-8ba1cd504f90",
+          "promptRef": "accountNoteLine5",
+          "label": "Account note line 5",
+          "type": "TXT",
+          "required": false,
+          "hidden": false,
+          "minLength": "1",
+          "maxLength": "28"
+        },
+        {
+          "code": "6b6c846e-8642-4aff-8f24-39e24e68b985",
+          "promptRef": "accountNoteLine6",
+          "label": "Account note line 6",
+          "type": "TXT",
+          "required": false,
+          "hidden": false,
+          "minLength": "1",
+          "maxLength": "28"
+        }
+      ],
+      "unscheduled": false
+    }
+  }
+}

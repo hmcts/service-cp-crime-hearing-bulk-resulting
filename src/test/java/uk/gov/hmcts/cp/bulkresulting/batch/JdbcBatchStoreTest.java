@@ -34,5 +34,7 @@ class JdbcBatchStoreTest {
                 List.of(UUID.randomUUID())), UUID.randomUUID(), "hash", new SubmitterProfile(UUID.randomUUID(), "A", "B"),
                 TemplateValidationMode.ENFORCE, null, Map.of())))
                 .isInstanceOf(BatchStoreUnavailableException.class);
+        assertThatThrownBy(() -> store.batch(bulkId)).isInstanceOf(BatchStoreUnavailableException.class);
+        assertThatThrownBy(() -> store.atCourt(UUID.randomUUID(), 30)).isInstanceOf(BatchStoreUnavailableException.class);
     }
 }

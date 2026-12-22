@@ -2,6 +2,7 @@ package uk.gov.hmcts.cp.bulkresulting.submit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -14,7 +15,8 @@ class TelemetryReferenceTest {
     private static final UUID SUBMITTER = UUID.randomUUID();
     private static final UUID DEFENDANT = UUID.randomUUID();
     private static final List<HearingFacts> HEARINGS = List.of(
-            new HearingFacts(UUID.randomUUID(), List.of(UUID.randomUUID()), Set.of(DEFENDANT)));
+            new HearingFacts(UUID.randomUUID(), UUID.randomUUID(), List.of(LocalDate.of(2026, 12, 1)),
+                    List.of(UUID.randomUUID()), Set.of(DEFENDANT)));
 
     @Test
     void decide_with_an_unrelated_bulk_id_should_withhold_nothing() {

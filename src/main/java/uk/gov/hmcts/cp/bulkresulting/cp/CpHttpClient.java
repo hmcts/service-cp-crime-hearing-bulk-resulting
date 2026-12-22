@@ -131,7 +131,7 @@ public class CpHttpClient {
      */
     public Optional<JsonNode> getJson(final String dependency, final URI uri, final String accept,
                                       final CallerContext caller) {
-        return get(dependency, uri, accept, caller, false);
+        return get(dependency, uri, accept, caller, Absence.NEVER);
     }
 
     /**
@@ -147,15 +147,42 @@ public class CpHttpClient {
      */
     public Optional<JsonNode> getJsonOrAbsent(final String dependency, final URI uri, final String accept,
                                               final CallerContext caller) {
-        return get(dependency, uri, accept, caller, true);
+        return get(dependency, uri, accept, caller, Absence.NOT_FOUND_OR_NO_BODY);
+    }
+
+    /**
+     * GETs a JSON document that only a 404 can make absent: a 2xx with no body, a blank body or a JSON
+     * {@code null} is not an answer this read can use, so it fails as a bad response (502), never as
+     * absent.
+     *
+     * @param dependency the dependency's short name, used in logs and errors
+     * @param uri        the full URI
+     * @param accept     the vendor media type to accept
+     * @param caller     the calling user
+     * @return the body, or empty for a 404
+     * @throws CpDependencyException when no usable answer arrives
+     */
+    public Optional<JsonNode> getJsonOrNotFound(final String dependency, final URI uri, final String accept,
+                                                final CallerContext caller) {
+        return get(dependency, uri, accept, caller, Absence.NOT_FOUND_ONLY);
+    }
+
+    /** What an empty result stands for. */
+    private enum Absence {
+        /** A 404 is a failure; a 2xx with no body is empty. */
+        NEVER,
+        /** A 404 or a 2xx with no body is empty. */
+        NOT_FOUND_OR_NO_BODY,
+        /** Only a 404 is empty; a 2xx with no body is a bad response. */
+        NOT_FOUND_ONLY
     }
 
     private Optional<JsonNode> get(final String dependency, final URI uri, final String accept,
-                                   final CallerContext caller, final boolean absentOnNotFound) {
+                                   final CallerContext caller, final Absence absence) {
         Duration backoff = initialBackoff;
         Attempt outcome = null;
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-            outcome = tryOnce(dependency, uri, accept, caller, absentOnNotFound);
+            outcome = tryOnce(dependency, uri, accept, caller, absence);
             if (!(outcome instanceof Attempt.Retryable retryable) || attempt == maxAttempts) {
                 break;
             }
@@ -193,13 +220,13 @@ public class CpHttpClient {
     }
 
     private Attempt tryOnce(final String dependency, final URI uri, final String accept,
-                            final CallerContext caller, final boolean absentOnNotFound) {
+                            final CallerContext caller, final Absence absence) {
         Attempt attempt;
         try {
             attempt = restClient.get().uri(uri)
                     .header("Accept", accept)
                     .headers(withCaller(caller))
-                    .exchange((request, response) -> classify(dependency, absentOnNotFound,
+                    .exchange((request, response) -> classify(dependency, absence,
                             response.getStatusCode().value(),
                             response.getHeaders().getFirst(RETRY_AFTER),
                             response.getBody()), true);
@@ -217,12 +244,12 @@ public class CpHttpClient {
         };
     }
 
-    private static Attempt classify(final String dependency, final boolean absentOnNotFound, final int status,
+    private static Attempt classify(final String dependency, final Absence absence, final int status,
                                     final String retryAfter, final InputStream body) throws IOException {
         final Attempt attempt;
         if (status >= HTTP_OK && status < HTTP_MULTIPLE_CHOICES) {
-            attempt = parse(dependency, status, body);
-        } else if (absentOnNotFound && status == HTTP_NOT_FOUND) {
+            attempt = parse(dependency, status, body, absence == Absence.NOT_FOUND_ONLY);
+        } else if (absence != Absence.NEVER && status == HTTP_NOT_FOUND) {
             attempt = new Attempt.Success(Optional.empty());
         } else if (isRetryable(status)) {
             attempt = new Attempt.Retryable(status, retryAfterSeconds(retryAfter));
@@ -236,21 +263,22 @@ public class CpHttpClient {
         return attempt;
     }
 
-    private static Attempt parse(final String dependency, final int status, final InputStream body)
-            throws IOException {
+    private static Attempt parse(final String dependency, final int status, final InputStream body,
+                                 final boolean bodyRequired) throws IOException {
         Attempt attempt;
         final byte[] bytes = body.readAllBytes();
-        if (bytes.length == 0) {
-            attempt = new Attempt.Success(Optional.empty());
-        } else {
-            try {
-                final JsonNode tree = MAPPER.readTree(bytes);
-                attempt = new Attempt.Success(tree == null || tree.isMissingNode() || tree.isNull()
-                        ? Optional.empty() : Optional.of(tree));
-            } catch (final JacksonException unreadable) {
+        try {
+            final Optional<JsonNode> read = bytes.length == 0 ? Optional.empty()
+                    : Optional.ofNullable(MAPPER.readTree(bytes)).filter(tree -> !tree.isMissingNode() && !tree.isNull());
+            if (bodyRequired && read.isEmpty()) {
                 attempt = new Attempt.Failed(CpDependencyException.Kind.BAD_RESPONSE, status,
-                        dependency + " answered with a body that is not JSON");
+                        dependency + " answered with no body, a blank body or a JSON null");
+            } else {
+                attempt = new Attempt.Success(read);
             }
+        } catch (final JacksonException unreadable) {
+            attempt = new Attempt.Failed(CpDependencyException.Kind.BAD_RESPONSE, status,
+                    dependency + " answered with a body that is not JSON");
         }
         return attempt;
     }

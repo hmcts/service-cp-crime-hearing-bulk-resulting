@@ -29,8 +29,9 @@ public record BulkResultingProperties(@Valid @NotNull Cp cp, @Valid @NotNull Sea
      *                stores nothing. False until the court consistency and template checks are built
      *                (constitution Principle VI)
      * @param take    the take's transaction bounds
+     * @param reads   the batch reads' transaction bounds
      */
-    public record Submit(boolean enabled, @Valid @NotNull Take take) {
+    public record Submit(boolean enabled, @Valid @NotNull Take take, @Valid @NotNull Reads reads) {
     }
 
     /**
@@ -41,6 +42,17 @@ public record BulkResultingProperties(@Valid @NotNull Cp cp, @Valid @NotNull Sea
      * @param idleTimeout      PostgreSQL {@code idle_in_transaction_session_timeout}
      */
     public record Take(@NotBlank String lockTimeout, @NotBlank String statementTimeout, @NotBlank String idleTimeout) {
+    }
+
+    /**
+     * The batch reads' transaction bounds, {@code bulkresulting.submit.reads.*}: the batch, its rows and the
+     * batches at a court, the replay read and the read back after an uncertain commit (user decision,
+     * 22 Dec 2026).
+     *
+     * @param statementTimeout PostgreSQL {@code statement_timeout}
+     * @param idleTimeout      PostgreSQL {@code idle_in_transaction_session_timeout}
+     */
+    public record Reads(@NotBlank String statementTimeout, @NotBlank String idleTimeout) {
     }
 
     /**
