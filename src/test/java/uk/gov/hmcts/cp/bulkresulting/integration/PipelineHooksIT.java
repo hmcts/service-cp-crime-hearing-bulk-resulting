@@ -286,6 +286,18 @@ class PipelineHooksIT {
         }
 
         @Test
+        void a_finish_to_any_outcome_whose_status_is_success_should_be_refused_with_nothing_written() {
+            PipelineRows.row(jdbc, first, "PENDING", null, "");
+            final PipelineRow row = claimOnly(first);
+
+            assertThatThrownBy(() -> rows.finish(row, row.rowVersion(), new FinalOutcome("SUCCESS", "PARTLY_SHARED"),
+                    null)).as("SUCCESS with a code").isInstanceOf(IllegalArgumentException.class);
+
+            assertThat(PipelineRows.read(jdbc, first)).containsEntry("status", "IN_PROGRESS");
+            assertThat(recording.named("finalMove")).isEmpty();
+        }
+
+        @Test
         void a_lost_final_move_should_report_nothing() {
             PipelineRows.row(jdbc, first, "PENDING", null, "");
             final PipelineRow row = claimOnly(first);
