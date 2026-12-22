@@ -10,6 +10,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import uk.gov.hmcts.cp.bulkresulting.search.BoundedParallel;
 import uk.gov.hmcts.cp.bulkresulting.search.TooManyResultsException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BulkBusinessTypes;
@@ -40,12 +42,18 @@ import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
  *
  * <p>Every submit that reaches this service, accepted or refused, is reported once to the
  * {@link SubmitObserver} after its answer is decided and before it is written, and the answer is
- * passed on unchanged (plan, Logging); the service writes no summary line of its own. An observer
- * that throws on a refusal is attached to the refusal as suppressed and the refusal is passed on; one
- * that throws after an accepted take is passed on, never swallowed (the port forbids throwing, and a
- * resend with the same {@code bulkId} replays the recorded answer).</p>
+ * passed on unchanged (plan, Logging); the service writes no summary line of its own. A submit refused
+ * at the request step before it reached this service is reported once through
+ * {@link #requestRefused(int)}. An observer that throws on a refusal is attached to the refusal as
+ * suppressed and the refusal is passed on. One that throws after an accepted take, or on a request-step
+ * refusal, is caught and logged as a warning naming its exception class only, and the answer is
+ * unchanged: after a take the stored 202 is answered, since the batch and its rows are committed and
+ * the contract's resend guidance covers 503 only (user decision, 22 Dec 2026).</p>
  */
 public class StoredBatchSubmissionService implements BatchSubmissionService {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(StoredBatchSubmissionService.class);
+    private static final String INVALID_REQUEST = "INVALID_REQUEST";
 
     private static final String HEARING_NOT_BULK_BUSINESS_TYPE = "HEARING_NOT_BULK_BUSINESS_TYPE";
     /** The bulk business types are reference data's (002's port), named as its adapter names itself. */
@@ -139,9 +147,35 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
             }
             throw refusal;
         }
-        observer.submitFinished(progress.summary(SubmitSummary.ACCEPTED, submission, accepted.takenCount(),
+        tell(progress.summary(SubmitSummary.ACCEPTED, submission, accepted.takenCount(),
                 accepted.notTakenHearingIds().size(), started));
         return accepted;
+    }
+
+    /**
+     * Reports a submit refused at the request step before it reached {@link #submit}: outcome
+     * {@code INVALID_REQUEST}, no court, date or reference, no calls and no elapsed time.
+     *
+     * @param requested the hearing ids the request named, or 0 when the body could not be read
+     */
+    @Override
+    public void requestRefused(final int requested) {
+        tell(new SubmitSummary(INVALID_REQUEST, null, null, null, null, requested, 0, 0, Map.of(), Duration.ZERO));
+    }
+
+    /**
+     * Tells the observer, which must not throw; one that does never changes the answer. Only its
+     * exception class is logged: its message could carry what the summary withholds.
+     */
+    // Catches any failure of an observer breaking the port's contract, so that the answer stands.
+    @SuppressWarnings("PMD.AvoidCatchingGenericException")
+    private void tell(final SubmitSummary summary) {
+        try {
+            observer.submitFinished(summary);
+        } catch (final RuntimeException observerFailure) {
+            LOGGER.warn("The submit observer failed ({}); the answer is unchanged",
+                    observerFailure.getClass().getName());
+        }
     }
 
     private SubmitResult.Accepted decide(final CallerContext caller, final Submission submission,
