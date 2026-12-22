@@ -1095,6 +1095,22 @@ class NotepadDefinitionsClientTest {
         }
 
         @Test
+        void a_one_ofs_childs_value_bounds_should_be_read_as_sent_like_a_prompt_choices() {
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
+                    + ROOM_PROMPT + "\", \"promptRef\": \"reason\", \"type\": \"ONEOF\", \"minValue\": \"today\","
+                    + " \"children\": [{\"code\": \"C1\", \"promptRef\": \"refDate\", \"label\": \"Date\","
+                    + " \"type\": \"DATE\", \"minValue\": \"today\", \"maxValue\": 20991231}]}]}"));
+
+            final NotepadDefinition.PromptChoice choice = submitRead().promptChoices().getFirst();
+
+            assertThat(choice.minValue()).isEqualTo("today");
+            assertThat(choice.children()).singleElement().satisfies(child -> {
+                assertThat(child.minValue()).isEqualTo("today");
+                assertThat(child.maxValue()).isEqualTo("20991231");
+            });
+        }
+
+        @Test
         void the_parts_of_a_name_and_address_should_carry_no_one_of_fields() {
             answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
                     + ADDRESS_PROMPT + "\", \"promptRef\": \"addr\", \"type\": \"NAMEADDRESS\", \"children\": ["
