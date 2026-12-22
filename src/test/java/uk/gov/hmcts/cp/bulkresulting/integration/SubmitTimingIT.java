@@ -46,7 +46,9 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
  * most 10 hearing reads and at most 10 notepad reads are under way at once
  * ({@code bulkresulting.cp.parallelism}), and that the {@code POST /batches} call alone is answered within
  * {@link #MAX_SUBMIT_MILLIS}. Hearing reads are delayed 100 ms each, so reading the 100 hearings one at a time
- * would take 10 s or more and fail that check. The 10-second p95 itself is measured in performance testing.
+ * would take 10 s or more and fail that check. An untimed warm-up submit through the same context, refused
+ * before the take, comes first, so the timed one does not measure a cold start. The 10-second p95 itself is
+ * measured in performance testing.
  * The reads under way are counted by a WireMock listener from the moment a request arrives until its
  * answer is complete, so the fixed delay is inside the count. Every fixture is synthetic.
  */
@@ -139,6 +141,11 @@ class SubmitTimingIT {
         int highest() {
             return peak.get();
         }
+
+        /** Forgets the highest count so far, leaving the requests under way counted. */
+        void resetHighest() {
+            peak.set(0);
+        }
     }
 
     @BeforeAll
@@ -210,28 +217,55 @@ class SubmitTimingIT {
     }
 
     private static String body(final UUID bulkId) {
+        return body(bulkId, shortCode(1));
+    }
+
+    /** The submit's body, its first line sent under {@code firstShortCode}. */
+    private static String body(final UUID bulkId, final String firstShortCode) {
         final String ids = String.join(",", IntStream.rangeClosed(1, HEARINGS)
                 .mapToObj(n -> "\"" + hearing(n) + "\"").toList());
         final String lines = String.join(",", IntStream.rangeClosed(1, SHORT_CODES).mapToObj(n -> """
                 {"lineId": "44444444-4444-4444-8444-%012d", "childLineIds": [], "resultDefinitionId": "%s",
                  "shortCode": "%s", "resultLabel": "Synthetic result %d", "level": "OFFENCE", "category": "F",
-                 "prompts": []}""".formatted(n, definition(n), shortCode(n), n)).toList());
+                 "prompts": []}""".formatted(n, definition(n), n == 1 ? firstShortCode : shortCode(n), n)).toList());
         return """
                 {"bulkId": "%s", "courtCentreId": "%s", "hearingDate": "%s", "hearingIds": [%s],
                  "template": [%s], "attendanceType": "IN_PERSON"}""".formatted(bulkId, COURT, DAY, ids, lines);
+    }
+
+    private HttpRequest post(final String body) {
+        return HttpRequest.newBuilder(URI.create(baseUrl(port) + "/bulkresulting/batches"))
+                .header("CJSCPPUID", USER)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+    }
+
+    /**
+     * An untimed submit through the same context first, so the timed one does not measure a cold start: the
+     * same 100 hearings, its first line sent as {@code AECB}, so it runs the reads up to read 1 and is answered
+     * 400 {@code AECB_NOT_SUPPORTED} without taking a hearing. The request log and the highest counts are then
+     * reset, so the call-count and in-flight assertions see the timed submit alone.
+     */
+    private void warmUp() throws Exception {
+        final long started = System.nanoTime();
+        final HttpResponse<String> warmUp = http.send(post(body(UUID.randomUUID(), "AECB")),
+                HttpResponse.BodyHandlers.ofString());
+        LOG.info("SubmitTimingIT warm_up_ms={}", (System.nanoTime() - started) / 1_000_000);
+        assertThat(warmUp.statusCode()).as(warmUp.body()).isEqualTo(400);
+        assertThat(MAPPER.readTree(warmUp.body()).get("code").asString()).isEqualTo("AECB_NOT_SUPPORTED");
+        WIREMOCK.resetRequests();
+        HEARING_READS.resetHighest();
+        NOTEPAD_READS.resetHighest();
     }
 
     @Test
     void a_100_hearing_submit_should_read_each_dependency_once_and_at_most_10_reads_of_a_kind_at_once()
             throws Exception {
         stubEveryRead();
-        WIREMOCK.resetRequests();
+        warmUp();
         final UUID bulkId = UUID.randomUUID();
-        final HttpRequest submit = HttpRequest.newBuilder(URI.create(baseUrl(port) + "/bulkresulting/batches"))
-                .header("CJSCPPUID", USER)
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body(bulkId)))
-                .build();
+        final HttpRequest submit = post(body(bulkId));
 
         final long started = System.nanoTime();
         final HttpResponse<String> response = http.send(submit, HttpResponse.BodyHandlers.ofString());
