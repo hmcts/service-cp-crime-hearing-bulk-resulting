@@ -1,5 +1,6 @@
 package uk.gov.hmcts.cp.bulkresulting.web;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -13,6 +14,8 @@ import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchSubmitted;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchReads;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchSubmissionService;
+import uk.gov.hmcts.cp.bulkresulting.submit.Submission;
+import uk.gov.hmcts.cp.bulkresulting.submit.SubmitRequestRefusedException;
 
 /**
  * {@code POST /batches} (003 FR-001). With {@code bulkresulting.submit.enabled}
@@ -23,6 +26,10 @@ import uk.gov.hmcts.cp.bulkresulting.submit.BatchSubmissionService;
  * this feature is on {@code main} and its final gate has passed; its default stays false (constitution
  * Principle VI). Either way a submit needs the "Bulk resulting for Enforcement" permission
  * ({@code acl/bulkresulting-rules.drl}).
+ *
+ * <p>A submit the request mapping refuses (a missing {@code bulkId}, court centre or hearing date) is
+ * reported once to the submit through {@link BatchSubmissionService#requestRefused(int)} and the refusal
+ * is passed on; a refusal from the submit itself is reported by the submit.</p>
  *
  * <p>{@code GET /batches/{bulkId}} and {@code GET /batches} (003 FR-026 to FR-028) read the batch store
  * only, for support: no Common Platform call, no placement limit, no defendant data. They are admitted by
@@ -52,8 +59,26 @@ public class BatchesController implements BatchesApi {
     public ResponseEntity<BatchSubmitted> submitBatch(final String CJSCPPUID, final BatchSubmission batchSubmission,
                                                       final String CPPCLIENTCORRELATIONID) {
         final CallerContext caller = new CallerContext(CJSCPPUID, Optional.ofNullable(CPPCLIENTCORRELATIONID));
+        final Submission submission;
+        try {
+            submission = BatchModelMapper.toSubmission(batchSubmission);
+        } catch (final SubmitRequestRefusedException refused) {
+            // Refused at the request step, before the submit: reported once here, then answered as usual.
+            submissionService.requestRefused(requested(batchSubmission.getHearingIds()));
+            throw refused;
+        }
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(BatchModelMapper.toSubmitted(
-                submissionService.submit(caller, BatchModelMapper.toSubmission(batchSubmission))));
+                submissionService.submit(caller, submission)));
+    }
+
+    /**
+     * The hearing ids a request named, for the summary of a request-step refusal.
+     *
+     * @param hearingIds the bound hearing ids, or null
+     * @return their count, or 0
+     */
+    /* default */ static int requested(final List<UUID> hearingIds) {
+        return hearingIds == null ? 0 : hearingIds.size();
     }
 
     @Override

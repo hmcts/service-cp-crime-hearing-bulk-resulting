@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchSubmission;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateCheck;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateProblem;
 import uk.gov.hmcts.cp.bulkresulting.search.BusinessTypeNotAllowedException;
@@ -49,6 +50,7 @@ public class ProblemDetailsHandler {
     private static final String HEARING_IDS = "hearingIds";
     private static final String INVALID_REQUEST = "INVALID_REQUEST";
     private static final String POST = "POST";
+    private static final String BATCHES = "/batches";
 
     private final BatchSubmissionService submissions;
 
@@ -97,9 +99,11 @@ public class ProblemDetailsHandler {
     /**
      * A parameter that is missing or of the wrong type: a malformed path variable (the {@code bulkId} of
      * {@code GET /batches/{bulkId}}) is {@code INVALID_REQUEST}, a query parameter {@code INVALID_FILTER}
-     * (003 FR-026, FR-027).
+     * (003 FR-026, FR-027). On {@code POST /batches} it is a body the contract refuses, and the submit is
+     * told once.
      *
      * @param exception the failure
+     * @param request   the request
      * @return 400
      */
     @ExceptionHandler({MissingServletRequestParameterException.class, MethodArgumentTypeMismatchException.class,
@@ -107,6 +111,7 @@ public class ProblemDetailsHandler {
     public ProblemDetail badParameter(final Exception exception, final HttpServletRequest request) {
         final ProblemDetail problem;
         if (POST.equals(request.getMethod())) {
+            reportIfSubmit(request, exception);
             problem = invalidRequest("The request body is not in the contract's schema");
         } else if (exception instanceof MethodArgumentTypeMismatchException mismatch
                 && mismatch.getParameter().hasParameterAnnotation(PathVariable.class)) {
@@ -119,13 +124,15 @@ public class ProblemDetailsHandler {
 
     /**
      * A request body that is missing, unreadable, carries an undeclared property or fails the
-     * contract's constraints (003 FR-002).
+     * contract's constraints (003 FR-002). On {@code POST /batches} the submit is told once.
      *
      * @param exception the failure
+     * @param request   the request
      * @return 400 {@code INVALID_REQUEST}
      */
     @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentNotValidException.class})
     public ProblemDetail unreadableBody(final Exception exception, final HttpServletRequest request) {
+        reportIfSubmit(request, exception);
         return invalidRequest("The request body is missing, unreadable or not in the contract's schema");
     }
 
@@ -298,6 +305,27 @@ public class ProblemDetailsHandler {
         };
         problem.setProperty("dependency", exception.getDependency());
         return problem;
+    }
+
+    /**
+     * Tells the submit of a {@code POST /batches} refused at the request step, before it reached the
+     * controller (003 plan, Logging): once, with the hearing ids the bound body named, or 0 when the body
+     * could not be read. Any other route is not a submit and is not reported.
+     */
+    private void reportIfSubmit(final HttpServletRequest request, final Exception exception) {
+        final String path = request.getRequestURI().substring(request.getContextPath().length());
+        if (POST.equals(request.getMethod()) && BATCHES.equals(path)) {
+            submissions.requestRefused(requested(exception));
+        }
+    }
+
+    private static int requested(final Exception exception) {
+        int requested = 0;
+        if (exception instanceof MethodArgumentNotValidException invalid
+                && invalid.getTarget() instanceof BatchSubmission body) {
+            requested = BatchesController.requested(body.getHearingIds());
+        }
+        return requested;
     }
 
     private static ProblemDetail invalidRequest(final String detail) {
