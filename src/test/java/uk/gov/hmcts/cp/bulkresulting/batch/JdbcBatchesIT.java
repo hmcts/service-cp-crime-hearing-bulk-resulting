@@ -112,6 +112,28 @@ class JdbcBatchesIT {
         assertThat(batches.shareBatch(BULK)).isEqualTo(new ShareBatch(template, CLERK));
     }
 
+    @Test
+    @DisplayName("003's replay read gives back the telemetry reference kept with the batch, or none (FR-033a)")
+    void the_replay_read_should_give_back_the_reference_kept_with_the_batch() {
+        final JdbcBatchStore store = new JdbcBatchStore(jdbcClient, new TransactionTemplate(transactionManager),
+                new JdbcBatchStore.Timeouts("2s", "5s", "5s"));
+        final UUID withheld = PipelineRows.USER;
+        final UUID kept = UUID.fromString("40000000-0000-4000-8000-000000000001");
+        final UUID plain = UUID.fromString("40000000-0000-4000-8000-000000000002");
+        final SubmitterProfile clerk = new SubmitterProfile(CLERK.userId(), CLERK.firstName(), CLERK.lastName());
+        store.take(new NewBatch(new Submission(withheld, UUID.fromString("11111111-1111-4111-8111-111111111111"),
+                ORDERED, List.of(UUID.fromString("50000000-0000-4000-8000-000000000001")), List.of(),
+                AttendanceType.IN_PERSON), PipelineRows.USER, "hash", clerk, TemplateValidationMode.ENFORCE, kept,
+                Map.of()));
+        store.take(new NewBatch(new Submission(plain, UUID.fromString("11111111-1111-4111-8111-111111111111"),
+                ORDERED, List.of(UUID.fromString("50000000-0000-4000-8000-000000000002")), List.of(),
+                AttendanceType.IN_PERSON), PipelineRows.USER, "hash", clerk, TemplateValidationMode.ENFORCE, null,
+                Map.of()));
+
+        assertThat(store.find(withheld)).hasValueSatisfying(batch -> assertThat(batch.batchRef()).isEqualTo(kept));
+        assertThat(store.find(plain)).hasValueSatisfying(batch -> assertThat(batch.batchRef()).isNull());
+    }
+
     @ParameterizedTest(name = "{0}")
     @ValueSource(strings = {"WDN", "NBWT", "BWTD", "BWTU", "TEXT", "ACNOTE"})
     @DisplayName("Each golden file's stored template, read through the store, gives its golden share body")
