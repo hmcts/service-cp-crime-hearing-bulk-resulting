@@ -1216,7 +1216,10 @@ fixtures only; nothing is changed on STE-42.
   `requested=unknown` for parameter-level refusals is built (T070, T071); the 5 s statement limit
   also on the replay read is kept (T050). Green for T060 to T072 (the nine changed test classes,
   `-Dtest.noFailFast=true`, JDK 25): 360 tests, 0 failed (18 failed at `5ad9993`);
-  `SubmitTimingIT elapsed_ms=1464`
+  `SubmitTimingIT elapsed_ms=1464`. Full `./gradlew clean` then `./gradlew build --parallel
+  -Dtest.noFailFast=true` at `7db65b0` (JDK 25, five test forks from the same local init script):
+  BUILD SUCCESSFUL; 2,536 tests, 0 failed, 0 skipped; Checkstyle (main and test), PMD (main and test)
+  and the JaCoCo gate green; `SubmitTimingIT elapsed_ms=1404` (`7db65b0`)
 
 ## Dependencies and execution order
 
