@@ -48,7 +48,11 @@
           "code": "3595a98f-283a-45c5-b2d0-6ce854a2dd81",
           "promptRef": "reasonForWithdrawingWarrant",
           "label": "Reason for withdrawing warrant",
-          "type": "TXT"
+          "type": "TXT",
+          "required": true,
+          "hidden": false,
+          "minLength": "1",
+          "maxLength": "4000"
         }
       ],
       "unscheduled": false

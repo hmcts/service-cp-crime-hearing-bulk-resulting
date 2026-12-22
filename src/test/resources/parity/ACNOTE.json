@@ -48,37 +48,61 @@
           "code": "4234cbf6-ab25-44c3-a7ba-5c84840e488b",
           "promptRef": "accountNoteLine1",
           "label": "Account note line1",
-          "type": "TXT"
+          "type": "TXT",
+          "required": true,
+          "hidden": false,
+          "minLength": "1",
+          "maxLength": "28"
         },
         {
           "code": "c881af6e-d93b-458e-96e7-ac7750215784",
           "promptRef": "accountNoteLine2",
           "label": "Account note line 2",
-          "type": "TXT"
+          "type": "TXT",
+          "required": false,
+          "hidden": false,
+          "minLength": "1",
+          "maxLength": "28"
         },
         {
           "code": "a2b8b08c-9ced-4797-9924-19d1fe21a873",
           "promptRef": "accountNoteLine3",
           "label": "Account note line 3",
-          "type": "TXT"
+          "type": "TXT",
+          "required": false,
+          "hidden": false,
+          "minLength": "1",
+          "maxLength": "28"
         },
         {
           "code": "baa49cda-9b6d-4736-b0a3-98c16fa38f2b",
           "promptRef": "accountNoteLine4",
           "label": "Account note line 4",
-          "type": "TXT"
+          "type": "TXT",
+          "required": false,
+          "hidden": false,
+          "minLength": "1",
+          "maxLength": "28"
         },
         {
           "code": "1a9729dd-45f5-464c-8611-8ba1cd504f90",
           "promptRef": "accountNoteLine5",
           "label": "Account note line 5",
-          "type": "TXT"
+          "type": "TXT",
+          "required": false,
+          "hidden": false,
+          "minLength": "1",
+          "maxLength": "28"
         },
         {
           "code": "6b6c846e-8642-4aff-8f24-39e24e68b985",
           "promptRef": "accountNoteLine6",
           "label": "Account note line 6",
-          "type": "TXT"
+          "type": "TXT",
+          "required": false,
+          "hidden": false,
+          "minLength": "1",
+          "maxLength": "28"
         }
       ],
       "unscheduled": false
