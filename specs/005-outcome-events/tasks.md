@@ -1109,6 +1109,45 @@ recorded; STE-42's waiting events carry on after deployment.
   0 skipped; line 4193/4231; branch 1722/1821. `OutcomeResilienceIT`, `OutcomeEventsIT`,
   `OutcomeConcurrencyIT` and `SharedReadIT` run three times: 105 tests each run, 0 failed.
 
+- [X] T025 follow-up: final PR review fixes (21 Dec 2026, decided by Sachin). (1) The sweep has its own scheduler
+  (`5cebe68`): with virtual threads on, Boot's `SimpleAsyncTaskScheduler` runs every fixed-delay
+  `@Scheduled` task on its one scheduler thread in turn (checked against Spring Framework 7.1.0 and Boot
+  4.1.2), so a sweep in its STATE "207" reads held back 004's pipeline poller. `ScheduledSweep` now names
+  `outcomeEventSweepScheduler`, a one-thread `ThreadPoolTaskScheduler` declared `defaultCandidate = false`,
+  so Boot's `taskScheduler` stays and the poller is unchanged. Test: `SweepSchedulingIT` (a swept 207 read
+  held open 6 s by WireMock; the poller polls at least three times meanwhile, on Boot's scheduler, the
+  read still claimed). (2) A failure count commits whatever its log line reads, and the sweep goes on past
+  a failing event (`1745e90`): the count returns the row's facts as stored and parses `read_targets` only
+  for the line after the commit (an unreadable value leaves the targets out, WARN with the class name
+  only); the count runs under `TransientLockRetry`; `EventSweep` catches a `RuntimeException` per event,
+  logs the event name and class name only, applies the rest, and stops at an interrupt. Tests:
+  `EventSweepTest`; `JdbcOutcomeTransactionsIT` (ERROR committed and logged with unreadable
+  `read_targets`; a count past its lock timeout retried once and counted once). (3) The tokenless count is
+  fenced by due state (`8899378`): `next_apply_at <= now()` replaces `read_claim_token IS NULL OR …`;
+  the token branch is unchanged. Tests: `JdbcOutcomeTransactionsIT` (a wait written after a failure is
+  left alone, `NOT_COUNTED`; a second, stale count does not count again). (4) The receipt's transaction is
+  bounded (`628e37c`); not retried. Test: `JdbcOutcomeTransactionsIT` (a receipt blocked on an uncommitted
+  receipt of the same key fails at a 300 ms lock timeout, a 55P03 thrown out of `EventIntake.accept` to the
+  listener, nothing kept). (5) Test 35's seventh row really races (`b192e06`): the give-up and the share
+  success (applied by the service's applier over its real transactions, its first judgement held after
+  the row read) each wait for the other to read the same row version, then write; exactly one loses its
+  compare-and-set (asserted: the success lost exactly when the give-up won), and the row ends SUCCESS,
+  the batch `COMPLETED:7:7:0`, no slot held. No sleeps. Run 5 times, all green. (6) An interrupted 207 read
+  is not recorded (`de27f69`): the applier checks the interrupt before the claim and straight after the
+  read; interrupted, the event stays RECEIVED, the claim expires, nothing is counted. 004's
+  `PipelineQueryHttp` still logs the interrupted read as a dependency failure (004's shared client, left
+  as it is). Tests: `OutcomeEventApplierTest` (interrupt before the claim; interrupt during the read).
+  (7) Shutdown drops the queued applications (`38e745b`): after `shutdown()`, the queue is drained, the
+  count logged at INFO if non-zero, and only the applications under way are awaited. Tests:
+  `ApplierWorkersTest` (three queued dropped and logged, the running one finished; nothing logged with
+  none queued). (8) `spring.datasource.hikari.maximum-pool-size` is `${BULK_DB_MAX_POOL_SIZE:20}`
+  (`609d23f`); `connection-timeout` stays Hikari's 30 s. data-model Configuration and the README say so.
+  Test: `ServiceStartupIT`. (9) A count answering `SETTLED` (now `KeptEventStore.SETTLED`) is logged at INFO
+  as `already settled`, not as counted (`8700300`). Test: `OutcomeEventApplierTest`. plan.md As built
+  (Final review fixes, the bounded applier's drain and sweep scheduler) and the data model say so. Full
+  `./gradlew clean build jacocoTestReport -Dtest.noFailFast=true`: exit 0, 1558 tests, 0 failed, 0
+  skipped; line 4242/4278; branch 1739/1837.
+
 ## Not in this feature's build
 
 - SC-002 (three batches of 100 and the busy hour) is a performance test outside the build (plan.md).

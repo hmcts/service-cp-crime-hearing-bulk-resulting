@@ -92,7 +92,7 @@ Flyway: **V4**.
   date, `bulkId`, template line count) and the writes: `record(Decision)` (slot, row
   compare-and-set, ownership record, roll-up, through 004's `pipeline.port` ports `InflightSlots`,
   `HearingRows`, `DraftOwners` and `BatchRollup`), `markApplied(reason)`, `keepWaiting(reason)` and
-  `claimForRead()`. `KeptEventStore.countFailure(eventKey, claimToken)` runs in its own transaction, counting only while the read claim it held (or, with none, no live claim) still holds the event. The
+  `claimForRead()`. `KeptEventStore.countFailure(eventKey, claimToken)` runs in its own transaction, counting only while the read claim it held still holds the event (or, with none, while the event is due: no live claim, and no wait or back-off another application wrote since). The
   JDBC adapter implements both with a `TransactionTemplate`; the core imports neither JDBC nor
   Spring transaction types.
 - **Applying** (FR-009 to FR-019). After the receipt commits, the event key is handed to a bounded
@@ -102,8 +102,8 @@ Flyway: **V4**.
   by compare-and-set on `row_version`; a lost one is re-read and judged again (up to 5 times). A
   deadlock or serialisation failure is retried (3 times), and a lock wait past the transaction's
   `lock_timeout` (2 s, `bulkresulting.events.lock-timeout`) once, before counting. Each of 005's
-  transactions (the application, the read claim, the recording with the read's answer and the failure
-  count) sets `lock_timeout` and `idle_in_transaction_session_timeout` (10 s,
+  transactions (the receipt, the application, the read claim, the recording with the read's answer and
+  the failure count) sets `lock_timeout` and `idle_in_transaction_session_timeout` (10 s,
   `bulkresulting.events.idle-in-transaction-timeout`) transaction-local, in one statement, first. Every change clears the
   claim, so a confirmation leaves the row due now and unclaimed, and the worker that held it loses
   its own compare-and-set and writes nothing (004 row contract).
@@ -451,7 +451,9 @@ tasks.md against the task that made it.
   event's name and the kept event's bounded reason, as before; the in-ERROR text is one constant,
   `OutcomeLogLine.IN_ERROR`, for both stores. The applier's own `counted as failed` line stays WARN
   below the limit and is INFO once the count makes the event ERROR, so an event ending ERROR has one
-  WARN line, the store's, which names it (FR-010). An event kept in ERROR at receipt has its row and
+  WARN line, the store's, which names it (FR-010). A count that finds the event no longer RECEIVED
+  (`KeptEventStore.SETTLED`) is logged at INFO as `Kept event failure not counted, the event is already
+  settled`, as one another application holds (`NOT_COUNTED`) is, never as counted. An event kept in ERROR at receipt has its row and
   batch read by a second statement in the receipt's transaction; if that read fails the receipt rolls
   back and the broker redelivers (fail closed, accepted). The logged `toStatus` of a confirmation is
   worked out in Java (UNCONFIRMED becomes IN_PROGRESS) beside the same rule in the confirmation's SQL;
@@ -468,15 +470,47 @@ tasks.md against the task that made it.
   (`BULK_EVENTS_APPLIER_QUEUE_CAPACITY`, default 1000, ≥ 1). A hand-off they refuse (queue full, or
   stopping) leaves the event RECEIVED and due for the sweep, with one WARN a minute naming the event
   only (DEBUG between); an application that throws is logged at WARN with the event name and the
-  exception's class name only. The sweep keeps its own scheduled thread beside the workers, so an
+  exception's class name only. The sweep runs on its own one-thread scheduler beside the workers, so an
   instance runs up to `applier-parallelism` + 1 applications at once. Events for one row may now be
   applied in parallel and in any order; `FOR UPDATE SKIP LOCKED`, the row's compare-and-set and
   re-judging already cover that, and no ordering is added. On shutdown the workers, a `SmartLifecycle`
-  one phase below the JMS listener registry, stop after the listener: they take no more and drain for
-  004's connect plus read timeout plus 10 s while the data source and the HTTP client are still there;
-  anything not applied stays RECEIVED for the sweep. Application lag (publication to the application's
+  one phase below the JMS listener registry, stop after the listener: they take no more, drop the
+  applications still queued (logging how many at INFO, counts only) and wait only for those under way, for
+  up to 004's connect plus read timeout plus 10 s, while the data source and the HTTP client are still
+  there; anything not applied stays RECEIVED for the sweep. Application lag (publication to the application's
   commit) is now distinct from intake lag (publication to the receipt, what `messageReceived` is told):
   it adds the queue wait, and the sweep interval for an event the workers refused.
+- **Final review fixes** (21 Dec 2026, PR review; tasks.md T025).
+  - *The sweep's own scheduler.* With `spring.threads.virtual.enabled`, Boot's `SimpleAsyncTaskScheduler`
+    runs every fixed-delay `@Scheduled` task on its one scheduler thread, one after another (checked
+    against Spring Framework 7.1.0 and Boot 4.1.2), so a sweep held in STATE "207" reads held back 004's
+    pipeline poller. The sweep is scheduled on `outcomeEventSweepScheduler`, a one-thread
+    `ThreadPoolTaskScheduler` declared `defaultCandidate = false`, so Boot's scheduler stays in place
+    and the poller's scheduling is unchanged. Its stop interrupts a sweep under way, which ends before its
+    next event.
+  - *A failing event does not end the sweep.* The sweep catches a `RuntimeException` per event and logs it
+    at WARN with the event name and the exception's class name only, as the intake's hand-off does; the
+    events after it are still applied. An `Error` is not caught.
+  - *The failure count commits whatever its log line reads.* The count's statement returns the row's
+    facts as stored; `read_targets` is parsed for the line only after the commit, and a value that cannot
+    be read leaves the targets out of the line (WARN, class name only) instead of rolling the count back.
+    The count is run again by `TransientLockRetry` like the other transactions.
+  - *The tokenless count is fenced by due state.* With no claim token the count matches only an event
+    still due (`next_apply_at <= now()`), as a tokenless application locks only a due event: it counts
+    the caller's own rolled-back failure or an expired claim, never a live claim, nor a wait or back-off
+    another application wrote since (no double count, no overwritten wait). The token branch is unchanged.
+  - *The receipt is bounded.* The receipt's transaction sets the lock and idle bounds too; a receipt
+    waiting on another's uncommitted receipt of the same key fails at `lock_timeout` and is thrown to the
+    listener, so the message is redelivered. It is not retried.
+  - *An interrupted 207 read is not an answer.* The applier checks the interrupt before the claim and
+    straight after the read: interrupted, it takes no claim or does not record the read's answer (which the
+    HTTP client gives as `Unavailable`); the event stays RECEIVED, the claim expires for the sweep, and
+    nothing is counted. 004's `PipelineQueryHttp` still logs that read as a dependency failure; it is
+    004's shared client and is left as it is.
+  - *The connection pool* is set explicitly: `spring.datasource.hikari.maximum-pool-size`
+    (`BULK_DB_MAX_POOL_SIZE`, default 20; Hikari's own default is 10), for 004's 10 pipeline workers,
+    005's 4 applier workers, its sweep and listener, and the requests. `connection-timeout` stays at
+    Hikari's 30 s.
 - **Open question for 007**: `finalChange` is told in the applying transaction before the roll-up,
   which may still fail and roll that transaction back (the roll-up failure cases show it), so a bean
   that records on the call would count a change that never committed. 007's bean either defers its
@@ -530,7 +564,7 @@ tasks.md against the task that made it.
   whose answer never comes may never go final).
 - **Access rule** on `hearing.get-share-result-v2` must admit the bulk submitter (cross-team).
 - **Lock and idle bounds, no statement timeout** (decided 21 Dec 2026). Each of 005's transactions
-  sets `lock_timeout` (2 s) and `idle_in_transaction_session_timeout` (10 s) transaction-local,
+  (the receipt included, from the final review fixes) sets `lock_timeout` (2 s) and `idle_in_transaction_session_timeout` (10 s) transaction-local,
   in one `set_config` statement run first; a value under 1 ms is refused at start-up, as PostgreSQL
   would read `0ms` as no timeout. Unlike 004's worker, 005 sets no `statement_timeout`: it has no
   claim deadline to keep, its statements are short single-row changes, and the 207 read runs outside

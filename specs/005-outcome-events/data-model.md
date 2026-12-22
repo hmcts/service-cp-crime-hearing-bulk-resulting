@@ -103,7 +103,7 @@ offence titles, and any other field.
 | (none) | RECEIVED | The receipt commits | null |
 | RECEIVED | RECEIVED | The event names a command the row has not yet recorded as sent and the row is not final (FR-005); not a failure; `next_apply_at` + sweep interval | `AWAITING_COMMAND` |
 | RECEIVED | RECEIVED | A STATE "207" needs the shared-results read; `read_claim_token` set, `next_apply_at` + `read-claim` | `READ_CLAIMED` |
-| RECEIVED | RECEIVED | An application failed; `failure_count` + 1 below the limit; `next_apply_at` + sweep interval | `APPLY_FAILED` (or `DATABASE_UNAVAILABLE`) |
+| RECEIVED | RECEIVED | An application failed; `failure_count` + 1 below the limit; `next_apply_at` + sweep interval. Counted only while the failed application still holds the event: under its read claim's token, or with none while the event is due (never over a live claim, a wait or a back-off written since) | `APPLY_FAILED` (or `DATABASE_UNAVAILABLE`) |
 | RECEIVED | APPLIED | The application committed with a change to the row | `CHANGED` |
 | RECEIVED | APPLIED | Judged with no change | `NOT_AN_ANSWER`, `ROW_FINAL`, `ROW_PARKED`, `ROW_MOVED_ON`, `COMMAND_NOT_SENT`, `ALREADY_RECORDED` |
 | RECEIVED | ERROR | Payload missing a required field or malformed | `MALFORMED_PAYLOAD` |
@@ -324,6 +324,7 @@ change. A REFUSED batch is never read past intake and never rolled up.
 | `bulkresulting.events.read-claim` | `BULK_EVENTS_READ_CLAIM` | `1m` | greater than 004's connect plus read timeout |
 | `bulkresulting.events.lock-timeout` | `BULK_EVENTS_LOCK_TIMEOUT` | `2s` | at least 1ms; each of 005's transactions' transaction-local `lock_timeout` |
 | `bulkresulting.events.idle-in-transaction-timeout` | `BULK_EVENTS_IDLE_IN_TRANSACTION_TIMEOUT` | `10s` | at least 1ms; each of 005's transactions' transaction-local `idle_in_transaction_session_timeout` |
+| `spring.datasource.hikari.maximum-pool-size` | `BULK_DB_MAX_POOL_SIZE` | `20` | the most database connections, shared by 004's pipeline workers, this feature's applier workers, sweep and listener, and the requests; Hikari's own default (10) is not relied on |
 | `spring.artemis.broker-url`, `.user`, `.password` | `ARTEMIS_BROKER_URL`, `ARTEMIS_USER`, `ARTEMIS_PASSWORD` | none | set in each environment from Key Vault through the CSI driver; required only when the listener is enabled. With `bulkresulting.events.enabled` true and `spring.artemis.mode` native, a blank broker URL refuses start-up, naming the setting |
 
 The topic (`public.event`), subscription name and selector are constants in code, pinned by a test,
