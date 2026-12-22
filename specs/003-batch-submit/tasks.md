@@ -830,6 +830,33 @@ tests, 0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report re
 commit (`./gradlew jacocoTestReport`) gives line 0.9925, branch 0.9519. Still open: the support
 reads' `statement_timeout` (no bound in spec, plan or data model), for the phase gate.
 
+Gate findings closed after Phase 8 (gate round 2 on T030 to T034):
+- MEDIUM, observer failing after an accepted take unpinned: `StoredBatchSubmissionServiceTest`
+  (the take accepted, the observer throws: that failure escapes `submit` unchanged with nothing
+  suppressed, the take ran once, the summary said `accepted`) and `BatchSubmitIT` (a breakable
+  observer wrapping `LoggingSubmitObserver`: the submit answers 500, the batch and its 2 rows are
+  stored, and a resend with the same `bulkId` replays the stored 202 with no usersgroups or hearing
+  read). Pin, passing on arrival (`./gradlew test --tests '*StoredBatchSubmissionServiceTest*'
+  --tests '*BatchSubmitIT*'`: exit 0); with the accepted path's observer call wrapped in a swallowing
+  catch the unit pin fails on an assertion (checked locally, not committed) (`d59f2c3`).
+- LOW, FR-033a on `BULK_ID_REUSED`: with no hearing read, a reused `bulkId` equal to a requested
+  defendant's id could not be told apart, so a `BULK_ID_REUSED` refusal now carries only the
+  `batch_ref` kept with the batch found, else no reference; a matching replay carries the reference
+  its take decided. Red (`./gradlew test --tests '*StoredBatchSubmissionServiceTest*'
+  -Dtest.noFailFast=true`): 60 tests, 2 failed, each on an assertion
+  (`a_reused_bulk_id_should_be_reported_as_bulk_id_reused_with_no_bulk_id`: `expected: null but was:
+  e9d18b51-…`; `a_reused_bulk_id_equal_to_a_requested_defendants_id_should_never_be_reported`:
+  `expected: null but was: dddddddd-…`) (`a748c75`); the first is the earlier
+  `a_reused_bulk_id_should_be_reported_as_bulk_id_reused`, whose expected `bulkId` became none.
+  Green (`./gradlew test --tests '*StoredBatchSubmissionServiceTest*' --tests '*SubmitLogPrivacyIT*'
+  --tests '*BatchSubmitIT*' -Dtest.noFailFast=true`): 141 tests, 0 failed (`9a9b330`). The plan's
+  Logging section and `SubmitSummary`'s Javadoc say so (`f68ad5f`).
+
+Full build after gate round 2 on `f68ad5f` (`./gradlew build -Dtest.noFailFast=true`): exit 0; 2,372
+tests, 0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report regenerated on that
+commit (`./gradlew jacocoTestReport`) gives line 0.9925, branch 0.9518. Still open: the support
+reads' `statement_timeout` (no bound in spec, plan or data model), for the phase gate.
+
 ## Phase 9: Polish
 
 - [ ] T035 [P] Synthetic stubs under `docker/wiremock/mappings/` for the quickstart: organisation
