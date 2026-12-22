@@ -40,12 +40,12 @@ public sealed interface ReadDecision permits ReadDecision.Recorded, ReadDecision
     }
 
     /**
-     * SUCCESS: the day is shared with one or more of this batch's lines (FR-020).
+     * SUCCESS: the day is shared with one or more of this batch's lines (FR-020). The batch's submitter
+     * is recorded as who shared it.
      *
-     * @param sharedBy the sharer of the first of this batch's shared lines, or null
-     * @param sharedOn the latest shared date
+     * @param sharedOn the latest shared date of this batch's own lines
      */
-    record Succeeded(UUID sharedBy, LocalDate sharedOn) implements ReadDecision {
+    record Succeeded(LocalDate sharedOn) implements ReadDecision {
     }
 
     /**

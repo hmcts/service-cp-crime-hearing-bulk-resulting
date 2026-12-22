@@ -190,7 +190,7 @@ public class PipelineWorker {
                             : settled.outcome().status() + ";code=" + settled.outcome().failureCode();
                 }
                 case ReadDecision.Succeeded succeeded -> {
-                    if (!rows.finishSuccess(row, row.rowVersion(), succeeded.sharedBy(), succeeded.sharedOn())) {
+                    if (!rows.finishSuccess(row, row.rowVersion(), succeeded.sharedOn())) {
                         lost(row, "finish");
                     }
                     yield "SUCCESS";

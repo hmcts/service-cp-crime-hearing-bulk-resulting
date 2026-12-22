@@ -29,32 +29,21 @@ public final class SharedDayRule {
      *
      * @param thisBatchs  whether one of those shared lines is this batch's
      * @param sharedBy    the first shared line's sharer, or null when absent (SHARED_ELSEWHERE)
-     * @param sharedOn    the latest shared date
-     * @param ownSharedBy the sharer of the first of this batch's shared lines, or null when there is none or
-     *                    hearing gives none
-     * @param ownSharedOn the latest shared date of this batch's lines, or null when there is none
+     * @param sharedOn    the latest shared date of every shared target line (SHARED_ELSEWHERE)
+     * @param ownSharedOn the latest shared date of this batch's shared target lines, or null when there is none
      */
-    public record Shared(boolean thisBatchs, UUID sharedBy, LocalDate sharedOn, UUID ownSharedBy,
-                         LocalDate ownSharedOn) implements Answer {
+    public record Shared(boolean thisBatchs, UUID sharedBy, LocalDate sharedOn, LocalDate ownSharedOn)
+            implements Answer {
 
         /**
-         * Who shared a day with this batch's lines, as SUCCESS records it: the sharer of the first of this
-         * batch's shared lines, null when hearing gives none.
-         *
-         * @return the sharer, or null
-         */
-        public UUID successSharedBy() {
-            return ownSharedBy;
-        }
-
-        /**
-         * The day a day with this batch's lines was shared, as SUCCESS records it: the latest shared date of
-         * every shared target line, as for SHARED_ELSEWHERE.
+         * The day a SUCCESS records as shared: the latest shared date of this batch's own shared target
+         * lines, not another sharer's later line (Sachin, technical decision, 22 Dec 2026). Who shared it is
+         * always the batch's submitter, never a line's sharer, so the rule names no sharer for SUCCESS.
          *
          * @return the shared date
          */
         public LocalDate successSharedOn() {
-            return sharedOn;
+            return ownSharedOn;
         }
     }
 
@@ -86,7 +75,7 @@ public final class SharedDayRule {
         } else if (covered.containsAll(targetOffenceIds)) {
             final List<ShareLine> own = shared.stream().filter(thisBatchsLine).toList();
             answer = new Shared(!own.isEmpty(), shared.getFirst().sharerId(), latest(shared),
-                    own.isEmpty() ? null : own.getFirst().sharerId(), own.isEmpty() ? null : latest(own));
+                    own.isEmpty() ? null : latest(own));
         } else {
             answer = new PartlyShared();
         }

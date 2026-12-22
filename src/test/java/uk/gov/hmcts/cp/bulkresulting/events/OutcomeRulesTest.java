@@ -867,7 +867,7 @@ class OutcomeRulesTest {
         private static final String PARK = "ALL_TARGETS_SHARED_PENDING";
         private static final UUID SHARER = UUID.fromString("99999999-9999-4999-8999-999999999991");
         private static final UUID OTHER_SHARER = UUID.fromString("99999999-9999-4999-8999-999999999992");
-        private static final Decision.ReadShare READ_SHARE = new Decision.ReadShare(SHARER, DAY);
+        private static final Decision.ReadShare READ_SHARE = new Decision.ReadShare(DAY);
         /** Two template lines: this batch's line ids are built for indexes 0 and 1. */
         private static final OutcomeBatchFacts TWO_LINES = new OutcomeBatchFacts(UUID.randomUUID(), DAY, "IN_PROGRESS",
                 2, null);

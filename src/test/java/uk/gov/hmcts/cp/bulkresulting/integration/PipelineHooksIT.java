@@ -232,11 +232,11 @@ class PipelineHooksIT {
         }
 
         @Test
-        void a_move_to_success_with_its_sharer_should_be_reported_without_the_sharer() {
+        void a_move_to_success_should_be_reported_without_a_sharer() {
             PipelineRows.row(jdbc, first, "PENDING", null, "");
             final PipelineRow row = claimOnly(first);
 
-            assertThat(rows.finishSuccess(row, row.rowVersion(), UUID.randomUUID(), LocalDate.of(2026, 12, 1)))
+            assertThat(rows.finishSuccess(row, row.rowVersion(), LocalDate.of(2026, 12, 1)))
                     .isTrue();
 
             assertThat(recording.named("finalMove")).singleElement().extracting(call -> call.args().getFirst())
@@ -248,7 +248,7 @@ class PipelineHooksIT {
         void a_move_to_success_on_a_british_summer_time_day_should_record_its_start_in_london() {
             PipelineRows.row(jdbc, first, "PENDING", null, "");
             final PipelineRow row = claimOnly(first);
-            assertThat(rows.finishSuccess(row, row.rowVersion(), UUID.randomUUID(), LocalDate.of(2026, 7, 1))).isTrue();
+            assertThat(rows.finishSuccess(row, row.rowVersion(), LocalDate.of(2026, 7, 1))).isTrue();
 
             assertThat(jdbc.sql("""
                             SELECT status, shared_by, shared_at = TIMESTAMPTZ '2026-06-30 23:00:00+00' AS london_midnight
@@ -258,11 +258,11 @@ class PipelineHooksIT {
         }
 
         @Test
-        void a_move_to_success_naming_no_sharer_should_record_the_submitter_and_the_start_of_the_shared_day() {
+        void a_move_to_success_should_record_the_batchs_submitter_and_the_start_of_the_shared_day() {
             PipelineRows.row(jdbc, first, "PENDING", null, "");
             final PipelineRow row = claimOnly(first);
 
-            assertThat(rows.finishSuccess(row, row.rowVersion(), null, LocalDate.of(2026, 12, 1))).isTrue();
+            assertThat(rows.finishSuccess(row, row.rowVersion(), LocalDate.of(2026, 12, 1))).isTrue();
 
             assertThat(jdbc.sql("""
                             SELECT status, shared_by,

@@ -114,7 +114,7 @@ public class ReadStep {
         final ReadDecision decision;
         if (answer instanceof SharedDayRule.Shared shared) {
             decision = shared.thisBatchs()
-                    ? new ReadDecision.Succeeded(shared.successSharedBy(), shared.successSharedOn())
+                    ? new ReadDecision.Succeeded(shared.successSharedOn())
                     : new ReadDecision.SharedElsewhere(shared.sharedBy(), shared.sharedOn());
         } else if (answer instanceof SharedDayRule.PartlyShared) {
             decision = new ReadDecision.Settled(FinalOutcome.PARTLY_SHARED, STEP_READ);

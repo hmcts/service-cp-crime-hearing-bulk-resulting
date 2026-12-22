@@ -63,7 +63,7 @@ final class SharedReadOutcome {
         final Decision decision;
         if (day instanceof SharedDayRule.Shared shared && shared.thisBatchs()) {
             decision = new Decision.Settle(row.rowVersion(), "SUCCESS", null, null, null, null,
-                    new Decision.ReadShare(shared.successSharedBy(), shared.successSharedOn()));
+                    new Decision.ReadShare(shared.successSharedOn()));
         } else if (day instanceof SharedDayRule.Shared shared) {
             decision = new Decision.SharedElsewhere(row.rowVersion(), shared.sharedBy(), shared.sharedOn());
         } else {

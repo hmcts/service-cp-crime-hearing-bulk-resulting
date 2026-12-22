@@ -764,20 +764,18 @@ class PipelineWorkerTest {
         }
 
         @Test
-        void a_day_shared_by_this_batch_should_finish_success_with_the_sharer_and_date() {
-            final UUID clerk = UUID.randomUUID();
-            when(readStep.read(unread)).thenReturn(new ReadDecision.Succeeded(clerk, DAY));
-            when(rows.finishSuccess(unread, 3, clerk, DAY)).thenReturn(true);
+        void a_day_shared_by_this_batch_should_finish_success_with_its_date() {
+            when(readStep.read(unread)).thenReturn(new ReadDecision.Succeeded(DAY));
+            when(rows.finishSuccess(unread, 3, DAY)).thenReturn(true);
 
             final List<String> logs = CapturedLogs.during(() -> {
                 worker.run(unread);
                 return null;
             });
 
-            verify(rows).finishSuccess(unread, 3, clerk, DAY);
+            verify(rows).finishSuccess(unread, 3, DAY);
             verify(observer, never()).writeLost();
-            assertThat(logs).as("the run is logged as SUCCESS, never with who shared it")
-                    .anyMatch(line -> line.contains("result=SUCCESS")).noneMatch(line -> line.contains(clerk.toString()));
+            assertThat(logs).as("the run is logged as SUCCESS").anyMatch(line -> line.contains("result=SUCCESS"));
             verifyNoInteractions(commands);
         }
 
@@ -1187,9 +1185,8 @@ class PipelineWorkerTest {
         @Test
         void a_lost_success_move_should_be_reported() {
             final PipelineRow unread = row(null, null, List.of(), null, 0, false);
-            final UUID clerk = UUID.randomUUID();
-            when(readStep.read(unread)).thenReturn(new ReadDecision.Succeeded(clerk, DAY));
-            when(rows.finishSuccess(unread, 3, clerk, DAY)).thenReturn(false);
+            when(readStep.read(unread)).thenReturn(new ReadDecision.Succeeded(DAY));
+            when(rows.finishSuccess(unread, 3, DAY)).thenReturn(false);
 
             worker.run(unread);
 

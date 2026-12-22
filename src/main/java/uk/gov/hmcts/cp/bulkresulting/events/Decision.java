@@ -73,9 +73,9 @@ public sealed interface Decision permits Decision.Error, Decision.NoChange, Deci
      * @param failureDetail the bounded detail (data-model, {@code failure_detail}), or null for SUCCESS
      * @param errorType     hearing's error type, only for a pair the outcome table maps, or null
      * @param errorCode     hearing's error code, only for a pair the outcome table maps, or null
-     * @param readShare     for a SUCCESS a STATE "207" read found, the sharer and shared day it showed; null
-     *                      otherwise (a share success records the batch's submitter and the kept event's
-     *                      receipt time)
+     * @param readShare     for a SUCCESS a STATE "207" read found, the shared day it showed; null otherwise (a
+     *                      share success records the kept event's receipt time). Either way the batch's
+     *                      submitter is recorded as who shared it
      */
     record Settle(int rowVersion, String status, String failureCode, String failureDetail, String errorType,
                   String errorCode, ReadShare readShare) implements Decision {
@@ -97,12 +97,13 @@ public sealed interface Decision permits Decision.Error, Decision.NoChange, Deci
     }
 
     /**
-     * Who shared the hearing and on which day, as a STATE "207" read showed it (004's shared-day rule).
+     * The day a STATE "207" read showed the hearing shared with this batch's lines (004's shared-day rule).
+     * Who shared it is the batch's submitter, read from the row's batch in the same compare-and-set.
      *
-     * @param sharedBy the sharer's user id, or null where hearing gives none
-     * @param sharedOn the shared date; stored as the start of that day, Europe/London
+     * @param sharedOn the latest shared date of this batch's own lines; stored as the start of that day,
+     *                 Europe/London
      */
-    record ReadShare(UUID sharedBy, LocalDate sharedOn) {
+    record ReadShare(LocalDate sharedOn) {
     }
 
     /**

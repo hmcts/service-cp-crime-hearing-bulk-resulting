@@ -76,7 +76,12 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
             shared_at = (SELECT received_at FROM bulk_event_inbox
                           WHERE event_id = :eventId AND event_name = :eventName),
             """;
-    /** A STATE "207" read: the sharer it showed and the start of the shared day, Europe/London. */
+    /** A STATE "207" read's SUCCESS: the submitter, and the start of this batch's shared day, Europe/London. */
+    private static final String SUCCESS_AS_READ = """
+            shared_by = CAST(:sharedBy AS uuid),
+            shared_at = CAST(:sharedOn AS date)::timestamp AT TIME ZONE 'Europe/London',
+            """;
+    /** A STATE "207" read's SHARED_ELSEWHERE: the sharer it showed and the start of the shared day, Europe/London. */
     private static final String SHARED_AS_READ = """
             shared_by = CAST(:sharedBy AS uuid),
             shared_at = CAST(:sharedOn AS date)::timestamp AT TIME ZONE 'Europe/London',
@@ -438,8 +443,8 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
      * A final status from a rejection, or SUCCESS (FR-012, FR-016, FR-022, FR-023): the batch locked, then the
      * row's slot, then the row's compare-and-set (claim and due time cleared, the record of the commands sent
      * kept; a SUCCESS records who shared the hearing and when: from a share success, the batch's submitter and
-     * the kept event's receipt; from a STATE "207" read, the sharer and the start of the shared day), then
-     * the slot freed by 004's predicate and the batch rolled up by 004's rule, all in this
+     * the kept event's receipt; from a STATE "207" read, the submitter and the start of this batch's shared
+     * day), then the slot freed by 004's predicate and the batch rolled up by 004's rule, all in this
      * transaction; the observer told in it.
      */
     private Result settle(final KeptEventKey key, final Decision.Settle settle, final CorrelationId id,
@@ -449,7 +454,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
         final Decision.ReadShare read = settle.readShare();
         String sharer = "";
         if (success) {
-            sharer = read == null ? SHARED_BY_THE_SUBMITTER : SHARED_AS_READ;
+            sharer = read == null ? SHARED_BY_THE_SUBMITTER : SUCCESS_AS_READ;
         }
         JdbcClient.StatementSpec update = jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
@@ -468,7 +473,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
         if (success && read == null) {
             update = sharedBySubmitter(update, key, row);
         } else if (success) {
-            update = update.param(SHARED_BY, read.sharedBy()).param(SHARED_ON, read.sharedOn());
+            update = update.param(SHARED_BY, row.batch().createdBy()).param(SHARED_ON, read.sharedOn());
         }
         final boolean changed = update.update() == 1;
         Result result = Result.LOST;
