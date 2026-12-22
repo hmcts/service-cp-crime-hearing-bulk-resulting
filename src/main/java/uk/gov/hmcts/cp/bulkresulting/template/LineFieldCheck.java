@@ -21,12 +21,14 @@ public final class LineFieldCheck {
     }
 
     /**
-     * The line's field differences.
+     * The line's field differences. Called only for a line that has a definition on the hearing date:
+     * a line with none is {@link TemplateCheck#NOT_BULK_RESULT} ({@link BulkGuards}) and is not compared.
      *
      * @param lineIndex   the line's index in the template
      * @param line        the line
-     * @param definition  its result definition on the hearing date (read 1)
-     * @param notepad     the notepad definition of that definition's short code on the date (read 2)
+     * @param definition  its result definition on the hearing date (read 1); never null
+     * @param notepad     the notepad definition of that definition's short code on the date (read 2); never
+     *                    null
      * @param hearingDate the hearing date
      * @return the differences, in field order; empty when the line matches
      */
