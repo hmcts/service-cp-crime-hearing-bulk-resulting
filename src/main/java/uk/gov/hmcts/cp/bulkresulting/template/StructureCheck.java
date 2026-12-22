@@ -22,7 +22,10 @@ import uk.gov.hmcts.cp.bulkresulting.template.NotepadDefinition.RuleType;
  * parent's child result definitions; a line with no parent has none.
  * <ul>
  *   <li>Allowed child: a child line is allowed under its parent only when its definition is among the
- *       parent's child result definitions; no line's definition is excluded from results.</li>
+ *       parent's child result definitions; no line's definition is excluded from results, whether its
+ *       result definition on the date (read 1), its own notepad definition or its parent's entry for it
+ *       says so. Read 1's flag is judged for every line with a definition on the date, its notepad
+ *       definition its own or not.</li>
  *   <li>Child requirements, against the set of every line's result definition in the template: for
  *       {@code oneOf} and {@code atleastOneOf} at least one listed child's own {@code code} is in the set
  *       (a code in a child's {@code childResultCodes} does not meet the rule, as in the hearing user
@@ -64,7 +67,7 @@ public final class StructureCheck {
         final List<TemplateProblem> problems = new ArrayList<>();
         for (int index = 0; index < lines.size(); index++) {
             final int lineIndex = index;
-            if (tree.excluded(index)) {
+            if (tree.excluded(index) || excludedByDefinition(definitions, index)) {
                 problems.add(new TemplateProblem(index, TemplateCheck.STRUCTURE, "resultDefinitionId", null,
                         text(lines.get(index).resultDefinitionId()), hearingDate));
             }
@@ -91,6 +94,12 @@ public final class StructureCheck {
         final Tree tree = Tree.build(lines, notepads);
         return IntStream.range(0, lines.size()).filter(tree::inOptionalBranch).boxed()
                 .collect(Collectors.toUnmodifiableSet());
+    }
+
+    /** Whether the line's result definition on the date (read 1) is excluded from results. */
+    private static boolean excludedByDefinition(final List<ResultDefinitionFacts> definitions, final int index) {
+        final ResultDefinitionFacts definition = definitions.get(index);
+        return definition != null && definition.excludedFromResults();
     }
 
     /** The line's child links whose definition its own definition does not allow. */
