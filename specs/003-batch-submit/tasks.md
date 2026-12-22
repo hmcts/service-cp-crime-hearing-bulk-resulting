@@ -282,10 +282,17 @@ submit, in each mode, a template that breaks each check.
   bound in the red test was corrected (its own accepted value was longer than it). Green (`./gradlew
   test --tests '*PromptValueCheckTest' --tests '*PromptCheckTest' -Dtest.noFailFast=true`, with
   Checkstyle and PMD): 129 tests, 0 failed
-- [ ] T020 [P] [US3] Red: `{test}/template/TemplateLinkCheckTest.java` new group `Problems`:
+- [x] T020 [P] [US3] Red: `{test}/template/TemplateLinkCheckTest.java` new group `Problems`:
   `TemplateLinkCheck.problems(lines, hearingDate)` names the line index and field for a repeated id,
   a link to no line, a second parent and a cycle; `intact` stays true exactly when there is no
-  problem (004's use unchanged). Seam: `problems` returning an empty list
+  problem (004's use unchanged). Seam: `problems` returning an empty list. Red (`./gradlew test
+  --tests '*TemplateLinkCheckTest' --tests '*TemplatePassTest' -Dtest.noFailFast=true`, Checkstyle
+  and PMD clean): 39 tests, 13 failed, each on an assertion in `Problems` (`Expecting actual: [] to
+  contain exactly (and in same order): [TemplateProblem[lineIndex=2, check=TEMPLATE_LINK,
+  field=lineId, …]]` for each fault; `expected: true but was: false` for `intact` against `problems`
+  on the six broken templates); the intact template and the intact cases of the equivalence passed
+  against the seam (pins); the existing `Intact` and `Broken` groups and 004's `TemplatePassTest`
+  unchanged
 - [ ] T021 [US3] Green: `TemplateLinkCheck.problems`, `intact` defined through it
 - [ ] T022 [P] [US3] Red: `{test}/template/StructureCheckTest.java`: allowed child; `excludedFromResults`;
   `oneOf`, `atleastOneOf`, `mandatory`, `conditionalMandatory`; a requirement met by a line that is

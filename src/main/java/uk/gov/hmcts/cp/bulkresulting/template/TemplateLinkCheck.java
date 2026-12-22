@@ -1,5 +1,6 @@
 package uk.gov.hmcts.cp.bulkresulting.template;
 
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -18,6 +19,17 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
 public final class TemplateLinkCheck {
 
     private TemplateLinkCheck() {
+    }
+
+    /**
+     * The template's broken links, each named by the line index and field it concerns.
+     *
+     * @param lines       the template's lines, in order
+     * @param hearingDate the hearing date the template is checked for
+     * @return the problems, in line order; empty exactly when {@link #intact} is true
+     */
+    public static List<TemplateProblem> problems(final List<TemplateLine> lines, final LocalDate hearingDate) {
+        return List.of();
     }
 
     /**
