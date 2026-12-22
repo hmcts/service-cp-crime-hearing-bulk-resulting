@@ -133,8 +133,9 @@ public class ListingClient implements CandidateSource, BulkListings {
         return new ListedHearings(ids, body.get("pageCount").asLong() > 1);
     }
 
+    /** A whole number of zero or more; a negative count is a bad response (502), as the class says. */
     private static boolean isWholeNumber(final JsonNode value) {
-        return value != null && value.isIntegralNumber() && value.canConvertToLong();
+        return value != null && value.isIntegralNumber() && value.canConvertToLong() && value.asLong() >= 0;
     }
 
     private static CpDependencyException badResponse(final String message) {
