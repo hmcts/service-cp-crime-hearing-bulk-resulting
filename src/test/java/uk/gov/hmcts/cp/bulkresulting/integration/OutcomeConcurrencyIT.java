@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -32,6 +33,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
@@ -60,7 +64,21 @@ import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
 import uk.gov.hmcts.cp.bulkresulting.batch.OutcomeRollup;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.NotepadDefinitionsClient;
+import uk.gov.hmcts.cp.bulkresulting.events.Decision;
+import uk.gov.hmcts.cp.bulkresulting.events.EventIntake;
+import uk.gov.hmcts.cp.bulkresulting.events.HearingRowState;
+import uk.gov.hmcts.cp.bulkresulting.events.KeptEvent;
+import uk.gov.hmcts.cp.bulkresulting.events.KeptEventKey;
+import uk.gov.hmcts.cp.bulkresulting.events.OutcomeEventApplier;
+import uk.gov.hmcts.cp.bulkresulting.events.SharedReadClaim;
 import uk.gov.hmcts.cp.bulkresulting.events.jms.EnvelopeReader;
+import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcIntakeLookup;
+import uk.gov.hmcts.cp.bulkresulting.events.persistence.JdbcOutcomeTransactions;
+import uk.gov.hmcts.cp.bulkresulting.events.port.KeptEventStore;
+import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpOutcomeEventObserver;
+import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpTerminationPoints;
+import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
+import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PermissionSweep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
@@ -71,6 +89,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpPipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.UnreachableUnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitDecision;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
 import uk.gov.hmcts.cp.bulkresulting.support.DirectIntake;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
@@ -257,9 +276,14 @@ class OutcomeConcurrencyIT {
 
     /** Takes an event as the subscription would: through the service's intake, applied on this thread. */
     private boolean deliver(final UUID eventId, final String name, final String correlation, final String payload) {
-        return DirectIntake.of(context).accept(EnvelopeReader.read("""
+        return DirectIntake.of(context).accept(EnvelopeReader.read(envelope(eventId, name, correlation, payload)));
+    }
+
+    private static String envelope(final UUID eventId, final String name, final String correlation,
+                                   final String payload) {
+        return """
                 {"_metadata": {"id": "%s", "name": "%s", "correlation": {"client": "%s"}}%s}"""
-                .formatted(eventId, name, correlation, payload)));
+                .formatted(eventId, name, correlation, payload);
     }
 
     private static String attendancePayload(final UUID hearing, final UUID defendant) {
@@ -488,8 +512,10 @@ class OutcomeConcurrencyIT {
      * wait ended (UNCONFIRMED, slot then row, its slot freed) before its answer comes; one row given up
      * NOT_SHARED (batch, slot, row, roll-up) after its share was sent, before its success comes. Those two
      * answers are held back for deterministic coverage. A seventh row races its give-up against its share
-     * success with no hold-back, and nothing is asserted about which wins: either way it ends SUCCESS.
-     * Nothing is lost, nothing deadlocks, and the counts equal the rows.
+     * success: both read the same row version and are held there until the other has read it, then both
+     * write; exactly one loses its compare-and-set, whichever it is. Either way the row ends SUCCESS (a
+     * give-up that wins is followed by the success judged again as a late success) and the batch
+     * COMPLETED:7:7:0. Nothing is lost, nothing deadlocks, and the counts equal the rows.
      */
     @Test
     void the_pipeline_the_outcomes_and_reconciles_writes_on_one_batch_at_once_should_lose_nothing() throws Exception {
@@ -502,17 +528,18 @@ class OutcomeConcurrencyIT {
         final Map<String, UUID> answers = new ConcurrentHashMap<>();
         final Map<UUID, UUID> lateD1 = new ConcurrentHashMap<>();
         final Set<UUID> reconciled = ConcurrentHashMap.newKeySet();
+        final RacedGiveUp race = new RacedGiveUp();
 
         final List<CompletableFuture<Void>> running = new ArrayList<>(Stream.of("instance-a", "instance-b")
                 .map(owner -> polling(owner, done)).toList());
         running.add(CompletableFuture.runAsync(() -> {
             while (!done.get()) {
-                reconcile(unconfirmed, givenUp, racing, reconciled);
+                reconcile(unconfirmed, givenUp, racing, reconciled, race);
             }
         }, threads));
         running.add(CompletableFuture.runAsync(() -> {
             while (!done.get()) {
-                answer(answers, lateD1, unconfirmed, givenUp, reconciled);
+                answer(answers, lateD1, new Held(unconfirmed, givenUp, racing), reconciled, race);
             }
         }, threads));
         final CompletableFuture<Void> finished = CompletableFuture.runAsync(() -> {
@@ -534,6 +561,12 @@ class OutcomeConcurrencyIT {
 
         assertThat(reconciled).as("006's two held-back writes were made; the racing give-up may or may not have won")
                 .contains(unconfirmed, givenUp).isSubsetOf(unconfirmed, givenUp, racing);
+        assertThat(race.giveUpWon).as("the racing give-up was made").doesNotHaveNullValue();
+        assertThat(race.giveUpVersion.get()).as("both read the same row version")
+                .isNotNull().isEqualTo(race.successVersion.get());
+        assertThat(race.successLost.get()).as("exactly one lost its compare-and-set: the success when the give-up won")
+                .isEqualTo(race.giveUpWon.get());
+        assertThat(reconciled.contains(racing)).isEqualTo(race.giveUpWon.get());
         assertThat(hearings).allSatisfy(hearing -> assertThat(row(hearing)).containsEntry(STATUS, "SUCCESS")
                 .containsEntry("confirmed", D1 + "," + D2).containsEntry("inflight_slot", null));
         assertThat(slotsHeld()).isZero();
@@ -566,19 +599,152 @@ class OutcomeConcurrencyIT {
      * cleared), not final, locks the slot then the row and frees the slot with no roll-up, once D1's
      * attendance is recorded as sent and released; the give-up (NOT_SHARED), final, locks the batch, the
      * slot, then the row, and frees the slot and rolls the batch up, once the share is recorded as sent
-     * and released. The racing row is given up the same way, with no hold-back on its answer.
+     * and released. The racing row is given up the same way, once its success is being applied, held after
+     * its row read until the success has read the same row version ({@link RacedGiveUp}).
      */
-    private void reconcile(final UUID unconfirmed, final UUID givenUp, final UUID racing, final Set<UUID> reconciled) {
+    private void reconcile(final UUID unconfirmed, final UUID givenUp, final UUID racing, final Set<UUID> reconciled,
+                           final RacedGiveUp race) {
         if (!reconciled.contains(unconfirmed) && moved(unconfirmed, "pending_defendant_id = '" + D1 + "'", """
                 status = 'UNCONFIRMED', first_unconfirmed_at = COALESCE(first_unconfirmed_at, now()),
                 last_unconfirmed_at = now()""", false)) {
             reconciled.add(unconfirmed);
         }
-        for (final UUID final006 : List.of(givenUp, racing)) {
-            if (!reconciled.contains(final006) && moved(final006, "step = 'SHARE_SENT'", "status = 'NOT_SHARED'", true)) {
-                reconciled.add(final006);
+        if (!reconciled.contains(givenUp) && moved(givenUp, "step = 'SHARE_SENT'", "status = 'NOT_SHARED'", true)) {
+            reconciled.add(givenUp);
+        }
+        if (race.armed.get() && race.giveUpWon.get() == null && racedGiveUp(racing, race)) {
+            reconciled.add(racing);
+        }
+    }
+
+    /** Whether a row may be given up now: under way at its sent share, unclaimed and waiting on its answer. */
+    private boolean readyForGiveUp(final UUID hearing) {
+        return jdbc.sql("SELECT count(*) FROM bulk_resulting_hearing WHERE hearing_id = :h AND status = 'IN_PROGRESS' "
+                + "AND claim_token IS NULL AND next_attempt_at > now() AND step = 'SHARE_SENT'").param("h", hearing)
+                .query(Integer.class).single() == 1;
+    }
+
+    /**
+     * The racing give-up, as {@link #moved} makes it, held between its row read and its locks until the
+     * success being applied has read the row too; records whether its compare-and-set won. Nothing is
+     * recorded while the row is not yet ready, so the next loop tries again.
+     */
+    private boolean racedGiveUp(final UUID racing, final RacedGiveUp race) {
+        final OutcomeRollup rollup = new OutcomeRollup(jdbc, new NoOpPipelineObserver());
+        return Boolean.TRUE.equals(new TransactionTemplate(transactionManager).execute(status -> {
+            final List<Integer> version = jdbc.sql("SELECT row_version FROM bulk_resulting_hearing WHERE hearing_id = :h "
+                            + "AND status = 'IN_PROGRESS' AND claim_token IS NULL AND next_attempt_at > now() "
+                            + "AND step = 'SHARE_SENT'")
+                    .param("h", racing).query(Integer.class).list();
+            boolean changed = false;
+            if (!version.isEmpty()) {
+                race.giveUpVersion.set(version.getFirst());
+                race.giveUpRead.countDown();
+                RacedGiveUp.awaitOther(race.successRead);
+                final boolean heldSlot = rollup.lockBatchAndSlot(BULK, racing);
+                changed = jdbc.sql("""
+                                UPDATE bulk_resulting_hearing SET status = 'NOT_SHARED', next_attempt_at = NULL,
+                                  inflight_slot = NULL, claim_owner = NULL, claim_token = NULL, claim_expires_at = NULL,
+                                  claim_deadline_at = NULL, row_version = row_version + 1, updated_at = now()
+                                WHERE hearing_id = :h AND row_version = :v""")
+                        .param("h", racing).param("v", version.getFirst()).update() == 1;
+                if (changed) {
+                    rollup.freeSlotAndRollUp(BULK, racing, heldSlot);
+                } else {
+                    status.setRollbackOnly();
+                }
+                race.giveUpWon.set(changed);
+            }
+            return changed;
+        }));
+    }
+
+    /**
+     * The racing row's give-up and share success, each held after reading the row until the other has
+     * read it, so both write against the same row version. The success is applied through the service's
+     * own applier over its real transactions, its first judgement (after its row read, before its locks
+     * and compare-and-set) held; whether that application lost its compare-and-set is recorded.
+     */
+    private static final class RacedGiveUp {
+
+        private final AtomicBoolean armed = new AtomicBoolean();
+        private final CountDownLatch giveUpRead = new CountDownLatch(1);
+        private final CountDownLatch successRead = new CountDownLatch(1);
+        private final AtomicReference<Integer> giveUpVersion = new AtomicReference<>();
+        private final AtomicReference<Integer> successVersion = new AtomicReference<>();
+        private final AtomicReference<Boolean> giveUpWon = new AtomicReference<>();
+        private final AtomicBoolean successLost = new AtomicBoolean();
+        private final AtomicInteger judgements = new AtomicInteger();
+
+        private static void awaitOther(final CountDownLatch read) {
+            try {
+                if (!read.await(PATIENCE.toSeconds(), TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("The other side of the race never read the row");
+                }
+            } catch (final InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("The race was interrupted", interrupted);
             }
         }
+
+        /** The real transactions, the success's first judgement held until the give-up has read the row. */
+        private OutcomeTransactions holdingTheFirstJudgement(final OutcomeTransactions real) {
+            return new OutcomeTransactions() {
+                @Override
+                public Result applyOnce(final KeptEventKey key,
+                                        final BiFunction<KeptEvent, HearingRowState, Decision> judge) {
+                    final BiFunction<KeptEvent, HearingRowState, Decision> judging = judgements.getAndIncrement() == 0
+                            ? (event, row) -> {
+                                successVersion.set(row.rowVersion());
+                                successRead.countDown();
+                                awaitOther(giveUpRead);
+                                return judge.apply(event, row);
+                            }
+                            : judge;
+                    final Result result = real.applyOnce(key, judging);
+                    if (result == Result.LOST) {
+                        successLost.set(true);
+                    }
+                    return result;
+                }
+
+                @Override
+                public Optional<SharedReadClaim> claimForRead(final KeptEventKey key) {
+                    return real.claimForRead(key);
+                }
+
+                @Override
+                public Result recordWithAnswer(final KeptEventKey key, final UUID token,
+                                               final BiFunction<KeptEvent, HearingRowState, Decision> judge) {
+                    return real.recordWithAnswer(key, token, judge);
+                }
+            };
+        }
+    }
+
+    /** The intake as the service builds it, applying on the caller's thread through the racing applier. */
+    private EventIntake racingIntake(final RacedGiveUp race) {
+        final KeptEventStore store = context.getBean(KeptEventStore.class);
+        final JdbcOutcomeTransactions real = new JdbcOutcomeTransactions(jdbc, new TransactionTemplate(transactionManager),
+                new JdbcOutcomeTransactions.Timings(Duration.ofHours(1), Duration.ofMinutes(1)),
+                new NoOpOutcomeEventObserver(), Clock.systemUTC(), new OutcomeRollup(jdbc, new NoOpPipelineObserver()),
+                new NoOpTerminationPoints());
+        final OutcomeEventApplier applier = new OutcomeEventApplier(race.holdingTheFirstJudgement(real), store,
+                new NoOpOutcomeEventObserver(), context.getBean(HearingQueries.class));
+        return new EventIntake(new JdbcIntakeLookup(jdbc), store, applier, context.getBean(OutcomeEventObserver.class),
+                Clock.systemUTC(), Runnable::run);
+    }
+
+    /**
+     * The rows whose answers wait: the D1 attendance of the row 006 moves UNCONFIRMED and the share success
+     * of the row it gives up wait for 006's write; the racing row's success waits until the row may be given
+     * up, then races the give-up.
+     *
+     * @param unconfirmed the row 006 moves UNCONFIRMED
+     * @param givenUp     the row 006 gives up
+     * @param racing      the row whose give-up races its success
+     */
+    private record Held(UUID unconfirmed, UUID givenUp, UUID racing) {
     }
 
     private boolean moved(final UUID hearing, final String when, final String to, final boolean finalMove) {
@@ -611,24 +777,35 @@ class OutcomeConcurrencyIT {
 
     /**
      * Hearing's side: each command sent is answered once through the intake and again as a redelivery;
-     * the answers of the two rows 006 moves wait for 006's write; every row's D1 answer is delivered again
-     * under a new event id once the row awaits D2.
+     * the answers of the two rows 006 moves wait for 006's write, and the racing row's success waits until
+     * the row may be given up and is then applied racing the give-up; every row's D1 answer is delivered
+     * again under a new event id once the row awaits D2.
      */
-    private void answer(final Map<String, UUID> answers, final Map<UUID, UUID> lateD1, final UUID unconfirmed,
-                        final UUID givenUp, final Set<UUID> reconciled) {
+    private void answer(final Map<String, UUID> answers, final Map<UUID, UUID> lateD1, final Held held,
+                        final Set<UUID> reconciled, final RacedGiveUp race) {
         for (final String id : idsSent()) {
             final String[] parts = id.split(":");
             final UUID hearing = UUID.fromString(parts[1]);
             final boolean share = SHARE.equals(parts[4]);
-            final boolean waitsFor006 = share ? hearing.equals(givenUp)
-                    : hearing.equals(unconfirmed) && D1.toString().equals(parts[5]);
-            if (!answers.containsKey(id) && (!waitsFor006 || reconciled.contains(hearing))) {
+            final boolean waitsFor006 = share ? hearing.equals(held.givenUp())
+                    : hearing.equals(held.unconfirmed()) && D1.toString().equals(parts[5]);
+            final boolean racingShare = share && hearing.equals(held.racing());
+            if (!answers.containsKey(id) && (!waitsFor006 || reconciled.contains(hearing))
+                    && (!racingShare || readyForGiveUp(hearing))) {
                 final UUID eventId = UUID.randomUUID();
                 final String name = share ? SUCCESS : ATTENDANCE;
                 final String payload = share ? hearingPayload(hearing)
                         : attendancePayload(hearing, UUID.fromString(parts[5]));
-                deliver(eventId, name, id, payload);
-                deliver(eventId, name, id, payload);
+                if (racingShare) {
+                    race.armed.set(true);
+                    final EventIntake intake = racingIntake(race);
+                    final String envelope = envelope(eventId, name, id, payload);
+                    intake.accept(EnvelopeReader.read(envelope));
+                    intake.accept(EnvelopeReader.read(envelope));
+                } else {
+                    deliver(eventId, name, id, payload);
+                    deliver(eventId, name, id, payload);
+                }
                 answers.put(id, eventId);
             }
             if (!share && D1.toString().equals(parts[5]) && !lateD1.containsKey(hearing)
