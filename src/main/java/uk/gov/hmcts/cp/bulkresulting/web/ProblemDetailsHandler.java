@@ -27,6 +27,7 @@ import uk.gov.hmcts.cp.bulkresulting.search.InvalidFilterException;
 import uk.gov.hmcts.cp.bulkresulting.search.TooManyResultsException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchDataCorruptedException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchNotFoundException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchSubmissionService;
@@ -238,6 +239,18 @@ public class ProblemDetailsHandler {
      */
     @ExceptionHandler(BatchStoreUnavailableException.class)
     public ProblemDetail batchStoreUnavailable(final BatchStoreUnavailableException exception) {
+        LOGGER.error("The batch store failed: {}", exception.getMessage());
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "DEPENDENCY_UNAVAILABLE", "The batch store is unavailable");
+    }
+
+    /**
+     * The stored batch holds data the contract does not define.
+     *
+     * @param exception the failure
+     * @return 503
+     */
+    @ExceptionHandler(BatchDataCorruptedException.class)
+    public ProblemDetail batchDataCorrupted(final BatchDataCorruptedException exception) {
         LOGGER.error("The batch store failed: {}", exception.getMessage());
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "DEPENDENCY_UNAVAILABLE", "The batch store is unavailable");
     }

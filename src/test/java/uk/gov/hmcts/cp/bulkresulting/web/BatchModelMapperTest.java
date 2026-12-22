@@ -5,14 +5,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.AttendanceType;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchDetail;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchHearing;
@@ -25,7 +28,7 @@ import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchSummary;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.NotTakenBatchHearing;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.TakenBatchHearing;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateValidationMode;
-import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchDataCorruptedException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchSummaryView;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchView;
 import uk.gov.hmcts.cp.bulkresulting.submit.SubmitRequestRefusedException;
@@ -100,36 +103,99 @@ class BatchModelMapperTest {
 
         @ParameterizedTest(name = "{0} {1}")
         @CsvSource({
-            "batch, status, SLOTS_UNAVAILABLE, IN_PERSON, enforce, PENDING, ",
-            "batch, status, , IN_PERSON, enforce, PENDING, ",
-            "batch, attendance_type, IN_PROGRESS, SOMETIMES, enforce, PENDING, ",
-            "batch, template_validation_mode, IN_PROGRESS, IN_PERSON, strict, PENDING, ",
-            "row, status, IN_PROGRESS, IN_PERSON, enforce, SLOTS_UNAVAILABLE, ",
-            "row, step, IN_PROGRESS, IN_PERSON, enforce, PENDING, RESERVED"})
-        void detail_of_a_stored_value_the_contract_does_not_define_should_fail_naming_the_reference_and_column(
-                final String table, final String column, final String status, final String attendance,
-                final String mode, final String rowStatus, final String step) {
+            "bulk_resulting.status, SLOTS_UNAVAILABLE, IN_PERSON, enforce, PENDING, , a value the contract does not define",
+            "bulk_resulting.status, , IN_PERSON, enforce, PENDING, , no value",
+            "bulk_resulting.attendance_type, IN_PROGRESS, SOMETIMES, enforce, PENDING, , a value the contract does not define",
+            "bulk_resulting.template_validation_mode, IN_PROGRESS, IN_PERSON, strict, PENDING, , a value the contract does not define",
+            "bulk_resulting.template_validation_mode, IN_PROGRESS, IN_PERSON, , PENDING, , no value",
+            "bulk_resulting_hearing.status, IN_PROGRESS, IN_PERSON, enforce, SLOTS_UNAVAILABLE, , a value the contract does not define",
+            "bulk_resulting_hearing.status, IN_PROGRESS, IN_PERSON, enforce, , , no value",
+            "bulk_resulting_hearing.step, IN_PROGRESS, IN_PERSON, enforce, PENDING, RESERVED, a value the contract does not define"})
+        void detail_of_a_stored_value_the_contract_does_not_define_should_be_corrupted_naming_the_reference_and_column(
+                final String column, final String status, final String attendance, final String mode,
+                final String rowStatus, final String step, final String held) {
             final BatchView batch = batch(status, attendance, mode, List.of(
                     new BatchView.Row(H1, rowStatus, List.of(CASE), null, step, "SYNTHETIC_CODE", CHANGED)));
 
+            assertCorrupted(() -> BatchModelMapper.toDetail(batch), column, column + " holds " + held);
             assertThatThrownBy(() -> BatchModelMapper.toDetail(batch))
-                    .isInstanceOf(BatchStoreUnavailableException.class)
-                    .hasMessageContaining(REFERENCE).hasMessageContaining(column)
                     .hasMessageNotContaining(BULK.toString()).hasMessageNotContaining(H1.toString())
                     .hasMessageNotContaining(CASE.toString()).hasMessageNotContaining("SYNTHETIC_CODE")
                     .hasMessageNotContaining(USER.toString());
         }
 
         @Test
-        void detail_of_a_not_taken_row_naming_no_holder_should_fail_naming_the_column() {
+        void detail_of_a_not_taken_row_naming_no_holder_should_be_corrupted_naming_the_column() {
             final BatchView batch = batch("IN_PROGRESS", "IN_PERSON", "enforce", List.of(
                     new BatchView.Row(H3, "NOT_TAKEN", List.of(), null, null, null, CHANGED)));
 
-            assertThatThrownBy(() -> BatchModelMapper.toDetail(batch))
-                    .isInstanceOf(BatchStoreUnavailableException.class)
-                    .hasMessageContaining(REFERENCE).hasMessageContaining("taken_by_bulk_id")
-                    .hasMessageNotContaining(H3.toString());
+            assertCorrupted(() -> BatchModelMapper.toDetail(batch), "bulk_resulting_hearing.taken_by_bulk_id",
+                    "bulk_resulting_hearing.taken_by_bulk_id holds no value for a NOT_TAKEN row");
+            assertThatThrownBy(() -> BatchModelMapper.toDetail(batch)).hasMessageNotContaining(H3.toString());
         }
+
+        @Test
+        @DisplayName("A stored template line with no short code is corrupted, naming its index; never left out")
+        void detail_with_a_template_line_holding_no_short_code_should_be_corrupted_naming_the_line() {
+            final BatchView batch = new BatchView(BULK, REFERENCE, CREATED, USER, COURT, DAY, "IN_PROGRESS",
+                    "IN_PERSON", "enforce", Arrays.asList("WDN", null, "TEXT"), 1, 0, List.of(pending()));
+
+            assertCorrupted(() -> BatchModelMapper.toDetail(batch), "bulk_resulting.template",
+                    "bulk_resulting.template line at index 1 has no shortCode");
+        }
+
+        @Test
+        void detail_of_a_stored_template_that_is_not_an_array_should_be_corrupted() {
+            final BatchView batch = new BatchView(BULK, REFERENCE, CREATED, USER, COURT, DAY, "IN_PROGRESS",
+                    "IN_PERSON", "enforce", null, 1, 0, List.of(pending()));
+
+            assertCorrupted(() -> BatchModelMapper.toDetail(batch), "bulk_resulting.template",
+                    "bulk_resulting.template is not an array of template lines");
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = {"NOT_TAKEN", "PENDING"})
+        void detail_of_a_row_whose_case_ids_hold_a_null_should_be_corrupted(final String rowStatus) {
+            final BatchView batch = batch("IN_PROGRESS", "IN_PERSON", "enforce", List.of(new BatchView.Row(H1,
+                    rowStatus, Arrays.asList(CASE, null), "NOT_TAKEN".equals(rowStatus) ? HOLDER : null, null, null,
+                    CHANGED)));
+
+            assertCorrupted(() -> BatchModelMapper.toDetail(batch), "bulk_resulting_hearing.case_ids",
+                    "bulk_resulting_hearing.case_ids holds a null case id");
+            assertThatThrownBy(() -> BatchModelMapper.toDetail(batch)).hasMessageNotContaining(CASE.toString());
+        }
+
+        @Test
+        void detail_of_a_row_with_no_case_ids_array_should_be_corrupted() {
+            final BatchView batch = batch("IN_PROGRESS", "IN_PERSON", "enforce", List.of(
+                    new BatchView.Row(H1, "PENDING", null, null, null, null, CHANGED)));
+
+            assertCorrupted(() -> BatchModelMapper.toDetail(batch), "bulk_resulting_hearing.case_ids",
+                    "bulk_resulting_hearing.case_ids holds no value");
+        }
+
+        @ParameterizedTest(name = "taken {0}, not taken {1}")
+        @CsvSource({
+            "2, -1, bulk_resulting.not_taken_count, bulk_resulting.not_taken_count is negative",
+            "-1, 1, bulk_resulting.hearing_count, bulk_resulting.hearing_count is less than not_taken_count"})
+        void detail_with_a_negative_count_should_be_corrupted(final int taken, final int notTaken,
+                                                             final String column, final String reason) {
+            final BatchView batch = new BatchView(BULK, REFERENCE, CREATED, USER, COURT, DAY, "IN_PROGRESS",
+                    "IN_PERSON", "enforce", List.of("WDN"), taken, notTaken, List.of(pending()));
+
+            assertCorrupted(() -> BatchModelMapper.toDetail(batch), column, reason);
+        }
+    }
+
+    /** The read is refused as corrupted, naming only the batch's reference and the column. */
+    private static void assertCorrupted(final ThrowingCallable read, final String column, final String reason) {
+        assertThatThrownBy(read)
+                .isInstanceOfSatisfying(BatchDataCorruptedException.class, corrupted -> {
+                    assertThat(corrupted.getReference()).isEqualTo(REFERENCE);
+                    assertThat(corrupted.getColumn()).isEqualTo(column);
+                    assertThat(corrupted.getReason()).isEqualTo(reason);
+                })
+                .hasMessageNotContaining(BULK.toString()).hasMessageNotContaining(USER.toString());
     }
 
     @Nested
@@ -149,13 +215,16 @@ class BatchModelMapperTest {
                     new BatchSummary(other, CREATED, USER, DAY.minusDays(1), BatchStatus.REFUSED, 0, 2))));
         }
 
-        @Test
-        void list_of_an_undefined_status_should_fail_naming_the_reference_and_column() {
-            assertThatThrownBy(() -> BatchModelMapper.toList(List.of(
-                    new BatchSummaryView(BULK, REFERENCE, CHANGED, USER, DAY, "PAUSED", 3, 1))))
-                    .isInstanceOf(BatchStoreUnavailableException.class)
-                    .hasMessageContaining(REFERENCE).hasMessageContaining("status")
-                    .hasMessageNotContaining(BULK.toString());
+        @ParameterizedTest(name = "{0}")
+        @CsvSource({
+            "PAUSED, 3, 1, bulk_resulting.status, bulk_resulting.status holds a value the contract does not define",
+            ", 3, 1, bulk_resulting.status, bulk_resulting.status holds no value",
+            "IN_PROGRESS, 3, -1, bulk_resulting.not_taken_count, bulk_resulting.not_taken_count is negative",
+            "IN_PROGRESS, -1, 1, bulk_resulting.hearing_count, bulk_resulting.hearing_count is less than not_taken_count"})
+        void list_of_a_stored_value_the_contract_does_not_define_should_be_corrupted_naming_the_reference_and_column(
+                final String status, final int taken, final int notTaken, final String column, final String reason) {
+            assertCorrupted(() -> BatchModelMapper.toList(List.of(
+                    new BatchSummaryView(BULK, REFERENCE, CHANGED, USER, DAY, status, taken, notTaken))), column, reason);
         }
     }
 

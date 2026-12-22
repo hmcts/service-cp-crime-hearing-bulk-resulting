@@ -44,6 +44,7 @@ import uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateRefusalProblem;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidCallerException;
 import uk.gov.hmcts.cp.bulkresulting.search.TooManyResultsException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchDataCorruptedException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchNotFoundException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchSubmissionService;
@@ -52,6 +53,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.HearingCheckRefusedException;
 import uk.gov.hmcts.cp.bulkresulting.submit.NoHearingsTakenException;
 import uk.gov.hmcts.cp.bulkresulting.submit.SubmitRequestRefusedException;
 import uk.gov.hmcts.cp.bulkresulting.submit.SubmitterProfileException;
+import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateCheck;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateRefusedException;
 
@@ -123,6 +125,23 @@ class ProblemDetailsHandlerTest {
         assertThat(problem.getProperties()).containsEntry("code", "DEPENDENCY_UNAVAILABLE");
         assertThat(problem.getDetail() + problem.getTitle() + problem.getProperties())
                 .doesNotContain("internal detail").doesNotContain("connection refused");
+    }
+
+    @Test
+    @DisplayName("A corrupted stored batch is 503 BATCH_DATA_CORRUPTED naming its reason and reference, logged at ERROR")
+    void a_corrupted_stored_batch_should_be_503_batch_data_corrupted_naming_the_reason_and_the_reference() {
+        final String reference = "f0000000-0000-4000-8000-000000000009";
+        final BatchDataCorruptedException corrupted = new BatchDataCorruptedException(reference,
+                "bulk_resulting.template", "bulk_resulting.template line at index 1 has no shortCode");
+        final ProblemDetail[] answer = new ProblemDetail[1];
+
+        final List<String> lines = CapturedLogs.during(() -> answer[0] = handler.batchDataCorrupted(corrupted));
+
+        final CodedProblem problem = asVariant(answer[0], CodedProblem.class, 503);
+        assertThat(problem.getCode()).isEqualTo("BATCH_DATA_CORRUPTED");
+        assertThat(problem.getDetail()).isEqualTo("The stored batch is corrupted and cannot be read: bulk_resulting.template"
+                + " line at index 1 has no shortCode. Contact support with batch reference " + reference);
+        assertThat(lines).anySatisfy(line -> assertThat(line).contains(reference).contains("bulk_resulting.template"));
     }
 
     @Test

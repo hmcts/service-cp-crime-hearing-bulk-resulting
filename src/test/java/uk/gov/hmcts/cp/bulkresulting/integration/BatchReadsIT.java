@@ -25,12 +25,14 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -91,6 +93,8 @@ class BatchReadsIT {
               "resultLabel": "Text", "level": "OFFENCE", "category": "A", "prompts": []}]"""
             .formatted(PROMPT_VALUE);
     private static final String CODE = "code";
+    private static final String CORRUPTED = "The stored batch is corrupted and cannot be read: ";
+    private static final String CONTACT = ". Contact support with batch reference ";
     private static final String PERMISSIONS =
             "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions";
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
@@ -337,11 +341,15 @@ class BatchReadsIT {
                 events = capture.quietEvents();
             }
 
-            assertProblem(response, 503, "DEPENDENCY_UNAVAILABLE");
-            assertThat(response.body()).doesNotContain("SLOTS_UNAVAILABLE").doesNotContain(H1.toString());
+            assertProblem(response, 503, "BATCH_DATA_CORRUPTED");
+            assertThat(json(response).get("detail").asString()).isEqualTo(CORRUPTED
+                    + "bulk_resulting_hearing.status holds a value the contract does not define" + CONTACT + reference);
+            assertThat(response.body()).doesNotContain("SLOTS_UNAVAILABLE").doesNotContain(H1.toString())
+                    .doesNotContain(MIXED.toString());
             assertThat(events).filteredOn(event -> event.getLevel() == Level.ERROR)
                     .extracting(ILoggingEvent::getFormattedMessage)
-                    .anySatisfy(line -> assertThat(line).contains(reference.toString()).contains("status"));
+                    .anySatisfy(line -> assertThat(line).contains(reference.toString())
+                            .contains("bulk_resulting_hearing.status"));
             assertThat(events).extracting(ILoggingEvent::getFormattedMessage).noneMatch(line ->
                     line.contains(MIXED.toString()) || line.contains(H1.toString()) || line.contains(C1.toString())
                             || line.contains(USER));
@@ -444,6 +452,138 @@ class BatchReadsIT {
         @Test
         void a_caller_that_is_not_a_user_id_should_be_unauthenticated_before_the_filter_is_read() throws Exception {
             assertProblem(read("not-a-uuid", "/batches?days=0"), 401, "UNAUTHENTICATED");
+        }
+    }
+
+    @Nested
+    @DisplayName("A stored batch holding data the contract does not define is 503 BATCH_DATA_CORRUPTED (FR-028)")
+    class Corrupted {
+
+        private static final UUID REFERENCE = UUID.fromString("f1000000-0000-4000-8000-000000000009");
+
+        /** The checks that stop most undefined values being stored are lifted, so the reads can be shown them. */
+        @BeforeEach
+        void liftChecks() {
+            jdbcClient.sql("ALTER TABLE bulk_resulting DROP CONSTRAINT bulk_resulting_status_check,"
+                    + " DROP CONSTRAINT bulk_resulting_template_validation_mode_check").update();
+            jdbcClient.sql("ALTER TABLE bulk_resulting_hearing DROP CONSTRAINT bulk_resulting_hearing_step_check")
+                    .update();
+        }
+
+        @AfterEach
+        void restoreChecks() {
+            jdbcClient.sql("DELETE FROM bulk_resulting_hearing").update();
+            jdbcClient.sql("DELETE FROM bulk_resulting").update();
+            jdbcClient.sql("""
+                    ALTER TABLE bulk_resulting
+                        ADD CONSTRAINT bulk_resulting_status_check
+                            CHECK (status IN ('IN_PROGRESS', 'COMPLETED', 'PARTIAL', 'FAILED', 'REFUSED')),
+                        ADD CONSTRAINT bulk_resulting_template_validation_mode_check
+                            CHECK (template_validation_mode IN ('enforce', 'log-only', 'off'))""").update();
+            jdbcClient.sql("""
+                    ALTER TABLE bulk_resulting_hearing ADD CONSTRAINT bulk_resulting_hearing_step_check
+                        CHECK (step IS NULL OR step IN ('READ', 'DRAFT_SENT', 'DRAFT_SAVED', 'ATTENDANCE_SENT',
+                                                        'SHARE_SENT'))""").update();
+        }
+
+        /** A readable batch at the court, created now by the database's clock, with one taken row. */
+        private void seedReadable(final UUID batchRef) {
+            batch(MIXED, COURT, CREATED, "IN_PROGRESS", "IN_PERSON", "enforce", 1, 0, batchRef);
+            jdbcClient.sql("UPDATE bulk_resulting SET created_at = now() WHERE bulk_id = :b").param("b", MIXED).update();
+            row(MIXED, H1, "PENDING", List.of(C1), null, null, null);
+        }
+
+        private void corrupt(final String update) {
+            jdbcClient.sql(update).update();
+        }
+
+        /**
+         * 503 {@code BATCH_DATA_CORRUPTED} whose detail gives the reason and the batch reference, no stored
+         * value or other id in the body, and an ERROR line naming the reference and the column; no log
+         * line names the bulkId, the hearing, the case or the user.
+         */
+        private void assertCorrupted(final String path, final String reason, final String reference)
+                throws Exception {
+            final HttpResponse<String> response;
+            final List<ILoggingEvent> events;
+            try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+                response = read(USER, path);
+                events = capture.quietEvents();
+            }
+
+            assertProblem(response, 503, "BATCH_DATA_CORRUPTED");
+            assertThat(json(response).get("detail").asString()).isEqualTo(CORRUPTED + reason + CONTACT + reference);
+            assertThat(response.body()).doesNotContain(H1.toString()).doesNotContain(C1.toString());
+            final String column = reason.substring(0, reason.indexOf(' '));
+            assertThat(events).filteredOn(event -> event.getLevel() == Level.ERROR)
+                    .extracting(ILoggingEvent::getFormattedMessage)
+                    .anySatisfy(line -> assertThat(line).contains(reference).contains(column));
+            assertThat(events).extracting(ILoggingEvent::getFormattedMessage).noneMatch(line ->
+                    line.contains(H1.toString()) || line.contains(C1.toString()) || line.contains(USER));
+            assertNoCommonPlatformCall();
+        }
+
+        @ParameterizedTest(name = "{1}")
+        @CsvSource(delimiter = '|', value = {
+            "UPDATE bulk_resulting SET status = 'PAUSED'"
+                + "| bulk_resulting.status holds a value the contract does not define",
+            "UPDATE bulk_resulting SET attendance_type = 'SOMETIMES'"
+                + "| bulk_resulting.attendance_type holds a value the contract does not define",
+            "UPDATE bulk_resulting SET template_validation_mode = 'strict'"
+                + "| bulk_resulting.template_validation_mode holds a value the contract does not define",
+            "UPDATE bulk_resulting SET not_taken_count = -1"
+                + "| bulk_resulting.not_taken_count is negative",
+            "UPDATE bulk_resulting SET hearing_count = 0, not_taken_count = 1"
+                + "| bulk_resulting.hearing_count is less than not_taken_count",
+            "UPDATE bulk_resulting SET template = '[{\"lineId\": \"44444444-4444-4444-8444-444444444441\"}]'"
+                + "| bulk_resulting.template line at index 0 has no shortCode",
+            "UPDATE bulk_resulting SET template = '{}'"
+                + "| bulk_resulting.template is not an array of template lines",
+            "UPDATE bulk_resulting_hearing SET status = 'SLOTS_UNAVAILABLE'"
+                + "| bulk_resulting_hearing.status holds a value the contract does not define",
+            "UPDATE bulk_resulting_hearing SET step = 'RESERVED'"
+                + "| bulk_resulting_hearing.step holds a value the contract does not define",
+            "UPDATE bulk_resulting_hearing SET status = 'NOT_TAKEN'"
+                + "| bulk_resulting_hearing.taken_by_bulk_id holds no value for a NOT_TAKEN row",
+            "UPDATE bulk_resulting_hearing SET case_ids = ARRAY[NULL]::uuid[]"
+                + "| bulk_resulting_hearing.case_ids holds a null case id"})
+        void the_batch_read_should_be_503_batch_data_corrupted(final String update, final String reason)
+                throws Exception {
+            seedReadable(REFERENCE);
+            corrupt(update);
+
+            assertCorrupted("/batches/" + MIXED, reason, REFERENCE.toString());
+            assertThat(read(USER, "/batches/" + MIXED).body()).doesNotContain(MIXED.toString());
+        }
+
+        @ParameterizedTest(name = "{1}")
+        @CsvSource(delimiter = '|', value = {
+            "UPDATE bulk_resulting SET status = 'PAUSED'"
+                + "| bulk_resulting.status holds a value the contract does not define",
+            "UPDATE bulk_resulting SET not_taken_count = -1"
+                + "| bulk_resulting.not_taken_count is negative",
+            "UPDATE bulk_resulting SET hearing_count = 0, not_taken_count = 1"
+                + "| bulk_resulting.hearing_count is less than not_taken_count"})
+        void the_batches_at_court_read_should_be_503_batch_data_corrupted(final String update, final String reason)
+                throws Exception {
+            seedReadable(REFERENCE);
+            corrupt(update);
+
+            assertCorrupted("/batches?court=" + COURT, reason, REFERENCE.toString());
+            assertThat(read(USER, "/batches?court=" + COURT).body()).doesNotContain(MIXED.toString());
+        }
+
+        @Test
+        @DisplayName("A batch with no batch_ref is referred to by its bulkId, its only reference (FR-033a)")
+        void a_batch_with_no_generated_reference_should_be_referred_to_by_its_bulk_id() throws Exception {
+            seedReadable(null);
+            corrupt("UPDATE bulk_resulting SET status = 'PAUSED'");
+
+            final HttpResponse<String> response = read(USER, "/batches/" + MIXED);
+
+            assertProblem(response, 503, "BATCH_DATA_CORRUPTED");
+            assertThat(json(response).get("detail").asString()).isEqualTo(CORRUPTED
+                    + "bulk_resulting.status holds a value the contract does not define" + CONTACT + MIXED);
         }
     }
 

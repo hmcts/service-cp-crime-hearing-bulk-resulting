@@ -8,6 +8,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.spi.ILoggingEvent;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -18,6 +20,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -28,6 +31,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -44,6 +49,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBatchStore;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
+import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 /**
@@ -52,8 +58,10 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
  * {@code statement_timeout} and an {@code idle_in_transaction_session_timeout}
  * ({@code bulkresulting.submit.reads.*}), so a read held up by a lock answers 503
  * {@code DEPENDENCY_UNAVAILABLE} within the bound instead of holding a pooled connection; a stored
- * template line with no short code is left out of {@code resultShortCodes}, never a 500. Every fixture
- * is synthetic.
+ * template line with no short code string, or a stored template that is not an array, is data the
+ * contract does not define: the read answers 503 {@code BATCH_DATA_CORRUPTED} naming the line and the
+ * batch reference, never a 500 and never a short code list with the line left out. Every fixture is
+ * synthetic.
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -74,14 +82,15 @@ class BatchReadBoundsIT {
     private static final String TEMPLATE = """
             [{"lineId": "44444444-4444-4444-8444-444444444441", "childLineIds": [], "shortCode": "WDN",
               "prompts": []}]""";
-    private static final String TEMPLATE_WITHOUT_A_SHORT_CODE = """
-            [{"lineId": "44444444-4444-4444-8444-444444444441", "childLineIds": [], "shortCode": "WDN",
-              "prompts": []},
-             {"lineId": "44444444-4444-4444-8444-444444444442", "childLineIds": [], "prompts": []},
-             {"lineId": "44444444-4444-4444-8444-444444444443", "childLineIds": [], "shortCode": null,
-              "prompts": []},
-             {"lineId": "44444444-4444-4444-8444-444444444444", "childLineIds": [], "shortCode": "TEXT",
-              "prompts": []}]""";
+    private static final UUID REFERENCE = UUID.fromString("f2000000-0000-4000-8000-000000000009");
+    private static final String CORRUPTED = "The stored batch is corrupted and cannot be read: ";
+    private static final String CONTACT = ". Contact support with batch reference ";
+    private static final String WDN_LINE = """
+            {"lineId": "44444444-4444-4444-8444-444444444441", "childLineIds": [], "shortCode": "WDN",
+             "prompts": []}""";
+    private static final String TEXT_LINE = """
+            {"lineId": "44444444-4444-4444-8444-444444444444", "childLineIds": [], "shortCode": "TEXT",
+             "prompts": []}""";
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
     @Container
@@ -125,19 +134,18 @@ class BatchReadBoundsIT {
                   "action": "Home page link"}]}""")));
         jdbcClient.sql("DELETE FROM bulk_resulting_hearing").update();
         jdbcClient.sql("DELETE FROM bulk_resulting").update();
-        batch(BULK, TEMPLATE);
-        batch(NO_SHORT_CODE, TEMPLATE_WITHOUT_A_SHORT_CODE);
+        batch(BULK, TEMPLATE, null);
     }
 
-    private void batch(final UUID bulkId, final String template) {
+    private void batch(final UUID bulkId, final String template, final UUID batchRef) {
         jdbcClient.sql("""
                         INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
                                                     hearing_date, template, template_validation_mode, status,
-                                                    hearing_count)
+                                                    hearing_count, batch_ref)
                         VALUES (:b, :u, 'hash', :court, DATE '2026-12-01', DATE '2026-12-01',
-                                CAST(:template AS jsonb), 'off', 'IN_PROGRESS', 1)""")
+                                CAST(:template AS jsonb), 'off', 'IN_PROGRESS', 1, :ref)""")
                 .param("b", bulkId).param("u", UUID.fromString(USER)).param("court", COURT)
-                .param("template", template).update();
+                .param("template", template).param("ref", batchRef).update();
         jdbcClient.sql("""
                         INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status)
                         VALUES (:b, :h, 'SUCCESS')""")
@@ -145,13 +153,61 @@ class BatchReadBoundsIT {
     }
 
     @Test
-    @DisplayName("A stored template line with no short code is left out of resultShortCodes, never a 500")
-    void a_stored_line_with_no_short_code_should_be_left_out_of_the_short_codes() throws Exception {
+    @DisplayName("A stored batch whose template lines all carry a short code reads them in template order")
+    void a_stored_template_should_read_its_short_codes_in_order() throws Exception {
+        batch(NO_SHORT_CODE, "[" + WDN_LINE + ", " + TEXT_LINE + "]", REFERENCE);
+
         final HttpResponse<String> response = read("/batches/" + NO_SHORT_CODE);
 
         assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
         assertThat(MAPPER.readTree(response.body()).get("resultShortCodes").valueStream().map(JsonNode::asString))
                 .containsExactly("WDN", "TEXT");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @DisplayName("A stored template line with no short code string is 503 BATCH_DATA_CORRUPTED naming it, never left out")
+    @ValueSource(strings = {
+        "{\"lineId\": \"44444444-4444-4444-8444-444444444442\", \"childLineIds\": [], \"prompts\": []}",
+        "{\"lineId\": \"44444444-4444-4444-8444-444444444442\", \"shortCode\": null, \"prompts\": []}",
+        "{\"lineId\": \"44444444-4444-4444-8444-444444444442\", \"shortCode\": 5, \"prompts\": []}",
+        "\"WDN\""})
+    void a_stored_line_with_no_short_code_should_be_503_batch_data_corrupted(final String line) throws Exception {
+        batch(NO_SHORT_CODE, "[" + WDN_LINE + ", " + line + ", " + TEXT_LINE + "]", REFERENCE);
+
+        assertCorrupted(NO_SHORT_CODE, "bulk_resulting.template line at index 1 has no shortCode");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @DisplayName("A stored template that is not an array is 503 BATCH_DATA_CORRUPTED, never a store failure")
+    @ValueSource(strings = {"{\"lines\": []}", "\"WDN\"", "null"})
+    void a_stored_template_that_is_not_an_array_should_be_503_batch_data_corrupted(final String template)
+            throws Exception {
+        batch(NO_SHORT_CODE, template, REFERENCE);
+
+        assertCorrupted(NO_SHORT_CODE, "bulk_resulting.template is not an array of template lines");
+    }
+
+    /**
+     * Reads the batch: 503 {@code BATCH_DATA_CORRUPTED} whose detail gives the reason and the batch
+     * reference, never the {@code bulkId}, and an ERROR line naming the reference and the column.
+     */
+    private void assertCorrupted(final UUID bulkId, final String reason) throws Exception {
+        final HttpResponse<String> response;
+        final List<ILoggingEvent> events;
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+            response = read("/batches/" + bulkId);
+            events = capture.quietEvents();
+        }
+
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(503);
+        final JsonNode body = MAPPER.readTree(response.body());
+        assertThat(body.get("code").asString()).isEqualTo("BATCH_DATA_CORRUPTED");
+        assertThat(body.get("detail").asString()).isEqualTo(CORRUPTED + reason + CONTACT + REFERENCE);
+        assertThat(response.body()).doesNotContain(bulkId.toString());
+        assertThat(events).filteredOn(event -> event.getLevel() == Level.ERROR)
+                .extracting(ILoggingEvent::getFormattedMessage)
+                .anySatisfy(logged -> assertThat(logged).contains(REFERENCE.toString())
+                        .contains("bulk_resulting.template"));
     }
 
     @Test

@@ -2,6 +2,8 @@ package uk.gov.hmcts.cp.bulkresulting.submit;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -21,7 +23,9 @@ import java.util.UUID;
  * @param status                 the stored batch status
  * @param attendanceType         the stored attendance, {@code NOT_PRESENT} when none is stored
  * @param templateValidationMode the stored template check mode
- * @param resultShortCodes       the template lines' short codes, in template order
+ * @param resultShortCodes       the template lines' short codes, in template order: null for a line with
+ *                               no short code string, the whole list null when the stored template is
+ *                               not an array
  * @param takenCount             the hearings taken
  * @param notTakenCount          the hearings not taken
  * @param hearings               one row per requested hearing, by hearing id
@@ -31,10 +35,10 @@ public record BatchView(UUID bulkId, String reference, Instant createdAt, UUID c
                         List<String> resultShortCodes, int takenCount, int notTakenCount, List<Row> hearings) {
 
     /**
-     * Copies the lists.
+     * Copies the lists, keeping a null the store read for the web mapper to refuse.
      */
     public BatchView {
-        resultShortCodes = List.copyOf(resultShortCodes);
+        resultShortCodes = copyKeepingNulls(resultShortCodes);
         hearings = List.copyOf(hearings);
     }
 
@@ -43,7 +47,8 @@ public record BatchView(UUID bulkId, String reference, Instant createdAt, UUID c
      *
      * @param hearingId     the hearing
      * @param status        the stored row status
-     * @param caseIds       the hearing's cases, as hearing returned them at submit
+     * @param caseIds       the hearing's cases, as hearing returned them at submit; as stored, so null or
+     *                      holding a null when the stored array is corrupted
      * @param takenByBulkId the batch holding the hearing in flight, for a NOT_TAKEN row; otherwise null
      * @param step          the step processing last reached, or null
      * @param failureCode   the failure code recorded, or null
@@ -53,10 +58,15 @@ public record BatchView(UUID bulkId, String reference, Instant createdAt, UUID c
                       String failureCode, Instant updatedAt) {
 
         /**
-         * Copies the case ids.
+         * Copies the case ids, keeping a null the store read for the web mapper to refuse.
          */
         public Row {
-            caseIds = List.copyOf(caseIds);
+            caseIds = copyKeepingNulls(caseIds);
         }
+    }
+
+    /** An unmodifiable copy that, unlike {@link List#copyOf}, keeps null entries; null stays null. */
+    private static <T> List<T> copyKeepingNulls(final List<T> list) {
+        return list == null ? null : Collections.unmodifiableList(new ArrayList<>(list));
     }
 }
