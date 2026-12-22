@@ -801,6 +801,44 @@ class StoredBatchSubmissionServiceTest {
         }
 
         @Test
+        void a_reused_bulk_id_found_after_a_lost_take_should_be_reported_as_the_bulk_id_decided_for_this_request() {
+            final UUID bulkId = UUID.randomUUID();
+            when(store.find(bulkId)).thenReturn(Optional.empty()).thenReturn(Optional.of(new RecordedBatch(
+                    UUID.randomUUID(), "other", new SubmitResult.Accepted(bulkId, 1, List.of()), UUID.randomUUID())));
+            when(profiles.profile(CALLER)).thenReturn(CLERK);
+            hearingsFound();
+            when(store.take(any())).thenReturn(Optional.empty());
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1))));
+
+            assertThat(thrown).isInstanceOf(BulkIdReusedException.class);
+            assertRefusal(thrown, "BULK_ID_REUSED", 1);
+            // FR-033a: this request's hearings were read before the take, so its own decision stands: the
+            // bulkId is neither the submitter's nor a requested defendant's id, and the reference the
+            // winning batch kept is not this request's.
+            assertThat(told().bulkId()).isEqualTo(bulkId);
+            assertThat(told().batchRef()).isNull();
+            assertThat(told().courtCentreId()).isEqualTo(COURT);
+        }
+
+        @Test
+        void a_withheld_bulk_id_reused_after_a_lost_take_should_be_reported_as_this_requests_reference_only() {
+            when(store.find(DEFENDANT)).thenReturn(Optional.empty()).thenReturn(Optional.of(new RecordedBatch(
+                    UUID.randomUUID(), "other", new SubmitResult.Accepted(DEFENDANT, 1, List.of()), UUID.randomUUID())));
+            when(profiles.profile(CALLER)).thenReturn(CLERK);
+            hearingsFound();
+            when(store.take(any())).thenReturn(Optional.empty());
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(DEFENDANT, List.of(H1))));
+
+            assertRefusal(thrown, "BULK_ID_REUSED", 1);
+            final ArgumentCaptor<NewBatch> batch = ArgumentCaptor.forClass(NewBatch.class);
+            verify(store).take(batch.capture());
+            assertThat(told().bulkId()).isNull();
+            assertThat(told().batchRef()).isEqualTo(batch.getValue().batchRef()).isNotNull();
+        }
+
+        @Test
         void an_unknown_court_should_be_reported_as_court_not_found_with_the_calls_made() {
             final UUID bulkId = readyToSubmit();
             when(courts.ouCode(eq(COURT), any())).thenReturn(Optional.empty());

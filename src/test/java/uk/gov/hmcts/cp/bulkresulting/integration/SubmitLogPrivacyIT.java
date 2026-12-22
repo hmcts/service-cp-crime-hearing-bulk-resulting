@@ -59,6 +59,7 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 class SubmitLogPrivacyIT {
 
     private static final String USER = "71717171-7171-4171-8171-717171717171";
+    private static final String OTHER_USER = "72727272-7272-4272-8272-727272727272";
     private static final String COURT = "11111111-1111-4111-8111-111111111111";
     private static final String OTHER_COURT = "11111111-1111-4111-8111-999999999999";
     private static final String DAY = "2026-12-01";
@@ -209,8 +210,12 @@ class SubmitLogPrivacyIT {
     }
 
     private HttpResponse<String> submit(final String json) throws IOException, InterruptedException {
+        return submitAs(USER, json);
+    }
+
+    private HttpResponse<String> submitAs(final String user, final String json) throws IOException, InterruptedException {
         return http.send(HttpRequest.newBuilder(URI.create(baseUrl(port) + "/bulkresulting/batches"))
-                .header("CJSCPPUID", USER)
+                .header("CJSCPPUID", user)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json))
                 .build(), HttpResponse.BodyHandlers.ofString());
@@ -319,6 +324,24 @@ class SubmitLogPrivacyIT {
 
             assertThat(lines()).noneMatch(naming(DEFENDANT));
             assertThat(summaries()).hasSize(2).allSatisfy(line -> assertThat(line).contains("batchRef="));
+        }
+
+        @Test
+        void a_bulk_id_equal_to_a_defendant_reused_by_another_user_should_never_be_logged() throws Exception {
+            assertThat(submit(body(DEFENDANT, COURT, WDN, "A")).statusCode()).isEqualTo(202);
+            final UUID kept = jdbcClient.sql("SELECT batch_ref FROM bulk_resulting WHERE bulk_id = :b")
+                    .param("b", DEFENDANT).query(UUID.class).single();
+
+            final HttpResponse<String> reused = submitAs(OTHER_USER, body(DEFENDANT, COURT, WDN, "A"));
+
+            assertThat(reused.statusCode()).as(reused.body()).isEqualTo(409);
+            assertThat(reused.body()).contains("BULK_ID_REUSED").doesNotContain(DEFENDANT.toString());
+            assertThat(lines()).noneMatch(naming(DEFENDANT));
+            // One summary per submit; the reuse's names no bulkId, only the reference its batch kept.
+            assertThat(summaries()).hasSize(2);
+            assertThat(summaries().get(1)).contains("outcome=BULK_ID_REUSED", "batchRef=" + kept)
+                    .doesNotContain("bulkId=");
+            assertNoMarkerLogged();
         }
 
         @Test

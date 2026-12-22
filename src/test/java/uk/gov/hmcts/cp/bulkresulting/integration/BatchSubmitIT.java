@@ -648,6 +648,9 @@ class BatchSubmitIT {
             final HttpResponse<String> failed = submit(USER, body(bulkId, List.of(hearing(1), hearing(2)), null));
 
             assertThat(failed.statusCode()).isEqualTo(500);
+            assertThat(failed.body()).as("no exception text and no stack trace in the 500 body")
+                    .doesNotContain("synthetic observer failure", "IllegalStateException", "trace", ".java:",
+                            "at uk.gov.", "at java.");
             assertThat(batchCount()).isOne();
             assertThat(jdbcClient.sql("SELECT count(*) FROM bulk_resulting_hearing").query(Integer.class).single())
                     .isEqualTo(2);
