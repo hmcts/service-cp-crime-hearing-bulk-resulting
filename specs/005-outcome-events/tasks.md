@@ -1178,6 +1178,18 @@ recorded; STE-42's waiting events carry on after deployment.
   SUCCESS stores its sharer, none logged); `PipelineWorkerTest` (logged as SUCCESS, no sharer): 532
   tests, 0 failed; Checkstyle and PMD clean. Full `./gradlew build`: exit 0, 1573 tests, 0 failed, 0
   skipped.
+  Review fixes (22 Dec 2026). Pins (`b461b95`, green on their first run, the behaviour being built):
+  a read-path SUCCESS on 1 July 2026 stores `2026-06-30 23:00 UTC` through `finishSuccess`
+  (`PipelineHooksIT`) and the STATE "207" recording (`JdbcOutcomeTransactionsIT`); a read naming no
+  sharer stores none; a lost in-time success, late success and 207 success recording (now built with a
+  `ReadShare`, as production builds it), a rejection settle and a park leave a sharer and time
+  already held; `SharedReadIT` gives this batch's lines a sharer other than the submitter and checks
+  the columns on the conflict-pending park and both re-recorded answers: 97 tests, 0 failed. Guard:
+  red (`ReadDecisionTest`, `PipelineHooksIT`): 14 tests, 2 failed, `Expecting code to raise a
+  throwable` for `ReadDecision.Settled(SUCCESS)` and `finish(SUCCESS)`; green after both refuse SUCCESS
+  with `IllegalArgumentException` (javadocs of `FinalOutcome`, `HearingRows.finish` and
+  `ReadDecision.Settled` updated): 271 tests across the touched classes, 0 failed.
+  Full `./gradlew build`: exit 0, 1581 tests, 0 failed, 0 skipped.
 
 ## Not in this feature's build
 
