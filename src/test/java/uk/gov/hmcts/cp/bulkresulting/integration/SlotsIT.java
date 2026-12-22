@@ -223,8 +223,8 @@ class SlotsIT {
 
         for (final UUID hearing : hearings) {
             final Map<String, Object> row = PipelineRows.read(jdbc, hearing);
-            assertThat(row.get("status")).as("every hearing runs to a final status")
-                    .isEqualTo(rejected.contains(hearing) ? "REQUEST_REJECTED" : "SUCCESS");
+            assertThat(row.get("status") + ";" + row.get("failure_code")).as("every hearing runs to a final status")
+                    .isEqualTo(rejected.contains(hearing) ? "TECHNICAL_FAILURE;REQUEST_REJECTED" : "SUCCESS;null");
             assertThat(row.get("inflight_slot")).as("its slot released with the final move").isNull();
         }
         assertThat(commands.sent()).as("no command sent twice, none by two instances at once")

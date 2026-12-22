@@ -22,6 +22,11 @@ public class JdbcInflightSlots implements InflightSlots {
 
     @Override
     public int ensure(final int maxHearings) {
-        return 0;
+        return jdbcClient.sql("""
+                        INSERT INTO bulk_inflight (token_id)
+                        SELECT CAST(slot AS smallint) FROM generate_series(1, :max) AS slot
+                        ON CONFLICT (token_id) DO NOTHING""")
+                .param("max", maxHearings)
+                .update();
     }
 }

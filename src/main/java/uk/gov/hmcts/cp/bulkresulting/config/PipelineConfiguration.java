@@ -94,7 +94,7 @@ public class PipelineConfiguration {
     @Bean
     public SmartInitializingSingleton inflightSlotsAtStartUp(final InflightSlots slots,
                                                              final InflightProperties inflight) {
-        return () -> {};
+        return () -> slots.ensure(inflight.maxHearings());
     }
 
     /**

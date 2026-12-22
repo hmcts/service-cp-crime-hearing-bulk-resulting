@@ -3,8 +3,10 @@
  * {@code bulk_resulting_hearing}, {@code bulk_inflight}) and the draft-ownership record
  * ({@code bulk_draft_owner}).
  *
- * <p>{@code JdbcHearingRows}, {@code JdbcDraftOwners} and {@code JdbcBatches} implement the
- * pipeline's row, draft-ownership and batch ports ({@code pipeline.port}). {@code BatchStateRepository} implements
+ * <p>{@code JdbcHearingRows}, {@code JdbcDraftOwners}, {@code JdbcBatches} and {@code JdbcInflightSlots}
+ * implement the pipeline's row, draft-ownership, batch and in-flight slot ports ({@code pipeline.port});
+ * {@code JdbcInflightSlots} inserts at start-up the slots missing up to the instance's cap and never
+ * deletes one. {@code BatchStateRepository} implements
  * {@code search.port.BatchState} and {@code NoBulkDraftVersions} implements
  * {@code search.port.BulkDraftVersions}; this package may depend on those ports and their records,
  * and the core never depends on it. {@code JdbcHearingRows} and {@code BatchRollup} tell 007's hook

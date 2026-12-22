@@ -6,8 +6,10 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -50,9 +52,12 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
  * <p>The claim takes due rows the pipeline can advance: PENDING rows (the first claim moves them to
  * IN_PROGRESS with {@code attempt} 1 and starts the read's budget), IN_PROGRESS rows not yet read
  * (a read backing off) and IN_PROGRESS rows at READ, DRAFT_SENT, DRAFT_SAVED, ATTENDANCE_SENT or
- * SHARE_SENT. Rows holding a slot come first, then the oldest due, then the earlier batch (004 plan, Poll order). It locks the row,
- * its batch ({@code FOR SHARE}) and a free slot with {@code SKIP LOCKED} only, so it never waits; a
- * row with no slot free stays as it was. Every later write is a compare-and-set on
+ * SHARE_SENT. Rows holding a slot come first, then the oldest due, then the earlier batch (004 plan, Poll order). It locks
+ * the due rows holding a slot, then the free slots it may take, then only as many due rows without a
+ * slot as it locked slots, each row with its batch ({@code FOR SHARE}), all with {@code SKIP LOCKED},
+ * so it never waits; a row with no slot free stays as it was. Locking the slots before the rows that
+ * will take them keeps claims made at once on several instances to the oldest due rows: no claim locks
+ * a waiting row it has no slot for, so no other claim skips it for a later one (FR-008, US4 scenario 1). Every later write is a compare-and-set on
  * {@code row_version}, fenced by the claim token and {@code claim_deadline_at > clock_timestamp()}.
  * A final move locks batch, then slot, then makes the fenced compare-and-set its first write, frees
  * the slot and rolls the batch up (FR-012, FR-014), in one transaction. The permission sweep (FR-018b)
@@ -164,32 +169,59 @@ public class JdbcHearingRows implements HearingRows {
         final long deadlineNanos = System.nanoTime() + settings.processingDeadline().toNanos();
         return transactions.execute(status -> {
             bound();
-            final List<HearingRowRef> due = jdbcClient.sql("""
-                            SELECT h.bulk_id, h.hearing_id
-                            FROM bulk_resulting_hearing h
-                            JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
-                            WHERE (h.status = 'PENDING' AND h.step IS NULL AND h.bulk_id = ANY(:admitted)
-                                   OR h.status = 'IN_PROGRESS'
-                                      AND (h.step IS NULL OR h.step IN ('READ', 'DRAFT_SENT', 'DRAFT_SAVED', 'ATTENDANCE_SENT',
-                                                                     'SHARE_SENT')))
-                              AND h.next_attempt_at <= now()
-                              AND (h.claim_token IS NULL OR h.claim_expires_at < now())
-                            ORDER BY h.inflight_slot IS NULL, h.next_attempt_at, b.created_at, h.bulk_id,
-                                     h.hearing_id
-                            LIMIT :limit
-                            FOR UPDATE OF h SKIP LOCKED
-                            FOR SHARE OF b SKIP LOCKED""")
-                    .param("limit", limit)
-                    .param("admitted", admitted.toArray(new UUID[0]))
-                    .query((rs, rowNum) -> new HearingRowRef(rs.getObject("bulk_id", UUID.class),
-                            rs.getObject(HEARING_ID_COLUMN, UUID.class)))
-                    .list();
+            final List<HearingRowRef> holders = due(true, limit, admitted);
+            final Deque<Integer> free = holders.size() < limit ? freeSlots(limit - holders.size()) : new ArrayDeque<>();
+            final List<HearingRowRef> waiting = free.isEmpty() ? List.of() : due(false, free.size(), admitted);
             final List<PipelineRow> claimed = new ArrayList<>();
-            for (final HearingRowRef ref : due) {
-                claimOne(ref, owner, deadlineNanos).ifPresent(claimed::add);
+            for (final HearingRowRef ref : holders) {
+                claimOne(ref, owner, deadlineNanos, free).ifPresent(claimed::add);
+            }
+            for (final HearingRowRef ref : waiting) {
+                claimOne(ref, owner, deadlineNanos, free).ifPresent(claimed::add);
             }
             return claimed;
         });
+    }
+
+    /**
+     * Locks due rows, with their batches, either those holding a slot or those without one, oldest due
+     * first, then the earlier batch, then the {@code bulk_id} and the {@code hearing_id} (004 plan, Poll order).
+     */
+    private List<HearingRowRef> due(final boolean holdingSlot, final int limit, final Set<UUID> admitted) {
+        return jdbcClient.sql("""
+                        SELECT h.bulk_id, h.hearing_id
+                        FROM bulk_resulting_hearing h
+                        JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
+                        WHERE (h.status = 'PENDING' AND h.step IS NULL AND h.bulk_id = ANY(:admitted)
+                               OR h.status = 'IN_PROGRESS'
+                                  AND (h.step IS NULL OR h.step IN ('READ', 'DRAFT_SENT', 'DRAFT_SAVED', 'ATTENDANCE_SENT',
+                                                                 'SHARE_SENT')))
+                          AND h.next_attempt_at <= now()
+                          AND (h.claim_token IS NULL OR h.claim_expires_at < now())
+                          AND (h.inflight_slot IS NOT NULL) = :holdingSlot
+                        ORDER BY h.next_attempt_at, b.created_at, h.bulk_id, h.hearing_id
+                        LIMIT :limit
+                        FOR UPDATE OF h SKIP LOCKED
+                        FOR SHARE OF b SKIP LOCKED""")
+                .param("limit", limit)
+                .param("holdingSlot", holdingSlot)
+                .param("admitted", admitted.toArray(new UUID[0]))
+                .query((rs, rowNum) -> new HearingRowRef(rs.getObject("bulk_id", UUID.class),
+                        rs.getObject(HEARING_ID_COLUMN, UUID.class)))
+                .list();
+    }
+
+    /** Locks up to the given number of free slots numbered at or below this instance's cap, lowest first. */
+    private Deque<Integer> freeSlots(final int most) {
+        return new ArrayDeque<>(jdbcClient.sql("""
+                        SELECT token_id FROM bulk_inflight
+                        WHERE hearing_id IS NULL AND token_id <= :max
+                        ORDER BY token_id LIMIT :most
+                        FOR UPDATE SKIP LOCKED""")
+                .param("max", settings.maxInflight())
+                .param("most", most)
+                .query(Integer.class)
+                .list());
     }
 
     @Override
@@ -288,7 +320,8 @@ public class JdbcHearingRows implements HearingRows {
         });
     }
 
-    private Optional<PipelineRow> claimOne(final HearingRowRef ref, final String owner, final long deadlineNanos) {
+    private Optional<PipelineRow> claimOne(final HearingRowRef ref, final String owner, final long deadlineNanos,
+                                           final Deque<Integer> free) {
         final ClaimedFrom from = jdbcClient.sql("""
                         SELECT h.inflight_slot, h.status = 'PENDING' AS pending, h.claim_token IS NOT NULL AS expired,
                                h.status = 'IN_PROGRESS' AND h.attempt > 1 AND h.command_correlation_id IS NULL
@@ -309,7 +342,7 @@ public class JdbcHearingRows implements HearingRows {
                 .single();
         Optional<PipelineRow> claimed = Optional.empty();
         if (from.resumed() == null || ownsDraft(ref, from.resumed())) {
-            final Optional<Integer> slot = from.slot().isPresent() ? from.slot() : takeSlot(ref);
+            final Optional<Integer> slot = from.slot().isPresent() ? from.slot() : takeSlot(ref, free);
             claimed = slot.map(token -> claimed(ref, owner, deadlineNanos, token, from));
         } else {
             notOwned(ref, from);
@@ -443,23 +476,17 @@ public class JdbcHearingRows implements HearingRows {
     private record DueRow(UUID hearingId, int rowVersion, int attempt, String failureDetail, UUID logRef) {
     }
 
-    private Optional<Integer> takeSlot(final HearingRowRef ref) {
-        final Optional<Integer> free = jdbcClient.sql("""
-                        SELECT token_id FROM bulk_inflight
-                        WHERE hearing_id IS NULL AND token_id <= :max
-                        ORDER BY token_id LIMIT 1
-                        FOR UPDATE SKIP LOCKED""")
-                .param("max", settings.maxInflight())
-                .query(Integer.class)
-                .optional();
-        free.ifPresent(token -> BatchRollup.exactlyOne(jdbcClient.sql("""
+    /** Takes the next of the free slots this claim has locked, if any is left. */
+    private Optional<Integer> takeSlot(final HearingRowRef ref, final Deque<Integer> free) {
+        final Optional<Integer> slot = Optional.ofNullable(free.poll());
+        slot.ifPresent(token -> BatchRollup.exactlyOne(jdbcClient.sql("""
                         UPDATE bulk_inflight SET bulk_id = :bulkId, hearing_id = :hearingId, taken_at = now()
                         WHERE token_id = :slot AND hearing_id IS NULL""")
                 .param(BULK_ID, ref.bulkId())
                 .param(HEARING_ID, ref.hearingId())
                 .param("slot", token)
                 .update(), "slot take"));
-        return free;
+        return slot;
     }
 
     private static PipelineRow row(final ResultSet rs, final long deadlineNanos) throws SQLException {
