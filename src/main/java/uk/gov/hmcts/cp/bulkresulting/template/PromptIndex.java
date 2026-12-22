@@ -10,7 +10,7 @@ import java.util.UUID;
  * the hearing user interface sends prompts: a name and address ({@code NAMEADDRESS} or {@code ADDRESS}
  * with parts) arrives only as its parts, each as its own prompt; a one-of ({@code ONEOF}) arrives only
  * as its chosen child; every other choice, a duration included, arrives whole under its own code.
- * Codes are compared case ignored. Shared by {@link PromptCheck} and the value check.
+ * Codes are compared case ignored. Shared by {@link PromptCheck} and {@link PromptValueCheck}.
  */
 final class PromptIndex {
 

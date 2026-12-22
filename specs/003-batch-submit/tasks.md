@@ -259,13 +259,19 @@ submit, in each mode, a template that breaks each check.
   required prompt is named on `prompts` with the missing prompt's `promptRef` as `expected`; a
   hidden choice is never required. Green (`./gradlew test --tests '*LineFieldCheckTest' --tests
   '*PromptCheckTest' -Dtest.noFailFast=true`, with Checkstyle and PMD): 49 tests, 0 failed
-- [ ] T018 [P] [US3] Red: `{test}/template/PromptValueCheckTest.java`: one valid and one invalid case
+- [x] T018 [P] [US3] Red: `{test}/template/PromptValueCheckTest.java`: one valid and one invalid case
   per row of the plan's type table (`TXT`/`HCROOM` lengths, `INT`/`INTM`, `CURR` two places, `DATE`
   with `futureDate` after the hearing date, `TIME` `0:00`, `9:30`, `23:59` accepted and `24:00`,
   `9:5`, `09:60` refused, `BOOLEAN`/`YESBOX`, `DURATION` one pair, two pairs with and without
   `multipleAllowed`, unit bounds 1..12 and unbounded, `durationSequence` 2 at 999 and 1000, `FIXL`,
   `FIXLO` own text, `FIXLM` repeat refused, `FIXLOM`, `HIDDEN`, address parts; `welshValue` only
-  where the prompt has one; an unknown type not value-checked). Seam: `PromptValueCheck.java`
+  where the prompt has one; an unknown type not value-checked). Seam: `PromptValueCheck.java`.
+  Red (`./gradlew test --tests '*PromptValueCheckTest' -Dtest.noFailFast=true`, Checkstyle and PMD
+  clean): 106 tests, 62 failed, each on an assertion (`Expecting actual: [] to contain exactly (and
+  in same order): [TemplateProblem[lineIndex=4, check=PROMPT_VALUE, field=prompts[0].value, …]]` for
+  every refused value, `… field=prompts[0].welshValue …` for the Welsh text); every accepted value,
+  the hidden and unknown types and the prompt the definition does not hold passed against the seam
+  (pins)
 - [ ] T019 [US3] Green: `PromptValueCheck`, one validator per type
 - [ ] T020 [P] [US3] Red: `{test}/template/TemplateLinkCheckTest.java` new group `Problems`:
   `TemplateLinkCheck.problems(lines, hearingDate)` names the line index and field for a repeated id,
