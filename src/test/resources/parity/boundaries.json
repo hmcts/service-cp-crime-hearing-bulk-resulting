@@ -1258,6 +1258,140 @@
       "problems": [
         "2 STRUCTURE childLineIds"
       ]
+    },
+    {
+      "name": "ONEOF children sharing a promptRef, second child under its index name accepted",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000010",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000010",
+          "shortCode": "BONE",
+          "resultLabel": "Boundary one-of",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000012",
+              "promptRef": "reason2",
+              "label": "Reason as text",
+              "value": "Synthetic reason"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000010",
+            "shortCode": "BONE",
+            "label": "Boundary one-of",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BONE": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000010",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000010",
+              "promptRef": "reason",
+              "label": "Reason",
+              "type": "ONEOF",
+              "required": true,
+              "children": [
+                {
+                  "code": "f1000000-0000-4000-8000-000000000011",
+                  "promptRef": "reason",
+                  "label": "Reason from list",
+                  "type": "TXT"
+                },
+                {
+                  "code": "f1000000-0000-4000-8000-000000000012",
+                  "promptRef": "reason",
+                  "label": "Reason as text",
+                  "type": "TXT"
+                }
+              ]
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 202
+    },
+    {
+      "name": "ONEOF children sharing a promptRef, child under the shared promptRef refused",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000010",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000010",
+          "shortCode": "BONE",
+          "resultLabel": "Boundary one-of",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000012",
+              "promptRef": "reason",
+              "label": "Reason as text",
+              "value": "Synthetic reason"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000010",
+            "shortCode": "BONE",
+            "label": "Boundary one-of",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BONE": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000010",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000010",
+              "promptRef": "reason",
+              "label": "Reason",
+              "type": "ONEOF",
+              "required": true,
+              "children": [
+                {
+                  "code": "f1000000-0000-4000-8000-000000000011",
+                  "promptRef": "reason",
+                  "label": "Reason from list",
+                  "type": "TXT"
+                },
+                {
+                  "code": "f1000000-0000-4000-8000-000000000012",
+                  "promptRef": "reason",
+                  "label": "Reason as text",
+                  "type": "TXT"
+                }
+              ]
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 400,
+      "code": "TEMPLATE_INVALID",
+      "problems": [
+        "0 PROMPT prompts[0].promptRef"
+      ]
     }
   ]
 }

@@ -38,6 +38,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -948,6 +950,37 @@ class NotepadDefinitionsClientTest {
                     + ROOM_PROMPT + "\", \"promptRef\": \"HCROOM\", \"type\": \"" + type + "\"" + component + "}]}"));
 
             assertThat(submitRead().promptChoices()).extracting(NotepadDefinition.PromptChoice::type).containsExactly(read);
+        }
+
+        /**
+         * The hearing user interface's patch of a one-of (cpp-ui-hearing, results core patch): when its
+         * first two children share a promptRef, every child is renamed with its 1-based index, and the
+         * line carries those names. A hidden choice is typed HIDDEN first, so it is never renamed.
+         */
+        @ParameterizedTest
+        @CsvSource(delimiter = '|', value = {
+            "ONEOF |      | false | refA,refA      | refA1,refA2",
+            "ONEOF |      | false | refA,refA,refB | refA1,refA2,refB3",
+            "ONEOF |      | false | refA,refB      | refA,refB",
+            "ONEOF |      | false | refA           | refA",
+            "TXT   | ONEOF| false | refA,refA      | refA1,refA2",
+            "ONEOF |      | true  | refA,refA      | refA,refA",
+            "NAMEADDRESS | | false | refA,refA     | refA,refA"})
+        void a_one_ofs_children_sharing_a_prompt_ref_should_be_renamed_by_index_as_the_hearing_user_interface_does(
+                final String type, final String componentType, final boolean hidden, final String refs,
+                final String read) {
+            final String component = componentType == null ? "" : ", \"componentType\": \"" + componentType + "\"";
+            final String[] each = refs.split(",");
+            final String children = IntStream.range(0, each.length)
+                    .mapToObj(index -> "{\"code\": \"4000000" + index + "-0000-4000-8000-000000000009\", \"promptRef\": \""
+                            + each[index] + "\", \"label\": \"Choice " + index + "\", \"type\": \"TXT\"}")
+                    .collect(Collectors.joining(", "));
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
+                    + ROOM_PROMPT + "\", \"promptRef\": \"reason\", \"type\": \"" + type + "\"" + component
+                    + ", \"hidden\": " + hidden + ", \"children\": [" + children + "]}]}"));
+
+            assertThat(submitRead().promptChoices().getFirst().children())
+                    .extracting(NotepadDefinition.PromptPart::promptRef).containsExactly(read.split(","));
         }
 
         @Test
