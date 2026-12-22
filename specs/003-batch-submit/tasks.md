@@ -2,7 +2,10 @@
 
 **Input**: `specs/003-batch-submit/` — spec.md, plan.md, data-model.md, contracts/consumed-apis.md,
 quickstart.md
-**Branch**: `dev/003-submit-checks`, from `main` at `c56890a` (PR #32 merged; `./gradlew build` green)
+**Branch**: `dev/003-submit-checks`, from `main` at `c56890a` (PR #32 merged; `./gradlew build` green).
+Rebased on 22 Dec 2026 onto `main` at `40971dd` (004 and 005 merged; baseline `./gradlew build` green
+before and after); T001 to T011's commits were applied unchanged and keep their SHAs below as first
+recorded
 **Tests**: mandatory (constitution Principle II). Every behaviour task is a pair: a **red** test task
 that lands its compile-safe seams (ports, records, exceptions, stub methods) so the recorded red run
 is a failing assertion, never a compile error; then a **green** implementation task that quotes the
@@ -177,6 +180,8 @@ hearing fails each check in turn; check the code, the hearings named and that no
 - [ ] T013 [US2] Green: `CourtConsistencyCheck`; `StoredBatchSubmissionService` steps 6, 7 and 9
   (plan, Order of work), the hearings' reads still completing before any is judged;
   `SubmitConfiguration` wires `CourtCentres`, `BulkListings` and 002's `BulkBusinessTypes` bean
+  (the submit then depends on `search.port.BulkBusinessTypes`, FR-010: `submit/package-info.java`
+  names that dependency)
 
 **Checkpoint**: no hearing is taken unless the CP APIs show it at the court, on the date, in a bulk
 session (Principle VI, the court-consistency gate).
