@@ -275,8 +275,8 @@ unreadable body or a missing or blank field → 502 `DEPENDENCY_FAILED`. Never 4
     check, field, hearing date and the telemetry reference (the `bulkId`, or `batch_ref` when
     withheld); never an expected or sent value.
   The default bean `TemplateCheckMetrics` (in the `telemetry` adapter package, wired in
-  `ServiceConfiguration` with `@ConditionalOnMissingBean`) logs the mode at INFO at start-up, and per
-  difference writes one WARN line (reference, `templateLineIndex`, `check`, `field`, `hearingDate`)
+  `SubmitDefaultsAutoConfiguration` with `@ConditionalOnMissingBean`) logs the mode at INFO at
+  start-up, and per difference writes one WARN line (reference, `templateLineIndex`, `check`, `field`, `hearingDate`)
   and increments `bulk.template.check.failures{check}` (`bulk_template_check_failures_total`). 007
   replaces the bean; 003 imports no 007 type.
 - No business rule on combining results is applied (FR-018); TEXT alone is accepted.
@@ -422,9 +422,13 @@ never changing it. `SubmitSummary` carries: outcome (`accepted` or the problem c
 id and hearing date where they were checked, the reference once decided (`bulkId`, or `batch_ref`
 when withheld), requested, taken and not-taken counts, calls per dependency and elapsed time.
 `StoredBatchSubmissionService` writes no summary line itself: the default bean `LoggingSubmitObserver`
-(in `telemetry`, `@ConditionalOnMissingBean`) writes the one INFO summary line with field names
-from 007's telemetry contract, and 007's bean replaces it, so there is never a second line. Never
-logged: the submitter's id, the clerk's name, a prompt value, a body, a defendant field.
+(in `telemetry`, wired `@ConditionalOnMissingBean` in `SubmitDefaultsAutoConfiguration`) writes the
+one INFO summary line with field names from 007's telemetry contract, and 007's bean replaces it,
+so there is never a second line. Never logged: the submitter's id, the clerk's name, a prompt value,
+a body, a defendant field. An observer must not throw; should one throw on a refusal, its failure is
+attached to the refusal, which is passed on unchanged. A replay or `BULK_ID_REUSED` reads no hearing,
+so its summary carries no court or date, and its reference is the one kept with the batch found; a
+`bulkId` equal to the submitter's id is never carried.
 
 ### Spec NEEDS CLARIFICATION and assumptions, as built
 
@@ -629,7 +633,9 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 │                  response checks
 ├── filters/       ActionHeaderFilter (three new routes; already method-aware)
 ├── config/        BulkResultingProperties (+ templateValidation.mode, submit.take timeouts),
-│                  ServiceConfiguration (@ConditionalOnMissingBean wiring of the two defaults only)
+│                  SubmitDefaultsAutoConfiguration (@ConditionalOnMissingBean wiring of the two
+│                  defaults only, TemplateCheckRecorder and SubmitObserver: an auto-configuration,
+│                  so a replacement bean always wins)
 └── web/           BatchesController, BatchModelMapper, CallerIdentityInterceptor (+ /batches),
                    ProblemDetailsHandler (new codes and variants, store failures, path vs query)
 src/main/resources/

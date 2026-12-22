@@ -756,7 +756,7 @@ Gate findings closed with Phase 7 (LOW, from the gate on T027 to T029):
   was: 0`, on the summary lines). Every "no marker logged" assertion passed on arrival (pins)
   (`1fbf294`)
 - [x] T033 Green: `StoredBatchSubmissionService` drops its own summary line and calls the observer;
-  `LoggingSubmitObserver` wired `@ConditionalOnMissingBean` in `ServiceConfiguration`.
+  `LoggingSubmitObserver` wired `@ConditionalOnMissingBean` in `SubmitDefaultsAutoConfiguration`.
   Built: `StoredBatchSubmissionService.submit` decides the answer, then calls `submitFinished` once,
   with `accepted` or the refusal's code (`SubmitOutcome`: the problem handler's codes, `INTERNAL_ERROR`
   for an unexpected failure), and passes the same result or exception on; it catches only to report
@@ -797,6 +797,33 @@ Full build after T030 to T034 on `9162ce8` (`./gradlew build -Dtest.noFailFast=t
 tests, 0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report regenerated on that
 commit (`./gradlew jacocoTestReport`) gives line 0.9924, branch 0.9514. The batch reads now run with
 the authorisation filter on in every suite.
+
+Gate findings closed after Phase 8 (gate round 1 on T030 to T034):
+- MEDIUM, reused `bulkId` reported before the ownership check: on the replay read the reference is
+  now recorded only when the batch found kept one, or when the `bulkId` differs from the submitter's
+  id, so a `BULK_ID_REUSED` refusal never carries a `bulkId` equal to the submitter's id (FR-033a).
+  MEDIUM, observer unguarded: `SubmitObserver`'s Javadoc forbids throwing; should one throw on a
+  refusal, its failure is attached to the refusal as suppressed and the refusal is passed on; after
+  an accepted take the failure is passed on, never swallowed (a resend replays the stored answer).
+  Red (`./gradlew checkstyleTest pmdTest test --tests '*StoredBatchSubmissionServiceTest'
+  -Dtest.noFailFast=true`): 58 tests, 2 failed, each on an assertion
+  (`a_reused_bulk_id_equal_to_the_submitters_id_should_be_reported_with_no_reference`: `expected:
+  null but was: 66666666-…`; `an_observer_failing_on_a_refusal_should_not_hide_the_refusal`:
+  `Expecting actual throwable to be an instance of`); the case of a reused `bulkId` whose batch kept
+  a reference passed on arrival (pin) (`2856f3c`). Green (`./gradlew checkstyleMain checkstyleTest
+  pmdMain pmdTest test --tests '*StoredBatchSubmissionServiceTest' -Dtest.noFailFast=true`): exit 0;
+  58 tests, 0 failed (`ce79110`). `SubmitSummary`'s Javadoc and the plan's Logging section say a
+  replay carries no court or date.
+- MEDIUM, defaults untested: `SubmitDefaultsAutoConfigurationTest` — with no replacement the beans
+  are `LoggingSubmitObserver` and `TemplateCheckMetrics`; a supplied `SubmitObserver` or
+  `TemplateCheckRecorder` replaces each. Pin, passing on arrival (3 tests); with
+  `@ConditionalOnMissingBean` removed from the observer bean it fails on an assertion (checked
+  locally, not committed) (`87d64b1`).
+- LOW: `JdbcBatchesIT` reads back the `batch_ref` kept with a withheld batch, and none for a plain
+  one, through `JdbcBatchStore.find` (pin, 20 tests, 0 failed) (`7da3f86`); `SubmitCallsTest` counts
+  from 500 virtual threads and checks name order and that `counts()` is a copy (pin, 2 tests)
+  (`1fd69bc`); the plan and T033's title name `SubmitDefaultsAutoConfiguration` as the home of both
+  003 defaults.
 
 ## Phase 9: Polish
 
