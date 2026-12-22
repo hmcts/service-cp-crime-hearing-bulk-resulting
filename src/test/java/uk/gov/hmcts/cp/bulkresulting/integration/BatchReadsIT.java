@@ -500,7 +500,9 @@ class BatchReadsIT {
         /**
          * 503 {@code BATCH_DATA_CORRUPTED} whose detail gives the reason and the batch reference, no stored
          * value or other id in the body, and an ERROR line naming the reference and the column; no log
-         * line names the bulkId, the hearing, the case or the user.
+         * line names the bulkId, the hearing, the case or the user. When the reference is not the bulkId
+         * (a batch_ref was generated, so the bulkId is withheld, FR-033a), neither the body nor any log
+         * line names the bulkId.
          */
         private void assertCorrupted(final String path, final String reason, final String reference)
                 throws Exception {
@@ -520,6 +522,11 @@ class BatchReadsIT {
                     .anySatisfy(line -> assertThat(line).contains(reference).contains(column));
             assertThat(events).extracting(ILoggingEvent::getFormattedMessage).noneMatch(line ->
                     line.contains(H1.toString()) || line.contains(C1.toString()) || line.contains(USER));
+            if (!MIXED.toString().equals(reference)) {
+                assertThat(response.body()).doesNotContain(MIXED.toString());
+                assertThat(events).extracting(ILoggingEvent::getFormattedMessage)
+                        .noneMatch(line -> line.contains(MIXED.toString()));
+            }
             assertNoCommonPlatformCall();
         }
 
