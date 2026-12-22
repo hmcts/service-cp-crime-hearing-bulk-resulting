@@ -3,7 +3,6 @@ package uk.gov.hmcts.cp.bulkresulting.web;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -59,6 +58,6 @@ class BatchesControllerTest {
         final Throwable thrown = catchThrowable(() -> controller.submitBatch(USER, body, null));
 
         assertThat(thrown).isSameAs(refused);
-        verify(submissions, never()).requestRefused(anyInt());
+        verify(submissions, never()).requestRefused(any());
     }
 }

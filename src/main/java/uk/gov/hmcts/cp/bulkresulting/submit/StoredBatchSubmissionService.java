@@ -44,7 +44,7 @@ import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
  * {@link SubmitObserver} after its answer is decided and before it is written, and the answer is
  * passed on unchanged (plan, Logging); the service writes no summary line of its own. A submit refused
  * at the request step before it reached this service is reported once through
- * {@link #requestRefused(int)}. An observer that throws on a refusal is attached to the refusal as
+ * {@link #requestRefused(Integer)}. An observer that throws on a refusal is attached to the refusal as
  * suppressed and the refusal is passed on. One that throws after an accepted take, or on a request-step
  * refusal, is caught and logged as a warning naming its exception class only, and the answer is
  * unchanged: after a take the stored 202 is answered, since the batch and its rows are committed and
@@ -159,7 +159,7 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
      * @param requested the hearing ids the request named, or 0 when the body could not be read
      */
     @Override
-    public void requestRefused(final int requested) {
+    public void requestRefused(final Integer requested) {
         tell(new SubmitSummary(INVALID_REQUEST, null, null, null, null, requested, 0, 0, Map.of(), Duration.ZERO));
     }
 

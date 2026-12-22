@@ -2,7 +2,7 @@ package uk.gov.hmcts.cp.bulkresulting.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.InstanceOfAssertFactories.list;
-import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -313,7 +313,7 @@ class ProblemDetailsHandlerTest {
                     new ConstraintViolationException("bad", Set.of()), submit());
 
             assertThat(problem.getProperties()).containsEntry("code", "INVALID_REQUEST");
-            verify(submissions).requestRefused(0);
+            verify(submissions).requestRefused(null);
         }
 
         @ParameterizedTest
@@ -339,7 +339,7 @@ class ProblemDetailsHandlerTest {
             reporting.badParameter(new ConstraintViolationException("bad", Set.of()),
                     new MockHttpServletRequest("GET", "/batches"));
 
-            verify(submissions, never()).requestRefused(anyInt());
+            verify(submissions, never()).requestRefused(any());
         }
     }
 }

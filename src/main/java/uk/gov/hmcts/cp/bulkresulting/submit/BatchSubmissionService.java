@@ -20,9 +20,10 @@ public interface BatchSubmissionService {
      * malformed field, or a model the controller cannot map. Nothing is decided yet, so the report
      * carries no court, date or reference. By default nothing is reported (the UI stub reports nothing).
      *
-     * @param requested the hearing ids the request named, or 0 when the body could not be read
+     * @param requested the hearing ids the request named; 0 when the body could not be read; null when
+     *                  the count is unknown, the refusal coming before any body was bound
      */
-    default void requestRefused(final int requested) {
+    default void requestRefused(final Integer requested) {
         // The UI stub reports no submit.
     }
 }

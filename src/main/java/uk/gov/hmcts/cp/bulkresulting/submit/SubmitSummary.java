@@ -27,14 +27,15 @@ import java.util.UUID;
  * @param hearingDate   the hearing date, on the same terms; else null
  * @param bulkId        the {@code bulkId}, once decided and not withheld (FR-033a); else null
  * @param batchRef      the telemetry reference of a withheld {@code bulkId}; else null
- * @param requested     the hearings requested
+ * @param requested     the hearings requested; null when unknown, for a request-step refusal whose
+ *                      body was never bound (a parameter or method validation refusal)
  * @param taken         the hearings taken
  * @param notTaken      the hearings held by another batch
  * @param calls         the reads asked of each Common Platform dependency, by dependency name
  * @param elapsed       the time the submit took
  */
 public record SubmitSummary(String outcome, UUID courtCentreId, LocalDate hearingDate, UUID bulkId, UUID batchRef,
-                            int requested, int taken, int notTaken, Map<String, Integer> calls, Duration elapsed) {
+                            Integer requested, int taken, int notTaken, Map<String, Integer> calls, Duration elapsed) {
 
     /** The outcome of an accepted submit. */
     public static final String ACCEPTED = "accepted";
@@ -47,7 +48,7 @@ public record SubmitSummary(String outcome, UUID courtCentreId, LocalDate hearin
      * @param hearingDate   the hearing date, or null
      * @param bulkId        the {@code bulkId}, or null
      * @param batchRef      the telemetry reference, or null
-     * @param requested     hearings requested
+     * @param requested     hearings requested, or null when unknown
      * @param taken         hearings taken
      * @param notTaken      hearings not taken
      * @param calls         calls by dependency

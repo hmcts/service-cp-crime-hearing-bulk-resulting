@@ -82,6 +82,15 @@ class LoggingSubmitObserverTest {
     }
 
     @Test
+    void a_request_refusal_with_no_body_bound_should_write_the_requested_count_as_unknown() {
+        observer.submitFinished(new SubmitSummary("INVALID_REQUEST", null, null, null, null, null, 0, 0, Map.of(),
+                Duration.ZERO));
+
+        assertThat(logs.list).singleElement().satisfies(event -> assertThat(event.getFormattedMessage())
+                .contains("outcome=INVALID_REQUEST", "requested=unknown", "taken=0", "notTaken=0"));
+    }
+
+    @Test
     void the_summary_should_carry_identifiers_and_counts_only() {
         assertThat(Arrays.stream(SubmitSummary.class.getRecordComponents()).map(RecordComponent::getName))
                 .containsExactly("outcome", "courtCentreId", "hearingDate", "bulkId", "batchRef", "requested", "taken",

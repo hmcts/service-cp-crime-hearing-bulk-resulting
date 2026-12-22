@@ -1036,6 +1036,13 @@ class StoredBatchSubmissionServiceTest {
         }
 
         @Test
+        void a_request_refused_with_an_unknown_count_should_be_reported_with_the_count_unknown() {
+            service.requestRefused(null);
+
+            assertThat(told().requested()).isNull();
+        }
+
+        @Test
         void a_bulk_id_replayed_after_a_lost_take_should_be_reported_as_the_stored_batch_ref_alone() {
             final UUID bulkId = UUID.randomUUID();
             final Submission submission = submission(bulkId, List.of(H1));

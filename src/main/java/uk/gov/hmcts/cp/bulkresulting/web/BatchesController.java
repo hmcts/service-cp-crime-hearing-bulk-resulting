@@ -28,7 +28,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.SubmitRequestRefusedException;
  * ({@code acl/bulkresulting-rules.drl}).
  *
  * <p>A submit the request mapping refuses (a missing {@code bulkId}, court centre or hearing date) is
- * reported once to the submit through {@link BatchSubmissionService#requestRefused(int)} and the refusal
+ * reported once to the submit through {@link BatchSubmissionService#requestRefused(Integer)} and the refusal
  * is passed on; a refusal from the submit itself is reported by the submit.</p>
  *
  * <p>{@code GET /batches/{bulkId}} and {@code GET /batches} (003 FR-026 to FR-028) read the batch store
