@@ -23,10 +23,15 @@ import uk.gov.hmcts.cp.bulkresulting.template.port.TemplateCheckRecorder;
 /**
  * The template step of the submit (FR-012 to FR-019; plan, Order of work step 10), in order:
  * <ol>
+ *   <li>the next-hearing check ({@link NextHearingCheck}) on the sent short codes alone, before any
+ *       read: a line sent as AECB or a next-hearing code refuses as {@code AECB_NOT_SUPPORTED}, naming
+ *       only those lines (with no expected value), so a read 1 failure never answers such a template
+ *       (user decision, 22 Dec 2026);</li>
  *   <li>read 1, in every mode: the result definitions valid on the hearing date for the template's
  *       distinct ids;</li>
- *   <li>the next-hearing check ({@link NextHearingCheck}), decided first and alone: any AECB or
- *       next-hearing line refuses as {@code AECB_NOT_SUPPORTED}, naming only those lines;</li>
+ *   <li>the next-hearing check again with read 1, decided first and alone: a line whose definition on
+ *       the date is a next-hearing result refuses as {@code AECB_NOT_SUPPORTED}, naming only those
+ *       lines;</li>
  *   <li>read 2, in {@code enforce} and {@code log-only} only: the notepad definition once per distinct
  *       short code of the lines that have a definition on the date, as the definition names it, at most
  *       the configured number in flight;</li>
@@ -110,12 +115,12 @@ public class TemplateChecker {
                       final SubmitCalls calls) {
         final Set<UUID> ids = template.stream().map(TemplateLine::resultDefinitionId).filter(Objects::nonNull)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
+        // A sent next-hearing short code decides AECB_NOT_SUPPORTED before read 1, so a read 1 failure cannot
+        // answer it; read 1 then catches a line whose definition, not its sent short code, is one.
+        refuseNextHearing(NextHearingCheck.problems(template, Map.of(), hearingDate));
         calls.count(SubmitCalls.REFERENCE_DATA);
         final Map<UUID, ResultDefinitionFacts> definitions = resultDefinitions.validOn(hearingDate, ids, caller);
-        final List<TemplateProblem> nextHearing = NextHearingCheck.problems(template, definitions, hearingDate);
-        if (!nextHearing.isEmpty()) {
-            throw new TemplateRefusedException(TemplateRefusedException.Code.AECB_NOT_SUPPORTED, nextHearing);
-        }
+        refuseNextHearing(NextHearingCheck.problems(template, definitions, hearingDate));
         final List<TemplateProblem> differences = mode == TemplateValidationMode.OFF
                 ? List.of() : ordered(consistency(template, definitions, hearingDate, caller, calls));
         final List<TemplateProblem> refusing = new ArrayList<>(BulkGuards.problems(template, definitions, hearingDate));
@@ -127,6 +132,12 @@ public class TemplateChecker {
         }
         if (!refusing.isEmpty()) {
             throw new TemplateRefusedException(TemplateRefusedException.Code.TEMPLATE_INVALID, ordered(refusing));
+        }
+    }
+
+    private static void refuseNextHearing(final List<TemplateProblem> nextHearing) {
+        if (!nextHearing.isEmpty()) {
+            throw new TemplateRefusedException(TemplateRefusedException.Code.AECB_NOT_SUPPORTED, nextHearing);
         }
     }
 
