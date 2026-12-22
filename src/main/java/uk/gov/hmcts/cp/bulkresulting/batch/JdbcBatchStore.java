@@ -99,20 +99,22 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
     public Optional<RecordedBatch> find(final UUID bulkId) {
         try {
             return readOnly.execute(status -> jdbcClient.sql(
-                            "SELECT created_by, request_hash, status FROM bulk_resulting WHERE bulk_id = :bulkId")
+                            "SELECT created_by, request_hash, status, batch_ref FROM bulk_resulting"
+                                    + " WHERE bulk_id = :bulkId")
                     .param(BULK_ID, bulkId)
                     .query((rs, rowNum) -> new Recorded(rs.getObject("created_by", UUID.class),
-                            rs.getString("request_hash"), rs.getString(STATUS)))
+                            rs.getString("request_hash"), rs.getString(STATUS),
+                            rs.getObject("batch_ref", UUID.class)))
                     .optional()
                     .map(recorded -> new RecordedBatch(recorded.createdBy(), recorded.requestHash(),
-                            answer(bulkId, recorded.status()))));
+                            answer(bulkId, recorded.status()), recorded.batchRef())));
         } catch (final DataAccessException | TransactionException failure) {
             throw new BatchStoreUnavailableException("The batch store could not be read", failure);
         }
     }
 
-    /** The batch columns a replay reads, before its rows are counted. */
-    private record Recorded(UUID createdBy, String requestHash, String status) {
+    /** The batch columns a replay reads, before its rows are counted, with the reference kept for telemetry. */
+    private record Recorded(UUID createdBy, String requestHash, String status, UUID batchRef) {
     }
 
     private SubmitResult answer(final UUID bulkId, final String status) {

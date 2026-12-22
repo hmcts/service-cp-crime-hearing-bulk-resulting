@@ -1,5 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.submit;
 
+import java.time.Duration;
+import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -8,8 +10,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import uk.gov.hmcts.cp.bulkresulting.search.BoundedParallel;
 import uk.gov.hmcts.cp.bulkresulting.search.TooManyResultsException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BulkBusinessTypes;
@@ -37,10 +37,13 @@ import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
  *
  * <p>The answer never waits for processing, and the submit sends no hearing command, reads no draft
  * and takes no in-flight slot (FR-025).</p>
+ *
+ * <p>Every submit that reaches this service, accepted or refused, is reported once to the
+ * {@link SubmitObserver} after its answer is decided and before it is written, and the answer is
+ * passed on unchanged (plan, Logging); the service writes no summary line of its own.</p>
  */
 public class StoredBatchSubmissionService implements BatchSubmissionService {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger(StoredBatchSubmissionService.class);
     private static final String HEARING_NOT_BULK_BUSINESS_TYPE = "HEARING_NOT_BULK_BUSINESS_TYPE";
     /** The bulk business types are reference data's (002's port), named as its adapter names itself. */
     private static final String BULK_TYPES_DEPENDENCY = "referencedata";
@@ -51,6 +54,7 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
     private final TemplateChecker templates;
     private final BoundedParallel parallel;
     private final Settings settings;
+    private final SubmitObserver observer;
 
     /**
      * The Common Platform reads of the submit, each behind its port and each made as the submitter.
@@ -92,6 +96,7 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
         this.templates = templates;
         this.parallel = parallel;
         this.settings = settings;
+        this.observer = observer;
     }
 
     /**
@@ -111,16 +116,36 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
      * @throws SubmitterProfileException     when the submitter's profile cannot be read
      */
     @Override
+    // Catches only to report the refusal and rethrow it unchanged: the observer hears of every submit.
+    @SuppressWarnings("PMD.AvoidCatchingGenericException")
     public SubmitResult.Accepted submit(final CallerContext caller, final Submission submission) {
+        final long started = System.nanoTime();
+        final Progress progress = new Progress();
+        final SubmitResult.Accepted accepted;
+        try {
+            accepted = decide(caller, submission, progress);
+        } catch (final RuntimeException refusal) {
+            final int notTaken = refusal instanceof NoHearingsTakenException none ? none.getHearingIds().size() : 0;
+            observer.submitFinished(progress.summary(SubmitOutcome.outcomeOf(refusal), submission, 0, notTaken, started));
+            throw refusal;
+        }
+        observer.submitFinished(progress.summary(SubmitSummary.ACCEPTED, submission, accepted.takenCount(),
+                accepted.notTakenHearingIds().size(), started));
+        return accepted;
+    }
+
+    private SubmitResult.Accepted decide(final CallerContext caller, final Submission submission,
+                                         final Progress progress) {
         checkRequest(submission);
         final UUID submitter = UUID.fromString(caller.userId());
         final String requestHash = RequestFingerprint.compute(submission);
         final Optional<RecordedBatch> recorded = store.find(submission.bulkId());
         final SubmitResult result;
         if (recorded.isPresent()) {
+            progress.decided(submission.bulkId(), recorded.get().batchRef());
             result = replay(recorded.get(), submitter, requestHash);
         } else {
-            result = take(caller, submission, submitter, requestHash);
+            result = take(caller, submission, submitter, requestHash, progress);
         }
         return accepted(result);
     }
@@ -145,47 +170,52 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
     }
 
     private SubmitResult take(final CallerContext caller, final Submission submission, final UUID submitter,
-                              final String requestHash) {
+                              final String requestHash, final Progress progress) {
         if (submission.hearingIds().size() > settings.maxBatchSize()) {
             throw new SubmitRequestRefusedException(SubmitRequestRefusedException.Code.BATCH_SIZE_EXCEEDED,
                     "No more than " + settings.maxBatchSize() + " hearings may be submitted at once");
         }
+        final SubmitCalls calls = progress.calls();
+        calls.count(SubmitCalls.USERSGROUPS);
         final SubmitterProfile clerk = reads.profiles().profile(caller);
+        calls.count(SubmitCalls.REFERENCE_DATA);
         final String ouCode = reads.courts().ouCode(submission.courtCentreId(), caller)
                 .orElseThrow(() -> new SubmitRequestRefusedException(SubmitRequestRefusedException.Code.COURT_NOT_FOUND,
                         "Reference data holds no court centre with this id"));
         // Every read completes before any is judged; a failed read decides as the first in request order.
-        final List<Optional<HearingFacts>> read = parallel.map(submission.hearingIds(),
-                hearingId -> reads.hearings().hearing(hearingId, caller));
+        final List<Optional<HearingFacts>> read = parallel.map(submission.hearingIds(), hearingId -> {
+            calls.count(SubmitCalls.HEARING);
+            return reads.hearings().hearing(hearingId, caller);
+        });
         CourtConsistencyCheck.judge(submission.courtCentreId(), submission.hearingDate(), submission.hearingIds(), read)
                 .ifPresent(refusal -> {
                     throw new HearingCheckRefusedException(refusal.failure().name(), refusal.hearingIds());
                 });
+        progress.shown(submission.courtCentreId(), submission.hearingDate());
         final List<HearingFacts> facts = read.stream().map(Optional::orElseThrow).toList();
         final Map<UUID, List<UUID>> caseIds = new LinkedHashMap<>();
         facts.forEach(hearing -> caseIds.put(hearing.hearingId(), hearing.caseIds()));
         final UUID batchRef = TelemetryReference.decide(submission.bulkId(), submitter, facts);
-        checkBusinessTypes(caller, submission, ouCode);
+        progress.decided(submission.bulkId(), batchRef);
+        checkBusinessTypes(caller, submission, ouCode, calls);
         templates.check(submission.template(), submission.hearingDate(), settings.mode(),
-                batchRef == null ? submission.bulkId() : batchRef, caller);
+                batchRef == null ? submission.bulkId() : batchRef, caller, calls);
         final NewBatch batch = new NewBatch(submission, submitter, requestHash, clerk, settings.mode(), batchRef,
                 caseIds);
         final Optional<SubmitResult> taken = store.take(batch);
-        final SubmitResult result = taken.orElseGet(() -> replay(store.find(submission.bulkId())
+        return taken.orElseGet(() -> replay(store.find(submission.bulkId())
                 .orElseThrow(() -> new BatchStoreUnavailableException(
                         "The batch store lost the take of a bulkId it then could not read back", null)),
                 submitter, requestHash));
-        LOGGER.info("Batch submitted: reference={}, requested={}, outcome={}",
-                batchRef == null ? submission.bulkId() : batchRef, submission.hearingIds().size(),
-                result instanceof SubmitResult.Accepted ? "accepted" : "NO_HEARINGS_TAKEN");
-        return result;
     }
 
     /**
      * Confirms every hearing is listed at the court on the date in a session of a bulk business type,
      * reading listing afresh once per bulk business type (FR-009, FR-010); never the search's cache.
      */
-    private void checkBusinessTypes(final CallerContext caller, final Submission submission, final String ouCode) {
+    private void checkBusinessTypes(final CallerContext caller, final Submission submission, final String ouCode,
+                                    final SubmitCalls calls) {
+        calls.count(SubmitCalls.REFERENCE_DATA);
         final Set<String> businessTypes = reads.businessTypes().current(caller);
         if (businessTypes.isEmpty()) {
             throw new CpDependencyException(BULK_TYPES_DEPENDENCY, CpDependencyException.Kind.BAD_RESPONSE, HTTP_OK,
@@ -194,6 +224,7 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
         final Set<UUID> confirmed = new HashSet<>();
         boolean truncated = false;
         for (final String businessType : new TreeSet<>(businessTypes)) {
+            calls.count(SubmitCalls.LISTING);
             final ListedHearings listed = reads.listings().listed(ouCode, submission.hearingDate(), businessType, caller);
             confirmed.addAll(listed.hearingIds());
             truncated |= listed.truncated();
@@ -216,5 +247,42 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
             case SubmitResult.Accepted accepted -> accepted;
             case SubmitResult.NoneTaken none -> throw new NoHearingsTakenException(none.hearingIds());
         };
+    }
+
+    /**
+     * What one submit has decided so far, for its summary: the reads asked, the court and date once
+     * hearing has shown every hearing there, and the telemetry reference once decided.
+     */
+    private static final class Progress {
+
+        private final SubmitCalls tally = new SubmitCalls();
+        private UUID courtCentreId;
+        private LocalDate hearingDate;
+        private UUID bulkId;
+        private UUID batchRef;
+
+        /* default */ SubmitCalls calls() {
+            return tally;
+        }
+
+        /* default */ void shown(final UUID court, final LocalDate date) {
+            this.courtCentreId = court;
+            this.hearingDate = date;
+        }
+
+        /* default */ void decided(final UUID submitted, final UUID withheldAs) {
+            if (withheldAs == null) {
+                this.bulkId = submitted;
+            } else {
+                this.batchRef = withheldAs;
+            }
+        }
+
+        /* default */ SubmitSummary summary(final String outcome, final Submission submission, final int taken,
+                                            final int notTaken, final long started) {
+            return new SubmitSummary(outcome, courtCentreId, hearingDate, bulkId, batchRef,
+                    submission.hearingIds().size(), taken, notTaken, tally.counts(),
+                    Duration.ofNanos(System.nanoTime() - started));
+        }
     }
 }

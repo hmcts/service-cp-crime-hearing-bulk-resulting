@@ -110,13 +110,14 @@ public class TemplateChecker {
                       final SubmitCalls calls) {
         final Set<UUID> ids = template.stream().map(TemplateLine::resultDefinitionId).filter(Objects::nonNull)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
+        calls.count(SubmitCalls.REFERENCE_DATA);
         final Map<UUID, ResultDefinitionFacts> definitions = resultDefinitions.validOn(hearingDate, ids, caller);
         final List<TemplateProblem> nextHearing = NextHearingCheck.problems(template, definitions, hearingDate);
         if (!nextHearing.isEmpty()) {
             throw new TemplateRefusedException(TemplateRefusedException.Code.AECB_NOT_SUPPORTED, nextHearing);
         }
         final List<TemplateProblem> differences = mode == TemplateValidationMode.OFF
-                ? List.of() : ordered(consistency(template, definitions, hearingDate, caller));
+                ? List.of() : ordered(consistency(template, definitions, hearingDate, caller, calls));
         final List<TemplateProblem> refusing = new ArrayList<>(BulkGuards.problems(template, definitions, hearingDate));
         if (mode == TemplateValidationMode.ENFORCE) {
             refusing.addAll(differences);
@@ -132,11 +133,12 @@ public class TemplateChecker {
     /** The consistency problems of FR-015, after reading each line's notepad definition (read 2). */
     private List<TemplateProblem> consistency(final List<TemplateLine> template,
                                               final Map<UUID, ResultDefinitionFacts> definitions,
-                                              final LocalDate hearingDate, final CallerContext caller) {
+                                              final LocalDate hearingDate, final CallerContext caller,
+                                              final SubmitCalls calls) {
         final List<ResultDefinitionFacts> lineDefinitions = new ArrayList<>(template.size());
         template.forEach(line -> lineDefinitions.add(
                 line.resultDefinitionId() == null ? null : definitions.get(line.resultDefinitionId())));
-        final List<NotepadDefinition> notepads = notepads(lineDefinitions, hearingDate, caller);
+        final List<NotepadDefinition> notepads = notepads(lineDefinitions, hearingDate, caller, calls);
         final Set<Integer> optionalBranch = StructureCheck.inOptionalBranch(template, notepads);
         final List<TemplateProblem> problems = new ArrayList<>();
         for (int index = 0; index < template.size(); index++) {
@@ -162,11 +164,14 @@ public class TemplateChecker {
      * null for a line with no definition on the date.
      */
     private List<NotepadDefinition> notepads(final List<ResultDefinitionFacts> lineDefinitions,
-                                             final LocalDate hearingDate, final CallerContext caller) {
+                                             final LocalDate hearingDate, final CallerContext caller,
+                                             final SubmitCalls calls) {
         final List<String> shortCodes = List.copyOf(lineDefinitions.stream().filter(Objects::nonNull)
                 .map(ResultDefinitionFacts::shortCode).collect(Collectors.toCollection(LinkedHashSet::new)));
-        final List<NotepadDefinition> read = parallel.map(shortCodes,
-                shortCode -> notepadDefinitions.definition(shortCode, hearingDate, caller));
+        final List<NotepadDefinition> read = parallel.map(shortCodes, shortCode -> {
+            calls.count(SubmitCalls.REFERENCE_DATA);
+            return notepadDefinitions.definition(shortCode, hearingDate, caller);
+        });
         final Map<String, NotepadDefinition> byShortCode = new HashMap<>();
         for (int index = 0; index < shortCodes.size(); index++) {
             byShortCode.put(shortCodes.get(index), read.get(index));

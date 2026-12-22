@@ -754,8 +754,27 @@ Gate findings closed with Phase 7 (LOW, from the gate on T027 to T029):
   failure` and `Expecting code to raise a throwable.`); `TemplateCheckerTest` 3 of 39 (`expected:
   {"referencedata"=3} but was: {}`); `SubmitLogPrivacyIT` 6 of 7 (`Expected size: 1 but was: 0`, `2 but
   was: 0`, on the summary lines). Every "no marker logged" assertion passed on arrival (pins)
-- [ ] T033 Green: `StoredBatchSubmissionService` drops its own summary line and calls the observer;
-  `LoggingSubmitObserver` wired `@ConditionalOnMissingBean` in `ServiceConfiguration`
+  (`1fbf294`)
+- [x] T033 Green: `StoredBatchSubmissionService` drops its own summary line and calls the observer;
+  `LoggingSubmitObserver` wired `@ConditionalOnMissingBean` in `ServiceConfiguration`.
+  Built: `StoredBatchSubmissionService.submit` decides the answer, then calls `submitFinished` once,
+  with `accepted` or the refusal's code (`SubmitOutcome`: the problem handler's codes, `INTERNAL_ERROR`
+  for an unexpected failure), and passes the same result or exception on; it catches only to report
+  and rethrow (the one PMD suppression says so). The summary's court and date are set once the
+  court consistency check passes, its `bulkId`/`batchRef` once the telemetry reference is decided (a
+  replay or reuse takes the reference kept with the batch: `JdbcBatchStore.find` now reads
+  `batch_ref`), and its calls are counted as each read is asked (usersgroups profile; reference data
+  organisation unit, bulk business types, result definitions and one notepad read per short code;
+  each hearing; one listing call per bulk business type). The service's own `Batch submitted` line is
+  gone; `LoggingSubmitObserver` writes `submit completed: outcome=…, courtCentreId=…, hearingDate=…,
+  bulkId=…|batchRef=…, requested=…, taken=…, notTaken=…, calls={…}, elapsedMs=…` at INFO, each
+  optional field only once decided; the bean stays in `SubmitDefaultsAutoConfiguration`. Green
+  (`./gradlew checkstyleMain checkstyleTest pmdMain pmdTest test --tests '*LoggingSubmitObserverTest'
+  --tests '*StoredBatchSubmissionServiceTest' --tests '*TemplateCheckerTest' --tests
+  '*SubmitLogPrivacyIT' --tests '*BatchSubmitIT' --tests '*TemplateChecksIT' --tests '*TemplatePassIT'
+  --tests '*SubmitTimingIT' --tests '*BatchSubmitDisabledIT' -Dtest.noFailFast=true`): exit 0; 218
+  tests, 0 failed (T032's 105, with `BatchSubmitIT`'s 53, `TemplateChecksIT`'s 41, `TemplatePassIT`'s 14,
+  `SubmitTimingIT`'s 1 and `BatchSubmitDisabledIT`'s 4 unchanged)
 - [ ] T034 Pins: `BatchSubmitIT` dependency matrix — result definitions and notepad each refusing
   (403), not answering (503) and failing (502), nothing stored; `ProblemDetailsHandlerTest` checks
   every new refusal body against its 0.3.0 variant (SC-006)
