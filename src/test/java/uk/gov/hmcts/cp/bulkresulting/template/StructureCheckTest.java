@@ -201,9 +201,15 @@ class StructureCheckTest {
         }
 
         @Test
-        void problems_with_a_one_of_child_listed_by_another_present_should_be_empty() {
+        void problems_with_only_a_code_a_one_of_child_lists_present_should_name_the_rule() {
             assertThat(problems(new LineSpec(1, ROOT).allows(CHOICE_A, RuleType.ONE_OF, CHOICE_B),
-                    new LineSpec(2, CHOICE_B))).isEmpty();
+                    new LineSpec(2, CHOICE_B))).containsExactly(structure(0, "childLineIds", "oneOf", null));
+        }
+
+        @Test
+        void problems_with_only_a_code_an_at_least_one_child_lists_present_should_name_the_rule() {
+            assertThat(problems(new LineSpec(1, ROOT).allows(CHOICE_A, RuleType.ATLEAST_ONE_OF, CHOICE_B),
+                    new LineSpec(2, CHOICE_B))).containsExactly(structure(0, "childLineIds", "atleastOneOf", null));
         }
 
         @Test
