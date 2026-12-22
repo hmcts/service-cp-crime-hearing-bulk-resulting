@@ -220,14 +220,18 @@ class TemplateCheckerTest {
 
         @ParameterizedTest
         @EnumSource(TemplateValidationMode.class)
-        void check_of_a_sent_aecb_short_code_should_be_aecb_not_supported_without_reading_the_definitions(
+        void check_of_a_sent_aecb_short_code_with_read_1_answering_should_list_every_next_hearing_line_with_its_values(
                 final TemplateValidationMode mode) {
-            final TemplateRefusedException refused = refusal(List.of(line(WDN, WDN_CODE), line(AECB, "AECB")), mode);
+            final TemplateRefusedException refused = refusal(List.of(line(WDN, WDN_CODE), line(AECB, "AECB"),
+                    line(NEXH, WDN_CODE)), mode);
 
             assertThat(refused.getCode()).isEqualTo(TemplateRefusedException.Code.AECB_NOT_SUPPORTED);
-            assertThat(refused.getProblems()).singleElement().isEqualTo(new TemplateProblem(1,
-                    TemplateCheck.NEXT_HEARING_RESULT, "shortCode", null, "AECB", HEARING_DATE));
-            verifyNoInteractions(resultDefinitions, notepads, recorder);
+            assertThat(refused.getProblems()).containsExactly(
+                    new TemplateProblem(1, TemplateCheck.NEXT_HEARING_RESULT, "shortCode", "AECB", "AECB", HEARING_DATE),
+                    new TemplateProblem(2, TemplateCheck.NEXT_HEARING_RESULT, "shortCode", "NEXH", WDN_CODE,
+                            HEARING_DATE));
+            verify(resultDefinitions).validOn(HEARING_DATE, Set.of(WDN, AECB, NEXH), CALLER);
+            verifyNoInteractions(notepads, recorder);
         }
 
         @ParameterizedTest
@@ -237,11 +241,13 @@ class TemplateCheckerTest {
             when(resultDefinitions.validOn(eq(HEARING_DATE), anySet(), eq(CALLER))).thenThrow(new CpDependencyException(
                     "referencedata", CpDependencyException.Kind.UNAVAILABLE, 503, "no answer"));
 
-            final TemplateRefusedException refused = refusal(List.of(line(NEXH, "nexh")), mode);
+            final TemplateRefusedException refused = refusal(List.of(line(WDN, WDN_CODE), line(NEXH, "nexh")), mode);
 
             assertThat(refused.getCode()).isEqualTo(TemplateRefusedException.Code.AECB_NOT_SUPPORTED);
-            assertThat(refused.getProblems()).extracting(TemplateProblem::lineIndex, TemplateProblem::check)
-                    .containsExactly(tuple(0, TemplateCheck.NEXT_HEARING_RESULT));
+            assertThat(refused.getProblems()).singleElement().isEqualTo(new TemplateProblem(1,
+                    TemplateCheck.NEXT_HEARING_RESULT, "shortCode", null, "nexh", HEARING_DATE));
+            verify(resultDefinitions).validOn(HEARING_DATE, Set.of(WDN, NEXH), CALLER);
+            verifyNoInteractions(notepads, recorder);
         }
 
         @Test
