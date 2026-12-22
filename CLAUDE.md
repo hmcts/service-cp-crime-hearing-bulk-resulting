@@ -25,7 +25,7 @@ from progression for the page shown. `GET /config` returns `maxBatchSize` (100) 
 
 Not built yet, each a separate feature specified and planned before any of its code lands, in
 order: the rest of `002-search-alignment` (phases 7a and 7b, the draft-ownership reader after
-004's V3), the rest of `003-batch-submit` (FR-035, api 0.4.0; `POST /batches`, the batch reads, the
+004's V3), the rest of `003-batch-submit` (`POST /batches`, the batch reads, the
 REFUSED batch status and the template check mode setting are built on its branch), `004-hearing-pipeline` (save draft, attendance and share through the existing
 hearing commands, as the submitter), `005-outcome-events` (outcomes from the shared durable event
 subscription, behind one outcome source port), `006-reconcile` (waits, give-ups and unconfirmed
@@ -79,7 +79,7 @@ compliance after implementation.
 
 ## Scope Rule
 Constitution Principle X. Built: `001-hearing-search`; `002-search-alignment` phases 1 to 7 on its
-branch; `003-batch-submit` T001 to T074 on its branch, except T057 and T058 (open). Next, in order, each a separate feature with
+branch; `003-batch-submit` T001 to T078 on its branch, except T057 (open). Next, in order, each a separate feature with
 its own `specs/<NNN>-<slug>/` folder: `002-search-alignment`, `003-batch-submit`,
 `004-hearing-pipeline`, `005-outcome-events`, `006-reconcile`, `007-observability`,
 `008-aec-slot-booking`. None of their
@@ -151,13 +151,12 @@ Features, in order (constitution 1.2.0, Increments):
    Open: T001 (past dates confirmed in a test environment, a merge gate), User Story 5's gate
    (reference data's bulk flag released and set in every environment before merge), phases 7a and 7b (wait for 004's V3 and the ownership decision).
 3. `003-batch-submit` — submit a batch: validate, take the hearings, hand over. Tasked; T001 to
-   T074 done on its branch (`dev/003-submit-checks`), except T057 and T058: `POST /batches` with the request, court
+   T078 done on its branch (`dev/003-submit-checks`), except T057: `POST /batches` with the request, court
    consistency (FR-007 to FR-011) and template (FR-012 to FR-018) checks and their reads as the
    submitter, the take, the batch reads and one summary per submit. `BULK_SUBMIT_ENABLED` may be set
    true in an environment once the branch is on `main` (T037's final gate is done); its default stays
-   false. Open: T057 (the informational p95 run on STE-42, once #37 is deployed
-   there) and T058 (the api 0.4.0 bump, with FR-035 and SC-006, once 0.4.0 is released; built against
-   0.3.0).
+   false. Built against api 0.4.0 (T058, FR-035 and SC-006 closed). Open: T057 (the informational
+   p95 run on STE-42, once #37 is deployed there).
 4. `004-hearing-pipeline` — per-hearing pipeline: save draft, attendance, share, as the submitter.
    Specified and planned; next: `/speckit-tasks`.
 5. `005-outcome-events` — learn each step's outcome from hearing's public events. Tasked; T001 to

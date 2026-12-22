@@ -32,9 +32,8 @@ and its permission rule with the UI stub (FR-031, FR-031a, FR-036a), and `Templa
   existing `cp/NotepadDefinitionsClient`'s parse, extended with 003's fields, sent through
   `CpHttpClient` (FR-029's retries and correlation id) by a submit-side method on that class. The
   pipeline's cached `definitions` path and its `read` stay as they are.
-- Contract: built against the released api **0.3.0** (0.4.0 is not released). 0.3.0 carries every
-  model and code used here; `HEARING_DATE_OUT_OF_RANGE` is simply never produced. FR-035 (0.4.0)
-  stays open until 0.4.0 is released and picked up (T058).
+- Contract: built against the released api **0.4.0** (T058); `HEARING_DATE_OUT_OF_RANGE` is gone and
+  the batch reads answer 503 `BATCH_DATA_CORRUPTED` for stored data the contract does not define.
 - Parity fixtures (plan, NEEDS CLARIFICATION on their source): the default is taken — the hearing
   user interface's lines captured once in a development test environment (STE-42,
   `src/test/resources/draft/*.json`, already synthetic) are reused as the parity fixtures.
@@ -1140,11 +1139,17 @@ fixtures only; nothing is changed on STE-42.
   build and image used in this task. Informational only: STE-42 is shared and not sized for
   performance, so this neither passes nor fails SC-001. The real SC-001 test (95% of valid 100-hearing
   submits under 10 s) is done in the NFT environment
-- [ ] T058 FR-035, SC-006: bump `api-bulkresulting` in `gradle/libs.versions.toml` from 0.3.0 to the
+- [x] T058 FR-035, SC-006: bump `api-bulkresulting` in `gradle/libs.versions.toml` from 0.3.0 to the
   released 0.4.0 (prepared on the api repository's branch
-  `feat/0.4.0-drop-hearing-date-out-of-range`, not yet released), regenerate, validate every refusal
+  `feat/0.4.0-drop-hearing-date-out-of-range`), regenerate, validate every refusal
   body against its 0.4.0 variant (`HEARING_DATE_OUT_OF_RANGE` gone from `POST /batches`), and tick
-  FR-035 and SC-006. Waiting for the 0.4.0 release
+  FR-035 and SC-006. Done (`892ac4a`): 0.4.0 was released on 22 Dec 2026 by the api repository's
+  release workflow and resolves from the same Azure Artifacts feed (`hmcts-lib`) as 0.3.0;
+  `validateApiSpecVersions` accepts it as a fixed release version. Its contract differs from 0.3.0 only
+  in `HEARING_DATE_OUT_OF_RANGE` leaving `SubmitRequestProblem.code` and the `Problem.code` list,
+  `BATCH_DATA_CORRUPTED` joining both batch reads' 503 (T076, T077) and descriptions; no compile
+  fallout (nothing referenced the removed constant). Every refusal body is read as its 0.4.0 variant
+  (`ProblemDetailsHandlerTest`, T075: 0 failed); FR-035 and SC-006 ticked (T078)
 - [x] T059 Integration of T038 to T056 on `dev/003-submit-checks`: the area branches applied in order
   (submit, store, template, timing) with no conflict; full `./gradlew clean` then `./gradlew build --parallel -Dtest.noFailFast=true` on the integrated code (JDK 25), with five test forks set by a local Gradle init script kept outside the repository (no build file in the repository reads `testForks`, so the `-DtestForks=5` passed alongside takes effect only through that script): BUILD SUCCESSFUL; 2,524 tests, 0 failed, 0 skipped (the five tests red at `e647a42` included); Checkstyle (main and test), PMD (main and test) and the JaCoCo gate green; `SubmitTimingIT elapsed_ms=1438`
 
@@ -1217,9 +1222,47 @@ fixtures only; nothing is changed on STE-42.
   also on the replay read is kept (T050). Green for T060 to T072 (the nine changed test classes,
   `-Dtest.noFailFast=true`, JDK 25): 360 tests, 0 failed (18 failed at `5ad9993`);
   `SubmitTimingIT elapsed_ms=1464`. Full `./gradlew clean` then `./gradlew build --parallel
-  -Dtest.noFailFast=true` at `7db65b0` (JDK 25, five test forks from the same local init script):
+  -Dtest.noFailFast=true` at `7db65b0` (JDK 25, four test forks: the machine's global Gradle init script overrode the local one, see T078):
   BUILD SUCCESSFUL; 2,536 tests, 0 failed, 0 skipped; Checkstyle (main and test), PMD (main and test)
   and the JaCoCo gate green; `SubmitTimingIT elapsed_ms=1404` (`7db65b0`)
+- [x] T075 Red for T058: `{test}/web/ProblemDetailsHandlerTest.java`, group Variants: the
+  `SubmitRequestProblem` codes are exactly the request refusals the service produces
+  (`INVALID_REQUEST`, `BATCH_SIZE_EXCEEDED`, `COURT_NOT_FOUND`), with no `HEARING_DATE_OUT_OF_RANGE`;
+  the variant comments read 0.4.0. Red (`39c82a5`, built against 0.3.0): 1 failed, on its assertion
+  (the 0.3.0 enum also held `HEARING_DATE_OUT_OF_RANGE`). Green with T058 (`892ac4a`): 0 failed
+- [x] T076 [US6] Red (user decision, 22 Dec 2026: `BATCH_DATA_CORRUPTED`):
+  `{test}/web/BatchModelMapperTest.java`, `{test}/web/ProblemDetailsHandlerTest.java`,
+  `{test}/integration/BatchReadBoundsIT.java` and `{test}/integration/BatchReadsIT.java` (group
+  Corrupted, which lifts the status, mode and step checks for its seeds): stored data the contract
+  does not define answers 503 `BATCH_DATA_CORRUPTED` on `GET /batches/{bulkId}` (unknown batch status,
+  attendance or mode; unknown row status or step; a NOT_TAKEN row with no holder; a null case id; a
+  negative not-taken count or a hearing count below it; a template line with no `shortCode` string,
+  absent, null, a number or not an object; a template that is not an array) and on `GET /batches`
+  (unknown status, negative counts), detail "The stored batch is corrupted and cannot be read:
+  <reason>. Contact support with batch reference <reference>", with an ERROR line naming the reference
+  and the column; the reference is the batch's `batch_ref`, or its `bulkId` when none was generated
+  (FR-033a). The no-shortCode case flips from 200 (line left out) to 503. The timeout and lost-store
+  cases stay `DEPENDENCY_UNAVAILABLE`. Seams: `submit/BatchDataCorruptedException`, a
+  `ProblemDetailsHandler.batchDataCorrupted` answering as a store failure, and `BatchView` lists that
+  keep null entries. Red (`25fe347`): 44 of 123 failed, each on its assertion: the mapper's
+  `BatchStoreUnavailableException` (503 `DEPENDENCY_UNAVAILABLE`), a line with no short code left out
+  (200), negative counts served (200), a null case id a 500, and a template that is not an array a
+  store failure (503 `DEPENDENCY_UNAVAILABLE`)
+- [x] T077 [US6] Green: `BatchModelMapper` throws `BatchDataCorruptedException` (reference, column,
+  reason) for every value above; `JdbcBatchStore.batch` drops the `WHERE line ->> 'shortCode' IS NOT
+  NULL` filter, gives a null entry for a line with no short code string and no list for a template
+  that is not an array, and reads both arrays with their nulls kept, so nothing throws a
+  NullPointerException; `ProblemDetailsHandler` answers 503 `BATCH_DATA_CORRUPTED` with the detail and
+  logs `The stored batch <reference> is corrupted in <column>: <reason>` at ERROR. Green (`32db41b`):
+  123 of 123; Checkstyle and PMD (main and test) green
+- [x] T078 Docs for T058 and T075 to T077: spec.md (FR-028, FR-035 and SC-006 ticked), plan.md
+  (Summary, Batch reads, Decisions, Contract 0.4.0 points, Refusal mapping, test rows for batch read
+  bounds, US6 and FR-035). Full `./gradlew clean` then `./gradlew build --parallel
+  -Dtest.noFailFast=true` on `32db41b` (JDK 25, 32 cores, 62 GB): BUILD SUCCESSFUL; 2,572 tests, 0
+  failed, 0 skipped; Checkstyle, PMD and the JaCoCo gate green; `SubmitTimingIT elapsed_ms` 1393 to
+  1436. Test forks: the machine's global Gradle init script sets four forks after any `-I` script, so
+  `-DtestForks` through that script alone never took effect (a `-DtestForks=5` run ran four); applied after it, eight forks
+  gave 2 m 58 s, five 3 m 19 s, four 3 m 6 s to 3 m 7 s (three runs), no test flaky at any count
 
 ## Dependencies and execution order
 
@@ -1229,7 +1272,7 @@ fixtures only; nothing is changed on STE-42.
 - Phase 5 needs Phases 3 and 4. Phase 6 needs only the store; Phase 7 needs Phase 6.
 - Phase 8 needs Phases 3 and 4 (the summary carries their outcomes). Phase 9 last.
 - `BULK_SUBMIT_ENABLED` stays false in every deployed environment until T037 is ticked on `main`.
-- Phase 10 after Phase 9. T057 waits for #37's deploy to STE-42; T058 waits for the api 0.4.0 release.
+- Phase 10 after Phase 9. T057 waits for #37's deploy to STE-42; T058 done once api 0.4.0 was released.
 - T060 to T074 (second review of PR #37) after T059: each red task before its green one.
 
 ## Parallel examples
