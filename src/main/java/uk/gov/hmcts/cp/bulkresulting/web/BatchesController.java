@@ -21,8 +21,9 @@ import uk.gov.hmcts.cp.bulkresulting.submit.BatchSubmissionService;
  * "Bulk resulting for Enforcement" permission ({@code acl/bulkresulting-rules.drl}).
  *
  * <p>{@code GET /batches/{bulkId}} and {@code GET /batches} (003 FR-026 to FR-028) read the batch store
- * only, for support: no Common Platform call, no placement limit, no defendant data. No permission rule
- * admits them until they are mapped to actions and added to the rule.</p>
+ * only, for support: no Common Platform call, no placement limit, no defendant data. They are admitted by
+ * the "Bulk resulting for Enforcement" permission or to members of the usersgroups group
+ * "Second Line Support" ({@code acl/bulkresulting-rules.drl}).</p>
  */
 @RestController
 public class BatchesController implements BatchesApi {
@@ -42,6 +43,7 @@ public class BatchesController implements BatchesApi {
     }
 
     @Override
+    // The upper-case parameter names are the header names of the generated 0.3.0 BatchesApi interface.
     @SuppressWarnings({"PMD.FormalParameterNamingConventions", "checkstyle:ParameterName"})
     public ResponseEntity<BatchSubmitted> submitBatch(final String CJSCPPUID, final BatchSubmission batchSubmission,
                                                       final String CPPCLIENTCORRELATIONID) {
@@ -51,6 +53,7 @@ public class BatchesController implements BatchesApi {
     }
 
     @Override
+    // The upper-case parameter names are the header names of the generated 0.3.0 BatchesApi interface.
     @SuppressWarnings({"PMD.FormalParameterNamingConventions", "checkstyle:ParameterName"})
     public ResponseEntity<BatchDetail> getBatch(final String CJSCPPUID, final UUID bulkId,
                                                 final String CPPCLIENTCORRELATIONID) {
@@ -58,6 +61,7 @@ public class BatchesController implements BatchesApi {
     }
 
     @Override
+    // The upper-case parameter names are the header names of the generated 0.3.0 BatchesApi interface.
     @SuppressWarnings({"PMD.FormalParameterNamingConventions", "checkstyle:ParameterName"})
     public ResponseEntity<BatchList> listBatches(final String CJSCPPUID, final UUID court,
                                                  final String CPPCLIENTCORRELATIONID, final Integer days) {
