@@ -422,8 +422,16 @@ class OutcomeConcurrencyIT {
 
         private final UUID hearing = UUID.randomUUID();
 
-        /** Attempt 2, as 006's resume writes it, after attempt 1's share was recorded as sent. */
+        /**
+         * Attempt 2, as 006's resume writes it, after attempt 1's share was recorded as sent. 006
+         * resumes past the save only a row whose save 005 confirmed, so the draft-ownership record names
+         * this batch at the saved version (L + 1 = 4), as 004's resumed claim checks (FR-028).
+         */
         private void resumed(final String command) {
+            jdbc.sql("""
+                            INSERT INTO bulk_draft_owner (hearing_id, hearing_day, version_written, bulk_id)
+                            VALUES (:h, CAST(:d AS date), 4, :b)""")
+                    .param("h", hearing).param("d", DAY).param("b", BULK).update();
             final String earlier = shareId(hearing, 1);
             final String next = SHARE.equals(command)
                     ? "step = 'ATTENDANCE_SENT', confirmed_defendant_ids = '{" + D1 + "," + D2
