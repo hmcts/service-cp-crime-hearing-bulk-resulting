@@ -1,15 +1,19 @@
 package uk.gov.hmcts.cp.bulkresulting.template;
 
+import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
+import uk.gov.hmcts.cp.bulkresulting.submit.TemplatePrompt;
 
 /**
- * Finds the prompt choice, or the part or child of one, that a template prompt's {@code id} names, as
- * the hearing user interface sends prompts: a name and address ({@code NAMEADDRESS} or {@code ADDRESS}
- * with parts) arrives only as its parts, each as its own prompt; a one-of ({@code ONEOF}) arrives only
- * as its chosen child; every other choice, a duration included, arrives whole under its own code.
+ * Finds the prompt choice, or the part or child of one, that a template prompt names, as the hearing
+ * user interface sends prompts: a name and address ({@code NAMEADDRESS} or {@code ADDRESS} with parts)
+ * arrives only as its parts, each as its own prompt; a one-of ({@code ONEOF}) arrives only as its
+ * chosen child; every other choice, a duration included, arrives whole under its own code. Reference
+ * data gives every part of a name and address the address's own code, so a part is the one of the
+ * prompt's code with the prompt's {@code promptRef}, or, when none has it, the first of that code.
  * Codes are compared case ignored. Shared by {@link PromptCheck} and {@link PromptValueCheck}.
  */
 final class PromptIndex {
@@ -49,6 +53,16 @@ final class PromptIndex {
         }
 
         /**
+         * What tells this choice, part or child apart from every other of the definition: its code,
+         * and for a part or child also its reference, since parts may share their choice's code.
+         *
+         * @return the key
+         */
+        /* default */ String identity() {
+            return part == null ? key(choice.code()) : PromptIndex.identity(part);
+        }
+
+        /**
          * The label the prompt must carry.
          *
          * @return the part's label, or the choice's
@@ -80,6 +94,16 @@ final class PromptIndex {
     }
 
     /**
+     * What tells a part or child apart from the others of its choice: its code and its reference.
+     *
+     * @param part the part or child
+     * @return the key
+     */
+    /* default */ static String identity(final NotepadDefinition.PromptPart part) {
+        return key(part.code()) + "|" + part.promptRef();
+    }
+
+    /**
      * The key a prompt id or code is compared by.
      *
      * @param code a code or id as text; may be null
@@ -90,32 +114,37 @@ final class PromptIndex {
     }
 
     /**
-     * What the prompt id names in the definition.
+     * What the prompt names in the definition.
      *
      * @param notepad the line's notepad definition
-     * @param id      the prompt's id
+     * @param prompt  the template prompt
      * @return the choice, part or child named; empty when it names none the user interface sends
      */
-    /* default */ static Optional<Resolved> resolve(final NotepadDefinition notepad, final UUID id) {
+    /* default */ static Optional<Resolved> resolve(final NotepadDefinition notepad, final TemplatePrompt prompt) {
         Optional<Resolved> resolved = Optional.empty();
-        if (id != null) {
-            final String key = id.toString();
+        if (prompt.id() != null) {
+            final String key = prompt.id().toString();
             for (final NotepadDefinition.PromptChoice choice : notepad.promptChoices()) {
                 if (resolved.isEmpty()) {
-                    resolved = resolve(choice, key);
+                    resolved = resolve(choice, key, prompt.promptRef());
                 }
             }
         }
         return resolved;
     }
 
-    private static Optional<Resolved> resolve(final NotepadDefinition.PromptChoice choice, final String key) {
+    private static Optional<Resolved> resolve(final NotepadDefinition.PromptChoice choice, final String key,
+                                              final String promptRef) {
         final Optional<Resolved> resolved;
         if (isAddress(choice) || isOneOf(choice)) {
             final Kind kind = isAddress(choice) ? Kind.ADDRESS_PART : Kind.ONE_OF_CHILD;
-            resolved = choice.children().stream()
+            final List<NotepadDefinition.PromptPart> ofCode = choice.children().stream()
                     .filter(part -> key.equalsIgnoreCase(part.code()))
+                    .toList();
+            resolved = ofCode.stream()
+                    .filter(part -> Objects.equals(part.promptRef(), promptRef))
                     .findFirst()
+                    .or(() -> ofCode.stream().findFirst())
                     .map(part -> new Resolved(choice, part, kind));
         } else if (key.equalsIgnoreCase(choice.code())) {
             resolved = Optional.of(new Resolved(choice, null, Kind.CHOICE));

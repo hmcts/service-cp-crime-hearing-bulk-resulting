@@ -18,7 +18,9 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplatePrompt;
  * {@code promptRef} and {@code label}; no prompt repeats unless its choice is {@code multipleAllowed};
  * every required prompt is present (for a name and address every required part, for a one-of exactly
  * one child), unless the line is in an optional branch; a hidden prompt is accepted, and never
- * required. Pure.
+ * required. The parts of a name and address may all carry the address's own code, as reference data
+ * gives them, so a part sent is told apart by its code and {@code promptRef}, and repeats only when
+ * both are sent again. Pure.
  */
 public final class PromptCheck {
 
@@ -43,12 +45,13 @@ public final class PromptCheck {
                                                  final LocalDate hearingDate) {
         final List<TemplateProblem> problems = new ArrayList<>();
         final Set<String> sent = new HashSet<>();
+        final Set<String> present = new HashSet<>();
         final Set<String> chosenOneOfs = new HashSet<>();
         for (int index = 0; index < line.prompts().size(); index++) {
             final TemplatePrompt prompt = line.prompts().get(index);
             final String field = PROMPTS + "[" + index + "]";
             final String id = prompt.id() == null ? null : prompt.id().toString();
-            final Optional<PromptIndex.Resolved> resolved = PromptIndex.resolve(notepad, prompt.id());
+            final Optional<PromptIndex.Resolved> resolved = PromptIndex.resolve(notepad, prompt);
             if (resolved.isEmpty()) {
                 problems.add(problem(lineIndex, field + ".id", null, id, hearingDate));
             } else {
@@ -60,7 +63,10 @@ public final class PromptCheck {
                 if (!Objects.equals(named.label(), prompt.label())) {
                     problems.add(problem(lineIndex, field + ".label", named.label(), prompt.label(), hearingDate));
                 }
-                final boolean repeated = !sent.add(PromptIndex.key(id))
+                present.add(named.identity());
+                final String sentKey = named.kind() == PromptIndex.Kind.ADDRESS_PART
+                        ? PromptIndex.key(id) + "|" + prompt.promptRef() : PromptIndex.key(id);
+                final boolean repeated = !sent.add(sentKey)
                         || named.kind() == PromptIndex.Kind.ONE_OF_CHILD
                         && !chosenOneOfs.add(PromptIndex.key(named.choice().code()));
                 if (repeated && !named.choice().multipleAllowed()) {
@@ -70,7 +76,7 @@ public final class PromptCheck {
         }
         if (!inOptionalBranch) {
             for (final NotepadDefinition.PromptChoice choice : notepad.promptChoices()) {
-                missing(choice, sent).forEach(promptRef -> problems.add(
+                missing(choice, sent, present).forEach(promptRef -> problems.add(
                         problem(lineIndex, PROMPTS, promptRef, null, hearingDate)));
             }
         }
@@ -78,12 +84,14 @@ public final class PromptCheck {
     }
 
     /** The references of the choice's required prompts not sent. */
-    private static List<String> missing(final NotepadDefinition.PromptChoice choice, final Set<String> sent) {
+    private static List<String> missing(final NotepadDefinition.PromptChoice choice, final Set<String> sent,
+                                        final Set<String> present) {
         final List<String> missing = new ArrayList<>();
         if (choice.required() && !choice.hidden()) {
             if (PromptIndex.isAddress(choice)) {
                 choice.children().stream()
-                        .filter(part -> part.required() && !sent.contains(PromptIndex.key(part.code())))
+                        .filter(part -> part.required()
+                                && !present.contains(PromptIndex.identity(part)))
                         .forEach(part -> missing.add(part.promptRef()));
             } else if (PromptIndex.isOneOf(choice)) {
                 if (choice.children().stream().noneMatch(part -> sent.contains(PromptIndex.key(part.code())))) {

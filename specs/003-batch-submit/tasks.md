@@ -438,6 +438,14 @@ submit, in each mode, a template that breaks each check.
   `nonStandaloneAncillaryResult: true`, the captured notepad answer says `false`: a `LINE_FIELD`
   difference) and `BWTD` with `HCROOM` (reference data sends the courtroom prompt as `type: INT` with
   `componentType: HCROOM`; the parse reads `type`, so `Courtroom 02` is a `PROMPT_VALUE` difference)
+  Green (`./gradlew checkstyleMain checkstyleTest pmdMain pmdTest test --tests '*PromptCheckTest'
+  --tests '*PromptValueCheckTest' --tests '*TemplateParitySuiteIT' --tests '*TemplateCheckerTest'
+  --tests '*TemplateChecksIT' -Dtest.noFailFast=true`): exit 0; 240 tests, 0 failed. `PromptIndex`
+  resolves a part by its code and the prompt's `promptRef` (the first of the code when none has
+  it); `PromptCheck` counts a part present by that identity and a repeat by code and `promptRef`;
+  `PromptValueCheck` judges the part so resolved by its own bounds. Recorded as an amendment to the
+  plan's `PROMPT` rule. Left open, so this task stays unticked: `TEXT` and `BWTD` with `HCROOM`
+  (above), which keep the parity gate (US3 sc 8, SC-005) short of every bulk result.
 
 **Checkpoint**: a template is applied only when reference data defines it for the date, in every
 mode the bulk guards and AECB hold, and the hearing UI's own lines pass in `enforce`.

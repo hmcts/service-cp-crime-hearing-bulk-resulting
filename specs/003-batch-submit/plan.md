@@ -173,6 +173,11 @@ unreadable body or a missing or blank field → 502 `DEPENDENCY_FAILED`. Never 4
     arrives, only the chosen child, as its own prompt. Each has the same `promptRef` and `label` as
     that choice. No repeat unless `multipleAllowed`; every `required` top-level prompt present (for
     an address, every required part; for a one-of, exactly one child); a hidden prompt accepted.
+    Amendment (T026, the parity captures): reference data gives every part of a name and address
+    the address's own `code`, and the hearing UI sends each part under that code with the part's
+    own `promptRef` and label; a part is therefore the one of the prompt's code with the prompt's
+    `promptRef` (the first of that code when none has it), and a part repeats only when its code
+    and `promptRef` are both sent again.
   - `PROMPT_VALUE`, one validator per hearing UI prompt type, matching how the UI serialises it:
     | Type | Value accepted |
     |---|---|

@@ -97,7 +97,7 @@ public final class PromptValueCheck {
         final List<TemplateProblem> problems = new ArrayList<>();
         for (int index = 0; index < line.prompts().size(); index++) {
             final TemplatePrompt prompt = line.prompts().get(index);
-            final Optional<Spec> spec = PromptIndex.resolve(notepad, prompt.id()).flatMap(PromptValueCheck::spec);
+            final Optional<Spec> spec = PromptIndex.resolve(notepad, prompt).flatMap(PromptValueCheck::spec);
             if (spec.isPresent() && validated(spec.get().validatorType())) {
                 final Spec judged = spec.get();
                 final Validator validator = VALIDATORS.get(judged.validatorType());
