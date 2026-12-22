@@ -58,14 +58,13 @@ class StructureCheckTest {
             return this;
         }
 
-        LineSpec allows(final UUID child, final RuleType ruleType, final UUID... listed) {
-            allowed.add(new ChildDefinition(child.toString(), "SC" + child.toString().substring(34), ruleType,
-                    Arrays.stream(listed).map(UUID::toString).toList(), false));
+        LineSpec allows(final UUID child, final RuleType ruleType) {
+            allowed.add(new ChildDefinition(child.toString(), "SC" + child.toString().substring(34), ruleType, false));
             return this;
         }
 
         LineSpec allowsExcluded(final UUID child) {
-            allowed.add(new ChildDefinition(child.toString(), null, RuleType.OPTIONAL, List.of(), true));
+            allowed.add(new ChildDefinition(child.toString(), null, RuleType.OPTIONAL, true));
             return this;
         }
 
@@ -238,14 +237,14 @@ class StructureCheckTest {
         }
 
         @Test
-        void problems_with_only_a_code_a_one_of_child_lists_present_should_name_the_rule() {
-            assertThat(problems(new LineSpec(1, ROOT).allows(CHOICE_A, RuleType.ONE_OF, CHOICE_B),
+        void problems_with_only_a_definition_the_one_of_rule_does_not_list_present_should_name_the_rule() {
+            assertThat(problems(new LineSpec(1, ROOT).allows(CHOICE_A, RuleType.ONE_OF),
                     new LineSpec(2, CHOICE_B))).containsExactly(structure(0, "childLineIds", "oneOf", null));
         }
 
         @Test
-        void problems_with_only_a_code_an_at_least_one_child_lists_present_should_name_the_rule() {
-            assertThat(problems(new LineSpec(1, ROOT).allows(CHOICE_A, RuleType.ATLEAST_ONE_OF, CHOICE_B),
+        void problems_with_only_a_definition_the_at_least_one_rule_does_not_list_present_should_name_the_rule() {
+            assertThat(problems(new LineSpec(1, ROOT).allows(CHOICE_A, RuleType.ATLEAST_ONE_OF),
                     new LineSpec(2, CHOICE_B))).containsExactly(structure(0, "childLineIds", "atleastOneOf", null));
         }
 

@@ -184,33 +184,16 @@ public record NotepadDefinition(UUID resultDefinitionId, boolean nonStandaloneAn
     }
 
     /**
-     * A result definition allowed as a child. No check reads {@code childResultCodes} today: a
-     * {@code oneOf} or {@code atleastOneOf} rule is met only by a listed child's own {@code code}
-     * ({@link StructureCheck}). It is kept on purpose, parsed as reference data sends it, so that the
-     * parity gate (T026) can show whether reference data relies on it; if it does not, it is dropped
-     * from this record and from the notepad parse.
+     * A result definition allowed as a child. A {@code oneOf} or {@code atleastOneOf} rule is met only by
+     * a listed child's own {@code code} ({@link StructureCheck}), as in the hearing user interface's draft
+     * validation, so reference data's {@code childResultCodes} is not read (user decision, 22 Dec 2026).
      *
      * @param code                the child's result definition id, as reference data sends it
      * @param shortCode           its short code; null when absent
      * @param ruleType            its rule
-     * @param childResultCodes    the codes its own rule lists
      * @param excludedFromResults whether it is excluded from results
      */
-    public record ChildDefinition(String code, String shortCode, RuleType ruleType, List<String> childResultCodes,
-                                  boolean excludedFromResults) {
-
-        /**
-         * Copies the codes.
-         *
-         * @param code                the code
-         * @param shortCode           the short code
-         * @param ruleType            the rule
-         * @param childResultCodes    the codes
-         * @param excludedFromResults the flag
-         */
-        public ChildDefinition {
-            childResultCodes = List.copyOf(childResultCodes);
-        }
+    public record ChildDefinition(String code, String shortCode, RuleType ruleType, boolean excludedFromResults) {
     }
 
     /** A child result definition's rule, as the hearing user interface applies it. */

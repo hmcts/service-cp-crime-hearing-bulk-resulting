@@ -470,7 +470,7 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
             throw new UnreadableAnswerException();
         }
         return new NotepadDefinition.ChildDefinition(nonBlank(child, CODE), text(child, "shortCode"), ruleType,
-                strings(child, "childResultCodes"), JsonFields.isTrue(child, "excludedFromResults"));
+                JsonFields.isTrue(child, "excludedFromResults"));
     }
 
     /** A field that must be a non-blank string. */

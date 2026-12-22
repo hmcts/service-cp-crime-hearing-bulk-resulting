@@ -936,9 +936,9 @@ class NotepadDefinitionsClientTest {
                                             "Courthouse organisation name", "TXT", "OrganisationName", true, "", "",
                                             null, null)))),
                     List.of(new NotepadDefinition.ChildDefinition(CHILD.toString(), "nhmc",
-                                    NotepadDefinition.RuleType.MANDATORY, List.of(AUTO.toString()), true),
+                                    NotepadDefinition.RuleType.MANDATORY, true),
                             new NotepadDefinition.ChildDefinition(AUTO.toString(), null,
-                                    NotepadDefinition.RuleType.ATLEAST_ONE_OF, List.of(), false))));
+                                    NotepadDefinition.RuleType.ATLEAST_ONE_OF, false))));
         }
 
         @ParameterizedTest
@@ -1126,8 +1126,8 @@ class NotepadDefinitionsClientTest {
                 assertThat(choice.durationSequence()).isNull();
                 assertThat(choice.fixedList()).isEmpty();
             });
-            assertThat(definition.childResultDefinitions()).singleElement()
-                    .satisfies(child -> assertThat(child.childResultCodes()).isEmpty());
+            assertThat(definition.childResultDefinitions()).extracting(NotepadDefinition.ChildDefinition::code)
+                    .containsExactly(CHILD.toString());
         }
 
         @ParameterizedTest

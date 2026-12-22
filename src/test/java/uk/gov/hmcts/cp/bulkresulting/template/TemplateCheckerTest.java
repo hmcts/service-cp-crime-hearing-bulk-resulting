@@ -104,7 +104,7 @@ class TemplateCheckerTest {
         when(notepads.definition(eq("CHILD"), eq(HEARING_DATE), eq(CALLER))).thenReturn(notepad(CHILD,
                 List.of(choice(REQUIRED_PROMPT, "TXT", true, false, List.of(), List.of())), List.of()));
         when(notepads.definition(eq("PARENT"), eq(HEARING_DATE), eq(CALLER))).thenReturn(notepad(PARENT, List.of(),
-                List.of(new ChildDefinition(CHILD.toString(), "CHILD", RuleType.OPTIONAL, List.of(), false))));
+                List.of(new ChildDefinition(CHILD.toString(), "CHILD", RuleType.OPTIONAL, false))));
     }
 
     @AfterEach

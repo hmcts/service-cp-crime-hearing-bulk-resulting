@@ -28,8 +28,8 @@ import uk.gov.hmcts.cp.bulkresulting.template.NotepadDefinition.RuleType;
  *       definition its own or not.</li>
  *   <li>Child requirements, against the set of every line's result definition in the template: for
  *       {@code oneOf} and {@code atleastOneOf} at least one listed child's own {@code code} is in the set
- *       (a code in a child's {@code childResultCodes} does not meet the rule, as in the hearing user
- *       interface's draft validation); for {@code mandatory} every listed child is, unless the line's
+ *       (reference data's {@code childResultCodes} is not read and does not meet the rule, as in the
+ *       hearing user interface's draft validation); for {@code mandatory} every listed child is, unless the line's
  *       definition is conditionally mandatory; {@code optional} children are never required.</li>
  *   <li>Optional branch: a line whose subtree is pristine (no child of rule type {@code oneOf} or
  *       {@code atleastOneOf}, none with prompts, each pristine) is in an optional branch when its own
