@@ -1,5 +1,5 @@
 {
-  "source": "draft/TEXT.json: template and notepad as captured, the notepad nonStandaloneAncillaryResult as reference data returns it on STE-42 (true, as the line sends); resultDefinitions synthetic, from the notepad",
+  "source": "draft/TEXT.json: template and notepad as captured, the notepad nonStandaloneAncillaryResult as reference data returns it on STE-42 (true, as the line sends); resultDefinitions as reference data's by-ids answer carries the definition in the CRA-435 reference data patch of 22 Dec 2026",
   "template": [
     {
       "lineId": "10000000-0000-4000-8000-000000000001",
@@ -24,12 +24,64 @@
     "resultDefinitions": [
       {
         "id": "98138ec8-5dd3-11e8-9c2d-fa7ae01bbebc",
-        "shortCode": "TEXT",
         "label": "Text",
+        "shortCode": "TEXT",
         "level": "O",
-        "category": "A",
+        "rank": 200300,
+        "isBooleanResult": false,
+        "unpaidWorkExtensionCommunityOrdYro": false,
+        "isNonStandaloneAncillaryResult": true,
+        "isAvailableForCourtExtract": true,
         "financial": "N",
-        "resultDefinitionGroup": "bulkResulting"
+        "unscheduled": false,
+        "canBeSubjectOfBreach": false,
+        "canBeSubjectOfVariation": false,
+        "isDeemedServed": false,
+        "publishedAsAPrompt": false,
+        "excludedFromResults": false,
+        "alwaysPublished": false,
+        "rollUpPrompts": true,
+        "publishedForNows": false,
+        "lifeDuration": false,
+        "wordGroups": [
+          {
+            "wordGroup": [
+              "TEXT"
+            ]
+          }
+        ],
+        "adjournment": "N",
+        "category": "A",
+        "urgent": false,
+        "convicted": "N",
+        "d20": false,
+        "resultDefinitionGroup": "bulkResulting",
+        "postHearingCustodyStatus": "A",
+        "jurisdiction": "B",
+        "lCode": "TEXT",
+        "sentToCC": false,
+        "committedToCC": false,
+        "resultTextTemplate": "{text}",
+        "terminatesOffenceProceedings": false,
+        "prompts": [
+          {
+            "id": "b4ac2e46-5dd3-11e8-9c2d-fa7ae01bbebc",
+            "label": "Text",
+            "resultPromptRule": "mandatory",
+            "type": "TXT",
+            "nameEmail": false,
+            "hidden": false,
+            "associateToReferenceData": false,
+            "sequence": 100,
+            "userGroups": [],
+            "courtExtract": "Y",
+            "financial": "N",
+            "jurisdiction": "B",
+            "min": "1",
+            "max": "8000",
+            "reference": "text"
+          }
+        ]
       }
     ]
   },
