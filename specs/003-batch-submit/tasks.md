@@ -317,8 +317,9 @@ submit, in each mode, a template that breaks each check.
   `resultDefinitionId` (its own definition, or its parent's entry for it), then each child not
   allowed on its `childLineIds[n]`, then each unmet requirement on `childLineIds` (a mandatory
   child's short code, else its code, as `expected`; then `oneOf`, `atleastOneOf` as `expected`, a
-  rule met when any listed child's `code`, or a code in its `childResultCodes`, is in the
-  template). `template/package-info.java` names the checks as built and not yet applied at submit.
+  rule met when any listed child's own `code` is in the template, as the plan and the hearing UI's
+  draft validation have it; the first green also accepted a code in a child's `childResultCodes`,
+  removed in gate round 1 below). `template/package-info.java` names the checks as built and not yet applied at submit.
   Green (`./gradlew test --tests '*StructureCheckTest' --tests '*PromptCheckTest'
   -Dtest.noFailFast=true`, with Checkstyle and PMD): 49 tests, 0 failed (`e891c06`)
 - [ ] T024 [US3] Red: `{test}/template/TemplateCheckerTest.java` (read 1 in every mode; AECB decided
@@ -357,6 +358,27 @@ Full build after T023 on `e891c06` (`./gradlew build -Dtest.noFailFast=true`): e
 0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report regenerated on that commit
 (`./gradlew jacocoTestReport`) gives line 0.9920, branch 0.9428. T014 to T023 are pure units, not yet
 applied at submit (T024/T025), so no submit answer changed.
+Gate round 1 on T014 to T023, each fix red then green (`./gradlew test --tests <the class>
+-Dtest.noFailFast=true`, with Checkstyle and PMD):
+- A prompt choice, or a one-of child, with no `type` is resolved as a plain choice and not
+  value-checked (the plan's "type not in the table"); it threw before. Red: 133 tests, 4 failed, each
+  on the `NullPointerException` of the defect (`d5c53f6`); green: 133 tests, 0 failed (`515d2c4`).
+- A line with no `resultDefinitionId` is `NOT_BULK_RESULT` with no sent value; the guard threw on an
+  immutable map before. Red: 20 tests, 1 failed, on the `NullPointerException` (`15f7857`);
+  green: 20 tests, 0 failed (`32d9552`).
+- `oneOf` and `atleastOneOf` are met only by a listed child's own `code` (plan, `STRUCTURE`): the
+  T022 case that pinned a `childResultCodes` match now expects the rule named, with an at-least-one
+  twin. Red: 27 tests, 2 failed, each on an assertion (`Expecting actual: [] to contain exactly …
+  expected=oneOf` and `… expected=atleastOneOf`) (`3bd6ba3`); green: 52 tests with `PromptCheckTest`, 0 failed
+  (`a75c957`).
+- Pins, passing on arrival (`3feb4fa`): the structure check on a link to no line, a cycle of
+  optional lines, a cycle of mandatory lines and a self-linked line (each terminates; the exact
+  problems); `DATE` days off the calendar and 2028-02-29; `DURATION` trailing spaces and units with
+  a null or empty label. `LineFieldCheck`'s Javadoc states it is called only for a line with a
+  definition (`8b786d3`).
+Full build on `8b786d3` (`./gradlew build -Dtest.noFailFast=true`): exit 0; 2,039 tests, 0 failed;
+Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report regenerated on that commit
+(`./gradlew jacocoTestReport`) gives line 0.9920, branch 0.9490.
 
 ## Phase 5: User Story 1 — the end-to-end submit with every check in place (P1)
 
