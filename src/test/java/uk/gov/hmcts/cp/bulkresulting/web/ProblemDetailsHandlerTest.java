@@ -5,24 +5,47 @@ import static org.assertj.core.api.InstanceOfAssertFactories.list;
 import static org.mockito.Mockito.mock;
 
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.ProblemDetail;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import tools.jackson.databind.json.JsonMapper;
 import uk.gov.hmcts.cp.bulkresulting.openapi.api.BatchesApi;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.BulkIdReusedProblem;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.CodedProblem;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.HearingCheckProblem;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.NoHearingsTakenProblem;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.SubmitRequestProblem;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateProblem;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateRefusalProblem;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidCallerException;
+import uk.gov.hmcts.cp.bulkresulting.search.TooManyResultsException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchNotFoundException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
+import uk.gov.hmcts.cp.bulkresulting.submit.BulkIdReusedException;
+import uk.gov.hmcts.cp.bulkresulting.submit.HearingCheckRefusedException;
+import uk.gov.hmcts.cp.bulkresulting.submit.NoHearingsTakenException;
+import uk.gov.hmcts.cp.bulkresulting.submit.SubmitRequestRefusedException;
+import uk.gov.hmcts.cp.bulkresulting.submit.SubmitterProfileException;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateCheck;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateRefusedException;
 
 class ProblemDetailsHandlerTest {
+
+    private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
     private final ProblemDetailsHandler handler = new ProblemDetailsHandler();
 
@@ -126,5 +149,114 @@ class ProblemDetailsHandlerTest {
         assertThat(problem.getProperties()).containsEntry("code", "AECB_NOT_SUPPORTED");
         assertThat(problem.getProperties().get("templateProblems")).asInstanceOf(list(TemplateProblem.class)).hasSize(1);
         assertThat(problem.getDetail()).doesNotContain("AECB");
+    }
+
+    /** The body as it is written: the standard members with the properties alongside them. */
+    private static Map<String, Object> body(final ProblemDetail problem) {
+        final Map<String, Object> body = new HashMap<>();
+        body.put("type", problem.getType().toString());
+        body.put("title", problem.getTitle());
+        body.put("status", problem.getStatus());
+        body.put("detail", problem.getDetail());
+        body.putAll(problem.getProperties());
+        return body;
+    }
+
+    /** Reads the body as its 0.3.0 variant, so a code outside the variant's enum fails, and checks it. */
+    private static <T> T asVariant(final ProblemDetail problem, final Class<T> variant, final int status) {
+        assertThat(problem.getStatus()).isEqualTo(status);
+        assertThat(problem.getType()).hasToString("about:blank");
+        assertThat(problem.getProperties().get("code")).isNotNull();
+        return MAPPER.convertValue(body(problem), variant);
+    }
+
+    @Nested
+    @DisplayName("Every refusal 003 adds, read as its 0.3.0 variant (SC-006)")
+    class Variants {
+
+        private static final UUID HEARING = UUID.fromString("aaaaaaaa-0000-4000-8000-000000000001");
+
+        @ParameterizedTest
+        @EnumSource(SubmitRequestRefusedException.Code.class)
+        void a_request_refusal_should_be_a_submit_request_problem(final SubmitRequestRefusedException.Code code) {
+            final SubmitRequestProblem problem = asVariant(handler.submitRequestRefused(
+                    new SubmitRequestRefusedException(code, "refused")), SubmitRequestProblem.class, 400);
+
+            assertThat(problem.getCode().getValue()).isEqualTo(code.name());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"HEARING_NOT_FOUND", "HEARING_NOT_AT_COURT", "HEARING_NOT_ON_DATE",
+            "HEARING_NOT_BULK_BUSINESS_TYPE"})
+        void a_hearing_check_refusal_should_be_a_hearing_check_problem_naming_the_hearings(final String code) {
+            final HearingCheckProblem problem = asVariant(handler.hearingCheckRefused(
+                    new HearingCheckRefusedException(code, List.of(HEARING))), HearingCheckProblem.class, 400);
+
+            assertThat(problem.getCode().getValue()).isEqualTo(code);
+            assertThat(problem.getHearingIds()).containsExactly(HEARING);
+        }
+
+        @ParameterizedTest
+        @EnumSource(TemplateRefusedException.Code.class)
+        void a_template_refusal_should_be_a_template_refusal_problem_with_its_problems(
+                final TemplateRefusedException.Code code) {
+            final TemplateRefusalProblem problem = asVariant(handler.templateRefused(new TemplateRefusedException(code,
+                    List.of(new uk.gov.hmcts.cp.bulkresulting.template.TemplateProblem(0, TemplateCheck.NOT_BULK_RESULT,
+                            "resultDefinitionId", null, null, LocalDate.of(2026, 12, 1))))),
+                    TemplateRefusalProblem.class, 400);
+
+            assertThat(problem.getCode().getValue()).isEqualTo(code.name());
+            assertThat(problem.getTemplateProblems()).hasSize(1);
+        }
+
+        @Test
+        void no_hearing_taken_should_be_a_no_hearings_taken_problem_naming_every_hearing() {
+            final NoHearingsTakenProblem problem = asVariant(handler.noHearingsTaken(
+                    new NoHearingsTakenException(List.of(HEARING))), NoHearingsTakenProblem.class, 409);
+
+            assertThat(problem.getCode().getValue()).isEqualTo("NO_HEARINGS_TAKEN");
+            assertThat(problem.getHearingIds()).containsExactly(HEARING);
+        }
+
+        @Test
+        void a_reused_bulk_id_should_be_a_bulk_id_reused_problem() {
+            final BulkIdReusedProblem problem = asVariant(handler.bulkIdReused(new BulkIdReusedException()),
+                    BulkIdReusedProblem.class, 409);
+
+            assertThat(problem.getCode().getValue()).isEqualTo("BULK_ID_REUSED");
+        }
+
+        @ParameterizedTest
+        @CsvSource({"ACCESS_DENIED, 403, DEPENDENCY_ACCESS_DENIED", "UNAVAILABLE, 503, DEPENDENCY_UNAVAILABLE",
+            "BAD_RESPONSE, 502, DEPENDENCY_FAILED"})
+        void a_dependency_failure_should_be_a_coded_problem(final CpDependencyException.Kind kind, final int status,
+                                                            final String code) {
+            final CodedProblem problem = asVariant(handler.dependency(new CpDependencyException("referencedata", kind,
+                    500, "failed")), CodedProblem.class, status);
+
+            assertThat(problem.getCode()).isEqualTo(code);
+        }
+
+        @ParameterizedTest
+        @CsvSource({"true, 503, AUTHORISATION_UNAVAILABLE", "false, 502, DEPENDENCY_FAILED"})
+        void a_profile_failure_should_be_a_coded_problem(final boolean unavailable, final int status,
+                                                         final String code) {
+            final CodedProblem problem = asVariant(handler.submitterProfile(new SubmitterProfileException(unavailable,
+                    unavailable ? 0 : 500, "failed")), CodedProblem.class, status);
+
+            assertThat(problem.getCode()).isEqualTo(code);
+        }
+
+        @Test
+        void the_other_refusals_should_be_coded_problems() {
+            assertThat(asVariant(handler.tooManyResults(new TooManyResultsException("too many")), CodedProblem.class,
+                    422).getCode()).isEqualTo("TOO_MANY_RESULTS");
+            assertThat(asVariant(handler.batchStoreUnavailable(new BatchStoreUnavailableException("down", null)),
+                    CodedProblem.class, 503).getCode()).isEqualTo("DEPENDENCY_UNAVAILABLE");
+            assertThat(asVariant(handler.batchNotFound(new BatchNotFoundException()), CodedProblem.class, 404)
+                    .getCode()).isEqualTo("BATCH_NOT_FOUND");
+            assertThat(asVariant(handler.invalidCaller(new InvalidCallerException("bad")), CodedProblem.class, 401)
+                    .getCode()).isEqualTo("UNAUTHENTICATED");
+        }
     }
 }

@@ -15,6 +15,7 @@ import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
+import com.github.tomakehurst.wiremock.http.Fault;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import java.io.IOException;
 import java.net.URI;
@@ -968,6 +969,64 @@ class BatchSubmitIT {
 
             assertRefused(response, 502, "DEPENDENCY_FAILED");
             WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(LISTING_PATH)));
+        }
+    }
+
+    @Nested
+    @DisplayName("The template's reference data reads failing (FR-029, FR-030): mapped, nothing stored")
+    class TemplateReadFailures {
+
+        private static final String DOWNSTREAM = "downstream-detail-not-for-callers";
+
+        private ResponseDefinitionBuilder answer(final String answer) {
+            return switch (answer) {
+                case "reset" -> aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER);
+                case "unreadable" -> okJson("{\"" + DOWNSTREAM + "\": ");
+                default -> aResponse().withStatus(Integer.parseInt(answer)).withHeader("Content-Type", "application/json")
+                        .withBody("{\"error\": \"" + DOWNSTREAM + "\"}");
+            };
+        }
+
+        @ParameterizedTest(name = "{0} answering {1}: {2} {3}")
+        @CsvSource({
+            "result definitions, 401, 403, DEPENDENCY_ACCESS_DENIED",
+            "result definitions, 403, 403, DEPENDENCY_ACCESS_DENIED",
+            "result definitions, 408, 503, DEPENDENCY_UNAVAILABLE",
+            "result definitions, 429, 503, DEPENDENCY_UNAVAILABLE",
+            "result definitions, 503, 503, DEPENDENCY_UNAVAILABLE",
+            "result definitions, 504, 503, DEPENDENCY_UNAVAILABLE",
+            "result definitions, reset, 503, DEPENDENCY_UNAVAILABLE",
+            "result definitions, 400, 502, DEPENDENCY_FAILED",
+            "result definitions, 500, 502, DEPENDENCY_FAILED",
+            "result definitions, unreadable, 502, DEPENDENCY_FAILED",
+            "notepad, 401, 403, DEPENDENCY_ACCESS_DENIED",
+            "notepad, 403, 403, DEPENDENCY_ACCESS_DENIED",
+            "notepad, 408, 503, DEPENDENCY_UNAVAILABLE",
+            "notepad, 429, 503, DEPENDENCY_UNAVAILABLE",
+            "notepad, 503, 503, DEPENDENCY_UNAVAILABLE",
+            "notepad, 504, 503, DEPENDENCY_UNAVAILABLE",
+            "notepad, reset, 503, DEPENDENCY_UNAVAILABLE",
+            "notepad, 400, 502, DEPENDENCY_FAILED",
+            "notepad, 500, 502, DEPENDENCY_FAILED",
+            "notepad, unreadable, 502, DEPENDENCY_FAILED"})
+        void a_template_read_refusing_not_answering_or_failing_should_be_mapped_and_nothing_stored(
+                final String read, final String answer, final int status, final String code) throws Exception {
+            stubHearing(1);
+            WIREMOCK.stubFor(get(urlPathEqualTo("notepad".equals(read) ? NOTEPAD_PATH : DEFINITIONS_PATH)).atPriority(1)
+                    .willReturn(answer(answer)));
+
+            final HttpResponse<String> response = submit(USER, body(UUID.randomUUID(), List.of(hearing(1)), null));
+
+            assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+            final JsonNode problem = json(response);
+            assertThat(problem.get(CODE).asString()).isEqualTo(code);
+            assertThat(problem.get("status").asInt()).isEqualTo(status);
+            assertThat(response.body()).doesNotContain(DOWNSTREAM);
+            assertThat(batchCount()).isZero();
+            assertThat(jdbcClient.sql("SELECT count(*) FROM bulk_resulting_hearing").query(Integer.class).single())
+                    .isZero();
+            assertThat(WIREMOCK.findAll(anyRequestedFor(anyUrl()))).allSatisfy(request ->
+                    assertThat(request.getMethod().getName()).isEqualTo("GET"));
         }
     }
 

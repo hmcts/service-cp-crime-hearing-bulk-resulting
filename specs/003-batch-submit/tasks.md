@@ -775,9 +775,23 @@ Gate findings closed with Phase 7 (LOW, from the gate on T027 to T029):
   --tests '*SubmitTimingIT' --tests '*BatchSubmitDisabledIT' -Dtest.noFailFast=true`): exit 0; 218
   tests, 0 failed (T032's 105, with `BatchSubmitIT`'s 53, `TemplateChecksIT`'s 41, `TemplatePassIT`'s 14,
   `SubmitTimingIT`'s 1 and `BatchSubmitDisabledIT`'s 4 unchanged)
-- [ ] T034 Pins: `BatchSubmitIT` dependency matrix — result definitions and notepad each refusing
+- [x] T034 Pins: `BatchSubmitIT` dependency matrix — result definitions and notepad each refusing
   (403), not answering (503) and failing (502), nothing stored; `ProblemDetailsHandlerTest` checks
-  every new refusal body against its 0.3.0 variant (SC-006)
+  every new refusal body against its 0.3.0 variant (SC-006).
+  Pins, passing on arrival: `BatchSubmitIT.TemplateReadFailures` — the result definitions read and the
+  notepad read each answering 401 or 403 (403 `DEPENDENCY_ACCESS_DENIED`), 408, 429, 503, 504 or a
+  reset after the retries (503 `DEPENDENCY_UNAVAILABLE`), 400, 500 or an unreadable body (502
+  `DEPENDENCY_FAILED`): the problem's `status` and `code` as mapped, no downstream text in it, no
+  batch or row stored and only `GET`s in the journal; `ProblemDetailsHandlerTest.Variants` — each
+  refusal 003 adds read as its 0.3.0 variant through the generated model (so a code outside the
+  variant's enum fails): every `SubmitRequestProblem` code, the four `HearingCheckProblem` codes with
+  their `hearingIds`, both `TemplateRefusalProblem` codes with their `templateProblems`,
+  `NoHearingsTakenProblem`, `BulkIdReusedProblem`, and as `CodedProblem` the three dependency codes,
+  `AUTHORISATION_UNAVAILABLE` and the profile's `DEPENDENCY_FAILED`, `TOO_MANY_RESULTS`, the store's
+  `DEPENDENCY_UNAVAILABLE`, `BATCH_NOT_FOUND` and `UNAUTHENTICATED`, each with its status and type
+  `about:blank`. Run (`./gradlew checkstyleMain checkstyleTest pmdMain pmdTest test --tests
+  '*ProblemDetailsHandlerTest' --tests '*BatchSubmitIT' -Dtest.noFailFast=true`): exit 0; 98 tests, 0
+  failed (`BatchSubmitIT` 73, `ProblemDetailsHandlerTest` 25)
 
 ## Phase 9: Polish
 
