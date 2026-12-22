@@ -17,6 +17,9 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.http.Fault;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import io.micrometer.common.KeyValue;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationHandler;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -36,6 +39,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,6 +57,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.http.server.observation.ServerRequestObservationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -80,7 +85,8 @@ import uk.gov.hmcts.cp.bulkresulting.telemetry.LoggingSubmitObserver;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"bulkresulting.cp.initial-backoff=1ms", "bulkresulting.submit.enabled=true",
             "bulkresulting.search.max-batch-size=5", "bulkresulting.template-validation.mode=log-only"})
-@Import({ControlledTicker.Configuration.class, BatchSubmitIT.GainedTypes.class, BatchSubmitIT.BreakableObservers.class})
+@Import({ControlledTicker.Configuration.class, BatchSubmitIT.GainedTypes.class, BatchSubmitIT.BreakableObservers.class,
+    BatchSubmitIT.CapturedRequestObservations.class})
 class BatchSubmitIT {
 
     private static final String USER = "77777777-7777-4777-8777-777777777777";
@@ -126,6 +132,9 @@ class BatchSubmitIT {
 
     @Autowired
     private BreakableObserver observer;
+
+    @Autowired
+    private CapturedRequests requests;
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -202,6 +211,53 @@ class BatchSubmitIT {
 
         List<SubmitSummary> told() {
             return List.copyOf(summaries);
+        }
+    }
+
+    /**
+     * One server request observation as it stopped: its method, contextual name and key values, low and
+     * high cardinality, as a trace or metric handler receives them.
+     */
+    record StoppedRequest(String method, String contextualName, Map<String, String> keyValues) {
+    }
+
+    /** Every server request observation stopped, as a trace or metric handler would receive it. */
+    static final class CapturedRequests implements ObservationHandler<ServerRequestObservationContext> {
+
+        private final List<StoppedRequest> stopped = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void onStop(final ServerRequestObservationContext context) {
+            // Read now: the request is recycled once the exchange ends.
+            stopped.add(new StoppedRequest(context.getCarrier().getMethod(), context.getContextualName(),
+                    context.getAllKeyValues().stream().collect(Collectors.toMap(KeyValue::getKey,
+                            KeyValue::getValue))));
+        }
+
+        @Override
+        public boolean supportsContext(final Observation.Context context) {
+            return context instanceof ServerRequestObservationContext;
+        }
+
+        void forget() {
+            stopped.clear();
+        }
+
+        /** Waits for the one request observation stopped since {@link #forget()} with the given method. */
+        StoppedRequest awaitOne(final String method) {
+            return Awaitility.await().atMost(Duration.ofSeconds(10)).until(() -> stopped.stream()
+                    .filter(request -> method.equals(request.method())).toList(),
+                    found -> found.size() == 1).getFirst();
+        }
+    }
+
+    /** Binds {@link CapturedRequests} as an observation handler. */
+    @TestConfiguration(proxyBeanMethods = false)
+    static class CapturedRequestObservations {
+
+        @Bean
+        CapturedRequests capturedRequests() {
+            return new CapturedRequests();
         }
     }
 
@@ -1259,6 +1315,46 @@ class BatchSubmitIT {
             assertThat(response.statusCode()).isEqualTo(403);
             assertThat(batchCount()).isZero();
             WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(PROFILE)));
+        }
+    }
+
+    @Nested
+    @DisplayName("Trace and metric data record the route template, never the raw URI (FR-033a, SC-007)")
+    class TraceData {
+
+        @Test
+        void a_batch_read_should_record_its_route_template_and_never_the_bulk_id() throws Exception {
+            stubHearing(1);
+            stubHearing(2);
+            final UUID bulkId = UUID.randomUUID();
+            assertThat(submit(USER, body(bulkId, List.of(hearing(1), hearing(2)), null)).statusCode())
+                    .isEqualTo(ACCEPTED);
+            requests.forget();
+
+            final HttpResponse<String> read = http.send(HttpRequest.newBuilder(URI.create(baseUrl(port)
+                            + "/bulkresulting/batches/" + bulkId))
+                    .header("CJSCPPUID", USER)
+                    .GET()
+                    .build(), HttpResponse.BodyHandlers.ofString());
+
+            assertThat(read.statusCode()).isEqualTo(200);
+            final StoppedRequest observed = requests.awaitOne("GET");
+            assertThat(observed.keyValues().values()).noneMatch(value -> value.contains(bulkId.toString()));
+            assertThat(observed.contextualName()).doesNotContain(bulkId.toString());
+            assertThat(observed.keyValues()).containsEntry("http.url", "/batches/{bulkId}")
+                    .containsEntry("uri", "/batches/{bulkId}").containsEntry("status", "200");
+        }
+
+        @Test
+        void a_submit_should_still_record_its_method_status_and_route() throws Exception {
+            stubHearing(1);
+            requests.forget();
+
+            assertThat(submit(USER, body(UUID.randomUUID(), List.of(hearing(1)), null)).statusCode())
+                    .isEqualTo(ACCEPTED);
+
+            assertThat(requests.awaitOne("POST").keyValues()).containsEntry("method", "POST")
+                    .containsEntry("status", "202").containsEntry("uri", "/batches").containsEntry("http.url", "/batches");
         }
     }
 }
