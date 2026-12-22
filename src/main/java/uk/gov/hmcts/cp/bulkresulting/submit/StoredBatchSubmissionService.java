@@ -19,6 +19,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.BulkListings;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.CourtCentres;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.Hearings;
+import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitObserver;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitterProfiles;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateChecker;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateRefusedException;
@@ -81,9 +82,11 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
      * @param templates the template checks
      * @param parallel  bounded parallel reads
      * @param settings  the settings
+     * @param observer  told once how each submit ended
      */
     public StoredBatchSubmissionService(final Reads reads, final BatchStore store, final TemplateChecker templates,
-                                        final BoundedParallel parallel, final Settings settings) {
+                                        final BoundedParallel parallel, final Settings settings,
+                                        final SubmitObserver observer) {
         this.reads = reads;
         this.store = store;
         this.templates = templates;

@@ -2,8 +2,10 @@ package uk.gov.hmcts.cp.bulkresulting.submit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -40,6 +42,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.BulkListings;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.CourtCentres;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.Hearings;
+import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitObserver;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitterProfiles;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateCheck;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateChecker;
@@ -70,10 +73,12 @@ class StoredBatchSubmissionServiceTest {
     private final BulkListings listings = mock(BulkListings.class);
     private final BatchStore store = mock(BatchStore.class);
     private final TemplateChecker templates = mock(TemplateChecker.class);
+    private final SubmitObserver observer = mock(SubmitObserver.class);
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final StoredBatchSubmissionService service = new StoredBatchSubmissionService(
             new StoredBatchSubmissionService.Reads(profiles, courts, hearings, businessTypes, listings), store, templates,
-            new BoundedParallel(executor, 2), new StoredBatchSubmissionService.Settings(2, TemplateValidationMode.LOG_ONLY));
+            new BoundedParallel(executor, 2), new StoredBatchSubmissionService.Settings(2, TemplateValidationMode.LOG_ONLY),
+            observer);
 
     /** By default the court has an OU code and both hearings are listed in an {@code ENF} session. */
     @BeforeEach
@@ -572,7 +577,8 @@ class StoredBatchSubmissionServiceTest {
 
             final InOrder order = inOrder(listings, templates, store);
             order.verify(listings).listed(OU_CODE, DAY, ENF_AUTO, CALLER);
-            order.verify(templates).check(submission.template(), DAY, TemplateValidationMode.LOG_ONLY, bulkId, CALLER);
+            order.verify(templates).check(eq(submission.template()), eq(DAY), eq(TemplateValidationMode.LOG_ONLY),
+                    eq(bulkId), eq(CALLER), any(SubmitCalls.class));
             order.verify(store).take(any());
         }
 
@@ -586,7 +592,8 @@ class StoredBatchSubmissionServiceTest {
             verify(store).take(taken.capture());
             final UUID reference = taken.getValue().batchRef();
             assertThat(reference).isNotNull();
-            verify(templates).check(List.of(wdn()), DAY, TemplateValidationMode.LOG_ONLY, reference, CALLER);
+            verify(templates).check(eq(List.of(wdn())), eq(DAY), eq(TemplateValidationMode.LOG_ONLY), eq(reference),
+                    eq(CALLER), any(SubmitCalls.class));
         }
 
         @Test
@@ -595,7 +602,7 @@ class StoredBatchSubmissionServiceTest {
             final TemplateRefusedException refused = new TemplateRefusedException(
                     TemplateRefusedException.Code.TEMPLATE_INVALID, List.of(new TemplateProblem(0,
                     TemplateCheck.NOT_BULK_RESULT, "resultDefinitionId", null, null, DAY)));
-            doThrow(refused).when(templates).check(any(), any(), any(), any(), any());
+            doThrow(refused).when(templates).check(any(), any(), any(), any(), any(), any());
 
             assertThatThrownBy(() -> service.submit(CALLER, submission(bulkId, List.of(H1, H2)))).isSameAs(refused);
             verify(store, never()).take(any());
@@ -609,6 +616,285 @@ class StoredBatchSubmissionServiceTest {
             assertThatThrownBy(() -> service.submit(CALLER, submission(bulkId, List.of(H1, H2))))
                     .isInstanceOf(HearingCheckRefusedException.class);
             verifyNoInteractions(templates);
+        }
+    }
+
+    @Nested
+    @DisplayName("The submit observer, told once how each submit ended and never changing it (plan: Logging)")
+    class Observer {
+
+        private SubmitSummary told() {
+            final ArgumentCaptor<SubmitSummary> summary = ArgumentCaptor.forClass(SubmitSummary.class);
+            verify(observer, times(1)).submitFinished(summary.capture());
+            assertThat(summary.getValue().elapsed().isNegative()).isFalse();
+            return summary.getValue();
+        }
+
+        private UUID readyToSubmit() {
+            final UUID bulkId = UUID.randomUUID();
+            when(store.find(bulkId)).thenReturn(Optional.empty());
+            when(profiles.profile(CALLER)).thenReturn(CLERK);
+            hearingsFound();
+            return bulkId;
+        }
+
+        private void assertRefusal(final Throwable thrown, final String outcome, final int requested) {
+            final SubmitSummary summary = told();
+            assertThat(summary.outcome()).isEqualTo(outcome);
+            assertThat(summary.requested()).isEqualTo(requested);
+            assertThat(summary.taken()).isZero();
+            assertThat(summary.notTaken()).isZero();
+            assertThat(thrown).isNotNull();
+        }
+
+        @Test
+        void an_accepted_submit_should_report_its_court_date_bulk_id_counts_and_calls_and_answer_unchanged() {
+            final UUID bulkId = readyToSubmit();
+            final SubmitResult.Accepted taken = new SubmitResult.Accepted(bulkId, 1, List.of(H2));
+            when(store.take(any())).thenReturn(Optional.of(taken));
+            doAnswer(invocation -> {
+                final SubmitCalls calls = invocation.getArgument(5);
+                calls.count(SubmitCalls.REFERENCE_DATA);
+                calls.count(SubmitCalls.REFERENCE_DATA);
+                return null;
+            }).when(templates).check(any(), any(), any(), any(), any(), any());
+
+            assertThat(service.submit(CALLER, submission(bulkId, List.of(H1, H2)))).isSameAs(taken);
+
+            final SubmitSummary summary = told();
+            assertThat(summary).isEqualTo(new SubmitSummary(SubmitSummary.ACCEPTED, COURT, DAY, bulkId, null, 2, 1, 1,
+                    Map.of(SubmitCalls.USERSGROUPS, 1, SubmitCalls.REFERENCE_DATA, 4, SubmitCalls.HEARING, 2,
+                            SubmitCalls.LISTING, 2), summary.elapsed()));
+        }
+
+        @Test
+        void a_withheld_bulk_id_should_be_reported_as_its_batch_ref_only() {
+            when(store.find(DEFENDANT)).thenReturn(Optional.empty());
+            when(profiles.profile(CALLER)).thenReturn(CLERK);
+            hearingsFound();
+            when(store.take(any())).thenReturn(Optional.of(new SubmitResult.Accepted(DEFENDANT, 1, List.of())));
+
+            service.submit(CALLER, submission(DEFENDANT, List.of(H1)));
+
+            final ArgumentCaptor<NewBatch> batch = ArgumentCaptor.forClass(NewBatch.class);
+            verify(store).take(batch.capture());
+            final SubmitSummary summary = told();
+            assertThat(summary.bulkId()).isNull();
+            assertThat(summary.batchRef()).isEqualTo(batch.getValue().batchRef()).isNotNull();
+        }
+
+        @Test
+        void every_hearing_held_elsewhere_should_report_no_hearings_taken_with_every_hearing_not_taken() {
+            final UUID bulkId = readyToSubmit();
+            when(store.take(any())).thenReturn(Optional.of(new SubmitResult.NoneTaken(bulkId, List.of(H1, H2))));
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1, H2))));
+
+            assertThat(thrown).isInstanceOf(NoHearingsTakenException.class);
+            final SubmitSummary summary = told();
+            assertThat(summary.outcome()).isEqualTo("NO_HEARINGS_TAKEN");
+            assertThat(summary.taken()).isZero();
+            assertThat(summary.notTaken()).isEqualTo(2);
+            assertThat(summary.bulkId()).isEqualTo(bulkId);
+        }
+
+        @Test
+        void a_request_refused_before_any_call_should_be_reported_with_nothing_decided() {
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER,
+                    submission(UUID.randomUUID(), List.of(H1, H1))));
+
+            assertThat(thrown).isInstanceOf(SubmitRequestRefusedException.class);
+            assertRefusal(thrown, "INVALID_REQUEST", 2);
+            final SubmitSummary summary = told();
+            assertThat(summary.courtCentreId()).isNull();
+            assertThat(summary.hearingDate()).isNull();
+            assertThat(summary.bulkId()).isNull();
+            assertThat(summary.batchRef()).isNull();
+            assertThat(summary.calls()).isEmpty();
+        }
+
+        @Test
+        void too_many_hearings_should_be_reported_as_batch_size_exceeded() {
+            final UUID bulkId = UUID.randomUUID();
+            when(store.find(bulkId)).thenReturn(Optional.empty());
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER,
+                    submission(bulkId, List.of(H1, H2, CASE1))));
+
+            assertThat(thrown).isInstanceOf(SubmitRequestRefusedException.class);
+            assertRefusal(thrown, "BATCH_SIZE_EXCEEDED", 3);
+        }
+
+        @Test
+        void a_replay_should_be_reported_with_the_recorded_answer_and_the_reference_kept_with_the_batch() {
+            final UUID bulkId = UUID.randomUUID();
+            final UUID kept = UUID.randomUUID();
+            final Submission submission = submission(bulkId, List.of(H1, H2));
+            final SubmitResult.Accepted recorded = new SubmitResult.Accepted(bulkId, 1, List.of(H2));
+            when(store.find(bulkId)).thenReturn(Optional.of(
+                    new RecordedBatch(USER, RequestFingerprint.compute(submission), recorded, kept)));
+
+            assertThat(service.submit(CALLER, submission)).isSameAs(recorded);
+
+            final SubmitSummary summary = told();
+            assertThat(summary.outcome()).isEqualTo(SubmitSummary.ACCEPTED);
+            assertThat(summary.bulkId()).isNull();
+            assertThat(summary.batchRef()).isEqualTo(kept);
+            assertThat(summary.taken()).isEqualTo(1);
+            assertThat(summary.notTaken()).isEqualTo(1);
+            assertThat(summary.calls()).isEmpty();
+        }
+
+        @Test
+        void a_reused_bulk_id_should_be_reported_as_bulk_id_reused() {
+            final UUID bulkId = UUID.randomUUID();
+            when(store.find(bulkId)).thenReturn(Optional.of(new RecordedBatch(UUID.randomUUID(), "other",
+                    new SubmitResult.Accepted(bulkId, 1, List.of()))));
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1))));
+
+            assertThat(thrown).isInstanceOf(BulkIdReusedException.class);
+            assertRefusal(thrown, "BULK_ID_REUSED", 1);
+            assertThat(told().bulkId()).isEqualTo(bulkId);
+        }
+
+        @Test
+        void an_unknown_court_should_be_reported_as_court_not_found_with_the_calls_made() {
+            final UUID bulkId = readyToSubmit();
+            when(courts.ouCode(eq(COURT), any())).thenReturn(Optional.empty());
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1))));
+
+            assertRefusal(thrown, "COURT_NOT_FOUND", 1);
+            assertThat(told().calls()).isEqualTo(Map.of(SubmitCalls.USERSGROUPS, 1, SubmitCalls.REFERENCE_DATA, 1));
+            assertThat(told().courtCentreId()).isNull();
+        }
+
+        @Test
+        void a_hearing_at_another_court_should_be_reported_with_no_court_date_or_reference() {
+            final UUID bulkId = readyToSubmit();
+            when(hearings.hearing(eq(H1), any())).thenReturn(Optional.of(
+                    new HearingFacts(H1, OTHER_COURT, List.of(DAY), List.of(CASE1), Set.of())));
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1, H2))));
+
+            assertThat(thrown).isInstanceOf(HearingCheckRefusedException.class);
+            assertRefusal(thrown, "HEARING_NOT_AT_COURT", 2);
+            final SubmitSummary summary = told();
+            assertThat(summary.courtCentreId()).isNull();
+            assertThat(summary.hearingDate()).isNull();
+            assertThat(summary.bulkId()).isNull();
+            assertThat(summary.calls()).containsEntry(SubmitCalls.HEARING, 2);
+        }
+
+        @Test
+        void a_hearing_not_in_a_bulk_session_should_be_reported_with_its_court_date_and_reference() {
+            final UUID bulkId = readyToSubmit();
+            when(listings.listed(eq(OU_CODE), eq(DAY), eq(ENF), any())).thenReturn(new ListedHearings(Set.of(H1), false));
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1, H2))));
+
+            assertRefusal(thrown, "HEARING_NOT_BULK_BUSINESS_TYPE", 2);
+            final SubmitSummary summary = told();
+            assertThat(summary.courtCentreId()).isEqualTo(COURT);
+            assertThat(summary.hearingDate()).isEqualTo(DAY);
+            assertThat(summary.bulkId()).isEqualTo(bulkId);
+        }
+
+        @Test
+        void a_truncated_listing_should_be_reported_as_too_many_results() {
+            final UUID bulkId = readyToSubmit();
+            when(listings.listed(eq(OU_CODE), eq(DAY), eq(ENF), any())).thenReturn(new ListedHearings(Set.of(H1), true));
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1, H2))));
+
+            assertThat(thrown).isInstanceOf(TooManyResultsException.class);
+            assertRefusal(thrown, "TOO_MANY_RESULTS", 2);
+        }
+
+        @Test
+        void a_refused_template_should_be_reported_with_its_code() {
+            final UUID bulkId = readyToSubmit();
+            doThrow(new TemplateRefusedException(TemplateRefusedException.Code.AECB_NOT_SUPPORTED, List.of()))
+                    .when(templates).check(any(), any(), any(), any(), any(), any());
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1))));
+
+            assertRefusal(thrown, "AECB_NOT_SUPPORTED", 1);
+        }
+
+        @Test
+        void each_dependency_failure_should_be_reported_with_the_code_it_answers() {
+            final UUID bulkId = readyToSubmit();
+            when(listings.listed(any(), any(), any(), any())).thenThrow(new CpDependencyException("listing",
+                    CpDependencyException.Kind.ACCESS_DENIED, 403, "refused"));
+
+            assertRefusal(catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1)))),
+                    "DEPENDENCY_ACCESS_DENIED", 1);
+        }
+
+        @Test
+        void a_dependency_with_no_answer_should_be_reported_as_dependency_unavailable() {
+            final UUID bulkId = readyToSubmit();
+            when(hearings.hearing(any(), any())).thenThrow(new CpDependencyException("hearing",
+                    CpDependencyException.Kind.UNAVAILABLE, 503, "no answer"));
+
+            assertRefusal(catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1)))),
+                    "DEPENDENCY_UNAVAILABLE", 1);
+        }
+
+        @Test
+        void a_dependency_failing_otherwise_should_be_reported_as_dependency_failed() {
+            final UUID bulkId = readyToSubmit();
+            when(businessTypes.current(any())).thenReturn(Set.of());
+
+            assertRefusal(catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1)))),
+                    "DEPENDENCY_FAILED", 1);
+        }
+
+        @Test
+        void the_profile_with_no_answer_should_be_reported_as_authorisation_unavailable() {
+            final UUID bulkId = UUID.randomUUID();
+            when(store.find(bulkId)).thenReturn(Optional.empty());
+            when(profiles.profile(CALLER)).thenThrow(new SubmitterProfileException(true, 0, "no answer"));
+
+            assertRefusal(catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1)))),
+                    "AUTHORISATION_UNAVAILABLE", 1);
+            assertThat(told().calls()).isEqualTo(Map.of(SubmitCalls.USERSGROUPS, 1));
+        }
+
+        @Test
+        void the_profile_failing_otherwise_should_be_reported_as_dependency_failed() {
+            final UUID bulkId = UUID.randomUUID();
+            when(store.find(bulkId)).thenReturn(Optional.empty());
+            when(profiles.profile(CALLER)).thenThrow(new SubmitterProfileException(false, 500, "failed"));
+
+            assertRefusal(catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1)))),
+                    "DEPENDENCY_FAILED", 1);
+        }
+
+        @Test
+        void a_store_failure_should_be_reported_as_dependency_unavailable_and_passed_on_unchanged() {
+            final UUID bulkId = readyToSubmit();
+            final BatchStoreUnavailableException down = new BatchStoreUnavailableException("down", null);
+            when(store.take(any())).thenThrow(down);
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1))));
+
+            assertThat(thrown).isSameAs(down);
+            assertRefusal(thrown, "DEPENDENCY_UNAVAILABLE", 1);
+        }
+
+        @Test
+        void an_unexpected_failure_should_be_reported_once_and_passed_on_unchanged() {
+            final UUID bulkId = readyToSubmit();
+            final IllegalStateException unexpected = new IllegalStateException("unexpected");
+            when(store.take(any())).thenThrow(unexpected);
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1))));
+
+            assertThat(thrown).isSameAs(unexpected);
+            assertRefusal(thrown, "INTERNAL_ERROR", 1);
         }
     }
 }

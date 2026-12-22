@@ -1,0 +1,49 @@
+package uk.gov.hmcts.cp.bulkresulting.submit;
+
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.Collections;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.UUID;
+
+/**
+ * How one submit ended, for {@link uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitObserver} (003
+ * plan, Logging). Identifiers and counts only: never the submitter's id, the clerk's name, a prompt
+ * value, a body or a defendant field.
+ *
+ * @param outcome       {@code accepted}, or the problem code the submit answers
+ * @param courtCentreId the court centre, once hearing has shown every hearing there on the date; else null
+ * @param hearingDate   the hearing date, on the same terms; else null
+ * @param bulkId        the {@code bulkId}, once decided and not withheld (FR-033a); else null
+ * @param batchRef      the telemetry reference of a withheld {@code bulkId}; else null
+ * @param requested     the hearings requested
+ * @param taken         the hearings taken
+ * @param notTaken      the hearings held by another batch
+ * @param calls         the reads asked of each Common Platform dependency, by dependency name
+ * @param elapsed       the time the submit took
+ */
+public record SubmitSummary(String outcome, UUID courtCentreId, LocalDate hearingDate, UUID bulkId, UUID batchRef,
+                            int requested, int taken, int notTaken, Map<String, Integer> calls, Duration elapsed) {
+
+    /** The outcome of an accepted submit. */
+    public static final String ACCEPTED = "accepted";
+
+    /**
+     * Copies the calls, in dependency name order.
+     *
+     * @param outcome       the outcome
+     * @param courtCentreId the court centre, or null
+     * @param hearingDate   the hearing date, or null
+     * @param bulkId        the {@code bulkId}, or null
+     * @param batchRef      the telemetry reference, or null
+     * @param requested     hearings requested
+     * @param taken         hearings taken
+     * @param notTaken      hearings not taken
+     * @param calls         calls by dependency
+     * @param elapsed       the time taken
+     */
+    public SubmitSummary {
+        calls = Collections.unmodifiableMap(new TreeMap<>(calls));
+    }
+}

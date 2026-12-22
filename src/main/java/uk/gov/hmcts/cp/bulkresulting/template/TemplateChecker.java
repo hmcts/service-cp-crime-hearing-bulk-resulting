@@ -14,6 +14,7 @@ import java.util.stream.Collectors;
 import uk.gov.hmcts.cp.bulkresulting.search.BoundedParallel;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
+import uk.gov.hmcts.cp.bulkresulting.submit.SubmitCalls;
 import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
 import uk.gov.hmcts.cp.bulkresulting.template.port.NotepadDefinitions;
 import uk.gov.hmcts.cp.bulkresulting.template.port.ResultDefinitions;
@@ -89,6 +90,24 @@ public class TemplateChecker {
      */
     public void check(final List<TemplateLine> template, final LocalDate hearingDate,
                       final TemplateValidationMode mode, final UUID reference, final CallerContext caller) {
+        check(template, hearingDate, mode, reference, caller, new SubmitCalls());
+    }
+
+    /**
+     * Checks the template, counting each reference data read it asks for in {@code calls}.
+     *
+     * @param template    the template's lines, in order
+     * @param hearingDate the hearing date
+     * @param mode        the template check mode in force
+     * @param reference   the batch's telemetry reference
+     * @param caller      the submitter
+     * @param calls       the submit's call counts
+     * @throws TemplateRefusedException when the template refuses the submit
+     * @throws CpDependencyException    when read 1 or read 2 gives no usable answer
+     */
+    public void check(final List<TemplateLine> template, final LocalDate hearingDate,
+                      final TemplateValidationMode mode, final UUID reference, final CallerContext caller,
+                      final SubmitCalls calls) {
         final Set<UUID> ids = template.stream().map(TemplateLine::resultDefinitionId).filter(Objects::nonNull)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
         final Map<UUID, ResultDefinitionFacts> definitions = resultDefinitions.validOn(hearingDate, ids, caller);

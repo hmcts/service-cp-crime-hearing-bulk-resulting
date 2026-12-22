@@ -44,6 +44,7 @@ import uk.gov.hmcts.cp.bulkresulting.search.BoundedParallel;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.submit.ResultLevel;
+import uk.gov.hmcts.cp.bulkresulting.submit.SubmitCalls;
 import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
 import uk.gov.hmcts.cp.bulkresulting.submit.TemplatePrompt;
 import uk.gov.hmcts.cp.bulkresulting.template.NotepadDefinition.ChildDefinition;
@@ -415,6 +416,43 @@ class TemplateCheckerTest {
             final InOrder order = inOrder(resultDefinitions, notepads);
             order.verify(resultDefinitions).validOn(any(), anySet(), any());
             order.verify(notepads).definition(any(), any(), any());
+        }
+    }
+
+    @Nested
+    @DisplayName("The reads counted for the submit summary (plan: Logging)")
+    class Calls {
+
+        @Test
+        void check_in_enforce_should_count_one_definitions_read_and_one_notepad_read_per_short_code() {
+            final SubmitCalls calls = new SubmitCalls();
+
+            // The line with no definition on the date refuses the submit; its reads are counted all the same.
+            catchThrowable(() -> checker.check(List.of(line(WDN, WDN_CODE), line(WDN, WDN_CODE), line(PARENT, "PARENT"),
+                    line(UNKNOWN, "X")), HEARING_DATE, TemplateValidationMode.LOG_ONLY, REFERENCE, CALLER, calls));
+
+            assertThat(calls.counts()).isEqualTo(Map.of(SubmitCalls.REFERENCE_DATA, 3));
+        }
+
+        @Test
+        void check_in_off_should_count_the_definitions_read_only() {
+            final SubmitCalls calls = new SubmitCalls();
+
+            checker.check(List.of(line(WDN, WDN_CODE)), HEARING_DATE, TemplateValidationMode.OFF, REFERENCE, CALLER,
+                    calls);
+
+            assertThat(calls.counts()).isEqualTo(Map.of(SubmitCalls.REFERENCE_DATA, 1));
+        }
+
+        @Test
+        void check_refused_should_still_count_every_read_it_asked_for() {
+            final SubmitCalls calls = new SubmitCalls();
+            when(notepads.definition(eq(WDN_CODE), eq(HEARING_DATE), eq(CALLER))).thenThrow(new CpDependencyException(
+                    "referencedata", CpDependencyException.Kind.UNAVAILABLE, 503, "no answer"));
+
+            assertThat(catchThrowable(() -> checker.check(List.of(line(WDN, WDN_CODE)), HEARING_DATE,
+                    TemplateValidationMode.ENFORCE, REFERENCE, CALLER, calls))).isInstanceOf(CpDependencyException.class);
+            assertThat(calls.counts()).isEqualTo(Map.of(SubmitCalls.REFERENCE_DATA, 2));
         }
     }
 }

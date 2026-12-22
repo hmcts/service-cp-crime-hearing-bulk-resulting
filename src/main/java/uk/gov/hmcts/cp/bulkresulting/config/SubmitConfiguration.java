@@ -22,6 +22,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.StoredBatchSubmissionService;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchRecords;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.Hearings;
+import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitObserver;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitterProfiles;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateChecker;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
@@ -145,6 +146,7 @@ public class SubmitConfiguration {
      * @param executor   the executor for parallel reads
      * @param mode       the template check mode in force
      * @param properties the settings
+     * @param observer   told once how each submit ended
      * @return the service
      */
     @Bean
@@ -153,9 +155,10 @@ public class SubmitConfiguration {
                                                          final BatchStore store, final TemplateChecker templates,
                                                          final ExecutorService executor,
                                                          final TemplateValidationMode mode,
-                                                         final BulkResultingProperties properties) {
+                                                         final BulkResultingProperties properties,
+                                                         final SubmitObserver observer) {
         return new StoredBatchSubmissionService(reads, store, templates,
                 new BoundedParallel(executor, properties.cp().parallelism()),
-                new StoredBatchSubmissionService.Settings(properties.search().maxBatchSize(), mode));
+                new StoredBatchSubmissionService.Settings(properties.search().maxBatchSize(), mode), observer);
     }
 }

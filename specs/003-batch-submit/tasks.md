@@ -712,14 +712,48 @@ Gate findings closed with Phase 7 (LOW, from the gate on T027 to T029):
 
 ## Phase 8: Across the feature — FR-029 to FR-037 for the new calls
 
-- [ ] T032 Red: `{test}/telemetry/LoggingSubmitObserverTest.java` (one INFO line with outcome, court
+- [x] T032 Red: `{test}/telemetry/LoggingSubmitObserverTest.java` (one INFO line with outcome, court
   centre and date where checked, reference once decided, counts, calls per dependency, elapsed; no
   user id, clerk name, prompt value, body or defendant field); `StoredBatchSubmissionServiceTest`
   (`submitFinished` exactly once per submit from step 2 on, for every refusal and the accepted
   answer, never changing it); `{test}/integration/SubmitLogPrivacyIT.java` (marker values in every
   personal field and prompt value across the submit and template suites: none logged; a withheld
   `bulkId` never logged; no line carries the `bulkId` before the decision). Seams:
-  `{main}/submit/port/SubmitObserver.java`, `SubmitSummary.java`, `LoggingSubmitObserver` doing nothing
+  `{main}/submit/port/SubmitObserver.java`, `SubmitSummary.java`, `LoggingSubmitObserver` doing nothing.
+  Landed: `submit/port/SubmitObserver`; `submit/SubmitSummary` (outcome, court centre id and hearing
+  date, `bulkId` or `batchRef`, requested, taken, not taken, calls by dependency, elapsed);
+  `submit/SubmitCalls` (a thread-safe count of the reads asked of each dependency: `usersgroups`,
+  `referencedata`, `hearing`, `listing`); `TemplateChecker.check(…, SubmitCalls)` counting nothing
+  (the five-argument form delegates to it); `RecordedBatch.batchRef` (a three-argument constructor
+  keeps it null; the store does not read it yet); the service takes the observer and does not call
+  it; `LoggingSubmitObserver` doing nothing, wired `@ConditionalOnMissingBean` in
+  `SubmitDefaultsAutoConfiguration` (where T026 put 003's other default, rather than
+  `ServiceConfiguration`, so a replacement always wins). Tests: `LoggingSubmitObserverTest` (one INFO
+  `submit completed` line with outcome, court, date, `bulkId`, counts, calls and `elapsedMs`; a withheld
+  id as `batchRef` only; a refusal before the decision with no court, date or reference; the summary's
+  components are identifiers and counts only); `StoredBatchSubmissionServiceTest.Observer` (once per
+  submit with the answer unchanged — the same result or exception instance — for accepted, withheld,
+  `NO_HEARINGS_TAKEN`, `INVALID_REQUEST`, `BATCH_SIZE_EXCEEDED`, a replay with the reference kept with
+  the batch, `BULK_ID_REUSED`, `COURT_NOT_FOUND`, `HEARING_NOT_AT_COURT` (no court, date or
+  reference), `HEARING_NOT_BULK_BUSINESS_TYPE` (court, date and reference), `TOO_MANY_RESULTS`,
+  `AECB_NOT_SUPPORTED`, `DEPENDENCY_ACCESS_DENIED`, `DEPENDENCY_UNAVAILABLE`, `DEPENDENCY_FAILED`,
+  `AUTHORISATION_UNAVAILABLE`, a store failure and an unexpected failure (`INTERNAL_ERROR`), with the
+  calls made); the three template-step verifications name the six-argument `check` with the same
+  five values; `TemplateCheckerTest.Calls` (one definitions read and one notepad read per short code,
+  counted in `log-only`, `off` and when a read fails); `SubmitLogPrivacyIT` (every logger, with MDC
+  and exception messages; markers in the clerk's names, a defendant's names, date of birth, URN and
+  account number, also in a 500 body and an unreadable body, the prompt value and the submitter's id;
+  accepted with a `log-only` difference, `TEMPLATE_INVALID`, 502s, two refusals before the decision; a
+  `bulkId` equal to the submitter or to a defendant, submitted and replayed: never logged; one summary
+  line per submit). Red (`./gradlew checkstyleMain checkstyleTest pmdMain pmdTest test --tests
+  '*LoggingSubmitObserverTest' --tests '*StoredBatchSubmissionServiceTest' --tests '*TemplateCheckerTest'
+  --tests '*SubmitLogPrivacyIT' -Dtest.noFailFast=true`, Checkstyle and PMD clean): 105 tests, 34
+  failed, each on an assertion: `LoggingSubmitObserverTest` 3 of 4 (`Expected size: 1 but was: 0`);
+  `StoredBatchSubmissionServiceTest` 22 of 55 (`Wanted but not invoked: submitObserver.submitFinished(…)`
+  19; the three template-step verifications, `Argument(s) are different!`, `Verification in order
+  failure` and `Expecting code to raise a throwable.`); `TemplateCheckerTest` 3 of 39 (`expected:
+  {"referencedata"=3} but was: {}`); `SubmitLogPrivacyIT` 6 of 7 (`Expected size: 1 but was: 0`, `2 but
+  was: 0`, on the summary lines). Every "no marker logged" assertion passed on arrival (pins)
 - [ ] T033 Green: `StoredBatchSubmissionService` drops its own summary line and calls the observer;
   `LoggingSubmitObserver` wired `@ConditionalOnMissingBean` in `ServiceConfiguration`
 - [ ] T034 Pins: `BatchSubmitIT` dependency matrix — result definitions and notepad each refusing
