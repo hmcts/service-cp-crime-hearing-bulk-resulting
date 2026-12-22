@@ -27,12 +27,35 @@ public final class SharedDayRule {
     /**
      * Every target offence has a shared line.
      *
-     * @param thisBatchs whether one of those shared lines is this batch's
-     * @param sharedBy   the sharer of the first of this batch's shared lines when the day is this batch's,
-     *                   otherwise of the first shared line; null when absent
-     * @param sharedOn   the latest shared date
+     * @param thisBatchs  whether one of those shared lines is this batch's
+     * @param sharedBy    the first shared line's sharer, or null when absent (SHARED_ELSEWHERE)
+     * @param sharedOn    the latest shared date
+     * @param ownSharedBy the sharer of the first of this batch's shared lines, or null when there is none or
+     *                    hearing gives none
+     * @param ownSharedOn the latest shared date of this batch's lines, or null when there is none
      */
-    public record Shared(boolean thisBatchs, UUID sharedBy, LocalDate sharedOn) implements Answer {
+    public record Shared(boolean thisBatchs, UUID sharedBy, LocalDate sharedOn, UUID ownSharedBy,
+                         LocalDate ownSharedOn) implements Answer {
+
+        /**
+         * Who shared a day with this batch's lines, as SUCCESS records it: the sharer of the first of this
+         * batch's shared lines, null when hearing gives none.
+         *
+         * @return the sharer, or null
+         */
+        public UUID successSharedBy() {
+            return ownSharedBy;
+        }
+
+        /**
+         * The day a day with this batch's lines was shared, as SUCCESS records it: the latest shared date of
+         * every shared target line, as for SHARED_ELSEWHERE.
+         *
+         * @return the shared date
+         */
+        public LocalDate successSharedOn() {
+            return sharedOn;
+        }
     }
 
     /** Some target offence has a shared line and some has none. */
@@ -61,13 +84,16 @@ public final class SharedDayRule {
         if (shared.isEmpty()) {
             answer = new NotShared();
         } else if (covered.containsAll(targetOffenceIds)) {
-            // The sharer: of the first of this batch's shared lines when there is one, else of the first shared line.
-            final ShareLine first = shared.stream().filter(thisBatchsLine).findFirst().orElse(null);
-            answer = new Shared(first != null, first == null ? shared.getFirst().sharerId() : first.sharerId(),
-                    shared.stream().map(ShareLine::sharedDate).max(Comparator.naturalOrder()).orElseThrow());
+            final List<ShareLine> own = shared.stream().filter(thisBatchsLine).toList();
+            answer = new Shared(!own.isEmpty(), shared.getFirst().sharerId(), latest(shared),
+                    own.isEmpty() ? null : own.getFirst().sharerId(), own.isEmpty() ? null : latest(own));
         } else {
             answer = new PartlyShared();
         }
         return answer;
+    }
+
+    private static LocalDate latest(final List<ShareLine> lines) {
+        return lines.stream().map(ShareLine::sharedDate).max(Comparator.naturalOrder()).orElseThrow();
     }
 }

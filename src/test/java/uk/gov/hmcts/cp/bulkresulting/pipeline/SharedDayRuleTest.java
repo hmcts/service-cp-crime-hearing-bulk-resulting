@@ -38,7 +38,7 @@ class SharedDayRuleTest {
                     line(O2, TUESDAY, OTHER_CLERK));
 
             assertThat(SharedDayRule.judge(lines, TARGETS, BULKS))
-                    .isEqualTo(new SharedDayRule.Shared(true, CLERK, TUESDAY));
+                    .isEqualTo(new SharedDayRule.Shared(true, CLERK, TUESDAY, CLERK, TUESDAY));
         }
 
         @Test
@@ -46,8 +46,21 @@ class SharedDayRuleTest {
             final List<ShareLine> lines = List.of(line(O1, MONDAY, OTHER_CLERK),
                     new ShareLine(BULK_LINE, O2, TUESDAY, CLERK));
 
-            assertThat(SharedDayRule.judge(lines, TARGETS, BULKS))
-                    .isEqualTo(new SharedDayRule.Shared(true, CLERK, TUESDAY));
+            final SharedDayRule.Answer answer = SharedDayRule.judge(lines, TARGETS, BULKS);
+
+            assertThat(answer).isEqualTo(new SharedDayRule.Shared(true, OTHER_CLERK, TUESDAY, CLERK, TUESDAY));
+            assertThat(((SharedDayRule.Shared) answer).successSharedBy()).isEqualTo(CLERK);
+        }
+
+        @Test
+        void judge_with_this_batchs_line_naming_no_sharer_should_give_no_success_sharer() {
+            final List<ShareLine> lines = List.of(line(O1, TUESDAY, CLERK), new ShareLine(BULK_LINE, O2, MONDAY, null));
+
+            final SharedDayRule.Shared answer = (SharedDayRule.Shared) SharedDayRule.judge(lines, TARGETS, BULKS);
+
+            assertThat(answer).isEqualTo(new SharedDayRule.Shared(true, CLERK, TUESDAY, null, MONDAY));
+            assertThat(answer.successSharedBy()).as("no sharer given: none recorded").isNull();
+            assertThat(answer.successSharedOn()).as("the latest of every shared target line").isEqualTo(TUESDAY);
         }
 
         @Test
@@ -55,7 +68,7 @@ class SharedDayRuleTest {
             final List<ShareLine> lines = List.of(line(O1, MONDAY, CLERK), line(O2, TUESDAY, OTHER_CLERK));
 
             assertThat(SharedDayRule.judge(lines, TARGETS, BULKS))
-                    .isEqualTo(new SharedDayRule.Shared(false, CLERK, TUESDAY));
+                    .isEqualTo(new SharedDayRule.Shared(false, CLERK, TUESDAY, null, null));
         }
 
         @Test
@@ -63,7 +76,7 @@ class SharedDayRuleTest {
             final List<ShareLine> lines = List.of(line(O1, MONDAY, null), line(O2, MONDAY, CLERK));
 
             assertThat(SharedDayRule.judge(lines, TARGETS, BULKS))
-                    .isEqualTo(new SharedDayRule.Shared(false, null, MONDAY));
+                    .isEqualTo(new SharedDayRule.Shared(false, null, MONDAY, null, null));
         }
 
         @Test
@@ -72,7 +85,7 @@ class SharedDayRuleTest {
                     new ShareLine(BULK_LINE, NOT_READ, TUESDAY, OTHER_CLERK));
 
             assertThat(SharedDayRule.judge(lines, TARGETS, BULKS))
-                    .isEqualTo(new SharedDayRule.Shared(false, CLERK, MONDAY));
+                    .isEqualTo(new SharedDayRule.Shared(false, CLERK, MONDAY, null, null));
         }
     }
 
