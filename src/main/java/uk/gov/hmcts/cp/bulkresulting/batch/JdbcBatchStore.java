@@ -15,12 +15,15 @@ import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchSummaryView;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchView;
 import uk.gov.hmcts.cp.bulkresulting.submit.NewBatch;
 import uk.gov.hmcts.cp.bulkresulting.submit.RecordedBatch;
 import uk.gov.hmcts.cp.bulkresulting.submit.Submission;
 import uk.gov.hmcts.cp.bulkresulting.submit.SubmitResult;
 import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
 import uk.gov.hmcts.cp.bulkresulting.submit.TemplatePrompt;
+import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchRecords;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
 
 /**
@@ -42,7 +45,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
  * <p>Not built in this slice: the read back after an uncertain commit (003 plan); any store failure
  * is 503 and writes nothing that the transaction did not commit.</p>
  */
-public class JdbcBatchStore implements BatchStore {
+public class JdbcBatchStore implements BatchStore, BatchRecords {
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
     private static final int MAX_PASSES = 5;
@@ -119,6 +122,18 @@ public class JdbcBatchStore implements BatchStore {
         return "REFUSED".equals(status)
                 ? new SubmitResult.NoneTaken(bulkId, notTaken)
                 : new SubmitResult.Accepted(bulkId, hearingCount - notTaken.size(), notTaken);
+    }
+
+    /** Not built yet: the seam reads nothing. */
+    @Override
+    public Optional<BatchView> batch(final UUID bulkId) {
+        return Optional.empty();
+    }
+
+    /** Not built yet: the seam reads nothing. */
+    @Override
+    public List<BatchSummaryView> atCourt(final UUID courtCentreId, final int days) {
+        return List.of();
     }
 
     @Override

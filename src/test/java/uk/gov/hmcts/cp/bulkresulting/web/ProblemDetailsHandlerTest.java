@@ -6,13 +6,18 @@ import static org.mockito.Mockito.mock;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.ProblemDetail;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import uk.gov.hmcts.cp.bulkresulting.openapi.api.BatchesApi;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateProblem;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidCallerException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchNotFoundException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateCheck;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateRefusedException;
@@ -44,6 +49,34 @@ class ProblemDetailsHandlerTest {
     @Test
     void invalid_caller_should_be_401() {
         assertThat(handler.invalidCaller(new InvalidCallerException("bad")).getStatus()).isEqualTo(401);
+    }
+
+    @Test
+    void an_unknown_batch_should_be_404_batch_not_found() {
+        final ProblemDetail problem = handler.batchNotFound(new BatchNotFoundException());
+
+        assertThat(problem.getStatus()).isEqualTo(404);
+        assertThat(problem.getProperties()).containsEntry("code", "BATCH_NOT_FOUND");
+    }
+
+    @Test
+    void a_malformed_path_variable_should_be_an_invalid_request_and_a_malformed_query_parameter_an_invalid_filter()
+            throws Exception {
+        final MethodParameter bulkId = new MethodParameter(BatchesApi.class.getMethod("getBatch", String.class,
+                UUID.class, String.class), 1);
+        final MethodParameter court = new MethodParameter(BatchesApi.class.getMethod("listBatches", String.class,
+                UUID.class, String.class, Integer.class), 1);
+        final MockHttpServletRequest get = new MockHttpServletRequest("GET", "/batches/not-a-uuid");
+
+        final ProblemDetail path = handler.badParameter(new MethodArgumentTypeMismatchException("not-a-uuid",
+                UUID.class, "bulkId", bulkId, new IllegalArgumentException("bad")), get);
+        final ProblemDetail query = handler.badParameter(new MethodArgumentTypeMismatchException("not-a-uuid",
+                UUID.class, "court", court, new IllegalArgumentException("bad")), get);
+
+        assertThat(path.getStatus()).isEqualTo(400);
+        assertThat(path.getProperties()).containsEntry("code", "INVALID_REQUEST");
+        assertThat(query.getStatus()).isEqualTo(400);
+        assertThat(query.getProperties()).containsEntry("code", "INVALID_FILTER");
     }
 
     @Test

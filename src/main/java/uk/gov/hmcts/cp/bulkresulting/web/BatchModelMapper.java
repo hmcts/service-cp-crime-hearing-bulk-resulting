@@ -2,10 +2,14 @@ package uk.gov.hmcts.cp.bulkresulting.web;
 
 import java.util.List;
 import java.util.Objects;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchDetail;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchList;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchSubmission;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchSubmitted;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateResultLine;
 import uk.gov.hmcts.cp.bulkresulting.submit.AttendanceType;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchSummaryView;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchView;
 import uk.gov.hmcts.cp.bulkresulting.submit.ResultLevel;
 import uk.gov.hmcts.cp.bulkresulting.submit.Submission;
 import uk.gov.hmcts.cp.bulkresulting.submit.SubmitRequestRefusedException;
@@ -46,6 +50,26 @@ final class BatchModelMapper {
      */
     /* default */ static BatchSubmitted toSubmitted(final SubmitResult.Accepted accepted) {
         return new BatchSubmitted(accepted.bulkId(), accepted.takenCount(), accepted.notTakenHearingIds());
+    }
+
+    /**
+     * The {@code GET /batches/{bulkId}} body. Not built yet: the seam maps nothing.
+     *
+     * @param batch the batch as recorded
+     * @return the generated model
+     */
+    /* default */ static BatchDetail toDetail(final BatchView batch) {
+        return new BatchDetail();
+    }
+
+    /**
+     * The {@code GET /batches} body. Not built yet: the seam maps nothing.
+     *
+     * @param batches the batches, newest first
+     * @return the generated model
+     */
+    /* default */ static BatchList toList(final List<BatchSummaryView> batches) {
+        return new BatchList(List.of());
     }
 
     private static TemplateLine toLine(final TemplateResultLine line) {

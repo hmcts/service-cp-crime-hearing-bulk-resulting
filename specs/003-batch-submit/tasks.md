@@ -574,14 +574,14 @@ Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report regenerated on that
   run (`./gradlew checkstyleTest pmdTest test --tests '*BatchSubmitIT' --tests '*SubmitTimingIT'
   -Dtest.noFailFast=true`): 54 tests, 1 failed on the test's own path match (the profile path is a
   prefix of the permissions path), corrected to match the whole path; PMD's field-and-method name
-  clash in the listener renamed. Run (same command): exit 0; 54 tests, 0 failed
+  clash in the listener renamed. Run (same command): exit 0; 54 tests, 0 failed (`17064e6`)
 
 ## Phase 6: User Story 6 — support can see what a batch did (P3)
 
 **Goal**: FR-026 to FR-028. **Independent test**: seed batches, call both reads, check content and
 order, no CP call, no defendant data.
 
-- [ ] T028 [US6] Red: `{test}/integration/BatchReadsIT.java` (detail of a mixed and a wholly refused
+- [x] T028 [US6] Red: `{test}/integration/BatchReadsIT.java` (detail of a mixed and a wholly refused
   batch with the common row fields on both variants, `TakenBatchHearing` `step`/`failureCode` when
   set, `NotTakenBatchHearing` `takenByBulkId`, null attendance read as `NOT_PRESENT`,
   `resultShortCodes` in order, rows by hearing id; unknown → 404 `BATCH_NOT_FOUND`; a non-UUID
@@ -593,7 +593,32 @@ order, no CP call, no defendant data.
   by the usersgroups stub; `{test}/web/ProblemDetailsHandlerTest.java` (path variable vs query
   parameter). Seams: `{main}/submit/port/BatchRecords.java`, `BatchView.java`,
   `BatchSummaryView.java`, `BatchReads.java`, `BatchNotFoundException.java`, controller
-  `getBatch`/`listBatches` returning 501 problem details
+  `getBatch`/`listBatches` returning 501 problem details.
+  Landed: the seams named, with `JdbcBatchStore` implementing `BatchRecords` (reading nothing),
+  `BatchModelMapper.toDetail`/`toList` (mapping nothing) and `ProblemDetailsHandler.batchNotFound`
+  (501); the controller keeps the generated interface's 501 for both reads. No rule admits the reads
+  until T030/T031, so `BatchReadsIT` runs with the authorisation filter off
+  (`authz.http.enabled=false`, stated in its Javadoc; the caller identity check still runs) instead
+  of granting the permission through the usersgroups stub; T030/T031 turn it on. Also: a non-UUID
+  `CJSCPPUID` on both reads → 401 before the `bulkId` or filter is read; the list's summary carries
+  only the contract's seven fields; a batch at another court is never listed; `days` boundary rows a
+  minute inside and outside 7 × 24 h; `BatchReadsTest` (unit: not found, default 30, 1 to 90, outside
+  → `INVALID_FILTER` with no read); `BatchModelMapperTest` (each variant, every contract status, an
+  undefined batch status, attendance, mode, row status or step, or a NOT_TAKEN row naming no holder →
+  `BatchStoreUnavailableException` naming the reference and the column and no other value);
+  `JdbcBatchStoreTest` (both reads → store unavailable when no transaction can begin). Red
+  (`./gradlew checkstyleMain checkstyleTest pmdMain pmdTest test --tests '*BatchReadsIT' --tests
+  '*BatchReadsTest' --tests '*BatchModelMapperTest' --tests '*ProblemDetailsHandlerTest' --tests
+  '*JdbcBatchStoreTest' -Dtest.noFailFast=true`, Checkstyle and PMD clean): 66 tests, 48 failed, each
+  on an assertion: `BatchReadsIT` 10 of 21 (`expected: 200 but was: 501`, `expected: 404 but was:
+  501`, `expected: 503 but was: 501`; `expected: "INVALID_REQUEST" but was: "INVALID_FILTER"` for the
+  non-UUID `bulkId`; `expected: 401 but was: 400` for the non-UUID caller on `/batches/{bulkId}`); the
+  ten bad filters passed against the contract's own parameter checks (pins), as did US4 sc 4 (a pin
+  of 001's queries); `BatchReadsTest` 10 of 11 (`Expecting code to raise a throwable.`; `Wanted but
+  not invoked: batchRecords.atCourt(…)`); `BatchModelMapperTest` 25 of 25 (`expected: IN_PROGRESS but
+  was: null`; `Expecting code to raise a throwable.`); `ProblemDetailsHandlerTest` 2 of 8
+  (`expected: 404 but was: 501`; `"code"="INVALID_FILTER"` for the path variable); `JdbcBatchStoreTest`
+  1 of 1 (`Expecting code to raise a throwable.`)
 - [ ] T029 [US6] Green: `JdbcBatchStore` implements `BatchRecords` (database clock for `days`);
   `BatchReads`; `BatchesController.getBatch`/`listBatches`; `BatchModelMapper` with an explicit
   failure for an undefined stored value; `ProblemDetailsHandler` codes

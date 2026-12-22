@@ -1,0 +1,158 @@
+package uk.gov.hmcts.cp.bulkresulting.web;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.AttendanceType;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchDetail;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchHearing;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchHearingStatus;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchHearingStep;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchList;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchStatus;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchSummary;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.NotTakenBatchHearing;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.TakenBatchHearing;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateValidationMode;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchSummaryView;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchView;
+
+@DisplayName("The support reads' models (003 FR-026, FR-027)")
+class BatchModelMapperTest {
+
+    private static final UUID BULK = UUID.fromString("b0000000-0000-4000-8000-000000000001");
+    private static final UUID HOLDER = UUID.fromString("b0000000-0000-4000-8000-000000000002");
+    private static final String REFERENCE = "f0000000-0000-4000-8000-000000000009";
+    private static final UUID COURT = UUID.fromString("11111111-1111-4111-8111-111111111111");
+    private static final UUID USER = UUID.fromString("77777777-7777-4777-8777-777777777777");
+    private static final UUID H1 = UUID.fromString("aaaaaaaa-0000-4000-8000-000000000001");
+    private static final UUID H2 = UUID.fromString("aaaaaaaa-0000-4000-8000-000000000002");
+    private static final UUID H3 = UUID.fromString("aaaaaaaa-0000-4000-8000-000000000003");
+    private static final UUID CASE = UUID.fromString("cccccccc-0000-4000-8000-000000000001");
+    private static final Instant CREATED = Instant.parse("2026-12-01T09:00:00Z");
+    private static final Instant CHANGED = Instant.parse("2026-12-01T09:05:00Z");
+    private static final LocalDate DAY = LocalDate.of(2026, 12, 1);
+
+    private static BatchView.Row pending() {
+        return new BatchView.Row(H1, "PENDING", List.of(CASE), null, null, null, CHANGED);
+    }
+
+    private static BatchView.Row failed() {
+        return new BatchView.Row(H2, "TECHNICAL_FAILURE", List.of(), null, "SHARE_SENT", "SYNTHETIC_CODE", CHANGED);
+    }
+
+    private static BatchView.Row notTaken() {
+        return new BatchView.Row(H3, "NOT_TAKEN", List.of(CASE), HOLDER, null, null, CHANGED);
+    }
+
+    private static BatchView batch(final String status, final String attendance, final String mode,
+                                   final List<BatchView.Row> rows) {
+        return new BatchView(BULK, REFERENCE, CREATED, USER, COURT, DAY, status, attendance, mode,
+                List.of("WDN", "TEXT"), 2, 1, rows);
+    }
+
+    @Nested
+    @DisplayName("GET /batches/{bulkId}")
+    class Detail {
+
+        @Test
+        void detail_should_map_the_batch_and_each_row_to_its_variant() {
+            final BatchDetail detail = BatchModelMapper.toDetail(batch("IN_PROGRESS", "IN_PERSON", "log-only",
+                    List.of(pending(), failed(), notTaken())));
+
+            final List<BatchHearing> rows = List.of(
+                    new TakenBatchHearing(H1, BatchHearingStatus.PENDING, null, List.of(CASE), null, CHANGED),
+                    new TakenBatchHearing(H2, BatchHearingStatus.TECHNICAL_FAILURE, BatchHearingStep.SHARE_SENT,
+                            List.of(), "SYNTHETIC_CODE", CHANGED),
+                    new NotTakenBatchHearing(H3, NotTakenBatchHearing.StatusEnum.NOT_TAKEN, List.of(CASE), HOLDER,
+                            CHANGED));
+            assertThat(detail).isEqualTo(new BatchDetail(BULK, CREATED, USER, COURT, DAY, BatchStatus.IN_PROGRESS,
+                    AttendanceType.IN_PERSON, TemplateValidationMode.LOG_ONLY, List.of("WDN", "TEXT"), 2, 1, rows));
+        }
+
+        @ParameterizedTest
+        @EnumSource(BatchHearingStatus.class)
+        void detail_should_map_every_taken_row_status_the_contract_defines(final BatchHearingStatus status) {
+            assertThat(BatchModelMapper.toDetail(batch("COMPLETED", "BY_VIDEO", "off", List.of(
+                    new BatchView.Row(H1, status.getValue(), List.of(), null, null, null, CHANGED)))).getHearings())
+                    .containsExactly(new TakenBatchHearing(H1, status, null, List.of(), null, CHANGED));
+        }
+
+        @ParameterizedTest
+        @EnumSource(BatchStatus.class)
+        void detail_should_map_every_batch_status_the_contract_defines(final BatchStatus status) {
+            assertThat(BatchModelMapper.toDetail(batch(status.getValue(), "NOT_PRESENT", "enforce", List.of()))
+                    .getStatus()).isEqualTo(status);
+        }
+
+        @ParameterizedTest(name = "{0} {1}")
+        @CsvSource({
+            "batch, status, SLOTS_UNAVAILABLE, IN_PERSON, enforce, PENDING, ",
+            "batch, attendance_type, IN_PROGRESS, SOMETIMES, enforce, PENDING, ",
+            "batch, template_validation_mode, IN_PROGRESS, IN_PERSON, strict, PENDING, ",
+            "row, status, IN_PROGRESS, IN_PERSON, enforce, SLOTS_UNAVAILABLE, ",
+            "row, step, IN_PROGRESS, IN_PERSON, enforce, PENDING, RESERVED"})
+        void detail_of_a_stored_value_the_contract_does_not_define_should_fail_naming_the_reference_and_column(
+                final String table, final String column, final String status, final String attendance,
+                final String mode, final String rowStatus, final String step) {
+            final BatchView batch = batch(status, attendance, mode, List.of(
+                    new BatchView.Row(H1, rowStatus, List.of(CASE), null, step, "SYNTHETIC_CODE", CHANGED)));
+
+            assertThatThrownBy(() -> BatchModelMapper.toDetail(batch))
+                    .isInstanceOf(BatchStoreUnavailableException.class)
+                    .hasMessageContaining(REFERENCE).hasMessageContaining(column)
+                    .hasMessageNotContaining(BULK.toString()).hasMessageNotContaining(H1.toString())
+                    .hasMessageNotContaining(CASE.toString()).hasMessageNotContaining("SYNTHETIC_CODE")
+                    .hasMessageNotContaining(USER.toString());
+        }
+
+        @Test
+        void detail_of_a_not_taken_row_naming_no_holder_should_fail_naming_the_column() {
+            final BatchView batch = batch("IN_PROGRESS", "IN_PERSON", "enforce", List.of(
+                    new BatchView.Row(H3, "NOT_TAKEN", List.of(), null, null, null, CHANGED)));
+
+            assertThatThrownBy(() -> BatchModelMapper.toDetail(batch))
+                    .isInstanceOf(BatchStoreUnavailableException.class)
+                    .hasMessageContaining(REFERENCE).hasMessageContaining("taken_by_bulk_id")
+                    .hasMessageNotContaining(H3.toString());
+        }
+    }
+
+    @Nested
+    @DisplayName("GET /batches")
+    class Listing {
+
+        @Test
+        void list_should_map_each_batch_in_the_order_given() {
+            final UUID other = UUID.fromString("b0000000-0000-4000-8000-000000000003");
+
+            final BatchList list = BatchModelMapper.toList(List.of(
+                    new BatchSummaryView(BULK, REFERENCE, CHANGED, USER, DAY, "IN_PROGRESS", 3, 1),
+                    new BatchSummaryView(other, other.toString(), CREATED, USER, DAY.minusDays(1), "REFUSED", 0, 2)));
+
+            assertThat(list).isEqualTo(new BatchList(List.of(
+                    new BatchSummary(BULK, CHANGED, USER, DAY, BatchStatus.IN_PROGRESS, 3, 1),
+                    new BatchSummary(other, CREATED, USER, DAY.minusDays(1), BatchStatus.REFUSED, 0, 2))));
+        }
+
+        @Test
+        void list_of_an_undefined_status_should_fail_naming_the_reference_and_column() {
+            assertThatThrownBy(() -> BatchModelMapper.toList(List.of(
+                    new BatchSummaryView(BULK, REFERENCE, CHANGED, USER, DAY, "PAUSED", 3, 1))))
+                    .isInstanceOf(BatchStoreUnavailableException.class)
+                    .hasMessageContaining(REFERENCE).hasMessageContaining("status")
+                    .hasMessageNotContaining(BULK.toString());
+        }
+    }
+}

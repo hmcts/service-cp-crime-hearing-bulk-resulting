@@ -22,6 +22,7 @@ import uk.gov.hmcts.cp.bulkresulting.search.InvalidCallerException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidFilterException;
 import uk.gov.hmcts.cp.bulkresulting.search.TooManyResultsException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchNotFoundException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BulkIdReusedException;
 import uk.gov.hmcts.cp.bulkresulting.submit.HearingCheckRefusedException;
@@ -192,6 +193,17 @@ public class ProblemDetailsHandler {
     public ProblemDetail batchStoreUnavailable(final BatchStoreUnavailableException exception) {
         LOGGER.error("The batch store failed: {}", exception.getMessage());
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "DEPENDENCY_UNAVAILABLE", "The batch store is unavailable");
+    }
+
+    /**
+     * No batch has the {@code bulkId} read. Not built yet: the seam answers 501.
+     *
+     * @param exception the failure
+     * @return 501
+     */
+    @ExceptionHandler(BatchNotFoundException.class)
+    public ProblemDetail batchNotFound(final BatchNotFoundException exception) {
+        return problem(HttpStatus.NOT_IMPLEMENTED, "NOT_IMPLEMENTED", "Not built yet");
     }
 
     /**
