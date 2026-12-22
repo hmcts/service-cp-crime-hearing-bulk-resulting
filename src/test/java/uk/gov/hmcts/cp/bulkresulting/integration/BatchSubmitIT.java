@@ -832,7 +832,7 @@ class BatchSubmitIT {
             assertThat(WIREMOCK.findAll(anyRequestedFor(anyUrl()))).extracting(LoggedRequest::getUrl)
                     .allSatisfy(url -> assertThat(url).matches("(" + PERMISSIONS + "|" + PROFILE + "|" + UNIT_PATH
                             + COURT + "|" + ROTA_PATH + "\\?.*|" + HEARING_PATH + hearing(1) + "|" + LISTING_PATH
-                            + "\\?.*)"));
+                            + "\\?.*|" + DEFINITIONS_PATH + "\\?.*|" + NOTEPAD_PATH + "\\?.*)"));
         }
 
         @Test

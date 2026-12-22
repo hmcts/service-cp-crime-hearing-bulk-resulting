@@ -28,7 +28,8 @@ public final class NextHearingCheck {
      *
      * @param lines       the template's lines, in order
      * @param definitions reference data's definitions on the hearing date, by result definition id; an
-     *                    id with no definition on the date is absent
+     *                    id with no definition on the date is absent; a line naming no result
+     *                    definition is judged by its sent short code alone
      * @param hearingDate the hearing date
      * @return one problem per next-hearing line, in line order; empty when there is none
      */
@@ -38,7 +39,8 @@ public final class NextHearingCheck {
         final List<TemplateProblem> problems = new ArrayList<>();
         for (int index = 0; index < lines.size(); index++) {
             final TemplateLine line = lines.get(index);
-            final ResultDefinitionFacts definition = definitions.get(line.resultDefinitionId());
+            final ResultDefinitionFacts definition = line.resultDefinitionId() == null
+                    ? null : definitions.get(line.resultDefinitionId());
             final String defined = definition == null ? null : definition.shortCode();
             if (isNextHearing(line.shortCode()) || isNextHearing(defined)) {
                 problems.add(new TemplateProblem(index, TemplateCheck.NEXT_HEARING_RESULT, FIELD, defined,

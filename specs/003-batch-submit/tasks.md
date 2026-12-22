@@ -372,10 +372,34 @@ submit, in each mode, a template that breaks each check.
   `Expecting code to raise a throwable.`; the hearing refusal reaching no template check is a pin);
   `ProblemDetailsHandlerTest` 2 of 6 (`expected: 400 but was: 501`); `BatchSubmitIT`'s 46 and
   `BulkJourneyIT`'s 1 unchanged
-- [ ] T025 [US3] Green: `TemplateChecker`; `StoredBatchSubmissionService` step 10 after the
+- [x] T025 [US3] Green: `TemplateChecker`; `StoredBatchSubmissionService` step 10 after the
   telemetry reference; `ProblemDetailsHandler` answers `TemplateRefusalProblem`;
   `TemplateCheckMetrics`; `ServiceConfiguration` wires it `@ConditionalOnMissingBean`, with
-  `modeInForce` at start-up (the configuration's own start-up log line moves there)
+  `modeInForce` at start-up (the configuration's own start-up log line moves there). Built:
+  `TemplateChecker.check` reads read 1 for the template's distinct ids (no id asked for a line naming
+  none), refuses `AECB_NOT_SUPPORTED` with the next-hearing problems alone, then (not in `off`) reads
+  each distinct short code's notepad definition, as read 1's definition names it, through
+  `BoundedParallel` at `bulkresulting.cp.parallelism`, and judges each line with a definition
+  (`PromptCheck` and `PromptValueCheck` only for a line whose notepad definition is its own, with the
+  optional-branch exemption from `StructureCheck`), then `TemplateLinkCheck` and `StructureCheck` over
+  the whole template; guards refuse in every mode, consistency problems in `enforce`, and in `log-only`
+  each goes to `TemplateCheckRecorder.difference` once, in the answer's order, before the answer.
+  The submit checks the template after the business type, under the telemetry reference (`batch_ref`
+  when withheld). The handler maps each problem to the generated `TemplateProblem` (nulls left out by
+  the service's `non_null` inclusion). The default recorder is wired by
+  `SubmitDefaultsAutoConfiguration` (not `ServiceConfiguration`: an auto-configuration, so 007's bean
+  always wins, as 004's defaults are wired); `SubmitConfiguration`'s mode bean calls `modeInForce`
+  once, and `TemplateCheckMetrics` writes the start-up INFO line. Also fixed, caught by
+  `TemplateCheckerTest`: `NextHearingCheck` looked up a line with no result definition id in an
+  immutable map (`NullPointerException`); such a line is now judged by its sent short code alone.
+  `BatchSubmitIT`'s no-placement pin, which lists every path the submit may read, gains the two template
+  reads' paths (nothing else). Green (`./gradlew checkstyleMain checkstyleTest pmdMain pmdTest test
+  --tests '*TemplateCheckerTest' --tests '*TemplateCheckMetricsTest' --tests
+  '*TemplateValidationModeBindingTest' --tests '*TemplateChecksIT' --tests
+  '*StoredBatchSubmissionServiceTest' --tests '*ProblemDetailsHandlerTest' --tests '*BatchSubmitIT'
+  --tests '*BulkJourneyIT' --tests '*BatchSubmitDisabledIT' --tests '*NextHearingCheckTest'
+  -Dtest.noFailFast=true`): exit 0; 190 tests, 0 failed (T024's 169, with `BatchSubmitDisabledIT`'s 4
+  and `NextHearingCheckTest`'s 17 unchanged)
 - [ ] T026 [US3] Parity gate (US3 sc 8, SC-005): `{test}/integration/TemplateParitySuiteIT.java` and
   `src/test/resources/parity/<shortCode>.json` built from the synthetic STE-42 captures in
   `src/test/resources/draft/` (template as sent, a synthetic read 1 answer consistent with the

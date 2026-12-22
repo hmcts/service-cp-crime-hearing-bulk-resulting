@@ -21,6 +21,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.CourtCentres;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.Hearings;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitterProfiles;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateChecker;
+import uk.gov.hmcts.cp.bulkresulting.template.TemplateRefusedException;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
 
 /**
@@ -28,12 +29,10 @@ import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
  * request checks that need no call (FR-002), the replay rule (FR-003), the batch size (FR-004), the
  * submitter's profile (FR-006), the court centre's OU code (FR-007), every hearing, judged for
  * court consistency once all are read (FR-008), the telemetry reference (FR-033a), the bulk business
- * type from listing read afresh per bulk business type (FR-009, FR-010), then the take (FR-020 to
- * FR-024). Every fact checked comes from the Common Platform read as the submitter, never from the
- * request beyond its ids, and the submitter's court placements are never read (FR-011).
- *
- * <p>Not built in this slice, and the reason {@link StubBatchSubmissionService} answers instead unless
- * {@code bulkresulting.submit.enabled} is true: the template checks (FR-012 to FR-018).</p>
+ * type from listing read afresh per bulk business type (FR-009, FR-010), the template checks in the
+ * mode in force, under the telemetry reference (FR-012 to FR-019, {@link TemplateChecker}), then the
+ * take (FR-020 to FR-024). Every fact checked comes from the Common Platform read as the submitter,
+ * never from the request beyond its ids, and the submitter's court placements are never read (FR-011).
  *
  * <p>The answer never waits for processing, and the submit sends no hearing command, reads no draft
  * and takes no in-flight slot (FR-025).</p>
@@ -48,8 +47,6 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
 
     private final Reads reads;
     private final BatchStore store;
-    // Seam until T025, which applies the template checks at step 10.
-    @SuppressWarnings("PMD.UnusedPrivateField")
     private final TemplateChecker templates;
     private final BoundedParallel parallel;
     private final Settings settings;
@@ -106,6 +103,7 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
      * @throws SubmitRequestRefusedException when reference data holds no such court centre
      * @throws HearingCheckRefusedException  when a hearing fails a court consistency check
      * @throws TooManyResultsException       when a hearing is unconfirmed and a listing answer was truncated
+     * @throws TemplateRefusedException     when the template refuses the submit
      * @throws CpDependencyException         when a Common Platform read fails, or no type is bulk
      * @throws SubmitterProfileException     when the submitter's profile cannot be read
      */
@@ -165,6 +163,8 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
         facts.forEach(hearing -> caseIds.put(hearing.hearingId(), hearing.caseIds()));
         final UUID batchRef = TelemetryReference.decide(submission.bulkId(), submitter, facts);
         checkBusinessTypes(caller, submission, ouCode);
+        templates.check(submission.template(), submission.hearingDate(), settings.mode(),
+                batchRef == null ? submission.bulkId() : batchRef, caller);
         final NewBatch batch = new NewBatch(submission, submitter, requestHash, clerk, settings.mode(), batchRef,
                 caseIds);
         final Optional<SubmitResult> taken = store.take(batch);

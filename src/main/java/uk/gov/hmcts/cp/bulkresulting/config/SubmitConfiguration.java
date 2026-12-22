@@ -1,8 +1,6 @@
 package uk.gov.hmcts.cp.bulkresulting.config;
 
 import java.util.concurrent.ExecutorService;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -34,10 +32,9 @@ import uk.gov.hmcts.cp.bulkresulting.template.port.TemplateCheckRecorder;
 @Configuration(proxyBeanMethods = false)
 public class SubmitConfiguration {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger(SubmitConfiguration.class);
-
     /**
-     * The template check mode in force, parsed and logged at start-up; an unknown value stops it.
+     * The template check mode in force, parsed at start-up and told once to the recorder, which logs
+     * it; an unknown value stops start-up.
      *
      * @param properties the settings
      * @param recorder   the template check recorder, told the mode once
@@ -47,7 +44,7 @@ public class SubmitConfiguration {
     public TemplateValidationMode templateValidationMode(final BulkResultingProperties properties,
                                                          final TemplateCheckRecorder recorder) {
         final TemplateValidationMode mode = TemplateValidationMode.fromValue(properties.templateValidation().mode());
-        LOGGER.info("Template check mode in force: {}", mode.value());
+        recorder.modeInForce(mode);
         return mode;
     }
 

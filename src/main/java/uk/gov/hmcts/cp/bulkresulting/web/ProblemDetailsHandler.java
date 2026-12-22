@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateCheck;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.TemplateProblem;
 import uk.gov.hmcts.cp.bulkresulting.search.BusinessTypeNotAllowedException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidCallerException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidFilterException;
@@ -114,14 +116,29 @@ public class ProblemDetailsHandler {
     }
 
     /**
-     * The template refused the submit. Seam until T025.
+     * The template refused the submit (003 FR-013 to FR-017): the contract's
+     * {@code TemplateRefusalProblem}, listing every problem in the order the checks give them, with the
+     * values sent and expected, which appear only in this answer to the submitter.
      *
      * @param exception the failure
-     * @return 501
+     * @return 400 {@code AECB_NOT_SUPPORTED} or {@code TEMPLATE_INVALID} with its {@code templateProblems}
      */
     @ExceptionHandler(TemplateRefusedException.class)
     public ProblemDetail templateRefused(final TemplateRefusedException exception) {
-        return problem(HttpStatus.NOT_IMPLEMENTED, "NOT_IMPLEMENTED", "The template refusal is not mapped yet");
+        final String detail = switch (exception.getCode()) {
+            case AECB_NOT_SUPPORTED -> "The template has a next-hearing result, which bulk resulting does not apply";
+            case TEMPLATE_INVALID -> "The template does not match reference data for the hearing date";
+        };
+        final ProblemDetail problem = problem(HttpStatus.BAD_REQUEST, exception.getCode().name(), detail);
+        problem.setProperty("templateProblems", exception.getProblems().stream()
+                .map(ProblemDetailsHandler::templateProblem).toList());
+        return problem;
+    }
+
+    private static TemplateProblem templateProblem(
+            final uk.gov.hmcts.cp.bulkresulting.template.TemplateProblem problem) {
+        return new TemplateProblem(problem.lineIndex(), TemplateCheck.valueOf(problem.check().name()),
+                problem.field(), problem.expected(), problem.sent(), problem.hearingDate());
     }
 
     /**

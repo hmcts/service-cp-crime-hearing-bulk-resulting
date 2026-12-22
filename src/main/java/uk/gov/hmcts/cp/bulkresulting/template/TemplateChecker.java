@@ -1,19 +1,58 @@
 package uk.gov.hmcts.cp.bulkresulting.template;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import uk.gov.hmcts.cp.bulkresulting.search.BoundedParallel;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
 import uk.gov.hmcts.cp.bulkresulting.template.port.NotepadDefinitions;
 import uk.gov.hmcts.cp.bulkresulting.template.port.ResultDefinitions;
 import uk.gov.hmcts.cp.bulkresulting.template.port.TemplateCheckRecorder;
 
 /**
- * The template step of the submit (FR-012 to FR-019). Not built yet: it refuses nothing.
+ * The template step of the submit (FR-012 to FR-019; plan, Order of work step 10), in order:
+ * <ol>
+ *   <li>read 1, in every mode: the result definitions valid on the hearing date for the template's
+ *       distinct ids;</li>
+ *   <li>the next-hearing check ({@link NextHearingCheck}), decided first and alone: any AECB or
+ *       next-hearing line refuses as {@code AECB_NOT_SUPPORTED}, naming only those lines;</li>
+ *   <li>read 2, in {@code enforce} and {@code log-only} only: the notepad definition once per distinct
+ *       short code of the lines that have a definition on the date, as the definition names it, at most
+ *       the configured number in flight;</li>
+ *   <li>the bulk guards ({@link BulkGuards}) in every mode, and in {@code enforce} and {@code log-only}
+ *       the consistency checks ({@link LineFieldCheck}, {@link PromptCheck}, {@link PromptValueCheck},
+ *       {@link TemplateLinkCheck}, {@link StructureCheck}).</li>
+ * </ol>
+ * A failed read refuses the submit as its port reports it, before any check is judged, so even when a
+ * guard would also refuse. In {@code log-only} each consistency difference goes to the
+ * {@link TemplateCheckRecorder} once, without its values, before the answer, whether the submit is then
+ * accepted or refused. {@code TEMPLATE_INVALID} lists the guards' problems in every mode and the
+ * consistency problems in {@code enforce}, in line order, then in the plan's check order
+ * ({@link #CHECK_ORDER}), then in the order each check names them. The template is never changed.
  */
 public class TemplateChecker {
+
+    /**
+     * The order problems of one line are listed in: the plan's (template checks, Problems), the bulk
+     * guards first, then the consistency checks as FR-015 names them. It differs from the contract
+     * enum's order, which puts {@code TEMPLATE_LINK} before {@code NEXT_HEARING_RESULT}.
+     */
+    public static final List<TemplateCheck> CHECK_ORDER = List.of(TemplateCheck.NEXT_HEARING_RESULT,
+            TemplateCheck.NOT_BULK_RESULT, TemplateCheck.FINANCIAL_RESULT, TemplateCheck.LINE_FIELD,
+            TemplateCheck.PROMPT, TemplateCheck.PROMPT_VALUE, TemplateCheck.TEMPLATE_LINK, TemplateCheck.STRUCTURE);
+    private static final Comparator<TemplateProblem> PROBLEM_ORDER = Comparator
+            .comparingInt(TemplateProblem::lineIndex)
+            .thenComparingInt(problem -> CHECK_ORDER.indexOf(problem.check()));
 
     private final ResultDefinitions resultDefinitions;
     private final NotepadDefinitions notepadDefinitions;
@@ -37,19 +76,91 @@ public class TemplateChecker {
     }
 
     /**
-     * Checks the template.
+     * Checks the template; returns when the submit may proceed.
      *
      * @param template    the template's lines, in order
      * @param hearingDate the hearing date
      * @param mode        the template check mode in force
-     * @param reference   the batch's telemetry reference
+     * @param reference   the batch's telemetry reference: its {@code bulkId}, or its {@code batch_ref}
+     *                    when withheld
      * @param caller      the submitter
+     * @throws TemplateRefusedException when the template refuses the submit
+     * @throws CpDependencyException    when read 1 or read 2 gives no usable answer
      */
     public void check(final List<TemplateLine> template, final LocalDate hearingDate,
                       final TemplateValidationMode mode, final UUID reference, final CallerContext caller) {
-        // Seam until T025: no read is made and nothing is refused.
-        if (resultDefinitions == null || notepadDefinitions == null || recorder == null || parallel == null) {
-            throw new IllegalStateException("The template checker is not wired");
+        final Set<UUID> ids = template.stream().map(TemplateLine::resultDefinitionId).filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        final Map<UUID, ResultDefinitionFacts> definitions = resultDefinitions.validOn(hearingDate, ids, caller);
+        final List<TemplateProblem> nextHearing = NextHearingCheck.problems(template, definitions, hearingDate);
+        if (!nextHearing.isEmpty()) {
+            throw new TemplateRefusedException(TemplateRefusedException.Code.AECB_NOT_SUPPORTED, nextHearing);
         }
+        final List<TemplateProblem> differences = mode == TemplateValidationMode.OFF
+                ? List.of() : ordered(consistency(template, definitions, hearingDate, caller));
+        final List<TemplateProblem> refusing = new ArrayList<>(BulkGuards.problems(template, definitions, hearingDate));
+        if (mode == TemplateValidationMode.ENFORCE) {
+            refusing.addAll(differences);
+        } else {
+            differences.forEach(difference -> recorder.difference(new TemplateDifference(difference.lineIndex(),
+                    difference.check(), difference.field(), hearingDate, reference)));
+        }
+        if (!refusing.isEmpty()) {
+            throw new TemplateRefusedException(TemplateRefusedException.Code.TEMPLATE_INVALID, ordered(refusing));
+        }
+    }
+
+    /** The consistency problems of FR-015, after reading each line's notepad definition (read 2). */
+    private List<TemplateProblem> consistency(final List<TemplateLine> template,
+                                              final Map<UUID, ResultDefinitionFacts> definitions,
+                                              final LocalDate hearingDate, final CallerContext caller) {
+        final List<ResultDefinitionFacts> lineDefinitions = new ArrayList<>(template.size());
+        template.forEach(line -> lineDefinitions.add(
+                line.resultDefinitionId() == null ? null : definitions.get(line.resultDefinitionId())));
+        final List<NotepadDefinition> notepads = notepads(lineDefinitions, hearingDate, caller);
+        final Set<Integer> optionalBranch = StructureCheck.inOptionalBranch(template, notepads);
+        final List<TemplateProblem> problems = new ArrayList<>();
+        for (int index = 0; index < template.size(); index++) {
+            final ResultDefinitionFacts definition = lineDefinitions.get(index);
+            if (definition != null) {
+                final TemplateLine line = template.get(index);
+                final NotepadDefinition notepad = notepads.get(index);
+                problems.addAll(LineFieldCheck.problems(index, line, definition, notepad, hearingDate));
+                if (LineFieldCheck.comparable(line, notepad)) {
+                    problems.addAll(PromptCheck.problems(index, line, notepad, optionalBranch.contains(index),
+                            hearingDate));
+                    problems.addAll(PromptValueCheck.problems(index, line, notepad, hearingDate));
+                }
+            }
+        }
+        problems.addAll(TemplateLinkCheck.problems(template, hearingDate));
+        problems.addAll(StructureCheck.problems(template, notepads, hearingDate));
+        return problems;
+    }
+
+    /**
+     * Each line's notepad definition, read once per distinct short code as its definition names it;
+     * null for a line with no definition on the date.
+     */
+    private List<NotepadDefinition> notepads(final List<ResultDefinitionFacts> lineDefinitions,
+                                             final LocalDate hearingDate, final CallerContext caller) {
+        final List<String> shortCodes = List.copyOf(lineDefinitions.stream().filter(Objects::nonNull)
+                .map(ResultDefinitionFacts::shortCode).collect(Collectors.toCollection(LinkedHashSet::new)));
+        final List<NotepadDefinition> read = parallel.map(shortCodes,
+                shortCode -> notepadDefinitions.definition(shortCode, hearingDate, caller));
+        final Map<String, NotepadDefinition> byShortCode = new HashMap<>();
+        for (int index = 0; index < shortCodes.size(); index++) {
+            byShortCode.put(shortCodes.get(index), read.get(index));
+        }
+        final List<NotepadDefinition> notepads = new ArrayList<>(lineDefinitions.size());
+        lineDefinitions.forEach(definition -> notepads.add(
+                definition == null ? null : byShortCode.get(definition.shortCode())));
+        return notepads;
+    }
+
+    private static List<TemplateProblem> ordered(final List<TemplateProblem> problems) {
+        final List<TemplateProblem> ordered = new ArrayList<>(problems);
+        ordered.sort(PROBLEM_ORDER);
+        return List.copyOf(ordered);
     }
 }
