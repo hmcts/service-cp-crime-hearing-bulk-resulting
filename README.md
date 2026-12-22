@@ -47,9 +47,18 @@ The hearing date may be any date, past or future: there is no date-range restric
 | `SERVER_SERVLET_CONTEXT_PATH` | `/bulkresulting` | Context path |
 | `BULK_MAX_BATCH_SIZE` | `100` | Published by `GET /config` |
 | `BULK_SUBMIT_ENABLED` | `false` | `true` or `false` only. `false`: the UI stub answers `POST /batches`; `true`: the submit checks and takes hearings. The local compose stack sets it `true` |
+| `BULK_SUBMIT_TAKE_LOCK_TIMEOUT`, `BULK_SUBMIT_TAKE_STATEMENT_TIMEOUT`, `BULK_SUBMIT_TAKE_IDLE_TIMEOUT` | `2s`, `5s`, `5s` | The take's PostgreSQL `lock_timeout`, `statement_timeout` and `idle_in_transaction_session_timeout`; past one the submit answers 503 and writes nothing |
+| `BULK_SUBMIT_READS_STATEMENT_TIMEOUT`, `BULK_SUBMIT_READS_IDLE_TIMEOUT` | `5s`, `5s` | The batch reads' (and the replay read's) `statement_timeout` and `idle_in_transaction_session_timeout`; past one the read answers 503 |
 | `BULK_TEMPLATE_VALIDATION_MODE` | `enforce` | `enforce`, `log-only` or `off`: how the submit's template consistency checks act (any other value stops start-up); `AECB` and the bulk guards refuse in every mode |
 | `BULK_LISTING_MAX_RESULTS` | `4000` | Listing result count that is refused as too broad |
 | `CP_CONNECT_TIMEOUT`, `CP_READ_TIMEOUT`, `CP_MAX_ATTEMPTS`, `CP_PARALLELISM` | `2s`, `30s`, `3`, `10` | Common Platform client settings |
+
+Every environment runs the template checks in `enforce` unless it says otherwise. An environment that
+must accept templates the checks would refuse (for example while a false refusal is investigated) sets
+`BULK_TEMPLATE_VALIDATION_MODE=log-only` (Spring property `bulkresulting.template-validation.mode`) in
+its deployment configuration, where `BULK_SUBMIT_ENABLED` is set; no code change or rebuild is needed,
+and the mode is logged at start-up and recorded on every batch. In `log-only` each difference is logged
+without values and counted in `bulk_template_check_failures`; `AECB` and the bulk guards still refuse.
 
 Authorisation uses `cp-auth-rules-filter` with the rules in `src/main/resources/acl/`. Search,
 config and batch submission need the "Bulk resulting for Enforcement" permission, held through the
