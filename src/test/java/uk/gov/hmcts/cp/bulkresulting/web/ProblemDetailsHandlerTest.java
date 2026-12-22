@@ -2,12 +2,17 @@ package uk.gov.hmcts.cp.bulkresulting.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.InstanceOfAssertFactories.list;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
+import jakarta.validation.ConstraintViolationException;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -17,12 +22,17 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.MethodParameter;
+import org.springframework.http.HttpInputMessage;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.validation.BeanPropertyBindingResult;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import tools.jackson.databind.json.JsonMapper;
 import uk.gov.hmcts.cp.bulkresulting.openapi.api.BatchesApi;
+import uk.gov.hmcts.cp.bulkresulting.openapi.model.BatchSubmission;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.BulkIdReusedProblem;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.CodedProblem;
 import uk.gov.hmcts.cp.bulkresulting.openapi.model.HearingCheckProblem;
@@ -35,6 +45,7 @@ import uk.gov.hmcts.cp.bulkresulting.search.TooManyResultsException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchNotFoundException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchSubmissionService;
 import uk.gov.hmcts.cp.bulkresulting.submit.BulkIdReusedException;
 import uk.gov.hmcts.cp.bulkresulting.submit.HearingCheckRefusedException;
 import uk.gov.hmcts.cp.bulkresulting.submit.NoHearingsTakenException;
@@ -257,6 +268,67 @@ class ProblemDetailsHandlerTest {
                     .getCode()).isEqualTo("BATCH_NOT_FOUND");
             assertThat(asVariant(handler.invalidCaller(new InvalidCallerException("bad")), CodedProblem.class, 401)
                     .getCode()).isEqualTo("UNAUTHENTICATED");
+        }
+    }
+
+    @Nested
+    @DisplayName("A request-step refusal of POST /batches reaches the submit observer once (003 plan, Logging)")
+    class RequestStepRefusals {
+
+        private final BatchSubmissionService submissions = mock(BatchSubmissionService.class);
+        private final ProblemDetailsHandler reporting = new ProblemDetailsHandler(submissions);
+
+        private MockHttpServletRequest submit() {
+            final MockHttpServletRequest request = new MockHttpServletRequest("POST", "/bulkresulting/batches");
+            request.setContextPath("/bulkresulting");
+            return request;
+        }
+
+        @Test
+        void an_unreadable_submit_body_should_be_reported_with_no_hearing_requested() {
+            final ProblemDetail problem = reporting.unreadableBody(
+                    new HttpMessageNotReadableException("bad", mock(HttpInputMessage.class)), submit());
+
+            assertThat(problem.getStatus()).isEqualTo(400);
+            assertThat(problem.getProperties()).containsEntry("code", "INVALID_REQUEST");
+            verify(submissions).requestRefused(0);
+        }
+
+        @Test
+        void a_submit_body_failing_bean_validation_should_be_reported_with_its_hearing_count() throws Exception {
+            final BatchSubmission body = new BatchSubmission().hearingIds(List.of(UUID.randomUUID(),
+                    UUID.randomUUID(), UUID.randomUUID()));
+            final MethodParameter parameter = new MethodParameter(BatchesApi.class.getMethod("submitBatch",
+                    String.class, BatchSubmission.class, String.class), 1);
+
+            reporting.unreadableBody(new MethodArgumentNotValidException(parameter,
+                    new BeanPropertyBindingResult(body, "batchSubmission")), submit());
+
+            verify(submissions).requestRefused(3);
+        }
+
+        @Test
+        void a_bad_parameter_of_a_submit_should_be_reported_once() {
+            final ProblemDetail problem = reporting.badParameter(
+                    new ConstraintViolationException("bad", Set.of()), submit());
+
+            assertThat(problem.getProperties()).containsEntry("code", "INVALID_REQUEST");
+            verify(submissions).requestRefused(0);
+        }
+
+        @Test
+        void a_refusal_of_another_route_should_not_be_reported() throws Exception {
+            final MethodParameter bulkId = new MethodParameter(BatchesApi.class.getMethod("getBatch", String.class,
+                    UUID.class, String.class), 1);
+
+            reporting.badParameter(new MethodArgumentTypeMismatchException("not-a-uuid", UUID.class, "bulkId",
+                    bulkId, new IllegalArgumentException("bad")), new MockHttpServletRequest("GET", "/batches/x"));
+            reporting.unreadableBody(new HttpMessageNotReadableException("bad", mock(HttpInputMessage.class)),
+                    new MockHttpServletRequest("POST", "/hearings"));
+            reporting.badParameter(new ConstraintViolationException("bad", Set.of()),
+                    new MockHttpServletRequest("GET", "/batches"));
+
+            verify(submissions, never()).requestRefused(anyInt());
         }
     }
 }

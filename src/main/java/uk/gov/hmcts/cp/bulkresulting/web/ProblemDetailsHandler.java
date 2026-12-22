@@ -5,6 +5,7 @@ import jakarta.validation.ConstraintViolationException;
 import java.net.URI;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -22,13 +23,17 @@ import uk.gov.hmcts.cp.bulkresulting.search.BusinessTypeNotAllowedException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidCallerException;
 import uk.gov.hmcts.cp.bulkresulting.search.InvalidFilterException;
 import uk.gov.hmcts.cp.bulkresulting.search.TooManyResultsException;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchNotFoundException;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchStoreUnavailableException;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchSubmissionService;
 import uk.gov.hmcts.cp.bulkresulting.submit.BulkIdReusedException;
 import uk.gov.hmcts.cp.bulkresulting.submit.HearingCheckRefusedException;
 import uk.gov.hmcts.cp.bulkresulting.submit.NoHearingsTakenException;
 import uk.gov.hmcts.cp.bulkresulting.submit.SubmitRequestRefusedException;
+import uk.gov.hmcts.cp.bulkresulting.submit.SubmitResult;
+import uk.gov.hmcts.cp.bulkresulting.submit.Submission;
 import uk.gov.hmcts.cp.bulkresulting.submit.SubmitterProfileException;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateRefusedException;
 
@@ -44,6 +49,28 @@ public class ProblemDetailsHandler {
     private static final String HEARING_IDS = "hearingIds";
     private static final String INVALID_REQUEST = "INVALID_REQUEST";
     private static final String POST = "POST";
+
+    private final BatchSubmissionService submissions;
+
+    /** Creates the handler with no submit to tell of request-step refusals. */
+    public ProblemDetailsHandler() {
+        this(new BatchSubmissionService() {
+            @Override
+            public SubmitResult.Accepted submit(final CallerContext caller, final Submission submission) {
+                throw new UnsupportedOperationException("The problem handler never submits");
+            }
+        });
+    }
+
+    /**
+     * Creates the handler.
+     *
+     * @param submissions the submit, told once of each {@code POST /batches} refused at the request step
+     */
+    @Autowired
+    public ProblemDetailsHandler(final BatchSubmissionService submissions) {
+        this.submissions = submissions;
+    }
 
     /**
      * A filter the service refuses.
@@ -98,7 +125,7 @@ public class ProblemDetailsHandler {
      * @return 400 {@code INVALID_REQUEST}
      */
     @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentNotValidException.class})
-    public ProblemDetail unreadableBody(final Exception exception) {
+    public ProblemDetail unreadableBody(final Exception exception, final HttpServletRequest request) {
         return invalidRequest("The request body is missing, unreadable or not in the contract's schema");
     }
 

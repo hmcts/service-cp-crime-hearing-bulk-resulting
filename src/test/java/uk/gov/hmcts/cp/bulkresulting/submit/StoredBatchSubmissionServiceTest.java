@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.submit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
@@ -19,6 +20,7 @@ import static uk.gov.hmcts.cp.bulkresulting.submit.SubmissionFixtures.DAY;
 import static uk.gov.hmcts.cp.bulkresulting.submit.SubmissionFixtures.submission;
 import static uk.gov.hmcts.cp.bulkresulting.submit.SubmissionFixtures.wdn;
 
+import ch.qos.logback.classic.Level;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -44,6 +46,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.CourtCentres;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.Hearings;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitObserver;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitterProfiles;
+import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateCheck;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateChecker;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateProblem;
@@ -1030,6 +1033,58 @@ class StoredBatchSubmissionServiceTest {
             final SubmitSummary summary = told();
             assertThat(summary).isEqualTo(new SubmitSummary("INVALID_REQUEST", null, null, null, null, 2, 0, 0,
                     Map.of(), summary.elapsed()));
+        }
+
+        @Test
+        void a_bulk_id_replayed_after_a_lost_take_should_be_reported_as_the_stored_batch_ref_alone() {
+            final UUID bulkId = UUID.randomUUID();
+            final Submission submission = submission(bulkId, List.of(H1));
+            final UUID storedRef = UUID.fromString("bbbbbbbb-0000-4000-8000-0000000000fe");
+            when(store.find(bulkId)).thenReturn(Optional.empty()).thenReturn(Optional.of(new RecordedBatch(
+                    USER, RequestFingerprint.compute(submission), new SubmitResult.Accepted(bulkId, 1, List.of()),
+                    storedRef)));
+            when(profiles.profile(CALLER)).thenReturn(CLERK);
+            hearingsFound();
+            when(store.take(any())).thenReturn(Optional.empty());
+
+            service.submit(CALLER, submission);
+
+            final SubmitSummary summary = told();
+            assertThat(summary.bulkId()).as("the bulkId this request decided is cleared by the stored batch_ref")
+                    .isNull();
+            assertThat(summary.batchRef()).isEqualTo(storedRef);
+        }
+
+        @Test
+        void an_observer_failing_after_an_accepted_take_should_be_logged_as_a_warning_naming_only_its_class() {
+            final UUID bulkId = readyToSubmit();
+            when(store.take(any())).thenReturn(Optional.of(new SubmitResult.Accepted(bulkId, 1, List.of())));
+            doThrow(new IllegalStateException("synthetic observer detail")).when(observer).submitFinished(any());
+
+            try (CapturedLogs.Capture logs = CapturedLogs.capture()) {
+                service.submit(CALLER, submission(bulkId, List.of(H1)));
+
+                assertThat(logs.quietEvents()).filteredOn(event -> event.getLevel() == Level.WARN).singleElement()
+                        .satisfies(event -> {
+                            assertThat(event.getFormattedMessage()).contains(IllegalStateException.class.getName())
+                                    .doesNotContain("synthetic observer detail", bulkId.toString());
+                            assertThat(event.getThrowableProxy()).isNull();
+                        });
+            }
+        }
+
+        @Test
+        void an_observer_failing_on_a_request_refused_before_the_submit_should_be_logged_and_not_passed_on() {
+            doThrow(new IllegalStateException("synthetic observer detail")).when(observer).submitFinished(any());
+
+            try (CapturedLogs.Capture logs = CapturedLogs.capture()) {
+                assertThatCode(() -> service.requestRefused(1)).doesNotThrowAnyException();
+
+                assertThat(logs.quietEvents()).filteredOn(event -> event.getLevel() == Level.WARN).singleElement()
+                        .satisfies(event -> assertThat(event.getFormattedMessage())
+                                .contains(IllegalStateException.class.getName())
+                                .doesNotContain("synthetic observer detail"));
+            }
         }
     }
 }
