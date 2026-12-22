@@ -934,6 +934,13 @@ reads' `statement_timeout` (no bound in spec, plan or data model), for the phase
   gives line 0.9925, branch 0.9514. No feature code changed. `BULK_SUBMIT_ENABLED` defaults to
   `false` in `application.yaml` (only the local compose `app` sets it true). The support reads keep
   no `statement_timeout`: spec, plan and data model name none, so none is added
+  Gate round 1 remediation (tests only, no production code changed): `eae6626` pins the notepad
+  read's checks on `fixedList` and `childResultCodes` (an array of strings), on `durationSequence`
+  (one to nine digits) and a JSON null bound read as none; `cd9433f` pins the mapper's
+  INVALID_REQUEST for a submit with no `bulkId`, `courtCentreId` or `hearingDate`. Each pins
+  behaviour already built, so each passed on its first run. Full build on `e070a92`
+  (`./gradlew build -Dtest.noFailFast=true`): exit 0; 2,387 tests, 0 failed, 0 skipped; the JaCoCo
+  report regenerated on that commit gives line 0.9932, branch 0.9551
 
 ## Dependencies and execution order
 
