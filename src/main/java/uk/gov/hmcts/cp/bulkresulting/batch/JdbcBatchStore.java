@@ -8,8 +8,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.TransactionDefinition;
@@ -46,8 +48,11 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
  *     <li>The counts are set; with nothing taken the batch is REFUSED.</li>
  * </ol>
  *
- * <p>Not built in this slice: the read back after an uncertain commit (003 plan); any store failure
- * is 503 and writes nothing that the transaction did not commit.</p>
+ * <p>Any store failure before the take's {@code COMMIT} is sent is 503 and writes nothing. A failure
+ * after it is sent and before it is acknowledged leaves the outcome uncertain: the batch is then read
+ * back by its {@code bulkId} on a fresh connection and the take answers as a replay would (003 plan,
+ * Uncertain commit; {@link #take}). Only when that read fails too may a 503 have recorded the batch; a
+ * resend with the same {@code bulkId} then settles it as a replay.</p>
  *
  * <p>It also serves the support reads (003 FR-026 to FR-028, {@link BatchRecords}): read-only, with
  * {@code days} judged against the database's clock; the values are returned as stored, for the web
@@ -300,8 +305,14 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
         }
     }
 
+    /**
+     * Takes the hearings. Should the store fail once the take's work is done and its {@code COMMIT} sent
+     * (the commit not acknowledged), the batch is read back by its {@code bulkId} on a fresh connection
+     * (003 plan, Uncertain commit; {@link #readBack}).
+     */
     @Override
     public Optional<SubmitResult> take(final NewBatch batch) {
+        final AtomicBoolean commitSent = new AtomicBoolean();
         try {
             return transactions.execute(status -> {
                 bound();
@@ -316,11 +327,50 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
                     }
                 });
                 hooks.beforeCommit();
+                commitSent.set(true);
                 return result;
             });
         } catch (final DataAccessException | TransactionException failure) {
+            if (commitSent.get()) {
+                return readBack(batch, failure);
+            }
             throw new BatchStoreUnavailableException("The batch store could not take the hearings", failure);
         }
+    }
+
+    /**
+     * Settles a take whose {@code COMMIT} was sent but not acknowledged, by reading the batch back by its
+     * {@code bulkId} on a fresh connection (003 plan, Uncertain commit):
+     * <ul>
+     *     <li>found, kept by this take (the same submitter, fingerprint and telemetry reference): its
+     *     recorded answer, 202 or 409 {@code NO_HEARINGS_TAKEN}, exactly as a replay;</li>
+     *     <li>found, kept by another submit with this {@code bulkId} that committed in between: empty, as
+     *     a take that lost to a commit, so the caller replays it ({@code BULK_ID_REUSED} for another
+     *     submitter or other content);</li>
+     *     <li>not found: 503, nothing was written;</li>
+     *     <li>the read failing too: 503; the batch may have been recorded, and a resend with the same
+     *     {@code bulkId} settles it as a replay.</li>
+     * </ul>
+     */
+    private Optional<SubmitResult> readBack(final NewBatch batch, final RuntimeException uncertain) {
+        final Optional<RecordedBatch> found;
+        try {
+            hooks.beforeReadBack();
+            found = find(batch.submission().bulkId());
+        } catch (final BatchStoreUnavailableException | DataAccessException unread) {
+            final BatchStoreUnavailableException unavailable = new BatchStoreUnavailableException(
+                    "The take's commit was not acknowledged and the batch could not be read back", uncertain);
+            unavailable.addSuppressed(unread);
+            throw unavailable;
+        }
+        final RecordedBatch recorded = found.orElseThrow(() -> new BatchStoreUnavailableException(
+                "The take's commit was not acknowledged and no batch is kept under its bulkId", uncertain));
+        return keptBy(recorded, batch) ? Optional.of(recorded.answer()) : Optional.empty();
+    }
+
+    private static boolean keptBy(final RecordedBatch recorded, final NewBatch batch) {
+        return recorded.createdBy().equals(batch.createdBy()) && recorded.requestHash().equals(batch.requestHash())
+                && Objects.equals(recorded.batchRef(), batch.batchRef());
     }
 
     private void bound() {
