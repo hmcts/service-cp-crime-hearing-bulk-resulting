@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -10,6 +11,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -17,6 +19,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
@@ -35,6 +38,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -310,6 +314,65 @@ class BatchTakeConcurrencyIT {
                         SELECT status || ':' || COALESCE(taken_by_bulk_id::text, '-') FROM bulk_resulting_hearing
                         WHERE bulk_id = :b AND hearing_id = :h""")
                 .param("b", bulkId).param("h", hearingId).query(String.class).list();
+    }
+
+    /** A take of another instance, its {@code INSERT} of the batch waiting on a conflicting {@code bulk_id}. */
+    private boolean aTakeWaitsOnTheBulkId() {
+        return side.sql("""
+                        SELECT count(*) FROM pg_stat_activity
+                        WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO bulk_resulting (%'""")
+                .query(Integer.class).single() == 1;
+    }
+
+    /**
+     * A take whose {@code COMMIT} reaches the server and waits there, on an advisory lock this fixture
+     * holds, past the take's 1 s socket timeout: the store sees the acknowledgement lost and reads the
+     * batch back before the commit lands, which it does once {@link #land()} lets the lock go. A deferred
+     * constraint trigger on {@code bulk_resulting}, dropped again on close, takes the lock at commit.
+     */
+    private final class LateCommit implements AutoCloseable {
+
+        private final SingleConnectionDataSource holderSource = new SingleConnectionDataSource(
+                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword(), true);
+        private final JdbcClient holder = JdbcClient.create(holderSource);
+
+        LateCommit() {
+            side.sql("""
+                    CREATE OR REPLACE FUNCTION late_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                        PERFORM pg_advisory_xact_lock(4242);
+                        RETURN NULL;
+                    END $$""").update();
+            side.sql("""
+                    CREATE CONSTRAINT TRIGGER late_commit AFTER INSERT ON bulk_resulting
+                    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION late_commit()""").update();
+            holder.sql("SELECT pg_advisory_lock(4242)").query((rs, rowNum) -> rowNum).list();
+        }
+
+        /** The store whose take's {@code COMMIT} waits for {@link #land()}: socket timeout 1 s, take bounds 10 s. */
+        JdbcBatchStore store() {
+            final DriverManagerDataSource late = new DriverManagerDataSource(POSTGRES.getJdbcUrl(),
+                    POSTGRES.getUsername(), POSTGRES.getPassword());
+            final Properties properties = new Properties();
+            properties.setProperty("socketTimeout", "1");
+            late.setConnectionProperties(properties);
+            return new JdbcBatchStore(JdbcClient.create(late),
+                    new TransactionTemplate(new DataSourceTransactionManager(late)),
+                    new JdbcBatchStore.Timeouts("10s", "10s", "10s"), new JdbcBatchStore.ReadTimeouts("5s", "5s"),
+                    JdbcBatchStore.Hooks.NONE);
+        }
+
+        /** Lets the waiting {@code COMMIT} complete. */
+        void land() {
+            holder.sql("SELECT pg_advisory_unlock(4242)").query((rs, rowNum) -> rowNum).list();
+        }
+
+        @Override
+        public void close() {
+            holderSource.destroy();
+            side.sql("DROP TRIGGER IF EXISTS late_commit ON bulk_resulting").update();
+            side.sql("DROP FUNCTION IF EXISTS late_commit()").update();
+        }
     }
 
     private static DataAccessResourceFailureException lost() {
@@ -591,6 +654,49 @@ class BatchTakeConcurrencyIT {
             assertThat(first).isInstanceOf(BatchStoreUnavailableException.class);
             assertThat(resend).isEqualTo(new SubmitResult.Accepted(bulkId, 2, List.of()));
             assertThat(batches(bulkId)).isOne();
+        }
+
+        @Test
+        @DisplayName("Read back before the unacknowledged COMMIT lands: 503, and a resend once it lands replays the 202")
+        void a_read_back_before_the_commit_lands_should_be_unavailable_and_a_resend_after_it_should_replay() {
+            final UUID bulkId = UUID.randomUUID();
+            try (LateCommit late = new LateCommit()) {
+                final Object first = answer(() -> service(late.store(), List.of(H1, H2))
+                        .submit(caller(USER), submission(bulkId, List.of(H1, H2))));
+                assertThat(batches(bulkId)).isZero();
+                late.land();
+                await().atMost(Duration.ofSeconds(10)).until(() -> batches(bulkId) == 1);
+
+                final Object resend = answer(() -> service(store("2s", faults), List.of(H1, H2))
+                        .submit(caller(USER), submission(bulkId, List.of(H1, H2))));
+
+                assertThat(resend).isEqualTo(new SubmitResult.Accepted(bulkId, 2, List.of()));
+                assertThat(batches(bulkId)).isOne();
+                assertThat(rows(bulkId)).isEqualTo(2);
+                assertThat(first).isInstanceOfSatisfying(BatchStoreUnavailableException.class,
+                        unavailable -> assertThat(unavailable.getMessage()).contains("may still be recorded"));
+            }
+        }
+
+        @Test
+        @DisplayName("Resend while the unacknowledged COMMIT is still in flight: it waits on the bulkId, then replays")
+        void a_resend_while_the_commit_is_in_flight_should_wait_on_the_bulk_id_and_replay() throws Exception {
+            final UUID bulkId = UUID.randomUUID();
+            try (LateCommit late = new LateCommit()) {
+                final Object first = answer(() -> service(late.store(), List.of(H1, H2))
+                        .submit(caller(USER), submission(bulkId, List.of(H1, H2))));
+                final StoredBatchSubmissionService another = service(store("5s", faults), List.of(H1, H2));
+                final Future<Object> resend = executor.submit(() -> answer(() -> another.submit(caller(USER),
+                        submission(bulkId, List.of(H1, H2)))));
+                await().atMost(Duration.ofSeconds(10)).until(BatchTakeConcurrencyIT.this::aTakeWaitsOnTheBulkId);
+                late.land();
+
+                assertThat(resend.get(10, TimeUnit.SECONDS)).isEqualTo(new SubmitResult.Accepted(bulkId, 2, List.of()));
+                assertThat(batches(bulkId)).isOne();
+                assertThat(rows(bulkId)).isEqualTo(2);
+                assertThat(first).isInstanceOfSatisfying(BatchStoreUnavailableException.class,
+                        unavailable -> assertThat(unavailable.getMessage()).contains("may still be recorded"));
+            }
         }
 
         @Test
