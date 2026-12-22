@@ -30,4 +30,19 @@ public class JdbcDraftOwners implements DraftOwners {
                 .query(Integer.class)
                 .optional();
     }
+
+    @Override
+    public boolean namesBatchAt(final UUID hearingId, final LocalDate day, final UUID bulkId, final int version) {
+        return jdbcClient.sql("""
+                        SELECT bulk_id = :bulkId AND version_written = :version FROM bulk_draft_owner
+                        WHERE hearing_id = :hearingId AND hearing_day = :day
+                        FOR SHARE""")
+                .param("bulkId", bulkId)
+                .param("version", version)
+                .param("hearingId", hearingId)
+                .param("day", day)
+                .query(Boolean.class)
+                .optional()
+                .orElse(false);
+    }
 }

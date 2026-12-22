@@ -57,15 +57,16 @@ public class PipelineConfiguration {
      * @param pipeline           the pipeline settings
      * @param inflight           the in-flight cap
      * @param observer           the pipeline's hook
+     * @param draftOwners        the draft-ownership record a resumed attempt's claim checks
      * @return the store behind the rows port
      */
     @Bean
     public HearingRows hearingRows(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager,
                                    final PipelineProperties pipeline, final InflightProperties inflight,
-                                   final PipelineObserver observer) {
+                                   final PipelineObserver observer, final DraftOwners draftOwners) {
         return new JdbcHearingRows(jdbcClient, new TransactionTemplate(transactionManager),
                 new JdbcHearingRows.Settings(pipeline.claim(), pipeline.processingDeadline(), pipeline.backoffBudget(),
-                        pipeline.writeReserve(), pipeline.idleLimit(), inflight.maxHearings()), observer);
+                        pipeline.writeReserve(), pipeline.idleLimit(), inflight.maxHearings()), observer, draftOwners);
     }
 
     /**

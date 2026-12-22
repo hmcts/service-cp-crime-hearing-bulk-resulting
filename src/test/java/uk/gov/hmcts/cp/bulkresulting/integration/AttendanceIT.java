@@ -23,11 +23,15 @@ import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.shareId;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -81,6 +85,9 @@ class AttendanceIT {
 
     @Autowired
     private HearingRows rows;
+
+    @Autowired
+    private DataSource dataSource;
 
     @BeforeAll
     static void startWireMock() {
@@ -513,7 +520,8 @@ class AttendanceIT {
             "DRAFT_SAVED, the version read",
             "DRAFT_SAVED, a later version",
             "ATTENDANCE_SENT, none",
-            "ATTENDANCE_SENT, another batch"
+            "ATTENDANCE_SENT, another batch",
+            "DRAFT_SAVED, no version read"
         })
         void a_record_not_naming_this_batch_at_the_saved_version_should_be_draft_in_progress_with_nothing_sent(
                 final String step, final String record) {
@@ -525,6 +533,11 @@ class AttendanceIT {
                 case "another batch" -> owner(hearing, OTHER_BATCH, VERSION_READ + 1);
                 case "the version read" -> owner(hearing, BULK, VERSION_READ);
                 case "a later version" -> owner(hearing, BULK, VERSION_READ + 2);
+                case "no version read" -> {
+                    owner(hearing, BULK, VERSION_READ + 1);
+                    jdbc.sql("UPDATE bulk_resulting_hearing SET version_read = NULL WHERE hearing_id = :h")
+                            .param("h", hearing).update();
+                }
                 default -> {
                     // No record.
                 }
@@ -549,6 +562,37 @@ class AttendanceIT {
                     + "WHERE bulk_id = :b").param("b", BULK).query(String.class).single()).as("rolled up")
                     .isEqualTo("FAILED:1:0");
             assertThat(ownerOf(hearing)).as("nothing written to the record").isEqualTo(before);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {
+            "SELECT bulk_id FROM bulk_resulting FOR SHARE",
+            "SELECT token_id FROM bulk_inflight WHERE token_id = 1 FOR UPDATE"
+        })
+        void a_busy_batch_or_slot_should_leave_the_row_as_it_was_for_a_later_poll(final String lock) throws SQLException {
+            final UUID hearing = UUID.randomUUID();
+            PipelineRows.batch(jdbc, "NOT_PRESENT");
+            resumed(hearing, "DRAFT_SAVED", D1);
+            holdSlot(hearing);
+            final Map<String, Object> before = PipelineRows.read(jdbc, hearing);
+
+            try (Connection other = dataSource.getConnection()) {
+                other.setAutoCommit(false);
+                try (Statement statement = other.createStatement()) {
+                    statement.execute(lock);
+                    poller.poll();
+                } finally {
+                    other.rollback();
+                }
+            }
+
+            assertThat(WIREMOCK.findAll(postRequestedFor(urlPathMatching(COMMAND + ".*")))).isEmpty();
+            assertThat(PipelineRows.read(jdbc, hearing)).as("nothing written").isEqualTo(before);
+
+            poller.poll();
+
+            assertThat(PipelineRows.read(jdbc, hearing)).as("moved once the lock is gone")
+                    .containsEntry("status", "DRAFT_IN_PROGRESS");
         }
 
         @Test
