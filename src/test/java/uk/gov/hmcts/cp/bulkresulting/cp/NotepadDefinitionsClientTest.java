@@ -1045,12 +1045,40 @@ class NotepadDefinitionsClientTest {
             "{\"promptChoices\": [{\"code\": \"P\", \"children\": [{\"label\": \"Months\", \"maxValue\": true}]}]}",
             "{\"childResultDefinitions\": {}}", "{\"childResultDefinitions\": [\"x\"]}",
             "{\"childResultDefinitions\": [{\"ruleType\": \"optional\"}]}",
-            "{\"childResultDefinitions\": [{\"code\": \" \", \"ruleType\": \"optional\"}]}"})
+            "{\"childResultDefinitions\": [{\"code\": \" \", \"ruleType\": \"optional\"}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"fixedList\": {}}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"fixedList\": [1]}]}",
+            "{\"childResultDefinitions\": [{\"code\": \"C\", \"ruleType\": \"optional\", \"childResultCodes\": \"x\"}]}",
+            "{\"childResultDefinitions\": [{\"code\": \"C\", \"ruleType\": \"optional\", \"childResultCodes\": [2]}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"durationSequence\": \"two\"}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"durationSequence\": 1.5}]}"})
         void an_answer_failing_the_response_checks_should_fail(final String body) {
             answer(okJson(body.startsWith("{") && !body.contains("resultDefinitionId")
                     ? "{\"resultDefinitionId\": \"" + PARENT + "\", " + body.substring(1) : body));
 
             assertFailure(CpDependencyException.Kind.BAD_RESPONSE);
+        }
+
+        @Test
+        void bounds_a_duration_sequence_and_lists_sent_as_json_null_should_be_read_as_none() {
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
+                    + ROOM_PROMPT + "\", \"promptRef\": \"HCROOM\", \"type\": \"INT\", \"minLength\": null,"
+                    + " \"maxLength\": null, \"minValue\": null, \"maxValue\": null, \"durationSequence\": null,"
+                    + " \"fixedList\": null}], \"childResultDefinitions\": [{\"code\": \"" + CHILD
+                    + "\", \"ruleType\": \"optional\", \"childResultCodes\": null}]}"));
+
+            final NotepadDefinition definition = submitRead();
+
+            assertThat(definition.promptChoices()).singleElement().satisfies(choice -> {
+                assertThat(choice.minLength()).isNull();
+                assertThat(choice.maxLength()).isNull();
+                assertThat(choice.minValue()).isNull();
+                assertThat(choice.maxValue()).isNull();
+                assertThat(choice.durationSequence()).isNull();
+                assertThat(choice.fixedList()).isEmpty();
+            });
+            assertThat(definition.childResultDefinitions()).singleElement()
+                    .satisfies(child -> assertThat(child.childResultCodes()).isEmpty());
         }
 
         @ParameterizedTest
