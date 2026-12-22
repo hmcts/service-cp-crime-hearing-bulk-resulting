@@ -1,0 +1,21 @@
+{
+  "originalText": "WDN",
+  "resultDefinitionId": "dddddddd-dddd-4ddd-8ddd-000000000001",
+  "shortCode": "WDN",
+  "label": "Enforcement warrant withdrawn",
+  "category": "F",
+  "nonStandaloneAncillaryResult": false,
+  "promptChoices": [
+    {
+      "code": "eeeeeeee-eeee-4eee-8eee-000000000001",
+      "promptRef": "reasonForWithdrawal",
+      "label": "Reason for withdrawing warrant",
+      "type": "TXT",
+      "required": true,
+      "hidden": false,
+      "minLength": "1",
+      "maxLength": "4000"
+    }
+  ],
+  "childResultDefinitions": []
+}

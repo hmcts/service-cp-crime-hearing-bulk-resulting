@@ -859,9 +859,33 @@ reads' `statement_timeout` (no bound in spec, plan or data model), for the phase
 
 ## Phase 9: Polish
 
-- [ ] T035 [P] Synthetic stubs under `docker/wiremock/mappings/` for the quickstart: organisation
+- [x] T035 [P] Synthetic stubs under `docker/wiremock/mappings/` for the quickstart: organisation
   unit, `get.hearing` with court centre and hearing days, listing per bulk type, result definitions
-  and the WDN notepad answer for 2026-12-01; run `quickstart.md` against `docker compose`
+  and the WDN notepad answer for 2026-12-01; run `quickstart.md` against `docker compose`.
+  Landed: `{test}/integration/QuickstartIT.java` runs the quickstart against the committed stubs alone
+  (no stub added by the test), submit on, mode `enforce`: the changed label (400 `TEMPLATE_INVALID`,
+  `0 LINE_FIELD resultLabel`), `AECB` (400 `AECB_NOT_SUPPORTED`), 2027-01-15 (400
+  `HEARING_NOT_ON_DATE`, both ids) and an id the stubs do not hold (400 `HEARING_NOT_FOUND`) storing
+  nothing; then accepted (202, `takenCount` 2) and replayed (the same 202), the batch read
+  (`IN_PROGRESS`, `IN_PERSON`, `enforce`, `["WDN"]`, two `PENDING` rows with case ids and no `step`, no
+  name or prompt value), the list, the search hiding both hearings, `NO_HEARINGS_TAKEN` and its replay,
+  the `REFUSED` batch with two `NOT_TAKEN` rows naming the first, and `BULK_ID_REUSED` leaving the
+  first batch's read unchanged. Red (`./gradlew checkstyleTest pmdTest test --tests '*QuickstartIT'
+  -Dtest.noFailFast=true`, Checkstyle and PMD clean): 2 tests, 2 failed, each on an assertion
+  (`expected: 400` and `expected: 202`, each answer 502 `DEPENDENCY_FAILED` from usersgroups: no
+  profile stub) (`48fc6a8`). Built: mappings and bodies for the submitter's profile (read 1, only for
+  the quickstart's `CJSCPPUID`), the organisation unit of `11111111-…` (OU code `B99ZZ99`, read 2),
+  `get.hearing` for hearings 1 and 2 (that court, 2026-12-01, their cases and defendants by id only,
+  read 3), the WDN result definition by id on 2026-12-01 (read 6) and its notepad definition for that
+  date (read 7); listing (read 5) and the bulk business types (read 4) are 002's stubs, unchanged. The
+  compose `app` service sets `BULK_SUBMIT_ENABLED: "true"` (local only; the service's default stays
+  false). Green (same command): exit 0; 2 tests, 0 failed. Every suite loading `docker/wiremock`
+  (`./gradlew test --tests` `BatchSubmitIT`, `SubmitLogPrivacyIT`, `TemplateChecksIT`, `HearingSearchIT`,
+  `SearchLabelIT`, `SearchDraftIT`, `BatchReadsIT`, `ConfigIT`, `AttendanceIT`, `OutcomeEventsIT`,
+  `QuickstartIT`): exit 0; 311 tests, 0 failed. The quickstart script itself, run with `curl` against
+  the service jar on those stubs in the WireMock image and a `postgres:15` container (the compose
+  stack's images and settings, on other host ports because another stack held 5432), answered every
+  line as documented
 - [ ] T036 Docs: `submit/package-info.java`, `template/package-info.java` and `BatchesController`
   javadoc say FR-007 to FR-018 and the reads are built, so `bulkresulting.submit.enabled`
   (`BULK_SUBMIT_ENABLED`) may be set true once this branch is on `main`; plan.md records the

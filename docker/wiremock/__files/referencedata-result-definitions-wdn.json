@@ -1,0 +1,13 @@
+{
+  "resultDefinitions": [
+    {
+      "id": "dddddddd-dddd-4ddd-8ddd-000000000001",
+      "shortCode": "WDN",
+      "label": "Enforcement warrant withdrawn",
+      "level": "O",
+      "category": "F",
+      "financial": "N",
+      "resultDefinitionGroup": "Enforcement,BulkResulting"
+    }
+  ]
+}
