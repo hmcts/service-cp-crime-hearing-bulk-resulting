@@ -12,6 +12,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -67,7 +68,9 @@ public class ProblemDetailsHandler {
     }
 
     /**
-     * A parameter that is missing or of the wrong type.
+     * A parameter that is missing or of the wrong type: a malformed path variable (the {@code bulkId} of
+     * {@code GET /batches/{bulkId}}) is {@code INVALID_REQUEST}, a query parameter {@code INVALID_FILTER}
+     * (003 FR-026, FR-027).
      *
      * @param exception the failure
      * @return 400
@@ -75,9 +78,16 @@ public class ProblemDetailsHandler {
     @ExceptionHandler({MissingServletRequestParameterException.class, MethodArgumentTypeMismatchException.class,
         HandlerMethodValidationException.class, ConstraintViolationException.class})
     public ProblemDetail badParameter(final Exception exception, final HttpServletRequest request) {
-        return POST.equals(request.getMethod())
-                ? invalidRequest("The request body is not in the contract's schema")
-                : problem(HttpStatus.BAD_REQUEST, "INVALID_FILTER", "A query parameter is missing or invalid");
+        final ProblemDetail problem;
+        if (POST.equals(request.getMethod())) {
+            problem = invalidRequest("The request body is not in the contract's schema");
+        } else if (exception instanceof MethodArgumentTypeMismatchException mismatch
+                && mismatch.getParameter().hasParameterAnnotation(PathVariable.class)) {
+            problem = invalidRequest("A path variable is not in the contract's format");
+        } else {
+            problem = problem(HttpStatus.BAD_REQUEST, "INVALID_FILTER", "A query parameter is missing or invalid");
+        }
+        return problem;
     }
 
     /**
@@ -196,14 +206,14 @@ public class ProblemDetailsHandler {
     }
 
     /**
-     * No batch has the {@code bulkId} read. Not built yet: the seam answers 501.
+     * No batch has the {@code bulkId} read (003 FR-026).
      *
      * @param exception the failure
-     * @return 501
+     * @return 404 {@code BATCH_NOT_FOUND}
      */
     @ExceptionHandler(BatchNotFoundException.class)
     public ProblemDetail batchNotFound(final BatchNotFoundException exception) {
-        return problem(HttpStatus.NOT_IMPLEMENTED, "NOT_IMPLEMENTED", "Not built yet");
+        return problem(HttpStatus.NOT_FOUND, "BATCH_NOT_FOUND", exception.getMessage());
     }
 
     /**

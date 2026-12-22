@@ -1,5 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.batch;
 
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -44,6 +46,10 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
  *
  * <p>Not built in this slice: the read back after an uncertain commit (003 plan); any store failure
  * is 503 and writes nothing that the transaction did not commit.</p>
+ *
+ * <p>It also serves the support reads (003 FR-026 to FR-028, {@link BatchRecords}): read-only, with
+ * {@code days} judged against the database's clock; the values are returned as stored, for the web
+ * mapper to judge.</p>
  */
 public class JdbcBatchStore implements BatchStore, BatchRecords {
 
@@ -51,6 +57,7 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
     private static final int MAX_PASSES = 5;
     private static final String BULK_ID = "bulkId";
     private static final String HEARING_ID = "hearingId";
+    private static final String STATUS = "status";
     private static final String IN_FLIGHT = "('PENDING', 'IN_PROGRESS', 'UNCONFIRMED')";
     /** PostgreSQL orders uuid by unsigned bytes, which is the order of their lowercase text. */
     private static final Comparator<UUID> POSTGRES_ORDER =
@@ -95,7 +102,7 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
                             "SELECT created_by, request_hash, status FROM bulk_resulting WHERE bulk_id = :bulkId")
                     .param(BULK_ID, bulkId)
                     .query((rs, rowNum) -> new Recorded(rs.getObject("created_by", UUID.class),
-                            rs.getString("request_hash"), rs.getString("status")))
+                            rs.getString("request_hash"), rs.getString(STATUS)))
                     .optional()
                     .map(recorded -> new RecordedBatch(recorded.createdBy(), recorded.requestHash(),
                             answer(bulkId, recorded.status()))));
@@ -124,16 +131,70 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
                 : new SubmitResult.Accepted(bulkId, hearingCount - notTaken.size(), notTaken);
     }
 
-    /** Not built yet: the seam reads nothing. */
+    /**
+     * Reads the batch and its rows in one read-only snapshot. The short codes are taken from the stored
+     * template in the database, so no prompt value is read; the court clerk is not read.
+     */
     @Override
     public Optional<BatchView> batch(final UUID bulkId) {
-        return Optional.empty();
+        try {
+            return readOnly.execute(status -> jdbcClient.sql("""
+                            SELECT bulk_id, COALESCE(batch_ref, bulk_id)::text AS reference, created_at, created_by,
+                                   court_centre_id, hearing_date, status,
+                                   COALESCE(attendance_type, 'NOT_PRESENT') AS attendance_type,
+                                   template_validation_mode,
+                                   ARRAY(SELECT line ->> 'shortCode'
+                                         FROM jsonb_array_elements(template) WITH ORDINALITY AS l(line, n)
+                                         ORDER BY n) AS short_codes,
+                                   hearing_count - not_taken_count AS taken_count, not_taken_count
+                            FROM bulk_resulting WHERE bulk_id = :bulkId""")
+                    .param(BULK_ID, bulkId)
+                    .query((rs, rowNum) -> new BatchView(rs.getObject("bulk_id", UUID.class),
+                            rs.getString("reference"), rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+                            rs.getObject("created_by", UUID.class), rs.getObject("court_centre_id", UUID.class),
+                            rs.getObject("hearing_date", LocalDate.class), rs.getString(STATUS),
+                            rs.getString("attendance_type"), rs.getString("template_validation_mode"),
+                            List.of((String[]) rs.getArray("short_codes").getArray()), rs.getInt("taken_count"),
+                            rs.getInt("not_taken_count"), rows(bulkId)))
+                    .optional());
+        } catch (final DataAccessException | TransactionException failure) {
+            throw new BatchStoreUnavailableException("The batch store could not be read", failure);
+        }
     }
 
-    /** Not built yet: the seam reads nothing. */
+    private List<BatchView.Row> rows(final UUID bulkId) {
+        return jdbcClient.sql("""
+                        SELECT hearing_id, status, case_ids, taken_by_bulk_id, step, failure_code, updated_at
+                        FROM bulk_resulting_hearing WHERE bulk_id = :bulkId ORDER BY hearing_id""")
+                .param(BULK_ID, bulkId)
+                .query((rs, rowNum) -> new BatchView.Row(rs.getObject("hearing_id", UUID.class),
+                        rs.getString(STATUS), List.of((UUID[]) rs.getArray("case_ids").getArray()),
+                        rs.getObject("taken_by_bulk_id", UUID.class), rs.getString("step"),
+                        rs.getString("failure_code"), rs.getObject("updated_at", OffsetDateTime.class).toInstant()))
+                .list();
+    }
+
+    /** Reads the batches at the court created in the {@code days} × 24 hours before the database's now. */
     @Override
     public List<BatchSummaryView> atCourt(final UUID courtCentreId, final int days) {
-        return List.of();
+        try {
+            return readOnly.execute(status -> jdbcClient.sql("""
+                            SELECT bulk_id, COALESCE(batch_ref, bulk_id)::text AS reference, created_at, created_by,
+                                   hearing_date, status, hearing_count - not_taken_count AS taken_count,
+                                   not_taken_count
+                            FROM bulk_resulting
+                            WHERE court_centre_id = :court AND created_at >= now() - make_interval(hours => 24 * :days)
+                            ORDER BY created_at DESC, bulk_id""")
+                    .param("court", courtCentreId)
+                    .param("days", days)
+                    .query((rs, rowNum) -> new BatchSummaryView(rs.getObject("bulk_id", UUID.class),
+                            rs.getString("reference"), rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+                            rs.getObject("created_by", UUID.class), rs.getObject("hearing_date", LocalDate.class),
+                            rs.getString(STATUS), rs.getInt("taken_count"), rs.getInt("not_taken_count")))
+                    .list());
+        } catch (final DataAccessException | TransactionException failure) {
+            throw new BatchStoreUnavailableException("The batch store could not be read", failure);
+        }
     }
 
     @Override

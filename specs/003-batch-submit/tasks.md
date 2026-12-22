@@ -618,10 +618,30 @@ order, no CP call, no defendant data.
   not invoked: batchRecords.atCourt(…)`); `BatchModelMapperTest` 25 of 25 (`expected: IN_PROGRESS but
   was: null`; `Expecting code to raise a throwable.`); `ProblemDetailsHandlerTest` 2 of 8
   (`expected: 404 but was: 501`; `"code"="INVALID_FILTER"` for the path variable); `JdbcBatchStoreTest`
-  1 of 1 (`Expecting code to raise a throwable.`)
-- [ ] T029 [US6] Green: `JdbcBatchStore` implements `BatchRecords` (database clock for `days`);
+  1 of 1 (`Expecting code to raise a throwable.`) (`80070e4`)
+- [x] T029 [US6] Green: `JdbcBatchStore` implements `BatchRecords` (database clock for `days`);
   `BatchReads`; `BatchesController.getBatch`/`listBatches`; `BatchModelMapper` with an explicit
-  failure for an undefined stored value; `ProblemDetailsHandler` codes
+  failure for an undefined stored value; `ProblemDetailsHandler` codes.
+  Built: `JdbcBatchStore.batch` reads the batch and its rows (by hearing id) in one read-only
+  `REPEATABLE READ` snapshot, the short codes taken from the stored template in SQL (no prompt value
+  and no court clerk is read), a null `attendance_type` read as `NOT_PRESENT`, `takenCount` =
+  `hearing_count - not_taken_count`, and the reference `COALESCE(batch_ref, bulk_id)`; `atCourt`
+  lists `created_at >= now() - make_interval(hours => 24 * days)`, newest first, then `bulk_id`; any
+  store failure is `BatchStoreUnavailableException` (503). `BatchReads` answers `BatchNotFoundException`
+  for an unknown id and `InvalidFilterException` for a missing court or `days` outside 1 to 90 (default
+  30) before any read. `BatchModelMapper.toDetail`/`toList` map each row to its variant and refuse a
+  stored value the contract does not define (or a NOT_TAKEN row naming no holder) with a
+  `BatchStoreUnavailableException` naming the reference and the column, so the handler's one ERROR
+  line names those only. `ProblemDetailsHandler`: 404 `BATCH_NOT_FOUND`; a malformed path variable on
+  a read → `INVALID_REQUEST`, a query parameter → `INVALID_FILTER`. `SubmitConfiguration` exposes the
+  store bean as `JdbcBatchStore` (both ports) and adds the `BatchReads` bean (independent of
+  `bulkresulting.submit.enabled`); `CallerIdentityInterceptor` also covers `/batches/*`.
+  `BatchModelMapperTest` gains a null stored batch status (refused). Green (`./gradlew checkstyleMain
+  checkstyleTest pmdMain pmdTest test --tests '*BatchReadsIT' --tests '*BatchReadsTest' --tests
+  '*BatchModelMapperTest' --tests '*ProblemDetailsHandlerTest' --tests '*JdbcBatchStoreTest' --tests
+  '*BatchSubmitIT' --tests '*BatchSubmitDisabledIT' --tests '*SearchLabelIT' --tests '*HearingSearchIT'
+  -Dtest.noFailFast=true`): exit 0; 193 tests, 0 failed (T028's 67, with `BatchSubmitIT`'s 53,
+  `BatchSubmitDisabledIT`'s 4, `SearchLabelIT`'s 15 and `HearingSearchIT`'s 54 unchanged)
 
 ## Phase 7: User Story 7 — the batch reads join the permission rule (P2)
 

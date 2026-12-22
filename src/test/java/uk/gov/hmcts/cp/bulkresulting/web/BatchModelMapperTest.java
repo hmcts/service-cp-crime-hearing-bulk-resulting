@@ -99,6 +99,7 @@ class BatchModelMapperTest {
         @ParameterizedTest(name = "{0} {1}")
         @CsvSource({
             "batch, status, SLOTS_UNAVAILABLE, IN_PERSON, enforce, PENDING, ",
+            "batch, status, , IN_PERSON, enforce, PENDING, ",
             "batch, attendance_type, IN_PROGRESS, SOMETIMES, enforce, PENDING, ",
             "batch, template_validation_mode, IN_PROGRESS, IN_PERSON, strict, PENDING, ",
             "row, status, IN_PROGRESS, IN_PERSON, enforce, SLOTS_UNAVAILABLE, ",

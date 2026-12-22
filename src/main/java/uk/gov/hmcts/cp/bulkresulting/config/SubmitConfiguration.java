@@ -16,8 +16,10 @@ import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.UsersGroupsProfileClient;
 import uk.gov.hmcts.cp.bulkresulting.search.BoundedParallel;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BulkBusinessTypes;
+import uk.gov.hmcts.cp.bulkresulting.submit.BatchReads;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchSubmissionService;
 import uk.gov.hmcts.cp.bulkresulting.submit.StoredBatchSubmissionService;
+import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchRecords;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.Hearings;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitterProfiles;
@@ -107,19 +109,31 @@ public class SubmitConfiguration {
     }
 
     /**
-     * The batch store's submit side.
+     * The batch store: its submit side ({@link BatchStore}) and its support reads ({@link BatchRecords}).
      *
      * @param jdbcClient         the JDBC client
      * @param transactionManager the transaction manager the take runs under
      * @param properties         the settings
-     * @return the JDBC store behind the batch store port
+     * @return the JDBC store behind the batch store and batch records ports
      */
     @Bean
-    public BatchStore batchStore(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager,
-                                 final BulkResultingProperties properties) {
+    public JdbcBatchStore batchStore(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager,
+                                     final BulkResultingProperties properties) {
         final BulkResultingProperties.Take take = properties.submit().take();
         return new JdbcBatchStore(jdbcClient, new TransactionTemplate(transactionManager),
                 new JdbcBatchStore.Timeouts(take.lockTimeout(), take.statementTimeout(), take.idleTimeout()));
+    }
+
+    /**
+     * The support reads (003 FR-026 to FR-028), over the batch store alone, whether or not the submit
+     * takes hearings.
+     *
+     * @param records the batch store's reads
+     * @return the reads
+     */
+    @Bean
+    public BatchReads batchReads(final BatchRecords records) {
+        return new BatchReads(records);
     }
 
     /**
