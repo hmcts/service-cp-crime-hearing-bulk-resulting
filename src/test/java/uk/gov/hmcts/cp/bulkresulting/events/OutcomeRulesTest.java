@@ -999,6 +999,17 @@ class OutcomeRulesTest {
         }
 
         @Test
+        void judge_with_this_batchs_line_dated_before_another_sharers_should_settle_success_on_this_batchs_date() {
+            final Decision decision = withAnswer(waitingOnShare(), lines(new ShareLine(ResultLineIds.lineId(BULK,
+                    HEARING, O1, 1), O1, DAY.minusDays(1), SHARER), new ShareLine(UUID.randomUUID(), O2, DAY,
+                    OTHER_SHARER)));
+
+            assertThat(decision).isInstanceOf(Decision.Settle.class);
+            assertThat(((Decision.Settle) decision).readShare().sharedOn()).as("this batch's own latest date")
+                    .isEqualTo(DAY.minusDays(1));
+        }
+
+        @Test
         void judge_with_only_others_lines_on_every_offence_should_be_shared_elsewhere_with_the_sharer_and_day() {
             final ShareLine beyondTheTemplate = new ShareLine(ResultLineIds.lineId(BULK, HEARING, O2, 2), O2, DAY,
                     null);

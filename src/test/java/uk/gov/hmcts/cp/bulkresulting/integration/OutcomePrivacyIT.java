@@ -456,8 +456,8 @@ class OutcomePrivacyIT {
 
         assertThat(row(elsewhere)).containsEntry(STATUS, "SHARED_ELSEWHERE")
                 .containsEntry("shared_by", SHARER.toString());
-        assertThat(row(own)).as("this batch's line: SUCCESS with its sharer stored, never logged")
-                .containsEntry(STATUS, "SUCCESS").containsEntry("shared_by", SHARER.toString());
+        assertThat(row(own)).as("this batch's line: SUCCESS with the submitter stored, not the line's sharer")
+                .containsEntry(STATUS, "SUCCESS").containsEntry("shared_by", PipelineRows.USER.toString());
         assertThat(row(refused)).containsEntry(STATUS, "TECHNICAL_FAILURE")
                 .containsEntry(FAILURE_CODE, "REQUEST_REJECTED");
         assertThat(String.join("\n", logs)).as("the failed read is logged").contains("query failed");

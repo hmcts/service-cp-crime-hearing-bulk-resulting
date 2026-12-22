@@ -76,7 +76,7 @@ class SharedReadIT {
     private static final UUID O1 = UUID.fromString("f0000000-0000-4000-8000-000000000001");
     private static final UUID O2 = UUID.fromString("f0000000-0000-4000-8000-000000000002");
     private static final UUID CLERK = UUID.fromString("99999999-9999-4999-8999-999999999991");
-    /** The sharer on this batch's own lines, distinct from the submitter so the read path is told apart. */
+    /** The sharer on this batch's own lines, distinct from the submitter, who is recorded whatever a line names. */
     private static final UUID OWN_SHARER = UUID.fromString("99999999-9999-4999-8999-999999999993");
     private static final int SLOT = 3;
     private static final String IN_PROGRESS = "IN_PROGRESS";
@@ -234,7 +234,7 @@ class SharedReadIT {
 
         readOnceAsTheSubmitter(hearing);
         assertThat(row(hearing)).containsEntry("status", "SUCCESS").containsEntry("failure_code", null)
-                .containsEntry("failure_detail", null).containsEntry("shared_by", OWN_SHARER)
+                .containsEntry("failure_detail", null).containsEntry("shared_by", USER)
                 .containsEntry("shared_day", true).containsEntry("inflight_slot", null).containsEntry("unclaimed", true).containsEntry("not_due", true);
         assertThat(batch()).isEqualTo("COMPLETED:1:0");
     }
@@ -249,8 +249,41 @@ class SharedReadIT {
         apply207(hearing, "CHANGED");
 
         readOnceAsTheSubmitter(hearing);
-        assertThat(row(hearing)).containsEntry("status", "SUCCESS").as("this batch's line's sharer, not the first line's")
-                .containsEntry("shared_by", OWN_SHARER).containsEntry("shared_day", true);
+        assertThat(row(hearing)).containsEntry("status", "SUCCESS").as("the submitter, not the sharer any line names")
+                .containsEntry("shared_by", USER).containsEntry("shared_day", true);
+    }
+
+    @Test
+    void a_day_shared_with_this_batchs_line_dated_before_another_sharers_should_record_this_batchs_day() {
+        final UUID hearing = UUID.randomUUID();
+        sentShare(hearing, IN_PROGRESS, "");
+        answers(hearing, lines("""
+                {"resultLineId": "%s", "offenceId": "%s", "sharedDate": "2026-11-30",
+                 "delegatedPowers": {"userId": "%s"}}""".formatted(ResultLineIds.lineId(BULK, hearing, O1, 0), O1,
+                OWN_SHARER), others(O2)));
+
+        apply207(hearing, "CHANGED");
+
+        assertThat(jdbc.sql("""
+                        SELECT status, shared_by,
+                               shared_at = TIMESTAMP '2026-11-30 00:00' AT TIME ZONE 'Europe/London' AS own_day
+                        FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", hearing).query().singleRow())
+                .as("the start of this batch's own latest shared day, not another sharer's later one")
+                .containsEntry("status", "SUCCESS").containsEntry("shared_by", USER).containsEntry("own_day", true);
+    }
+
+    @Test
+    void a_day_shared_with_this_batchs_lines_naming_no_sharer_should_record_the_submitter() {
+        final UUID hearing = UUID.randomUUID();
+        sentShare(hearing, IN_PROGRESS, "");
+        answers(hearing, lines("""
+                {"resultLineId": "%s", "offenceId": "%s", "sharedDate": "2026-12-01"}"""
+                .formatted(ResultLineIds.lineId(BULK, hearing, O1, 0), O1), thisBatchs(hearing, O2)));
+
+        apply207(hearing, "CHANGED");
+
+        assertThat(row(hearing)).containsEntry("status", "SUCCESS").containsEntry("shared_by", USER)
+                .containsEntry("shared_day", true);
     }
 
     @Test
@@ -400,7 +433,7 @@ class SharedReadIT {
 
         readOnceAsTheSubmitter(hearing);
         assertThat(row(hearing)).containsEntry("status", "SUCCESS").containsEntry("failure_code", null)
-                .containsEntry("shared_by", OWN_SHARER).containsEntry("shared_day", true);
+                .containsEntry("shared_by", USER).containsEntry("shared_day", true);
     }
 
     @Test
@@ -424,7 +457,7 @@ class SharedReadIT {
         applied(eventId, "CHANGED");
         readOnceAsTheSubmitter(hearing);
         assertThat(row(hearing)).containsEntry("status", "SUCCESS").containsEntry("row_version", before + 2)
-                .containsEntry("shared_by", OWN_SHARER).containsEntry("shared_day", true);
+                .containsEntry("shared_by", USER).containsEntry("shared_day", true);
     }
 
     /**
@@ -455,7 +488,7 @@ class SharedReadIT {
         readOnceAsTheSubmitter(hearing);
         assertThat(RECORDING_PAUSE.recordings).as("the lost recording and the one that committed").hasValue(2);
         assertThat(row(hearing)).containsEntry("status", "SUCCESS").containsEntry("row_version", before + 2)
-                .containsEntry("shared_by", OWN_SHARER).containsEntry("shared_day", true);
+                .containsEntry("shared_by", USER).containsEntry("shared_day", true);
         assertThat(batch()).startsWith("COMPLETED");
     }
 

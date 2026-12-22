@@ -1308,7 +1308,7 @@ class JdbcOutcomeTransactionsIT {
     }
 
     @Test
-    void a_success_from_a_read_should_record_the_reads_sharer_and_the_start_of_the_shared_day() {
+    void a_success_from_a_read_should_record_the_submitter_and_the_start_of_the_shared_day() {
         final UUID hearing = UUID.randomUUID();
         final UUID sharer = UUID.fromString("99999999-9999-4999-8999-999999999991");
         atTheShare(hearing, "IN_PROGRESS", "");
@@ -1325,7 +1325,8 @@ class JdbcOutcomeTransactionsIT {
                         SELECT status, shared_by,
                                shared_at = TIMESTAMP '2026-11-30 00:00' AT TIME ZONE 'Europe/London' AS day_start
                         FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", hearing).query().singleRow())
-                .containsEntry("status", "SUCCESS").containsEntry("shared_by", sharer).containsEntry("day_start", true);
+                .as("the submitter, not the sharer the read named")
+                .containsEntry("status", "SUCCESS").containsEntry("shared_by", USER).containsEntry("day_start", true);
         assertThat(batch()).containsEntry("status", "COMPLETED").containsEntry("done_count", 1);
     }
 
@@ -1378,11 +1379,11 @@ class JdbcOutcomeTransactionsIT {
         assertThat(jdbc.sql("""
                         SELECT shared_by, shared_at = TIMESTAMPTZ '2026-06-30 23:00:00+00' AS london_midnight
                         FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", hearing).query().singleRow())
-                .containsEntry("shared_by", PRIOR_SHARED_BY).containsEntry("london_midnight", true);
+                .containsEntry("shared_by", USER).containsEntry("london_midnight", true);
     }
 
     @Test
-    void a_success_from_a_read_naming_no_sharer_should_record_none_and_the_start_of_the_shared_day() {
+    void a_success_from_a_read_naming_no_sharer_should_record_the_submitter_and_the_start_of_the_shared_day() {
         final UUID hearing = UUID.randomUUID();
         atTheShare(hearing, "IN_PROGRESS", "");
         final KeptEventKey key = keepAllTargetsShared(hearing);
@@ -1397,7 +1398,7 @@ class JdbcOutcomeTransactionsIT {
                         SELECT status, shared_by,
                                shared_at = TIMESTAMP '2026-11-30 00:00' AT TIME ZONE 'Europe/London' AS day_start
                         FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", hearing).query().singleRow())
-                .containsEntry("status", "SUCCESS").containsEntry("shared_by", null).containsEntry("day_start", true);
+                .containsEntry("status", "SUCCESS").containsEntry("shared_by", USER).containsEntry("day_start", true);
     }
 
     @Test

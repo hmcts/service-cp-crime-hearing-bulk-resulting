@@ -121,6 +121,19 @@ class ReadStepTest {
         }
 
         @Test
+        void read_with_this_batchs_line_dated_before_another_sharers_should_be_success_on_this_batchs_date() {
+            hearingIs(sharedDay());
+            shareLinesAre(new ShareLine(ResultLineIds.lineId(BULK, HEARING, O1, 1), O1, DAY.minusDays(1), CLERK),
+                    new ShareLine(UUID.randomUUID(), O2, DAY, UUID.randomUUID()));
+
+            final ReadDecision decision = step.read(row());
+
+            assertThat(decision).isInstanceOf(ReadDecision.Succeeded.class);
+            assertThat(((ReadDecision.Succeeded) decision).sharedOn()).as("this batch's own latest date")
+                    .isEqualTo(DAY.minusDays(1));
+        }
+
+        @Test
         void read_with_every_offence_shared_by_others_should_be_shared_elsewhere_with_sharer_and_date() {
             hearingIs(sharedDay());
             shareLinesAre(new ShareLine(UUID.randomUUID(), O1, DAY.minusDays(1), CLERK),

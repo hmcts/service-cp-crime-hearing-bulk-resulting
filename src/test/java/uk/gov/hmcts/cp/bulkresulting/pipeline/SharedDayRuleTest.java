@@ -60,7 +60,7 @@ class SharedDayRuleTest {
 
             assertThat(answer).isEqualTo(new SharedDayRule.Shared(true, CLERK, TUESDAY, null, MONDAY));
             assertThat(answer.successSharedBy()).as("no sharer given: none recorded").isNull();
-            assertThat(answer.successSharedOn()).as("the latest of every shared target line").isEqualTo(TUESDAY);
+            assertThat(answer.successSharedOn()).as("the latest of this batch's own lines").isEqualTo(MONDAY);
         }
 
         @Test
