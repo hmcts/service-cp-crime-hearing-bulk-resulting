@@ -236,13 +236,21 @@ submit, in each mode, a template that breaks each check.
   `resultDefinitionId` with the sent id, a line out of the group and financial naming both in check
   order. Green (`./gradlew test --tests '*NextHearingCheckTest' --tests '*BulkGuardsTest'
   -Dtest.noFailFast=true`, with Checkstyle and PMD): 36 tests, 0 failed
-- [ ] T016 [P] [US3] Red: `{test}/template/LineFieldCheckTest.java` (each field; level C/D/O;
+- [x] T016 [P] [US3] Red: `{test}/template/LineFieldCheckTest.java` (each field; level C/D/O;
   `autoPopulateBooleanResult` absent/absent, same, different, one absent; `nonStandaloneAncillaryResult`
   absent equals false; notepad for another definition or with no `resultDefinitionId` → `LINE_FIELD`
   on `resultDefinitionId` and the line's prompt, value and structure checks skipped) and
   `{test}/template/PromptCheckTest.java` (code, `promptRef` and label; flattened address parts;
   unwrapped one-of child, exactly one; repeat without `multipleAllowed`; required missing; hidden
-  accepted). Seams: `LineFieldCheck.java`, `PromptCheck.java` returning no problem
+  accepted). Seams: `LineFieldCheck.java`, `PromptCheck.java` returning no problem. Also a seam:
+  `LineFieldCheck.comparable(line, notepad)` (whether the notepad definition is the line's own, so
+  its prompts, values and structure are judged), returning true; `PromptCheck.problems` takes
+  whether the line is in an optional branch (exempt from the required-prompt rule). Red (`./gradlew
+  test --tests '*LineFieldCheckTest' --tests '*PromptCheckTest' -Dtest.noFailFast=true`, Checkstyle
+  and PMD clean): 49 tests, 29 failed, each on an assertion (`Expecting actual: [] to contain exactly
+  (and in same order): [TemplateProblem[lineIndex=3, check=LINE_FIELD, field=shortCode, …]]`;
+  `Expecting value to be false but was true` for `comparable`; `… check=PROMPT, field=prompts[3].id …`
+  and `… field=prompts …` for each prompt fault); every matching case passed against the seam (pins)
 - [ ] T017 [US3] Green: `LineFieldCheck`, `PromptCheck`
 - [ ] T018 [P] [US3] Red: `{test}/template/PromptValueCheckTest.java`: one valid and one invalid case
   per row of the plan's type table (`TXT`/`HCROOM` lengths, `INT`/`INTM`, `CURR` two places, `DATE`
