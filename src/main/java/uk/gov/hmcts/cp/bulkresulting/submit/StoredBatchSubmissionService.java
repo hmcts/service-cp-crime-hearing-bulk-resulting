@@ -153,12 +153,15 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
         final SubmitResult result;
         if (recorded.isPresent()) {
             final RecordedBatch batch = recorded.get();
-            // FR-033a: a bulkId equal to the submitter's id is never reported, even when the batch kept
-            // under it is another user's and so kept no reference of its own.
-            if (batch.batchRef() != null || !submission.bulkId().equals(submitter)) {
+            // FR-033a: no hearing is read here, so a bulkId equal to the submitter's id or to a requested
+            // defendant's id cannot be told apart. A BULK_ID_REUSED refusal carries only the reference the
+            // batch found kept; the bulkId is reported only once the same submitter's same content is
+            // replayed, whose take already decided it.
+            if (batch.batchRef() != null) {
                 progress.decided(submission.bulkId(), batch.batchRef());
             }
             result = replay(batch, submitter, requestHash);
+            progress.decided(submission.bulkId(), batch.batchRef());
         } else {
             result = take(caller, submission, submitter, requestHash, progress);
         }
