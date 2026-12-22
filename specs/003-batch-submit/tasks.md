@@ -447,6 +447,33 @@ submit, in each mode, a template that breaks each check.
   `PromptValueCheck` judges the part so resolved by its own bounds. Recorded as an amendment to the
   plan's `PROMPT` rule. Left open, so this task stays unticked: `TEXT` and `BWTD` with `HCROOM`
   (above), which keep the parity gate (US3 sc 8, SC-005) short of every bulk result (`3f09c21`).
+  Gate round 1 on T024 to T026, each fix red then green (with Checkstyle and PMD):
+  - `BWTD` with `HCROOM` settled by carried note (2): the submit's notepad parse takes a prompt
+    choice's `componentType` as its type when sent, else `type` (as 004's draft does), recorded as a
+    plan amendment to `PROMPT_VALUE`; `parity/BWTD-HCROOM.json` joins the accepted fixtures. Red
+    (`--tests '*NotepadDefinitionsClientTest' --tests '*TemplateParitySuiteIT'`): 142 tests, 3
+    failed, each on an assertion (`Expecting actual: ["INT"] to contain exactly … ["HCROOM"]`, the
+    same for `ONEOF`; `BWTD-HCROOM` `expected: 202 but was: 400`, `PROMPT_VALUE prompts[1].value`)
+    (`a9c8493`); green (with `--tests '*TemplateChecksIT' --tests
+    'uk.gov.hmcts.cp.bulkresulting.template.*'`): 491 tests, 0 failed (`2690436`).
+  - The `BWTU` and `NBWT` fixtures no longer borrow `BWTD`'s `enforcerCode` fixed list: their notepad
+    answers are exactly as captured, and with `TEXT` they are open captures of the suite, each naming
+    its open point and pinning today's 400 `TEMPLATE_INVALID` (`BWTU` `0 PROMPT_VALUE
+    prompts[7].value`, `NBWT` `0 PROMPT_VALUE prompts[6].value`: a `FIXL` prompt with no list, which
+    the plan's `FIXL` rule does not settle; `TEXT` `0 LINE_FIELD nonStandaloneAncillaryResult`), with
+    nothing stored. Pins, passing on arrival (`433ec30`).
+  - Pins, passing on arrival: the template reads' stubs in `TemplateChecksIT` and
+    `TemplateParitySuiteIT` match the submitter's `CJSCPPUID` and the exact media types (`732d91a`);
+    read 1 refused, down after the retries or unreadable at submit is 403, 503 or 502 with nothing
+    stored and no notepad read, in every mode (`33171a9`); `NextHearingCheckTest` judges a line with no
+    `resultDefinitionId` by its sent short code (`6ae682b`).
+  - `PromptCheck` keys an address part's repeat by the part resolved, not the `promptRef` sent (plan
+    amendment to `PROMPT` updated). Red (`--tests '*PromptCheckTest'`): 31 tests, 2 failed, each on an
+    assertion (the repeat's `prompts[n].id` not found; the existing unknown-reference case now also
+    expects its repeat) (`ce8f355`); green (`--tests 'uk.gov.hmcts.cp.bulkresulting.template.*'
+    --tests '*TemplateParitySuiteIT' --tests '*TemplateChecksIT'`): 377 tests, 0 failed (`34d91d8`).
+  Still open, so this task stays unticked: `BWTU`, `NBWT` (a `FIXL` prompt with no `fixedList` in the
+  captured notepad answer) and `TEXT` (`nonStandaloneAncillaryResult` sent `true`, notepad `false`).
 
 **Checkpoint**: a template is applied only when reference data defines it for the date, in every
 mode the bulk guards and AECB hold, and the hearing UI's own lines pass in `enforce`.
@@ -459,6 +486,12 @@ Full build after T024 to T026 on `3f09c21` (`./gradlew build -Dtest.noFailFast=t
 that commit (`./gradlew jacocoTestReport`) gives line 0.9921, branch 0.9505. The checkpoint is not yet
 met: the parity suite holds `ACNOTE`, `BWTD`, `BWTU`, `NBWT` and `WDN` and the 19 boundary cases, and
 `TEXT` and `BWTD` with `HCROOM` stay open (T026).
+Full build after gate round 1 on T024 to T026 on `34d91d8` (`./gradlew build -Dtest.noFailFast=true`):
+exit 0; 2,172 tests, 0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report
+regenerated on that commit (`./gradlew jacocoTestReport`) gives line 0.9921, branch 0.9510. The
+checkpoint is not yet met: the parity suite accepts `ACNOTE`, `BWTD`, `BWTD` with `HCROOM` and `WDN`
+and gives the 19 boundary cases their outcomes; `BWTU`, `NBWT` and `TEXT` are open captures pinned to
+today's refusal (T026).
 Gate round 1 on T014 to T023, each fix red then green (`./gradlew test --tests <the class>
 -Dtest.noFailFast=true`, with Checkstyle and PMD):
 - A prompt choice, or a one-of child, with no `type` is resolved as a plain choice and not
