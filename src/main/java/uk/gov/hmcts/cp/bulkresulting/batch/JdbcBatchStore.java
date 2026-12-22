@@ -51,8 +51,9 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
  * <p>Any store failure before the take's {@code COMMIT} is sent is 503 and writes nothing. A failure
  * after it is sent and before it is acknowledged leaves the outcome uncertain: the batch is then read
  * back by its {@code bulkId} on a fresh connection and the take answers as a replay would (003 plan,
- * Uncertain commit; {@link #take}). Only when that read fails too may a 503 have recorded the batch; a
- * resend with the same {@code bulkId} then settles it as a replay.</p>
+ * Uncertain commit; {@link #take}). When that read finds no batch, or fails too, the answer is 503 and
+ * the batch may still be recorded: a read that finds nothing cannot prove the original {@code COMMIT}
+ * will not complete after it. A resend with the same {@code bulkId} then settles it as a replay.</p>
  *
  * <p>It also serves the support reads (003 FR-026 to FR-028, {@link BatchRecords}): read-only, with
  * {@code days} judged against the database's clock; the values are returned as stored, for the web
@@ -349,8 +350,10 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
      *     <li>found, kept by another submit with this {@code bulkId} that committed in between: empty, as
      *     a take that lost to a commit, so the caller replays it ({@code BULK_ID_REUSED} for another
      *     submitter or other content);</li>
-     *     <li>not found: 503, nothing was written;</li>
-     *     <li>the read failing too: 503; the batch may have been recorded, and a resend with the same
+     *     <li>not found: 503; the batch may still be recorded, since the original {@code COMMIT} may
+     *     complete after the read, and a resend with the same {@code bulkId} settles it as a replay (it
+     *     finds the batch once that commit has landed, or waits on the {@code bulk_id} key until it has);</li>
+     *     <li>the read failing too: 503; the batch may still be recorded, and a resend with the same
      *     {@code bulkId} settles it as a replay.</li>
      * </ul>
      */
@@ -361,12 +364,14 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
             found = find(batch.submission().bulkId());
         } catch (final BatchStoreUnavailableException | DataAccessException unread) {
             final BatchStoreUnavailableException unavailable = new BatchStoreUnavailableException(
-                    "The take's commit was not acknowledged and the batch could not be read back", uncertain);
+                    "The take's commit was not acknowledged and the batch could not be read back; it may still be"
+                            + " recorded, and a resend with the same bulkId settles it as a replay", uncertain);
             unavailable.addSuppressed(unread);
             throw unavailable;
         }
         final RecordedBatch recorded = found.orElseThrow(() -> new BatchStoreUnavailableException(
-                "The take's commit was not acknowledged and no batch is kept under its bulkId", uncertain));
+                "The take's commit was not acknowledged and no batch was found under its bulkId; it may still be"
+                        + " recorded, and a resend with the same bulkId settles it as a replay", uncertain));
         return keptBy(recorded, batch) ? Optional.of(recorded.answer()) : Optional.empty();
     }
 

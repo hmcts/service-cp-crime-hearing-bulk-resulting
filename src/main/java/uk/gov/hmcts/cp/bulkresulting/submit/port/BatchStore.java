@@ -28,8 +28,9 @@ public interface BatchStore {
      *         commit that was not acknowledged, the answer read back for the batch this take kept, or
      *         empty when another submit's batch is kept under the {@code bulkId}
      * @throws BatchStoreUnavailableException when the store fails; nothing was written, except when the
-     *         commit was not acknowledged and the batch could not be read back either (003 plan,
-     *         Uncertain commit)
+     *         commit was not acknowledged and the read back found no batch or failed: the batch may then
+     *         still be recorded, and a resend with the same {@code bulkId} settles it as a replay (003
+     *         plan, Uncertain commit)
      */
     Optional<SubmitResult> take(NewBatch batch);
 }

@@ -2,7 +2,11 @@ package uk.gov.hmcts.cp.bulkresulting.submit;
 
 import java.io.Serial;
 
-/** The batch store could not take the hearings (503 {@code DEPENDENCY_UNAVAILABLE}); nothing was written. */
+/**
+ * The batch store could not take the hearings (503 {@code DEPENDENCY_UNAVAILABLE}). Nothing was written,
+ * except after a commit that was not acknowledged: the batch may then still be recorded, and a resend
+ * with the same {@code bulkId} settles it as a replay (003 plan, Uncertain commit).
+ */
 public class BatchStoreUnavailableException extends RuntimeException {
 
     @Serial
