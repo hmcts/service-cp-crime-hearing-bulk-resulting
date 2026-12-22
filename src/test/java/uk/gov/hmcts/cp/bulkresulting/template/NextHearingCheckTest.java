@@ -71,6 +71,15 @@ class NextHearingCheckTest {
         }
 
         @Test
+        void problems_with_a_line_naming_no_definition_should_judge_its_sent_short_code_alone() {
+            final List<TemplateProblem> problems = NextHearingCheck.problems(
+                    List.of(line(null, "WDN"), line(null, "aecb")), Map.of(id(1), bulk(id(1), "AECB")), HEARING_DATE);
+
+            assertThat(problems).containsExactly(new TemplateProblem(1, TemplateCheck.NEXT_HEARING_RESULT,
+                    "shortCode", null, "aecb", HEARING_DATE));
+        }
+
+        @Test
         void problems_with_no_lines_should_be_empty() {
             assertThat(NextHearingCheck.problems(List.of(), Map.of(), HEARING_DATE)).isEmpty();
         }
