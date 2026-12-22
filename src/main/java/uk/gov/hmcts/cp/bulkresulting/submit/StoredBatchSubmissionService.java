@@ -40,7 +40,10 @@ import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
  *
  * <p>Every submit that reaches this service, accepted or refused, is reported once to the
  * {@link SubmitObserver} after its answer is decided and before it is written, and the answer is
- * passed on unchanged (plan, Logging); the service writes no summary line of its own.</p>
+ * passed on unchanged (plan, Logging); the service writes no summary line of its own. An observer
+ * that throws on a refusal is attached to the refusal as suppressed and the refusal is passed on; one
+ * that throws after an accepted take is passed on, never swallowed (the port forbids throwing, and a
+ * resend with the same {@code bulkId} replays the recorded answer).</p>
  */
 public class StoredBatchSubmissionService implements BatchSubmissionService {
 
@@ -116,7 +119,8 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
      * @throws SubmitterProfileException     when the submitter's profile cannot be read
      */
     @Override
-    // Catches only to report the refusal and rethrow it unchanged: the observer hears of every submit.
+    // Catches only to report the refusal and rethrow it unchanged (the observer hears of every submit),
+    // and to keep an observer failure from hiding that refusal: it is attached as suppressed.
     @SuppressWarnings("PMD.AvoidCatchingGenericException")
     public SubmitResult.Accepted submit(final CallerContext caller, final Submission submission) {
         final long started = System.nanoTime();
@@ -126,7 +130,13 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
             accepted = decide(caller, submission, progress);
         } catch (final RuntimeException refusal) {
             final int notTaken = refusal instanceof NoHearingsTakenException none ? none.getHearingIds().size() : 0;
-            observer.submitFinished(progress.summary(SubmitOutcome.outcomeOf(refusal), submission, 0, notTaken, started));
+            try {
+                observer.submitFinished(progress.summary(SubmitOutcome.outcomeOf(refusal), submission, 0, notTaken,
+                        started));
+            } catch (final RuntimeException observerFailure) {
+                // An observer that breaks its contract never hides the refusal: its failure rides on it.
+                refusal.addSuppressed(observerFailure);
+            }
             throw refusal;
         }
         observer.submitFinished(progress.summary(SubmitSummary.ACCEPTED, submission, accepted.takenCount(),
@@ -142,8 +152,13 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
         final Optional<RecordedBatch> recorded = store.find(submission.bulkId());
         final SubmitResult result;
         if (recorded.isPresent()) {
-            progress.decided(submission.bulkId(), recorded.get().batchRef());
-            result = replay(recorded.get(), submitter, requestHash);
+            final RecordedBatch batch = recorded.get();
+            // FR-033a: a bulkId equal to the submitter's id is never reported, even when the batch kept
+            // under it is another user's and so kept no reference of its own.
+            if (batch.batchRef() != null || !submission.bulkId().equals(submitter)) {
+                progress.decided(submission.bulkId(), batch.batchRef());
+            }
+            result = replay(batch, submitter, requestHash);
         } else {
             result = take(caller, submission, submitter, requestHash, progress);
         }

@@ -7,6 +7,10 @@ import uk.gov.hmcts.cp.bulkresulting.submit.SubmitSummary;
  * that reaches the service, accepted or refused, after the answer is decided and before it is
  * written, and never changing it. The default bean is the {@code telemetry} adapter's
  * {@code LoggingSubmitObserver}; a later feature may supply its own, which replaces it.
+ *
+ * <p>An implementation MUST NOT throw: it reports, it never decides. Should one throw all the same,
+ * the submit attaches the failure to a refusal as suppressed and passes the refusal on, and after an
+ * accepted take passes the failure on rather than swallowing it.</p>
  */
 public interface SubmitObserver {
 

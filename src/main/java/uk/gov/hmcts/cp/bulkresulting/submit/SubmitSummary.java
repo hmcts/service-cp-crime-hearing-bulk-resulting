@@ -10,7 +10,9 @@ import java.util.UUID;
 /**
  * How one submit ended, for {@link uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitObserver} (003
  * plan, Logging). Identifiers and counts only: never the submitter's id, the clerk's name, a prompt
- * value, a body or a defendant field.
+ * value, a body or a defendant field. A replay, and a {@code BULK_ID_REUSED} refusal, read no hearing,
+ * so they carry no court centre or hearing date and no Common Platform calls; their reference is the
+ * one kept with the batch found, and a {@code bulkId} equal to the submitter's id is never carried.
  *
  * @param outcome       {@code accepted}, or the problem code the submit answers
  * @param courtCentreId the court centre, once hearing has shown every hearing there on the date; else null
