@@ -311,7 +311,16 @@ submit, in each mode, a template that breaks each check.
   [TemplateProblem[lineIndex=0, check=STRUCTURE, field=childLineIds, expected=oneOf, …]]` and the
   like for each fault; `Expecting actual: [] to contain exactly … [1, 2]` for the optional branches);
   every accepted structure passed against the seam (pins)
-- [ ] T023 [US3] Green: `StructureCheck`
+- [x] T023 [US3] Green: `StructureCheck`. Built over the template as a tree (each child link resolved
+  to the first line with that id, a line's parent the first line linking to it); a line not judged
+  (no notepad definition of its own) gives its children no rule type. Within a line: exclusion on
+  `resultDefinitionId` (its own definition, or its parent's entry for it), then each child not
+  allowed on its `childLineIds[n]`, then each unmet requirement on `childLineIds` (a mandatory
+  child's short code, else its code, as `expected`; then `oneOf`, `atleastOneOf` as `expected`, a
+  rule met when any listed child's `code`, or a code in its `childResultCodes`, is in the
+  template). `template/package-info.java` names the checks as built and not yet applied at submit.
+  Green (`./gradlew test --tests '*StructureCheckTest' --tests '*PromptCheckTest'
+  -Dtest.noFailFast=true`, with Checkstyle and PMD): 49 tests, 0 failed
 - [ ] T024 [US3] Red: `{test}/template/TemplateCheckerTest.java` (read 1 in every mode; AECB decided
   first and alone; read 2 only in `enforce` and `log-only`; a failed read refuses even when a guard
   would also refuse; guards in every mode, consistency problems only in `enforce`; problems in line
