@@ -908,7 +908,7 @@ Run (`./gradlew checkstyleTest pmdTest test --tests '*StoredBatchSubmissionServi
   `QuickstartIT`): exit 0; 311 tests, 0 failed. The quickstart script itself, run with `curl` against
   the service jar on those stubs in the WireMock image and a `postgres:15` container (the compose
   stack's images and settings, on other host ports because another stack held 5432), answered every
-  line as documented
+  line as documented (`0443d04`)
 - [x] T036 Docs: `submit/package-info.java`, `template/package-info.java` and `BatchesController`
   javadoc say FR-007 to FR-018 and the reads are built, so `bulkresulting.submit.enabled`
   (`BULK_SUBMIT_ENABLED`) may be set true once this branch is on `main`; plan.md records the
@@ -919,7 +919,12 @@ Run (`./gradlew checkstyleTest pmdTest test --tests '*StoredBatchSubmissionServi
   likewise, and the three decisions recorded under "Spec NEEDS CLARIFICATION and assumptions, as
   built"; `CLAUDE.md` (Setup item 3, the "not built yet" paragraph and the Scope Rule); README (the
   `POST /batches` row, a row for the batch reads, `BULK_SUBMIT_ENABLED` and
-  `BULK_TEMPLATE_VALIDATION_MODE`). Docs only, so no red run
+  `BULK_TEMPLATE_VALIDATION_MODE`). Docs only, so no red run (`70f1560`)
+
+Full build after T035 and T036 on `70f1560` (`./gradlew build -Dtest.noFailFast=true`): exit 0; 2,377
+tests, 0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report regenerated on that
+commit (`./gradlew jacocoTestReport`) gives line 0.9925, branch 0.9514. Still open: the support
+reads' `statement_timeout` (no bound in spec, plan or data model), for the phase gate (T037).
 - [ ] T037 Final phase gate over T002 to T036 and a full `./gradlew build`
 
 ## Dependencies and execution order
