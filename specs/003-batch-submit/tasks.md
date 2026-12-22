@@ -293,7 +293,12 @@ submit, in each mode, a template that breaks each check.
   on the six broken templates); the intact template and the intact cases of the equivalence passed
   against the seam (pins); the existing `Intact` and `Broken` groups and 004's `TemplatePassTest`
   unchanged
-- [ ] T021 [US3] Green: `TemplateLinkCheck.problems`, `intact` defined through it
+- [x] T021 [US3] Green: `TemplateLinkCheck.problems`, `intact` defined through it. A repeated id is
+  named on the repeat's `lineId`; a link to no line and a second parent on that link's
+  `childLineIds[n]`; a cycle once, on the link from its first line in template order to the next
+  line of the cycle; problems sorted by line index (stable). `intact` is `problems` being empty, so
+  004's template pass judges as before. Green (`./gradlew test --tests '*TemplateLinkCheckTest'
+  --tests '*TemplatePassTest' -Dtest.noFailFast=true`, with Checkstyle and PMD): 39 tests, 0 failed
 - [ ] T022 [P] [US3] Red: `{test}/template/StructureCheckTest.java`: allowed child; `excludedFromResults`;
   `oneOf`, `atleastOneOf`, `mandatory`, `conditionalMandatory`; a requirement met by a line that is
   not a direct child; optional branch at one and two levels; a `conditionalMandatory` optional
