@@ -23,15 +23,15 @@ import uk.gov.hmcts.cp.bulkresulting.template.port.TemplateCheckRecorder;
 /**
  * The template step of the submit (FR-012 to FR-019; plan, Order of work step 10), in order:
  * <ol>
- *   <li>the next-hearing check ({@link NextHearingCheck}) on the sent short codes alone, before any
- *       read: a line sent as AECB or a next-hearing code refuses as {@code AECB_NOT_SUPPORTED}, naming
- *       only those lines (with no expected value), so a read 1 failure never answers such a template
- *       (user decision, 22 Dec 2026);</li>
  *   <li>read 1, in every mode: the result definitions valid on the hearing date for the template's
- *       distinct ids;</li>
- *   <li>the next-hearing check again with read 1, decided first and alone: a line whose definition on
- *       the date is a next-hearing result refuses as {@code AECB_NOT_SUPPORTED}, naming only those
- *       lines;</li>
+ *       distinct ids. Should it fail, the next-hearing check ({@link NextHearingCheck}) is decided on
+ *       the sent short codes alone: a line sent as AECB or a next-hearing code refuses as
+ *       {@code AECB_NOT_SUPPORTED}, naming only those lines (with no expected value), so a read 1
+ *       failure never answers such a template (user decision, 22 Dec 2026); with no such line the
+ *       failure is passed on;</li>
+ *   <li>the next-hearing check with read 1, decided first and alone: a line whose sent short code, or
+ *       whose definition on the date, is a next-hearing result refuses as {@code AECB_NOT_SUPPORTED},
+ *       naming every such line and only those (FR-017);</li>
  *   <li>read 2, in {@code enforce} and {@code log-only} only: the notepad definition once per distinct
  *       short code of the lines that have a definition on the date, as the definition names it, at most
  *       the configured number in flight;</li>
@@ -115,11 +115,16 @@ public class TemplateChecker {
                       final SubmitCalls calls) {
         final Set<UUID> ids = template.stream().map(TemplateLine::resultDefinitionId).filter(Objects::nonNull)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
-        // A sent next-hearing short code decides AECB_NOT_SUPPORTED before read 1, so a read 1 failure cannot
-        // answer it; read 1 then catches a line whose definition, not its sent short code, is one.
-        refuseNextHearing(NextHearingCheck.problems(template, Map.of(), hearingDate));
         calls.count(SubmitCalls.REFERENCE_DATA);
-        final Map<UUID, ResultDefinitionFacts> definitions = resultDefinitions.validOn(hearingDate, ids, caller);
+        final Map<UUID, ResultDefinitionFacts> definitions;
+        try {
+            definitions = resultDefinitions.validOn(hearingDate, ids, caller);
+        } catch (final CpDependencyException readFailed) {
+            // With read 1 failed, a sent next-hearing short code still answers AECB_NOT_SUPPORTED, so a read 1
+            // failure never answers such a template; otherwise the failure is passed on.
+            refuseNextHearing(NextHearingCheck.problems(template, Map.of(), hearingDate));
+            throw readFailed;
+        }
         refuseNextHearing(NextHearingCheck.problems(template, definitions, hearingDate));
         final List<TemplateProblem> differences = mode == TemplateValidationMode.OFF
                 ? List.of() : ordered(consistency(template, definitions, hearingDate, caller, calls));
