@@ -25,6 +25,8 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -42,7 +44,9 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
  * Platform read answering after a fixed delay. Pins the call counts (one listing call per bulk business
  * type, one result definitions call, one notepad call per short code, one read per hearing) and that at
  * most 10 hearing reads and at most 10 notepad reads are under way at once
- * ({@code bulkresulting.cp.parallelism}). The 10-second p95 itself is measured in performance testing.
+ * ({@code bulkresulting.cp.parallelism}), and that the {@code POST /batches} call alone is answered within
+ * {@link #MAX_SUBMIT_MILLIS}. Hearing reads are delayed 100 ms each, so reading the 100 hearings one at a time
+ * would take 10 s or more and fail that check. The 10-second p95 itself is measured in performance testing.
  * The reads under way are counted by a WireMock listener from the moment a request arrives until its
  * answer is complete, so the fixed delay is inside the count. Every fixture is synthetic.
  */
@@ -62,6 +66,13 @@ class SubmitTimingIT {
     private static final int PARALLELISM = 10;
     private static final int READ_DELAY_MILLIS = 100;
     private static final int OTHER_DELAY_MILLIS = 20;
+    /**
+     * Calibrated to the GitHub ubuntu runner, the slowest place this test runs: PR #37 CI run 51110066170 took
+     * 1.5 s for this submit (22 Dec 2026). 5 s leaves room for a slow runner while still failing a submit that
+     * reads hearings one at a time (10 s or more). Revisit from the CI value logged after the push.
+     */
+    private static final long MAX_SUBMIT_MILLIS = 5_000;
+    private static final Logger LOG = LoggerFactory.getLogger(SubmitTimingIT.class);
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
     private static final String PROFILE = "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user";
     private static final String HEARING_PATH = "/hearing-query-api/query/api/rest/hearing/hearings/";
@@ -216,15 +227,19 @@ class SubmitTimingIT {
         stubEveryRead();
         WIREMOCK.resetRequests();
         final UUID bulkId = UUID.randomUUID();
-
-        final HttpResponse<String> response = http.send(HttpRequest.newBuilder(
-                        URI.create(baseUrl(port) + "/bulkresulting/batches"))
+        final HttpRequest submit = HttpRequest.newBuilder(URI.create(baseUrl(port) + "/bulkresulting/batches"))
                 .header("CJSCPPUID", USER)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body(bulkId)))
-                .build(), HttpResponse.BodyHandlers.ofString());
+                .build();
+
+        final long started = System.nanoTime();
+        final HttpResponse<String> response = http.send(submit, HttpResponse.BodyHandlers.ofString());
+        final long elapsedMillis = (System.nanoTime() - started) / 1_000_000;
+        LOG.info("SubmitTimingIT elapsed_ms={}", elapsedMillis);
 
         assertThat(response.statusCode()).as(response.body()).isEqualTo(202);
+        assertThat(elapsedMillis).as("POST /batches elapsed ms").isLessThan(MAX_SUBMIT_MILLIS);
         final JsonNode answer = MAPPER.readTree(response.body());
         assertThat(answer.get("takenCount").asInt()).isEqualTo(HEARINGS);
         for (final String businessType : List.of("ENF", "ENF_AUTO")) {
