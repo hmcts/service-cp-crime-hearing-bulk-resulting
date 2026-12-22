@@ -4,8 +4,7 @@
 quickstart.md
 **Branch**: `dev/003-submit-checks`, from `main` at `c56890a` (PR #32 merged; `./gradlew build` green).
 Rebased on 22 Dec 2026 onto `main` at `40971dd` (004 and 005 merged; baseline `./gradlew build` green
-before and after); T001 to T011's commits were applied unchanged and keep their SHAs below as first
-recorded
+before and after); T001 to T011's commits were applied unchanged; the SHAs below are the rebased ones
 **Tests**: mandatory (constitution Principle II). Every behaviour task is a pair: a **red** test task
 that lands its compile-safe seams (ports, records, exceptions, stub methods) so the recorded red run
 is a failing assertion, never a compile error; then a **green** implementation task that quotes the
@@ -42,7 +41,7 @@ and its permission rule with the UI stub (FR-031, FR-031a, FR-036a), and `Templa
   the empty packages `{main}/telemetry` and `{test}/telemetry` with `package-info.java` stating their
   responsibility (default adapters of 003's observer ports; may depend on `submit.port` and
   `template.port` only). The header already records the baseline; the tasked branch starts at
-  `17602c2` (tasks.md only on top of `c56890a`). No behaviour, so no red run (`0a83346`)
+  `4cad851` (tasks.md only on top of `c56890a`). No behaviour, so no red run (`660791e`)
 
 ## Phase 2: Foundational â€” the Common Platform reads (blocks Phases 3 and 4)
 
@@ -61,11 +60,11 @@ mapping: no answer after the retries â†’ 503 `DEPENDENCY_UNAVAILABLE`; 401/403 â
   -Dtest.noFailFast=true`): 18 tests, 15 failed, each on an assertion (`Expecting Optional to
   contain: "B01ZZ00" but was empty.`; `Expecting code to raise a throwable.` for every malformed
   body and failure status); the 404 and the two answers without `oucode` passed against the seam
-  (pins) (`9b482de`)
+  (pins) (`2857cf2`)
 - [x] T003 Green: `ReferenceDataClient.ouCode` with `getJsonOrAbsent`; quote the green run. Green
   (`./gradlew test --tests '*ReferenceDataClientSubmitTest' --tests '*ClientsTest'
   -Dtest.noFailFast=true`): 40 tests, 0 failed (18 + the search's 22 unchanged). A null `oucode` and
-  a 2xx with no body are read as absent, as a missing one is (`6faa8de`)
+  a 2xx with no body are read as absent, as a missing one is (`c3bbb51`)
 - [x] T004 [P] Red: hearing facts for the court checks (consumed read 3) in
   `{test}/cp/HearingClientTest.java`: `courtCentre.id` and every `hearingDays[].sittingDay`'s first
   ten characters read into `HearingFacts` (`courtCentreId`, `sittingDates`); `courtCentre.id` missing
@@ -76,13 +75,13 @@ mapping: no answer after the retries â†’ 503 `DEPENDENCY_UNAVAILABLE`; 401/403 â
   assertion in `HearingClientTest` (`expected: c0000000-0000-4000-8000-000000000001 but was: null`;
   `Expecting code to raise a throwable.` for each of the 20 malformed answers); an empty
   `hearingDays` and a 404 passed against the seam (pins); the submit's unit tests, given the new
-  components, 21/21 unchanged (`49d7c4d`)
+  components, 21/21 unchanged (`81437c4`)
 - [x] T005 Green: `HearingClient` reads and checks them; existing callers of `HearingFacts` updated.
   Green (`./gradlew test --tests '*HearingClientTest' --tests '*StoredBatchSubmissionServiceTest'
   --tests '*TelemetryReferenceTest' --tests '*BatchSubmitIT' -Dtest.noFailFast=true`, with
   Checkstyle and PMD): 67 tests, 0 failed (`BatchSubmitIT`'s 23 unchanged: its stubs already carry
   `courtCentre` and `hearingDays`). `hearingDays` absent or null is not an array (502), as the
-  response checks require it (`bfdac6a`)
+  response checks require it (`9f51727`)
 - [x] T006 [P] Red: listed hearing ids for the submit (consumed read 5) in
   `{test}/cp/ListingClientTest.java`: query `allocated=true`, `jurisdictionType=MAGISTRATES`,
   `ouCode`, `startDate` = `endDate`, `businessType`, `useMaxPageSize=true`, no courtroom or session;
@@ -97,11 +96,11 @@ mapping: no answer after the retries â†’ 503 `DEPENDENCY_UNAVAILABLE`; 401/403 â
   `ListingClientTest` (WireMock's `Expected at least one request matching` for the query; `Expected
   size: 2 but was: 0`; `Expecting value to be true but was false` for `pageCount` 2; `Expecting code
   to raise a throwable.` for the 16 malformed answers); the three answers with no hearings passed
-  against the seam (pins); the search's `ClientsTest` 22/22 unchanged (`9a10fbb`)
+  against the seam (pins); the search's `ClientsTest` 22/22 unchanged (`f62c18b`)
 - [x] T007 Green: `ListingClient.listed` (the search's candidate mapping and its cap untouched).
   Green (`./gradlew test --tests '*ListingClientTest' --tests '*ClientsTest' --tests '*HearingSearchIT'
   -Dtest.noFailFast=true`, with Checkstyle and PMD): 100 tests, 0 failed (the search's suites
-  unchanged). A 2xx with no body is 502, as for the search (`3d14f5c`)
+  unchanged). A 2xx with no body is 502, as for the search (`bc8a2bc`)
 - [x] T008 [P] Red: result definitions by ids (template read 1, consumed read 6) in
   `ReferenceDataClientSubmitTest`: `result-definitions?on={date}&ids={a,b}` (distinct, comma kept),
   Accept `application/vnd.referencedata.query-result-definitions-by-ids+json`; entries read into
@@ -117,11 +116,11 @@ mapping: no answer after the retries â†’ 503 `DEPENDENCY_UNAVAILABLE`; 401/403 â
   throwable.` for the 32 malformed answers and failure statuses); no ids asking nothing and an answer
   with no definition passed against the seam (pins); read 2's group and `ClientsTest` unchanged.
   `level` is read into `ResultLevel`, `financial` kept as sent for the guard to judge, empty group
-  values dropped (`ae418cc`)
+  values dropped (`9e2fdc0`)
 - [x] T009 Green: `ReferenceDataClient.resultDefinitions`. Built as the port's method, named
   `validOn` rather than `on` (PMD `ShortMethodName`; no suppression); the ids sent sorted, so the
   query is stable; no ids asks nothing. Green (`./gradlew test --tests '*ReferenceDataClientSubmitTest'
-  --tests '*ClientsTest' -Dtest.noFailFast=true`, with Checkstyle and PMD): 80 tests, 0 failed (`36c6673`)
+  --tests '*ClientsTest' -Dtest.noFailFast=true`, with Checkstyle and PMD): 80 tests, 0 failed (`f698be9`)
 - [x] T010 [P] Red: the notepad read for the submit (consumed read 7) in
   `{test}/cp/NotepadDefinitionsClientTest.java`, new nested group `SubmitRead`: sent through
   `CpHttpClient` with the correlation id when present and retried as FR-029 allows;
@@ -145,14 +144,14 @@ mapping: no answer after the retries â†’ 503 `DEPENDENCY_UNAVAILABLE`; 401/403 â
   `Expecting actual: [] to contain exactly`; `Expecting code to raise a throwable.` for the 39
   failing answers and statuses); the three answers with no `resultDefinitionId`, reference data's
   unresolved answer and the pipeline instance's refusal passed against the seam (pins); the
-  pipeline's 59 notepad tests and `DraftBuilderTest`'s 34 unchanged (`78aa770`)
+  pipeline's 59 notepad tests and `DraftBuilderTest`'s 34 unchanged (`a724a93`)
 - [x] T011 Green: the submit-side notepad read, sharing the class's field helpers; the pipeline's
   `read` and cached `definitions` untouched (the query map and the `promptRef` literal moved to a
   shared helper and constant, no behaviour changed). Green (`./gradlew test --tests
   '*NotepadDefinitionsClientTest' --tests '*DraftBuilderTest' --tests '*TemplatePassTest' --tests
   '*ReadStepIT' --tests '*SaveAndShareIT' --tests '*FaultIT' --tests '*OutageIT'
   -Dtest.noFailFast=true`, with Checkstyle and PMD): 296 tests, 0 failed. A duration unit's blank
-  bound is read as no bound; bounds are kept as sent (a number as its text) for `PromptValueCheck` (`dc86381`)
+  bound is read as no bound; bounds are kept as sent (a number as its text) for `PromptValueCheck` (`7f6b3e7`)
 
 **Checkpoint**: every read the submit needs exists behind a port, mapped as FR-030 says.
 Full build after T011 (`./gradlew build -Dtest.noFailFast=true`): exit 0; 1,342 tests, 0 failed;
