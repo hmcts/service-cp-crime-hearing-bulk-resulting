@@ -81,6 +81,7 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
     private static final String JURISDICTION = "MAGISTRATES";
     private static final String CODE = "code";
     private static final String PROMPT_REF = "promptRef";
+    private static final String LABEL = "label";
     private static final String COMPONENT_TYPE = "componentType";
     private static final String ONE_OF = "ONEOF";
     private static final long MAX_HELD = 10_000;
@@ -372,7 +373,7 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
 
     private static ResultDefinition.PromptChoice choice(final JsonNode choice) {
         return new ResultDefinition.PromptChoice(uuid(choice, CODE), text(choice, PROMPT_REF),
-                text(choice, "label"), required(choice, "type"), text(choice, COMPONENT_TYPE),
+                text(choice, LABEL), required(choice, "type"), text(choice, COMPONENT_TYPE),
                 JsonFields.isTrue(choice, "hidden"),
                 array(choice, "children").stream().map(child -> required(child, PROMPT_REF)).toList());
     }
@@ -399,15 +400,16 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
     private static NotepadDefinition.PromptChoice submitChoice(final JsonNode choice) {
         final String type = submitType(choice);
         final boolean hidden = JsonFields.isTrue(choice, "hidden");
-        final List<NotepadDefinition.PromptPart> parts =
-                array(choice, "children").stream().map(NotepadDefinitionsClient::submitPart).toList();
+        final boolean oneOf = ONE_OF.equals(type);
+        final List<NotepadDefinition.PromptPart> parts = array(choice, "children").stream()
+                .map(part -> oneOf ? oneOfChild(part) : submitPart(part)).toList();
         return new NotepadDefinition.PromptChoice(nonBlank(choice, CODE), text(choice, PROMPT_REF),
-                text(choice, "label"), type, hidden,
+                text(choice, LABEL), type, hidden,
                 JsonFields.isTrue(choice, "required"), JsonFields.isTrue(choice, "multipleAllowed"),
                 strings(choice, "fixedList"), bound(choice, "minLength"), bound(choice, "maxLength"),
                 bound(choice, "minValue"), bound(choice, "maxValue"), JsonFields.isTrue(choice, "futureDate"),
                 durationSequence(choice),
-                ONE_OF.equals(type) && !hidden ? oneOfChildren(parts) : parts);
+                oneOf && !hidden ? oneOfChildren(parts) : parts);
     }
 
     /**
@@ -439,10 +441,25 @@ public class NotepadDefinitionsClient implements ResultDefinitions, NotepadDefin
     }
 
     private static NotepadDefinition.PromptPart submitPart(final JsonNode part) {
-        return new NotepadDefinition.PromptPart(text(part, CODE), text(part, PROMPT_REF), text(part, "label"),
+        return new NotepadDefinition.PromptPart(text(part, CODE), text(part, PROMPT_REF), text(part, LABEL),
                 text(part, "type"), text(part, "partName"), JsonFields.isTrue(part, "required"),
                 bound(part, "minLength"), bound(part, "maxLength"), numericBound(part, "minValue"),
                 numericBound(part, "maxValue"));
+    }
+
+    /**
+     * A one-of's child, typed as the hearing user interface types it (its {@code componentType} when
+     * sent, else its {@code type}) and carrying what {@code PROMPT_VALUE} judges it by: its fixed list,
+     * {@code multipleAllowed}, {@code futureDate}, duration sequence and duration units, read with the
+     * same response checks as a prompt choice's.
+     */
+    private static NotepadDefinition.PromptPart oneOfChild(final JsonNode child) {
+        return new NotepadDefinition.PromptPart(text(child, CODE), text(child, PROMPT_REF), text(child, LABEL),
+                submitType(child), text(child, "partName"), JsonFields.isTrue(child, "required"),
+                bound(child, "minLength"), bound(child, "maxLength"), numericBound(child, "minValue"),
+                numericBound(child, "maxValue"), strings(child, "fixedList"), JsonFields.isTrue(child, "multipleAllowed"),
+                JsonFields.isTrue(child, "futureDate"), durationSequence(child),
+                array(child, "children").stream().map(NotepadDefinitionsClient::submitPart).toList());
     }
 
     private static NotepadDefinition.ChildDefinition submitChild(final JsonNode child) {

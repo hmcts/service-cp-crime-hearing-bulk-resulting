@@ -19,7 +19,9 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplatePrompt;
  * The {@code PROMPT_VALUE} check (FR-015; plan, template checks, the type table): each prompt's value
  * is valid for its prompt type, as the hearing user interface serialises it, within the prompt's
  * bounds and fixed list, and a future-date prompt's date is after the hearing date. One validator per
- * type; a type not in the table, or no type, is not value-checked, and a hidden prompt is taken as sent. A
+ * type; a type not in the table, or no type, is not value-checked, and a prompt of a hidden choice (a part or
+ * one-of child of one included) is taken as sent. A one-of's child is judged by its own type, fixed list,
+ * units and future date as the notepad answer gives them. A
  * {@code welshValue}, checked only where the prompt has one, is judged as the value is for the free
  * text types and taken as sent for the others. A prompt the definition does not hold is left to
  * {@link PromptCheck}. Bounds are read as numbers; a bound that is not one does not limit. Pure.
@@ -127,20 +129,29 @@ public final class PromptValueCheck {
         return validator.accepts(value == null ? "" : value, spec, hearingDate);
     }
 
-    /** What the prompt is judged against; empty for a hidden choice, taken as sent. */
+    /**
+     * What the prompt is judged against: an address part as text by its own lengths; a one-of's child by
+     * its own type, bounds, fixed list, {@code multipleAllowed}, {@code futureDate}, duration sequence and
+     * units; any other choice by its own. Empty for a prompt of a hidden choice, a part or child of one
+     * included, taken as sent.
+     */
     private static Optional<Spec> spec(final PromptIndex.Resolved resolved) {
         final NotepadDefinition.PromptChoice choice = resolved.choice();
         final NotepadDefinition.PromptPart part = resolved.part();
         final Optional<Spec> spec;
-        switch (resolved.kind()) {
-            case ADDRESS_PART -> spec = Optional.of(new Spec(choice.type(), TEXT_TYPE, part.minLength(), part.maxLength(),
-                    null, null, List.of(), false, false, null, List.of()));
-            case ONE_OF_CHILD -> spec = Optional.of(new Spec(part.type(), part.type(), part.minLength(),
-                    part.maxLength(), part.minValue(), part.maxValue(), List.of(), false, false, null, List.of()));
-            default -> spec = choice.hidden() ? Optional.empty() : Optional.of(new Spec(choice.type(),
-                    choice.type(), choice.minLength(), choice.maxLength(), choice.minValue(), choice.maxValue(),
-                    choice.fixedList(), choice.multipleAllowed(), choice.futureDate(), choice.durationSequence(),
-                    choice.children()));
+        if (choice.hidden()) {
+            spec = Optional.empty();
+        } else {
+            spec = Optional.of(switch (resolved.kind()) {
+                case ADDRESS_PART -> new Spec(choice.type(), TEXT_TYPE, part.minLength(), part.maxLength(), null, null,
+                        List.of(), false, false, null, List.of());
+                case ONE_OF_CHILD -> new Spec(part.type(), part.type(), part.minLength(), part.maxLength(),
+                        part.minValue(), part.maxValue(), part.fixedList(), part.multipleAllowed(), part.futureDate(),
+                        part.durationSequence(), part.children());
+                case CHOICE -> new Spec(choice.type(), choice.type(), choice.minLength(), choice.maxLength(),
+                        choice.minValue(), choice.maxValue(), choice.fixedList(), choice.multipleAllowed(),
+                        choice.futureDate(), choice.durationSequence(), choice.children());
+            });
         }
         return spec;
     }
