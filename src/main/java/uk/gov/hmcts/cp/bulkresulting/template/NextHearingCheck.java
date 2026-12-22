@@ -1,8 +1,11 @@
 package uk.gov.hmcts.cp.bulkresulting.template;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
 
@@ -13,6 +16,9 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
  * {@code AECB_NOT_SUPPORTED}. Pure.
  */
 public final class NextHearingCheck {
+
+    private static final Set<String> NEXT_HEARING_CODES = Set.of("AECB", "NEXH", "NHMC", "NHCCS");
+    private static final String FIELD = "shortCode";
 
     private NextHearingCheck() {
     }
@@ -29,6 +35,20 @@ public final class NextHearingCheck {
     public static List<TemplateProblem> problems(final List<TemplateLine> lines,
                                                  final Map<UUID, ResultDefinitionFacts> definitions,
                                                  final LocalDate hearingDate) {
-        return List.of();
+        final List<TemplateProblem> problems = new ArrayList<>();
+        for (int index = 0; index < lines.size(); index++) {
+            final TemplateLine line = lines.get(index);
+            final ResultDefinitionFacts definition = definitions.get(line.resultDefinitionId());
+            final String defined = definition == null ? null : definition.shortCode();
+            if (isNextHearing(line.shortCode()) || isNextHearing(defined)) {
+                problems.add(new TemplateProblem(index, TemplateCheck.NEXT_HEARING_RESULT, FIELD, defined,
+                        line.shortCode(), hearingDate));
+            }
+        }
+        return List.copyOf(problems);
+    }
+
+    private static boolean isNextHearing(final String shortCode) {
+        return shortCode != null && NEXT_HEARING_CODES.contains(shortCode.toUpperCase(Locale.ROOT));
     }
 }

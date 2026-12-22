@@ -230,7 +230,12 @@ submit, in each mode, a template that breaks each check.
   same order): [TemplateProblem[lineIndex=1, check=NEXT_HEARING_RESULT, field=shortCode, …]]`;
   `Expecting actual: [] to contain exactly … NOT_BULK_RESULT` and `… FINANCIAL_RESULT`); the cases
   with no problem passed against the seam (pins)
-- [ ] T015 [US3] Green: `NextHearingCheck`, `BulkGuards`
+- [x] T015 [US3] Green: `NextHearingCheck`, `BulkGuards`. Built as pure static functions over the
+  lines and read 1's map: a next-hearing problem's `field` is `shortCode`, `sent` the line's short code
+  and `expected` the definition's (null when none); each guard problem's `field` is
+  `resultDefinitionId` with the sent id, a line out of the group and financial naming both in check
+  order. Green (`./gradlew test --tests '*NextHearingCheckTest' --tests '*BulkGuardsTest'
+  -Dtest.noFailFast=true`, with Checkstyle and PMD): 36 tests, 0 failed
 - [ ] T016 [P] [US3] Red: `{test}/template/LineFieldCheckTest.java` (each field; level C/D/O;
   `autoPopulateBooleanResult` absent/absent, same, different, one absent; `nonStandaloneAncillaryResult`
   absent equals false; notepad for another definition or with no `resultDefinitionId` → `LINE_FIELD`

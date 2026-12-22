@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.template;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -14,6 +15,10 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
  * ignored) is {@link TemplateCheck#FINANCIAL_RESULT}. Pure.
  */
 public final class BulkGuards {
+
+    private static final String BULK_GROUP = "BulkResulting";
+    private static final String FINANCIAL = "Y";
+    private static final String FIELD = "resultDefinitionId";
 
     private BulkGuards() {
     }
@@ -30,6 +35,24 @@ public final class BulkGuards {
     public static List<TemplateProblem> problems(final List<TemplateLine> lines,
                                                  final Map<UUID, ResultDefinitionFacts> definitions,
                                                  final LocalDate hearingDate) {
-        return List.of();
+        final List<TemplateProblem> problems = new ArrayList<>();
+        for (int index = 0; index < lines.size(); index++) {
+            final TemplateLine line = lines.get(index);
+            final ResultDefinitionFacts definition = definitions.get(line.resultDefinitionId());
+            final String sent = line.resultDefinitionId() == null ? null : line.resultDefinitionId().toString();
+            if (definition == null || !inBulkGroup(definition)) {
+                problems.add(new TemplateProblem(index, TemplateCheck.NOT_BULK_RESULT, FIELD, null, sent,
+                        hearingDate));
+            }
+            if (definition != null && FINANCIAL.equalsIgnoreCase(definition.financial())) {
+                problems.add(new TemplateProblem(index, TemplateCheck.FINANCIAL_RESULT, FIELD, null, sent,
+                        hearingDate));
+            }
+        }
+        return List.copyOf(problems);
+    }
+
+    private static boolean inBulkGroup(final ResultDefinitionFacts definition) {
+        return definition.groups().stream().anyMatch(group -> BULK_GROUP.equalsIgnoreCase(group.trim()));
     }
 }
