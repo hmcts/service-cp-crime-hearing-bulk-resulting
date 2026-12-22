@@ -162,7 +162,7 @@ Checkstyle, PMD and the JaCoCo gate green.
 **Goal**: FR-007 to FR-011. **Independent test**: stub hearing, listing and reference data so one
 hearing fails each check in turn; check the code, the hearings named and that nothing is stored.
 
-- [ ] T012 [US2] Red: `{test}/submit/CourtConsistencyCheckTest.java` (check order: not found, not at
+- [x] T012 [US2] Red: `{test}/submit/CourtConsistencyCheckTest.java` (check order: not found, not at
   court, not on date; the first check any hearing fails decides and names every hearing failing it;
   US2 sc 7); `{test}/submit/StoredBatchSubmissionServiceTest.java` (court read before the hearings;
   `COURT_NOT_FOUND`; the bulk types from `BulkBusinessTypes`, none → 502; one fresh listing call per
@@ -175,7 +175,24 @@ hearing fails each check in turn; check the code, the hearings named and that no
   submit (422, 400, 400), and organisation unit, rota business types and listing each refusing (403),
   not answering (503) and failing (502). The existing accepted cases gain stubs for the new reads.
   Seams: `{main}/submit/CourtConsistencyCheck.java` returning no refusal, `COURT_NOT_FOUND` in
-  `SubmitRequestRefusedException.Code`
+  `SubmitRequestRefusedException.Code`. Also seams: the service's reads grouped in
+  `StoredBatchSubmissionService.Reads` (profile, court centres, hearings, 002's `BulkBusinessTypes`,
+  listings), wired by `SubmitConfiguration.submitReads` (the court centre and listing reads on
+  instances of their own, so no search port's bean matches their types) and not yet called;
+  `BulkJourneyIT` gains the organisation unit stub. Red (`./gradlew test --tests
+  '*CourtConsistencyCheckTest' --tests '*StoredBatchSubmissionServiceTest' --tests '*BatchSubmitIT'
+  --tests '*BulkJourneyIT' -Dtest.noFailFast=true`, Checkstyle and PMD clean): 91 tests, 44 failed,
+  each on an assertion: `CourtConsistencyCheckTest` 10 of 12 (`Expecting Optional to contain:
+  Refusal[failure=HEARING_NOT_AT_COURT, …] but was empty.`; the two passing cases are pins);
+  `StoredBatchSubmissionServiceTest` 12 of 32 (`Wanted but not invoked: courtCentres.ouCode(…)` in
+  order; `Expecting actual throwable to be an instance of: …SubmitRequestRefusedException` for
+  `COURT_NOT_FOUND`; `Expecting code to raise a throwable.` for no bulk type, the types or listing
+  failing, unconfirmed and truncated; `Wanted but not invoked: bulkListings.listed(…"ENF_NEW"…)`);
+  `BatchSubmitIT` 22 of 46: 21 in `CourtConsistency` (`expected: 400 but was: 202` for each code,
+  `expected: 422`/`403`/`503`/`502 but was: 202` for truncation and the dependency matrix) and the
+  reads-only accepted case (`No requests exactly matched` for the organisation unit read); the hearing
+  not found before another at another court and the no-placement case passed against the seam (pins);
+  every other existing case, and `BulkJourneyIT`, unchanged
 - [ ] T013 [US2] Green: `CourtConsistencyCheck`; `StoredBatchSubmissionService` steps 6, 7 and 9
   (plan, Order of work), the hearings' reads still completing before any is judged;
   `SubmitConfiguration` wires `CourtCentres`, `BulkListings` and 002's `BulkBusinessTypes` bean

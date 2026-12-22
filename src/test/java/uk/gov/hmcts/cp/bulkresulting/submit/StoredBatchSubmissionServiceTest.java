@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -22,19 +24,25 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import uk.gov.hmcts.cp.bulkresulting.search.BoundedParallel;
+import uk.gov.hmcts.cp.bulkresulting.search.TooManyResultsException;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BulkBusinessTypes;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
+import uk.gov.hmcts.cp.bulkresulting.submit.port.BulkListings;
+import uk.gov.hmcts.cp.bulkresulting.submit.port.CourtCentres;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.Hearings;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitterProfiles;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
 
-@DisplayName("Batch submit (003 FR-001 to FR-006, FR-020 to FR-024, as far as this slice builds them)")
+@DisplayName("Batch submit (003 FR-001 to FR-011, FR-020 to FR-024)")
 class StoredBatchSubmissionServiceTest {
 
     private static final UUID USER = UUID.fromString("66666666-6666-4666-8666-666666666666");
@@ -45,13 +53,30 @@ class StoredBatchSubmissionServiceTest {
     private static final UUID CASE1 = UUID.fromString("cccccccc-0000-4000-8000-000000000001");
     private static final UUID CASE2 = UUID.fromString("cccccccc-0000-4000-8000-000000000002");
     private static final UUID DEFENDANT = UUID.fromString("dddddddd-0000-4000-8000-000000000001");
+    private static final UUID OTHER_COURT = UUID.fromString("11111111-1111-4111-8111-999999999999");
+    private static final String OU_CODE = "B01ZZ00";
+    private static final String ENF = "ENF";
+    private static final String ENF_AUTO = "ENF_AUTO";
 
     private final SubmitterProfiles profiles = mock(SubmitterProfiles.class);
+    private final CourtCentres courts = mock(CourtCentres.class);
     private final Hearings hearings = mock(Hearings.class);
+    private final BulkBusinessTypes businessTypes = mock(BulkBusinessTypes.class);
+    private final BulkListings listings = mock(BulkListings.class);
     private final BatchStore store = mock(BatchStore.class);
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
-    private final StoredBatchSubmissionService service = new StoredBatchSubmissionService(profiles, hearings, store,
+    private final StoredBatchSubmissionService service = new StoredBatchSubmissionService(
+            new StoredBatchSubmissionService.Reads(profiles, courts, hearings, businessTypes, listings), store,
             new BoundedParallel(executor, 2), new StoredBatchSubmissionService.Settings(2, TemplateValidationMode.LOG_ONLY));
+
+    /** By default the court has an OU code and both hearings are listed in an {@code ENF} session. */
+    @BeforeEach
+    void courtAndListingConfirmEveryHearing() {
+        when(courts.ouCode(eq(COURT), any())).thenReturn(Optional.of(OU_CODE));
+        when(businessTypes.current(any())).thenReturn(Set.of(ENF, ENF_AUTO));
+        when(listings.listed(eq(OU_CODE), eq(DAY), eq(ENF), any())).thenReturn(new ListedHearings(Set.of(H1, H2), false));
+        when(listings.listed(eq(OU_CODE), eq(DAY), eq(ENF_AUTO), any())).thenReturn(new ListedHearings(Set.of(), false));
+    }
 
     @AfterEach
     void stopExecutor() {
@@ -151,7 +176,7 @@ class StoredBatchSubmissionServiceTest {
                     .isInstanceOfSatisfying(SubmitRequestRefusedException.class,
                         refused -> assertThat(refused.getCode())
                                 .isEqualTo(SubmitRequestRefusedException.Code.BATCH_SIZE_EXCEEDED));
-            verifyNoInteractions(profiles, hearings);
+            verifyNoInteractions(profiles, courts, hearings, businessTypes, listings);
             verify(store, never()).take(any());
         }
 
@@ -159,7 +184,7 @@ class StoredBatchSubmissionServiceTest {
             assertThatThrownBy(() -> service.submit(CALLER, submission))
                     .isInstanceOfSatisfying(SubmitRequestRefusedException.class,
                         refused -> assertThat(refused.getCode()).isEqualTo(code));
-            verifyNoInteractions(profiles, hearings, store);
+            verifyNoInteractions(profiles, courts, hearings, businessTypes, listings, store);
         }
     }
 
@@ -177,7 +202,7 @@ class StoredBatchSubmissionServiceTest {
                     new RecordedBatch(USER, RequestFingerprint.compute(submission), recorded)));
 
             assertThat(service.submit(CALLER, submission)).isEqualTo(recorded);
-            verifyNoInteractions(profiles, hearings);
+            verifyNoInteractions(profiles, courts, hearings, businessTypes, listings);
             verify(store, never()).take(any());
         }
 
@@ -312,6 +337,211 @@ class StoredBatchSubmissionServiceTest {
 
             verify(hearings).hearing(H1, CALLER);
             verify(hearings).hearing(H2, CALLER);
+        }
+    }
+
+    @Nested
+    @DisplayName("Court and hearing checks (FR-007, FR-008, FR-011)")
+    class CourtAndHearings {
+
+        @Test
+        void submit_should_read_the_court_after_the_profile_and_before_any_hearing_as_the_submitter() {
+            final UUID bulkId = UUID.randomUUID();
+            when(store.find(bulkId)).thenReturn(Optional.empty());
+            when(profiles.profile(CALLER)).thenReturn(CLERK);
+            hearingsFound();
+            when(store.take(any())).thenReturn(Optional.of(new SubmitResult.Accepted(bulkId, 1, List.of())));
+
+            service.submit(CALLER, submission(bulkId, List.of(H1)));
+
+            final InOrder order = inOrder(profiles, courts, hearings);
+            order.verify(profiles).profile(CALLER);
+            order.verify(courts).ouCode(COURT, CALLER);
+            order.verify(hearings).hearing(H1, CALLER);
+        }
+
+        @Test
+        void submit_for_a_court_reference_data_does_not_hold_should_be_court_not_found_with_no_hearing_read() {
+            final UUID bulkId = UUID.randomUUID();
+            when(store.find(bulkId)).thenReturn(Optional.empty());
+            when(profiles.profile(CALLER)).thenReturn(CLERK);
+            when(courts.ouCode(eq(COURT), any())).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.submit(CALLER, submission(bulkId, List.of(H1))))
+                    .isInstanceOfSatisfying(SubmitRequestRefusedException.class,
+                        refused -> assertThat(refused.getCode())
+                                .isEqualTo(SubmitRequestRefusedException.Code.COURT_NOT_FOUND));
+            verifyNoInteractions(hearings, businessTypes, listings);
+            verify(store, never()).take(any());
+        }
+
+        @Test
+        void submit_when_the_court_read_fails_should_pass_the_failure_on_with_no_hearing_read() {
+            final UUID bulkId = UUID.randomUUID();
+            when(store.find(bulkId)).thenReturn(Optional.empty());
+            when(profiles.profile(CALLER)).thenReturn(CLERK);
+            when(courts.ouCode(eq(COURT), any())).thenThrow(new CpDependencyException("referencedata",
+                    CpDependencyException.Kind.ACCESS_DENIED, 403, "reference data refused the user"));
+
+            assertThatThrownBy(() -> service.submit(CALLER, submission(bulkId, List.of(H1))))
+                    .isInstanceOf(CpDependencyException.class);
+            verifyNoInteractions(hearings, businessTypes, listings);
+            verify(store, never()).take(any());
+        }
+
+        @Test
+        void submit_with_a_hearing_at_another_court_should_name_it_and_read_no_listing() {
+            final UUID bulkId = UUID.randomUUID();
+            when(store.find(bulkId)).thenReturn(Optional.empty());
+            when(profiles.profile(CALLER)).thenReturn(CLERK);
+            hearingsFound();
+            when(hearings.hearing(eq(H2), any())).thenReturn(Optional.of(
+                    new HearingFacts(H2, OTHER_COURT, List.of(DAY), List.of(CASE2), Set.of())));
+
+            assertThatThrownBy(() -> service.submit(CALLER, submission(bulkId, List.of(H1, H2))))
+                    .isInstanceOfSatisfying(HearingCheckRefusedException.class, refused -> {
+                        assertThat(refused.getCode()).isEqualTo("HEARING_NOT_AT_COURT");
+                        assertThat(refused.getHearingIds()).containsExactly(H2);
+                    });
+            verifyNoInteractions(businessTypes, listings);
+            verify(store, never()).take(any());
+        }
+
+        @Test
+        void submit_with_a_hearing_not_sitting_on_the_date_should_name_it_and_take_nothing() {
+            final UUID bulkId = UUID.randomUUID();
+            when(store.find(bulkId)).thenReturn(Optional.empty());
+            when(profiles.profile(CALLER)).thenReturn(CLERK);
+            hearingsFound();
+            when(hearings.hearing(eq(H1), any())).thenReturn(Optional.of(
+                    new HearingFacts(H1, COURT, List.of(DAY.plusDays(1)), List.of(CASE1), Set.of())));
+
+            assertThatThrownBy(() -> service.submit(CALLER, submission(bulkId, List.of(H2, H1))))
+                    .isInstanceOfSatisfying(HearingCheckRefusedException.class, refused -> {
+                        assertThat(refused.getCode()).isEqualTo("HEARING_NOT_ON_DATE");
+                        assertThat(refused.getHearingIds()).containsExactly(H1);
+                    });
+            verify(store, never()).take(any());
+        }
+    }
+
+    @Nested
+    @DisplayName("Bulk business type, read fresh from listing (FR-009, FR-010)")
+    class BusinessType {
+
+        private UUID readyToSubmit() {
+            final UUID bulkId = UUID.randomUUID();
+            when(store.find(bulkId)).thenReturn(Optional.empty());
+            when(profiles.profile(CALLER)).thenReturn(CLERK);
+            hearingsFound();
+            when(store.take(any())).thenReturn(Optional.of(new SubmitResult.Accepted(bulkId, 2, List.of())));
+            return bulkId;
+        }
+
+        @Test
+        void submit_should_read_the_bulk_types_and_list_each_once_at_the_court_on_the_date_as_the_submitter() {
+            final UUID bulkId = readyToSubmit();
+
+            service.submit(CALLER, submission(bulkId, List.of(H1, H2)));
+
+            verify(businessTypes).current(CALLER);
+            verify(listings, times(1)).listed(OU_CODE, DAY, ENF, CALLER);
+            verify(listings, times(1)).listed(OU_CODE, DAY, ENF_AUTO, CALLER);
+            verify(store).take(any());
+        }
+
+        @Test
+        void submit_of_hearings_each_confirmed_by_a_different_type_should_be_accepted() {
+            final UUID bulkId = readyToSubmit();
+            when(listings.listed(eq(OU_CODE), eq(DAY), eq(ENF), any())).thenReturn(new ListedHearings(Set.of(H1), false));
+            when(listings.listed(eq(OU_CODE), eq(DAY), eq(ENF_AUTO), any()))
+                    .thenReturn(new ListedHearings(Set.of(H2), false));
+
+            assertThat(service.submit(CALLER, submission(bulkId, List.of(H1, H2))).takenCount()).isEqualTo(2);
+        }
+
+        @Test
+        void submit_of_hearings_no_bulk_type_lists_should_name_each_in_request_order_and_take_nothing() {
+            final UUID bulkId = readyToSubmit();
+            when(listings.listed(eq(OU_CODE), eq(DAY), eq(ENF), any())).thenReturn(new ListedHearings(Set.of(), false));
+
+            assertThatThrownBy(() -> service.submit(CALLER, submission(bulkId, List.of(H2, H1))))
+                    .isInstanceOfSatisfying(HearingCheckRefusedException.class, refused -> {
+                        assertThat(refused.getCode()).isEqualTo("HEARING_NOT_BULK_BUSINESS_TYPE");
+                        assertThat(refused.getHearingIds()).containsExactly(H2, H1);
+                    });
+            verify(store, never()).take(any());
+        }
+
+        @Test
+        void submit_with_a_hearing_missing_from_a_truncated_answer_should_be_too_many_results() {
+            final UUID bulkId = readyToSubmit();
+            when(listings.listed(eq(OU_CODE), eq(DAY), eq(ENF), any())).thenReturn(new ListedHearings(Set.of(H1), false));
+            when(listings.listed(eq(OU_CODE), eq(DAY), eq(ENF_AUTO), any()))
+                    .thenReturn(new ListedHearings(Set.of(), true));
+
+            assertThatThrownBy(() -> service.submit(CALLER, submission(bulkId, List.of(H1, H2))))
+                    .isInstanceOf(TooManyResultsException.class);
+            verify(store, never()).take(any());
+        }
+
+        @Test
+        void submit_with_every_hearing_confirmed_despite_a_truncated_answer_should_be_accepted() {
+            final UUID bulkId = readyToSubmit();
+            when(listings.listed(eq(OU_CODE), eq(DAY), eq(ENF), any())).thenReturn(new ListedHearings(Set.of(H1, H2), true));
+
+            assertThat(service.submit(CALLER, submission(bulkId, List.of(H1, H2))).takenCount()).isEqualTo(2);
+        }
+
+        @Test
+        void submit_when_no_type_is_bulk_should_be_dependency_failed_with_no_listing_read() {
+            final UUID bulkId = readyToSubmit();
+            when(businessTypes.current(any())).thenReturn(Set.of());
+
+            assertThatThrownBy(() -> service.submit(CALLER, submission(bulkId, List.of(H1))))
+                    .isInstanceOfSatisfying(CpDependencyException.class, failed -> {
+                        assertThat(failed.getKind()).isEqualTo(CpDependencyException.Kind.BAD_RESPONSE);
+                        assertThat(failed.getDependency()).isEqualTo("referencedata");
+                    });
+            verifyNoInteractions(listings);
+            verify(store, never()).take(any());
+        }
+
+        @Test
+        void submit_when_the_bulk_types_cannot_be_read_should_pass_the_failure_on() {
+            final UUID bulkId = readyToSubmit();
+            when(businessTypes.current(any())).thenThrow(new CpDependencyException("referencedata",
+                    CpDependencyException.Kind.UNAVAILABLE, 503, "reference data is unavailable"));
+
+            assertThatThrownBy(() -> service.submit(CALLER, submission(bulkId, List.of(H1))))
+                    .isInstanceOfSatisfying(CpDependencyException.class,
+                        failed -> assertThat(failed.getKind()).isEqualTo(CpDependencyException.Kind.UNAVAILABLE));
+            verifyNoInteractions(listings);
+            verify(store, never()).take(any());
+        }
+
+        @Test
+        void submit_when_listing_fails_should_pass_the_failure_on_and_take_nothing() {
+            final UUID bulkId = readyToSubmit();
+            when(listings.listed(eq(OU_CODE), eq(DAY), eq(ENF_AUTO), any())).thenThrow(new CpDependencyException(
+                    "listing", CpDependencyException.Kind.ACCESS_DENIED, 403, "listing refused the user"));
+
+            assertThatThrownBy(() -> service.submit(CALLER, submission(bulkId, List.of(H1))))
+                    .isInstanceOfSatisfying(CpDependencyException.class,
+                        failed -> assertThat(failed.getDependency()).isEqualTo("listing"));
+            verify(store, never()).take(any());
+        }
+
+        @Test
+        void submit_should_list_a_type_newly_marked_bulk_and_accept_hearings_in_its_sessions() {
+            final UUID bulkId = readyToSubmit();
+            when(businessTypes.current(any())).thenReturn(Set.of(ENF, ENF_AUTO, "ENF_NEW"));
+            when(listings.listed(eq(OU_CODE), eq(DAY), eq(ENF), any())).thenReturn(new ListedHearings(Set.of(), false));
+            when(listings.listed(eq(OU_CODE), eq(DAY), eq("ENF_NEW"), any()))
+                    .thenReturn(new ListedHearings(Set.of(H1, H2), false));
+
+            assertThat(service.submit(CALLER, submission(bulkId, List.of(H1, H2))).takenCount()).isEqualTo(2);
+            verify(listings).listed(OU_CODE, DAY, "ENF_NEW", CALLER);
         }
     }
 }

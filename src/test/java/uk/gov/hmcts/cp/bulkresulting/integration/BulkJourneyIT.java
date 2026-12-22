@@ -132,6 +132,10 @@ class BulkJourneyIT {
         WIREMOCK.stubFor(get(urlPathEqualTo(
                 "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user")).willReturn(okJson("""
                 {"userId": "%s", "firstName": "Synthetic", "lastName": "Adviser"}""".formatted(USER))));
+        // The submit's court check (003 FR-007): the court centre is the local stack's court B99ZZ99.
+        WIREMOCK.stubFor(get(urlPathEqualTo("/referencedata-query-api/query/api/rest/referencedata/organisation-units/"
+                + COURT_CENTRE)).atPriority(1).willReturn(okJson("""
+                {"id": "%s", "oucode": "B99ZZ99"}""".formatted(COURT_CENTRE))));
         WIREMOCK.stubFor(get(urlPathEqualTo(QUERY + HEARING)).atPriority(1).willReturn(okJson("""
                 {"hearing": {"id": "%s", "courtCentre": {"id": "%s"}, "hasSharedResults": false,
                   "hearingDays": [{"sittingDay": "%sT10:00:00.000Z", "hasSharedResults": false}],

@@ -10,8 +10,11 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import uk.gov.hmcts.cp.bulkresulting.search.BoundedParallel;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BulkBusinessTypes;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
+import uk.gov.hmcts.cp.bulkresulting.submit.port.BulkListings;
+import uk.gov.hmcts.cp.bulkresulting.submit.port.CourtCentres;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.Hearings;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.SubmitterProfiles;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
@@ -34,11 +37,23 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
     private static final Logger LOGGER = LoggerFactory.getLogger(StoredBatchSubmissionService.class);
     private static final String HEARING_NOT_FOUND = "HEARING_NOT_FOUND";
 
-    private final SubmitterProfiles profiles;
-    private final Hearings hearings;
+    private final Reads reads;
     private final BatchStore store;
     private final BoundedParallel parallel;
     private final Settings settings;
+
+    /**
+     * The Common Platform reads of the submit, each behind its port and each made as the submitter.
+     *
+     * @param profiles      the submitter's profile (usersgroups)
+     * @param courts        the court centre's OU code (reference data)
+     * @param hearings      the hearings (hearing)
+     * @param businessTypes the bulk business types (002's port, reference data)
+     * @param listings      the hearings listed per bulk business type (listing)
+     */
+    public record Reads(SubmitterProfiles profiles, CourtCentres courts, Hearings hearings,
+                        BulkBusinessTypes businessTypes, BulkListings listings) {
+    }
 
     /**
      * The submit's settings.
@@ -52,17 +67,14 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
     /**
      * Creates the service.
      *
-     * @param profiles the submitter's profile
-     * @param hearings the hearings
+     * @param reads    the Common Platform reads
      * @param store    the batch store
      * @param parallel bounded parallel reads
      * @param settings the settings
      */
-    public StoredBatchSubmissionService(final SubmitterProfiles profiles, final Hearings hearings,
-                                        final BatchStore store, final BoundedParallel parallel,
+    public StoredBatchSubmissionService(final Reads reads, final BatchStore store, final BoundedParallel parallel,
                                         final Settings settings) {
-        this.profiles = profiles;
-        this.hearings = hearings;
+        this.reads = reads;
         this.store = store;
         this.parallel = parallel;
         this.settings = settings;
@@ -120,9 +132,9 @@ public class StoredBatchSubmissionService implements BatchSubmissionService {
             throw new SubmitRequestRefusedException(SubmitRequestRefusedException.Code.BATCH_SIZE_EXCEEDED,
                     "No more than " + settings.maxBatchSize() + " hearings may be submitted at once");
         }
-        final SubmitterProfile clerk = profiles.profile(caller);
+        final SubmitterProfile clerk = reads.profiles().profile(caller);
         final List<Optional<HearingFacts>> read = parallel.map(submission.hearingIds(),
-                hearingId -> hearings.hearing(hearingId, caller));
+                hearingId -> reads.hearings().hearing(hearingId, caller));
         final List<UUID> missing = submission.hearingIds().stream()
                 .filter(hearingId -> read.get(submission.hearingIds().indexOf(hearingId)).isEmpty())
                 .toList();

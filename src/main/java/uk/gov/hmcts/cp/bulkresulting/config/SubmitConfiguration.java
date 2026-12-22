@@ -12,8 +12,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBatchStore;
 import uk.gov.hmcts.cp.bulkresulting.cp.CpHttpClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.ListingClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.UsersGroupsProfileClient;
 import uk.gov.hmcts.cp.bulkresulting.search.BoundedParallel;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BulkBusinessTypes;
 import uk.gov.hmcts.cp.bulkresulting.submit.BatchSubmissionService;
 import uk.gov.hmcts.cp.bulkresulting.submit.StoredBatchSubmissionService;
 import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
@@ -63,6 +66,24 @@ public class SubmitConfiguration {
     }
 
     /**
+     * The submit's Common Platform reads. The court centre's OU code and the listed hearings are read
+     * by instances of their own, so no other port's bean is matched by their types.
+     *
+     * @param http          the Common Platform HTTP client
+     * @param profiles      the submitter's profile
+     * @param hearings      the hearings
+     * @param businessTypes 002's bulk business types, with its shared 5-minute hold
+     * @return the reads, grouped
+     */
+    @Bean
+    public StoredBatchSubmissionService.Reads submitReads(final CpHttpClient http, final SubmitterProfiles profiles,
+                                                          final Hearings hearings,
+                                                          final BulkBusinessTypes businessTypes) {
+        return new StoredBatchSubmissionService.Reads(profiles, new ReferenceDataClient(http), hearings, businessTypes,
+                new ListingClient(http));
+    }
+
+    /**
      * The batch store's submit side.
      *
      * @param jdbcClient         the JDBC client
@@ -81,8 +102,7 @@ public class SubmitConfiguration {
     /**
      * The batch submit that takes hearings, only when {@code bulkresulting.submit.enabled} is true.
      *
-     * @param profiles   the submitter's profile
-     * @param hearings   the hearings
+     * @param reads      the Common Platform reads
      * @param store      the batch store
      * @param executor   the executor for parallel reads
      * @param mode       the template check mode in force
@@ -91,11 +111,11 @@ public class SubmitConfiguration {
      */
     @Bean
     @ConditionalOnProperty(prefix = "bulkresulting.submit", name = "enabled", havingValue = "true")
-    public BatchSubmissionService batchSubmissionService(final SubmitterProfiles profiles, final Hearings hearings,
+    public BatchSubmissionService batchSubmissionService(final StoredBatchSubmissionService.Reads reads,
                                                          final BatchStore store, final ExecutorService executor,
                                                          final TemplateValidationMode mode,
                                                          final BulkResultingProperties properties) {
-        return new StoredBatchSubmissionService(profiles, hearings, store,
+        return new StoredBatchSubmissionService(reads, store,
                 new BoundedParallel(executor, properties.cp().parallelism()),
                 new StoredBatchSubmissionService.Settings(properties.search().maxBatchSize(), mode));
     }

@@ -14,15 +14,21 @@ import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,11 +36,16 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -43,18 +54,23 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import uk.gov.hmcts.cp.bulkresulting.cp.CpHttpClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataBulkBusinessTypes;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BulkBusinessTypes;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 /**
- * {@code POST /batches} through the service (003 FR-001, FR-024, with the request checks, replay and
- * take this slice builds), against a real, Flyway-migrated Postgres and stubbed usersgroups and
- * hearing. Every fixture is synthetic.
+ * {@code POST /batches} through the service (003 FR-001 to FR-011, FR-024, with the request checks,
+ * replay, court consistency checks and take), against a real, Flyway-migrated Postgres and stubbed
+ * usersgroups, reference data, hearing and listing. Every fixture is synthetic.
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"bulkresulting.cp.initial-backoff=1ms", "bulkresulting.submit.enabled=true",
             "bulkresulting.search.max-batch-size=5", "bulkresulting.template-validation.mode=log-only"})
+@Import({ControlledTicker.Configuration.class, BatchSubmitIT.GainedTypes.class})
 class BatchSubmitIT {
 
     private static final String USER = "77777777-7777-4777-8777-777777777777";
@@ -68,6 +84,13 @@ class BatchSubmitIT {
             "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions";
     private static final String PROFILE = "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user";
     private static final String HEARING_PATH = "/hearing-query-api/query/api/rest/hearing/hearings/";
+    private static final String UNIT_PATH = "/referencedata-query-api/query/api/rest/referencedata/organisation-units/";
+    private static final String ROTA_PATH = "/referencedata-query-api/query/api/rest/referencedata/rota-business-types";
+    private static final String LISTING_PATH = "/listing-query-api/query/api/rest/listing/hearings/range-search";
+    private static final String OU_CODE = "B01ZZ00";
+    private static final String OTHER_COURT = "11111111-1111-4111-8111-999999999999";
+    private static final String CODE = "code";
+    private static final String HEARING_IDS = "hearingIds";
 
     @Container
     @ServiceConnection
@@ -82,7 +105,53 @@ class BatchSubmitIT {
     @Autowired
     private JdbcClient jdbcClient;
 
+    @Autowired
+    private ControlledTicker ticker;
+
+    @Autowired
+    private GainingBusinessTypes gained;
+
     private final HttpClient http = HttpClient.newHttpClient();
+
+    /**
+     * 002's bulk business types (the reference data adapter, on the controlled ticker) as the bean the
+     * submit and search use, with types a test may add as if reference data had newly marked them
+     * (US2 sc 6; the 5-minute shared hold itself is tested in 002).
+     */
+    static final class GainingBusinessTypes implements BulkBusinessTypes {
+
+        private final BulkBusinessTypes referenceData;
+        private final Set<String> added = ConcurrentHashMap.newKeySet();
+
+        GainingBusinessTypes(final BulkBusinessTypes referenceData) {
+            this.referenceData = referenceData;
+        }
+
+        @Override
+        public Set<String> current(final CallerContext caller) {
+            return Stream.concat(referenceData.current(caller).stream(), added.stream())
+                    .collect(Collectors.toUnmodifiableSet());
+        }
+
+        void gain(final String type) {
+            added.add(type);
+        }
+
+        void reset() {
+            added.clear();
+        }
+    }
+
+    /** Binds {@link GainingBusinessTypes} in place of the configured bulk business types. */
+    @TestConfiguration(proxyBeanMethods = false)
+    static class GainedTypes {
+
+        @Bean
+        @Primary
+        GainingBusinessTypes gainingBusinessTypes(final CpHttpClient cpHttp, final ControlledTicker ticker) {
+            return new GainingBusinessTypes(new ReferenceDataBulkBusinessTypes(cpHttp, ticker));
+        }
+    }
 
     @BeforeAll
     static void startWireMock() {
@@ -112,6 +181,38 @@ class BatchSubmitIT {
         WIREMOCK.stubFor(get(urlPathEqualTo(PROFILE)).willReturn(okJson("""
                 {"userId": "%s", "firstName": "Ada", "lastName": "Clerk", "email": "not-read@example.invalid"}"""
                 .formatted(USER))));
+        // The bulk business types are read afresh (the hold has passed) and gain nothing.
+        ticker.advance(ReferenceDataBulkBusinessTypes.HOLD.plus(Duration.ofMinutes(1)));
+        gained.reset();
+        stubCourt(COURT, OU_CODE);
+        stubListing(OU_CODE, DAY, "ENF", 1, List.of(hearing(1), hearing(2), hearing(3), hearing(4), hearing(5),
+                hearing(6)));
+        stubListing(OU_CODE, DAY, "ENF_AUTO", 1, List.of());
+    }
+
+    private static void stubCourt(final String courtCentreId, final String ouCode) {
+        WIREMOCK.stubFor(get(urlPathEqualTo(UNIT_PATH + courtCentreId)).atPriority(1).willReturn(okJson("""
+                {"id": "%s", "oucode": "%s", "oucodeL3Name": "Synthetic Magistrates' Court"}"""
+                .formatted(courtCentreId, ouCode))));
+    }
+
+    /** Listing's range search for one bulk business type, with {@code results} the entries returned. */
+    private static void stubListing(final String ouCode, final String day, final String businessType,
+                                    final int pageCount, final List<UUID> hearingIds) {
+        stubListing(ouCode, day, businessType, pageCount, hearingIds.size(), hearingIds);
+    }
+
+    private static void stubListing(final String ouCode, final String day, final String businessType,
+                                    final int pageCount, final int results, final List<UUID> hearingIds) {
+        final String hearings = String.join(",", hearingIds.stream()
+                .map(id -> "{\"id\": \"" + id + "\", \"hearingDays\": []}").toList());
+        WIREMOCK.stubFor(get(urlPathEqualTo(LISTING_PATH)).atPriority(1)
+                .withQueryParam("ouCode", equalTo(ouCode))
+                .withQueryParam("businessType", equalTo(businessType))
+                .withQueryParam("startDate", equalTo(day))
+                .withQueryParam("endDate", equalTo(day))
+                .willReturn(okJson("{\"results\": %d, \"pageCount\": %d, \"hearings\": [%s]}"
+                        .formatted(results, pageCount, hearings))));
     }
 
     /**
@@ -138,6 +239,10 @@ class BatchSubmitIT {
     }
 
     private static void stubHearing(final int n) {
+        stubHearing(n, COURT, DAY);
+    }
+
+    private static void stubHearing(final int n, final String courtCentreId, final String day) {
         WIREMOCK.stubFor(get(urlPathEqualTo(HEARING_PATH + hearing(n))).willReturn(okJson("""
                 {"hearing": {"id": "%s", "courtCentre": {"id": "%s"},
                   "hearingDays": [{"sittingDay": "%sT10:00:00.000Z"}],
@@ -146,7 +251,7 @@ class BatchSubmitIT {
                       "personDefendant": {"personDetails": {"firstName": "Not", "lastName": "Logged"}},
                       "offences": [{"id": "%s"}]}]},
                     {"id": "%s", "defendants": [{"id": "%s", "offences": [{"id": "%s"}]}]}]}}"""
-                .formatted(hearing(n), COURT, DAY, caseOf(n, 1), UUID.randomUUID(), UUID.randomUUID(),
+                .formatted(hearing(n), courtCentreId, day, caseOf(n, 1), UUID.randomUUID(), UUID.randomUUID(),
                         UUID.randomUUID(), caseOf(n, 2), UUID.randomUUID(), UUID.randomUUID()))));
     }
 
@@ -169,6 +274,11 @@ class BatchSubmitIT {
     }
 
     private static String body(final UUID bulkId, final List<UUID> hearingIds, final String attendance) {
+        return body(bulkId, hearingIds, attendance, DAY);
+    }
+
+    private static String body(final UUID bulkId, final List<UUID> hearingIds, final String attendance,
+                               final String hearingDate) {
         final String ids = String.join(",", hearingIds.stream().map(id -> "\"" + id + "\"").toList());
         final String attendanceField = attendance == null ? "" : ", \"attendanceType\": \"" + attendance + "\"";
         return """
@@ -179,7 +289,7 @@ class BatchSubmitIT {
                    "autoPopulateBooleanResult": "33333333-3333-4333-8333-333333333333",
                    "prompts": [{"id": "55555555-5555-4555-8555-555555555555", "promptRef": "reason",
                      "label": "Reason", "value": "synthetic value"}]}]%s}"""
-                .formatted(bulkId, COURT, DAY, ids, attendanceField);
+                .formatted(bulkId, COURT, hearingDate, ids, attendanceField);
     }
 
     private HttpResponse<String> submit(final String user, final String json) throws IOException, InterruptedException {
@@ -320,6 +430,23 @@ class BatchSubmitIT {
             WIREMOCK.verify(getRequestedFor(urlPathEqualTo(HEARING_PATH + hearing(1)))
                     .withHeader("Accept", equalTo("application/vnd.hearing.get.hearing+json"))
                     .withHeader("CPPCLIENTCORRELATIONID", equalTo(CORRELATION)));
+            WIREMOCK.verify(getRequestedFor(urlPathEqualTo(UNIT_PATH + COURT))
+                    .withHeader("Accept", equalTo("application/vnd.referencedata.query.organisation-unit+json"))
+                    .withHeader("CPPCLIENTCORRELATIONID", equalTo(CORRELATION)));
+            WIREMOCK.verify(getRequestedFor(urlPathEqualTo(ROTA_PATH))
+                    .withQueryParam("bulkResulting", equalTo("true"))
+                    .withHeader("Accept", equalTo("application/vnd.referencedata.query.rota-business-types+json")));
+            for (final String businessType : List.of("ENF", "ENF_AUTO")) {
+                WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(LISTING_PATH))
+                        .withQueryParam("ouCode", equalTo(OU_CODE))
+                        .withQueryParam("businessType", equalTo(businessType))
+                        .withQueryParam("startDate", equalTo(DAY)).withQueryParam("endDate", equalTo(DAY))
+                        .withQueryParam("allocated", equalTo("true"))
+                        .withQueryParam("jurisdictionType", equalTo("MAGISTRATES"))
+                        .withQueryParam("useMaxPageSize", equalTo("true"))
+                        .withHeader("Accept", equalTo("application/vnd.listing.search.hearings+json"))
+                        .withHeader("CPPCLIENTCORRELATIONID", equalTo(CORRELATION)));
+            }
         }
     }
 
@@ -526,6 +653,218 @@ class BatchSubmitIT {
             assertThat(response.statusCode()).isEqualTo(403);
             assertThat(json(response).get("code").asString()).isEqualTo("DEPENDENCY_ACCESS_DENIED");
             assertThat(batchCount()).isZero();
+        }
+    }
+
+    @Nested
+    @DisplayName("Only hearings of this court, this date and a bulk session are taken (User Story 2)")
+    class CourtConsistency {
+
+        private List<String> named(final HttpResponse<String> response) {
+            return json(response).get(HEARING_IDS).valueStream().map(JsonNode::asString).toList();
+        }
+
+        private void assertRefused(final HttpResponse<String> response, final int status, final String code) {
+            assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+            assertThat(json(response).get(CODE).asString()).isEqualTo(code);
+            assertThat(batchCount()).isZero();
+            assertThat(jdbcClient.sql("SELECT count(*) FROM bulk_resulting_hearing").query(Integer.class).single())
+                    .isZero();
+        }
+
+        @Test
+        void a_hearing_at_another_court_should_be_named_and_nothing_stored() throws Exception {
+            stubHearing(1);
+            stubHearing(2, OTHER_COURT, DAY);
+
+            final HttpResponse<String> response = submit(USER, body(UUID.randomUUID(), List.of(hearing(1), hearing(2)),
+                    null));
+
+            assertRefused(response, 400, "HEARING_NOT_AT_COURT");
+            assertThat(named(response)).containsExactly(hearing(2).toString());
+            WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(LISTING_PATH)));
+        }
+
+        @Test
+        void a_hearing_with_no_hearing_day_on_the_date_should_be_named_and_nothing_stored() throws Exception {
+            stubHearing(1, COURT, "2026-12-02");
+            stubHearing(2);
+
+            final HttpResponse<String> response = submit(USER, body(UUID.randomUUID(), List.of(hearing(1), hearing(2)),
+                    null));
+
+            assertRefused(response, 400, "HEARING_NOT_ON_DATE");
+            assertThat(named(response)).containsExactly(hearing(1).toString());
+        }
+
+        @Test
+        void a_future_date_the_hearing_does_not_sit_on_should_be_not_on_date_and_never_a_date_refusal()
+                throws Exception {
+            stubHearing(1);
+
+            final HttpResponse<String> response = submit(USER, body(UUID.randomUUID(), List.of(hearing(1)), null,
+                    "2027-12-01"));
+
+            assertRefused(response, 400, "HEARING_NOT_ON_DATE");
+            assertThat(named(response)).containsExactly(hearing(1).toString());
+        }
+
+        @Test
+        void one_hearing_not_found_and_another_at_another_court_should_name_only_the_first() throws Exception {
+            WIREMOCK.stubFor(get(urlPathEqualTo(HEARING_PATH + hearing(1))).willReturn(aResponse().withStatus(404)));
+            stubHearing(2, OTHER_COURT, DAY);
+
+            final HttpResponse<String> response = submit(USER, body(UUID.randomUUID(), List.of(hearing(2), hearing(1)),
+                    null));
+
+            assertRefused(response, 400, "HEARING_NOT_FOUND");
+            assertThat(named(response)).containsExactly(hearing(1).toString());
+        }
+
+        @Test
+        void a_court_centre_reference_data_answers_404_for_should_be_court_not_found_with_no_hearing_read()
+                throws Exception {
+            assertCourtNotFound(aResponse().withStatus(404));
+        }
+
+        @Test
+        void a_court_centre_with_no_ou_code_should_be_court_not_found_with_no_hearing_read() throws Exception {
+            assertCourtNotFound(okJson("{\"id\": \"" + COURT + "\"}"));
+        }
+
+        private void assertCourtNotFound(final ResponseDefinitionBuilder answer) throws Exception {
+            WIREMOCK.stubFor(get(urlPathEqualTo(UNIT_PATH + COURT)).atPriority(1).willReturn(answer));
+            stubHearing(1);
+
+            final HttpResponse<String> response = submit(USER, body(UUID.randomUUID(), List.of(hearing(1)), null));
+
+            assertRefused(response, 400, "COURT_NOT_FOUND");
+            WIREMOCK.verify(0, getRequestedFor(urlPathMatching(HEARING_PATH + ".*")));
+            WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(LISTING_PATH)));
+        }
+
+        @Test
+        void a_hearing_listed_only_in_a_session_of_no_bulk_type_should_be_named_and_nothing_stored()
+                throws Exception {
+            stubHearing(1);
+            stubHearing(2);
+            stubListing(OU_CODE, DAY, "ENF", 1, List.of(hearing(1)));
+
+            final HttpResponse<String> response = submit(USER, body(UUID.randomUUID(), List.of(hearing(2), hearing(1)),
+                    null));
+
+            assertRefused(response, 400, "HEARING_NOT_BULK_BUSINESS_TYPE");
+            assertThat(named(response)).containsExactly(hearing(2).toString());
+        }
+
+        @Test
+        void a_session_changed_since_the_search_should_be_caught_by_listing_read_fresh() throws Exception {
+            // The local stack's court B99ZZ99 lists hearing ...0001 in an ENF session on the day.
+            final UUID listed = UUID.fromString("33333333-3333-4333-8333-000000000001");
+            final HttpResponse<String> search = http.send(HttpRequest.newBuilder(URI.create(baseUrl(port)
+                            + "/bulkresulting/hearings?ouCode=B99ZZ99&hearingDate=" + DAY))
+                    .header("CJSCPPUID", USER).GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(search.statusCode()).as(search.body()).isEqualTo(200);
+            assertThat(search.body()).as("the search primed its candidate cache with the hearing")
+                    .contains(listed.toString());
+            stubCourt(COURT, "B99ZZ99");
+            WIREMOCK.stubFor(get(urlPathEqualTo(HEARING_PATH + listed)).willReturn(okJson("""
+                    {"hearing": {"id": "%s", "courtCentre": {"id": "%s"},
+                      "hearingDays": [{"sittingDay": "%sT10:00:00.000Z"}], "prosecutionCases": []}}"""
+                    .formatted(listed, COURT, DAY))));
+            // Its session is now of a business type that is not bulk: neither bulk type lists it.
+            stubListing("B99ZZ99", DAY, "ENF", 1, List.of());
+            stubListing("B99ZZ99", DAY, "ENF_AUTO", 1, List.of());
+            WIREMOCK.resetRequests();
+
+            final HttpResponse<String> response = submit(USER, body(UUID.randomUUID(), List.of(listed), null));
+
+            assertRefused(response, 400, "HEARING_NOT_BULK_BUSINESS_TYPE");
+            assertThat(named(response)).containsExactly(listed.toString());
+            WIREMOCK.verify(2, getRequestedFor(urlPathEqualTo(LISTING_PATH)).withQueryParam("ouCode",
+                    equalTo("B99ZZ99")));
+        }
+
+        @ParameterizedTest(name = "pageCount {0}, results {1}: {2} {3}")
+        @CsvSource({"2, 2, 422, TOO_MANY_RESULTS", "1, 4000, 400, HEARING_NOT_BULK_BUSINESS_TYPE",
+            "1, 7, 400, HEARING_NOT_BULK_BUSINESS_TYPE"})
+        void listing_missing_a_requested_hearing_should_be_refused_by_its_page_count_alone(final int pageCount,
+                final int results, final int status, final String code) throws Exception {
+            stubHearing(1);
+            stubHearing(2);
+            stubListing(OU_CODE, DAY, "ENF", pageCount, results, List.of(hearing(1), hearing(3)));
+
+            final HttpResponse<String> response = submit(USER, body(UUID.randomUUID(), List.of(hearing(1), hearing(2)),
+                    null));
+
+            assertRefused(response, status, code);
+        }
+
+        @Test
+        void a_submitter_with_no_placement_at_the_court_should_be_accepted_with_no_placement_read() throws Exception {
+            stubHearing(1);
+
+            final HttpResponse<String> response = submit(USER, body(UUID.randomUUID(), List.of(hearing(1)), null));
+
+            assertThat(response.statusCode()).as(response.body()).isEqualTo(ACCEPTED);
+            assertThat(WIREMOCK.findAll(anyRequestedFor(anyUrl()))).extracting(LoggedRequest::getUrl)
+                    .allSatisfy(url -> assertThat(url).matches("(" + PERMISSIONS + "|" + PROFILE + "|" + UNIT_PATH
+                            + COURT + "|" + ROTA_PATH + "\\?.*|" + HEARING_PATH + hearing(1) + "|" + LISTING_PATH
+                            + "\\?.*)"));
+        }
+
+        @Test
+        void a_type_newly_marked_bulk_should_admit_hearings_in_its_sessions_with_no_release() throws Exception {
+            stubHearing(1);
+            stubListing(OU_CODE, DAY, "ENF", 1, List.of());
+            stubListing(OU_CODE, DAY, "ENF_NEW", 1, List.of(hearing(1)));
+            final HttpResponse<String> before = submit(USER, body(UUID.randomUUID(), List.of(hearing(1)), null));
+            assertRefused(before, 400, "HEARING_NOT_BULK_BUSINESS_TYPE");
+
+            gained.gain("ENF_NEW");
+            final HttpResponse<String> after = submit(USER, body(UUID.randomUUID(), List.of(hearing(1)), null));
+
+            assertThat(after.statusCode()).as(after.body()).isEqualTo(ACCEPTED);
+            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(LISTING_PATH)).withQueryParam("businessType",
+                    equalTo("ENF_NEW")));
+        }
+
+        @ParameterizedTest(name = "{0} answering {1}: {2} {3}")
+        @CsvSource({
+            "organisation unit, 403, 403, DEPENDENCY_ACCESS_DENIED",
+            "organisation unit, 503, 503, DEPENDENCY_UNAVAILABLE",
+            "organisation unit, 500, 502, DEPENDENCY_FAILED",
+            "rota business types, 403, 403, DEPENDENCY_ACCESS_DENIED",
+            "rota business types, 503, 503, DEPENDENCY_UNAVAILABLE",
+            "rota business types, 500, 502, DEPENDENCY_FAILED",
+            "listing, 403, 403, DEPENDENCY_ACCESS_DENIED",
+            "listing, 503, 503, DEPENDENCY_UNAVAILABLE",
+            "listing, 500, 502, DEPENDENCY_FAILED"})
+        void a_dependency_refusing_not_answering_or_failing_should_be_mapped_and_nothing_stored(
+                final String dependency, final int answer, final int status, final String code) throws Exception {
+            stubHearing(1);
+            final String path = switch (dependency) {
+                case "organisation unit" -> UNIT_PATH + COURT;
+                case "rota business types" -> ROTA_PATH;
+                default -> LISTING_PATH;
+            };
+            WIREMOCK.stubFor(get(urlPathEqualTo(path)).atPriority(1).willReturn(aResponse().withStatus(answer)));
+
+            final HttpResponse<String> response = submit(USER, body(UUID.randomUUID(), List.of(hearing(1)), null));
+
+            assertRefused(response, status, code);
+        }
+
+        @Test
+        void no_type_marked_bulk_should_be_dependency_failed_and_nothing_stored() throws Exception {
+            stubHearing(1);
+            WIREMOCK.stubFor(get(urlPathEqualTo(ROTA_PATH)).atPriority(1).willReturn(okJson("""
+                    {"rotaBusinessTypes": [{"typeCode": "ENF", "bulkResulting": false}]}""")));
+
+            final HttpResponse<String> response = submit(USER, body(UUID.randomUUID(), List.of(hearing(1)), null));
+
+            assertRefused(response, 502, "DEPENDENCY_FAILED");
+            WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo(LISTING_PATH)));
         }
     }
 
