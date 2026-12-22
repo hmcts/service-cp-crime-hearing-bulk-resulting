@@ -1,9 +1,5 @@
 {
-  "source": "draft/NBWT.json: template and notepad as captured; resultDefinitions synthetic, from the notepad",
-  "open": "Open (T026): the captured notepad answer carries no fixedList for the enforcerCode (FIXL) prompt, so the hearing user interface's own value is refused; the plan's FIXL rule (one value of the prompt's fixed list) does not say what a FIXL prompt with no list accepts. Settled by a full capture of NBWT from reference data or a plan decision.",
-  "problems": [
-    "0 PROMPT_VALUE prompts[6].value"
-  ],
+  "source": "draft/NBWT.json: template and notepad as captured, the enforcerCode fixedList as reference data returns it on STE-42 (the same nine values for BWTD, BWTU and NBWT); resultDefinitions synthetic, from the notepad",
   "template": [
     {
       "lineId": "10000000-0000-4000-8000-000000000001",
@@ -174,7 +170,18 @@
           "code": "08943860-6bc3-4a15-8774-21a76d58fc97",
           "promptRef": "enforcerCode",
           "label": "Enforcer code",
-          "type": "FIXL"
+          "type": "FIXL",
+          "fixedList": [
+            "Bail Warrant – Dated",
+            "Bail Warrant – Undated",
+            "Committal Warrant – For Arrest",
+            "Committal Warrant – Forthwith",
+            "NBWT – Suspended Committal",
+            "No Bail Warrant",
+            "Overnight Detention – Police",
+            "Warrant of Control – Primary",
+            "Warrant of Control – Secondary"
+          ]
         }
       ],
       "unscheduled": false

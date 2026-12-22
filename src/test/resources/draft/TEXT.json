@@ -28,7 +28,7 @@
       "label": "Text",
       "resultDefinitionGroup": "bulkResulting",
       "category": "A",
-      "nonStandaloneAncillaryResult": false,
+      "nonStandaloneAncillaryResult": true,
       "promptChoices": [
         {
           "code": "b4ac2e46-5dd3-11e8-9c2d-fa7ae01bbebc",

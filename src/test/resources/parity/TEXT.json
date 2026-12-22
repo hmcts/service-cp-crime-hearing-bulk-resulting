@@ -1,9 +1,5 @@
 {
-  "source": "draft/TEXT.json: template and notepad as captured; resultDefinitions synthetic, from the notepad",
-  "open": "Open (T026): the line sends nonStandaloneAncillaryResult true and the captured notepad answer says false, a LINE_FIELD difference under the plan's rule (compared with read 2, absent and false alike); the spec, plan and data model do not say whether the field is judged from read 1 or left out.",
-  "problems": [
-    "0 LINE_FIELD nonStandaloneAncillaryResult"
-  ],
+  "source": "draft/TEXT.json: template and notepad as captured, the notepad nonStandaloneAncillaryResult as reference data returns it on STE-42 (true, as the line sends); resultDefinitions synthetic, from the notepad",
   "template": [
     {
       "lineId": "10000000-0000-4000-8000-000000000001",
@@ -46,7 +42,7 @@
       "label": "Text",
       "resultDefinitionGroup": "bulkResulting",
       "category": "A",
-      "nonStandaloneAncillaryResult": false,
+      "nonStandaloneAncillaryResult": true,
       "promptChoices": [
         {
           "code": "b4ac2e46-5dd3-11e8-9c2d-fa7ae01bbebc",

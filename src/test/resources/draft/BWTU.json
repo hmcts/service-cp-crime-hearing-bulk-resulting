@@ -168,7 +168,18 @@
           "code": "08943860-6bc3-4a15-8774-21a76d58fc97",
           "promptRef": "enforcerCode",
           "label": "Enforcer code",
-          "type": "FIXL"
+          "type": "FIXL",
+          "fixedList": [
+            "Bail Warrant – Dated",
+            "Bail Warrant – Undated",
+            "Committal Warrant – For Arrest",
+            "Committal Warrant – Forthwith",
+            "NBWT – Suspended Committal",
+            "No Bail Warrant",
+            "Overnight Detention – Police",
+            "Warrant of Control – Primary",
+            "Warrant of Control – Secondary"
+          ]
         }
       ],
       "unscheduled": false
