@@ -19,7 +19,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplatePrompt;
  * The {@code PROMPT_VALUE} check (FR-015; plan, template checks, the type table): each prompt's value
  * is valid for its prompt type, as the hearing user interface serialises it, within the prompt's
  * bounds and fixed list, and a future-date prompt's date is after the hearing date. One validator per
- * type; a type not in the table is not value-checked, and a hidden prompt is taken as sent. A
+ * type; a type not in the table, or no type, is not value-checked, and a hidden prompt is taken as sent. A
  * {@code welshValue}, checked only where the prompt has one, is judged as the value is for the free
  * text types and taken as sent for the others. A prompt the definition does not hold is left to
  * {@link PromptCheck}. Bounds are read as numbers; a bound that is not one does not limit. Pure.
@@ -98,7 +98,7 @@ public final class PromptValueCheck {
         for (int index = 0; index < line.prompts().size(); index++) {
             final TemplatePrompt prompt = line.prompts().get(index);
             final Optional<Spec> spec = PromptIndex.resolve(notepad, prompt.id()).flatMap(PromptValueCheck::spec);
-            if (spec.isPresent() && VALIDATORS.containsKey(spec.get().validatorType())) {
+            if (spec.isPresent() && validated(spec.get().validatorType())) {
                 final Spec judged = spec.get();
                 final Validator validator = VALIDATORS.get(judged.validatorType());
                 final String field = "prompts[" + index + "]";
@@ -114,6 +114,11 @@ public final class PromptValueCheck {
             }
         }
         return List.copyOf(problems);
+    }
+
+    /** Whether the type has a validator; a choice or child with no type has none, so is taken as sent. */
+    private static boolean validated(final String type) {
+        return type != null && VALIDATORS.containsKey(type);
     }
 
     /** No value is judged as an empty one, which every validator but the hidden prompt's refuses. */

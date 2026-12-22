@@ -62,10 +62,11 @@ final class PromptIndex {
      * Whether a choice is a name and address whose parts arrive as their own prompts.
      *
      * @param choice the choice
-     * @return true for a {@code NAMEADDRESS} or {@code ADDRESS} choice with parts
+     * @return true for a {@code NAMEADDRESS} or {@code ADDRESS} choice with parts; false for a choice
+     *         with no type
      */
     /* default */ static boolean isAddress(final NotepadDefinition.PromptChoice choice) {
-        return ADDRESS_TYPES.contains(choice.type()) && !choice.children().isEmpty();
+        return choice.type() != null && ADDRESS_TYPES.contains(choice.type()) && !choice.children().isEmpty();
     }
 
     /**
