@@ -52,6 +52,25 @@ class SharedDayRuleTest {
         }
 
         @Test
+        void judge_with_several_of_this_batchs_lines_should_give_success_the_latest_of_them_not_first_or_last() {
+            final LocalDate wednesday = TUESDAY.plusDays(1);
+            final LocalDate sunday = MONDAY.minusDays(1);
+            final UUID first = UUID.randomUUID();
+            final UUID middle = UUID.randomUUID();
+            final UUID last = UUID.randomUUID();
+            final List<ShareLine> lines = List.of(new ShareLine(first, O1, MONDAY, CLERK),
+                    new ShareLine(middle, O2, TUESDAY, CLERK), new ShareLine(last, O1, sunday, CLERK),
+                    line(O2, wednesday, OTHER_CLERK));
+
+            final SharedDayRule.Shared answer = (SharedDayRule.Shared) SharedDayRule.judge(lines, TARGETS,
+                    line -> Set.of(first, middle, last).contains(line.resultLineId()));
+
+            assertThat(answer.successSharedOn()).as("the latest of this batch's lines, neither the first, the last,"
+                    + " the earliest nor another sharer's later one").isEqualTo(TUESDAY);
+            assertThat(answer.sharedOn()).as("SHARED_ELSEWHERE's date: the latest of every line").isEqualTo(wednesday);
+        }
+
+        @Test
         void judge_with_this_batchs_line_dated_before_another_sharers_should_give_success_its_own_date() {
             final List<ShareLine> lines = List.of(line(O1, TUESDAY, CLERK), new ShareLine(BULK_LINE, O2, MONDAY, null));
 
