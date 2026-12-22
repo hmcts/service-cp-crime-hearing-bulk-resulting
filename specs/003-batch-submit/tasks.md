@@ -4,7 +4,8 @@
 quickstart.md
 **Branch**: `dev/003-submit-checks`, from `main` at `c56890a` (PR #32 merged; `./gradlew build` green).
 Rebased on 22 Dec 2026 onto `main` at `40971dd` (004 and 005 merged; baseline `./gradlew build` green
-before and after); T001 to T011's commits were applied unchanged; the SHAs below are the rebased ones
+before and after); T001 to T011's commits were applied unchanged; the SHAs below are the rebased ones,
+committed on the local branch `dev/003-submit-checks-rebased` and pushed as `dev/003-submit-checks`
 **Tests**: mandatory (constitution Principle II). Every behaviour task is a pair: a **red** test task
 that lands its compile-safe seams (ports, records, exceptions, stub methods) so the recorded red run
 is a failing assertion, never a compile error; then a **green** implementation task that quotes the
