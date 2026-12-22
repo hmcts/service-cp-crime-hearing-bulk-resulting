@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import uk.gov.hmcts.cp.bulkresulting.submit.ResultLevel;
+import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
 
 class BulkGuardsTest {
 
@@ -33,6 +35,16 @@ class BulkGuardsTest {
 
             assertThat(problems).containsExactly(notBulk(0));
             assertThat(problems.getFirst().hearingDate()).isEqualTo(HEARING_DATE);
+        }
+
+        @Test
+        void problems_with_no_result_definition_id_should_name_the_line_with_no_sent_value() {
+            final TemplateLine line = new TemplateLine(id(100), List.of(), null, "WDN", "Label WDN", ResultLevel.OFFENCE,
+                    "F", null, null, List.of());
+
+            assertThat(BulkGuards.problems(List.of(line), Map.of(id(1), bulk(id(1), "WDN")), HEARING_DATE))
+                    .containsExactly(new TemplateProblem(0, TemplateCheck.NOT_BULK_RESULT, "resultDefinitionId", null,
+                            null, HEARING_DATE));
         }
 
         @ParameterizedTest
