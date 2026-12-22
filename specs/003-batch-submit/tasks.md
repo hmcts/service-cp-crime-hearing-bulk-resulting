@@ -641,7 +641,12 @@ order, no CP call, no defendant data.
   '*BatchModelMapperTest' --tests '*ProblemDetailsHandlerTest' --tests '*JdbcBatchStoreTest' --tests
   '*BatchSubmitIT' --tests '*BatchSubmitDisabledIT' --tests '*SearchLabelIT' --tests '*HearingSearchIT'
   -Dtest.noFailFast=true`): exit 0; 193 tests, 0 failed (T028's 67, with `BatchSubmitIT`'s 53,
-  `BatchSubmitDisabledIT`'s 4, `SearchLabelIT`'s 15 and `HearingSearchIT`'s 54 unchanged)
+  `BatchSubmitDisabledIT`'s 4, `SearchLabelIT`'s 15 and `HearingSearchIT`'s 54 unchanged) (`e81e47e`)
+
+Full build after T027 to T029 on `e81e47e` (`./gradlew build -Dtest.noFailFast=true`): exit 0; 2,251
+tests, 0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report regenerated on that
+commit (`./gradlew jacocoTestReport`) gives line 0.9923, branch 0.9507. The two reads answer only
+with the authorisation filter off until T030/T031 map and admit them.
 
 ## Phase 7: User Story 7 — the batch reads join the permission rule (P2)
 
