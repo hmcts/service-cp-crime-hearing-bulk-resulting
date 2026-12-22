@@ -7,7 +7,8 @@
 
 Adds the rule a pipeline poller applies when an event wait runs out (one attendance repeat, else
 UNCONFIRMED), and a scheduled reconcile job that settles UNCONFIRMED hearings from hearing's own
-record, resumes a saved-but-unshared hearing once, gives up after the budget into NOT_SHARED
+record, resumes an unshared hearing once at the step where it stopped (sending an unconfirmed save
+again while hearing's draft is still at the version read), gives up after the budget into NOT_SHARED
 ("Failed to share"), re-checks unverified give-ups, and frees orphaned in-flight slots. It adds no
 endpoint and no response field: it builds against `api-cp-crime-hearing-bulk-resulting` **0.4.0**
 (the release 003 pins) and changes nothing in it.
@@ -72,7 +73,7 @@ to low hundreds; one job, two hearing queries, one migration
 |---|---|---|
 | FR-026: event wait, interval, give-up budget | 60 s (004's setting), 5 min, 30 min | non-functional testing |
 | Reconcile read settings and verification period (spec Assumptions) | 10 s read timeout, 10 reads in flight, 10 give-up checks per run, 24 h | non-functional testing |
-| Ownership evidence (spec FR-020; the FR-028 point below, shared with 002 and 004) | Resume only rows whose save 005 confirmed; no ownership write here | the owner's decision |
+| Ownership evidence (spec FR-020; the FR-028 point below, shared with 002 and 004) | Resume past the save only rows whose save 005 confirmed; a save resend needs no record (spec FR-017a); no ownership write here | the owner's decision |
 | A give-up on a partly shared day (this plan) | NOT_SHARED, `give_up_check` UNVERIFIED, so later checks can still correct it | this plan; to confirm with the design owner |
 | A refused read on an ALL_TARGETS_SHARED_PENDING row (this plan, spec FR-012) | A failed read, so the park ends SUCCESS or SHARED_ELSEWHERE as 005 FR-015 requires | this plan |
 | Hearing's access rules for the two queries | Hearing authorises each query independently by the submitter's groups; neither is guaranteed by bulk's own submit rule (see consumed-apis.md) | the release gate (004's Dependencies), which includes both reconcile reads by a bulk-only submitter with the same `CJSCPPUID` |
@@ -84,18 +85,42 @@ SHARED_ELSEWHERE with failure code UNATTRIBUTED (done in the roll-up, no label, 
 alert; a late share success still makes it SUCCESS); such a row is never checked again, so the
 give-up checks cover NOT_SHARED rows only.
 
+Decided 21 Dec 2026 (Sachin, technical decision) and applied: a resume continues at the step where the row
+stopped, in a new attempt after the settle delay, and never reads the draft again: `version_read`,
+`read_targets`, `confirmed_defendant_ids` and `share_correlation_ids` are kept, and only
+`pending_defendant_id`, `command_correlation_id` and the repeat marker are cleared; step
+ATTENDANCE_SENT with no defendant awaited when any defendant is confirmed, else DRAFT_SAVED, so
+004's `StepPlanner` sends the next unconfirmed defendant in read order, or the share once all are
+(was: restart at DRAFT_SAVED from the first defendant). A save with no confirmation is sent again
+(save resend) when the draft read shows hearing's draft still at `version_read`: the row goes back to
+READ in attempt + 1, and 004 sends the save at `version_read + 1`; a draft at `version_read + 1`
+with no confirmation is given up as before (fail closed; was: every unconfirmed save given up). The
+reason: a missing event most likely means hearing was down, not that an event was lost; resending is
+safe because hearing refuses a second share with STATE "207" before its version check, a share does
+not change the draft version, and a resent save is refused with VERSION "101" once anything is saved
+since. Attendance already confirmed is not resent, as it could overwrite a clerk's change.
+
+What 005 (PR #35) relies on, held here as constraints: **one resume only** (005's rule 9 treats
+attempt 1 as the only earlier attempt; a second resume would first need a `save_correlation_ids`
+column on the hearing row); a row waiting for its resent save (at DRAFT_SENT or READ, or parked
+CONFLICT_PENDING by the resend's own 101 or 102), whose save 005 confirms when attempt 1's
+draft-saved arrives late, recording ownership at `version_read + 1`, is not given up or made
+CONFLICT before its settle delay has passed again (spec FR-018a); and the lock order below.
+
 **FR-028** (shared with 002 and 004, stated identically in their plans; spec FR-020):
 [NEEDS CLARIFICATION: what evidence must a resumed attempt's ownership write and 006's give-up and
 give-up-check writes hold before recording a version, and before resuming from that draft?
 Default: evidence of the specific save bulk sent, that is hearing's correlated draft-saved applied
 by 005; without it no ownership is recorded and nothing is resumed: a resumed claim whose record
 does not name the batch ends DRAFT_IN_PROGRESS, a row whose save was never confirmed is given up
-NOT_SHARED at its deadline, and the hearing stays hidden while its draft is unrecorded (fail
-closed).] Under the default 006 resumes only rows
+NOT_SHARED at its deadline unless hearing's draft is still at the version read, when 006 resends the save once (006 FR-017a), and the hearing stays hidden while its draft is unrecorded (fail
+closed).] Under the default 006 resumes past the save only rows
 whose save 005 confirmed (step past DRAFT_SENT, `bulk_draft_owner` already naming this batch at
 `version_read + 1`) and writes no `bulk_draft_owner` from a draft match, at give-up or at the
 give-up check; 004's claim of a resumed attempt then only checks the record, and if no record
-matches the row becomes DRAFT_IN_PROGRESS with nothing sent. Under the alternative (a draft at
+matches the row becomes DRAFT_IN_PROGRESS with nothing sent. A save resend (spec FR-017a) is not a
+draft match: it needs hearing's draft still at `version_read`, records nothing, and is not checked
+by 004's claim (it has no ownership yet); 005 writes the record when it confirms the resent save. Under the alternative (a draft at
 exactly `version_read + 1` whose keys are all this batch's line ids is enough), 006 keeps the
 draft-match resume and the give-up upsert described in data-model.md, and 004 keeps its upsert.
 Writer tests cover a competing clerk save and a crash after (b) and before the send, under the
@@ -243,7 +268,9 @@ dispatch `on` then starts. The pipeline never writes UNCONFIRMED itself
 
 - Lock order: lease row → batch → in-flight slot → hearing row → draft-ownership record (004's
   order batch → slot → row → ownership, with the lease row first); each transaction takes only the
-  locks it needs, in that order (data-model.md, Writes).
+  locks it needs, in that order (data-model.md, Writes): a give-up or other final status batch →
+  slot → row compare-and-set → batch roll-up; the move to UNCONFIRMED slot → row compare-and-set
+  only; a resume or save resend slot → row. 005 relies on this order.
 - Every write that changes a row's status, step or failure code sets `updated_at = now()` in the
   same statement. Every slot release frees the slot matched on `token_id`, `hearing_id` and
   `bulk_id` and clears the row's `inflight_slot` in the same transaction; a resume that takes a
@@ -309,7 +336,7 @@ configuration) and the 15-minute notification bound are 007's.
 
 | Line | Level | Fields | `ReconcileObserver` call (007 records) |
 |---|---|---|---|
-| `job run finished` (`job` = reconcile) | INFO (WARN when `failed`) | `runId`, start, end, `runResult` (`completed`, `cut_off`, `failed`), counts: settled by status, resumed, given up (verified, unverified), checks made, verified, corrected, expired, carried forward, slots freed, reads failed, reads refused | `runFinished` (job status, `bulk.job.runs`) |
+| `job run finished` (`job` = reconcile) | INFO (WARN when `failed`) | `runId`, start, end, `runResult` (`completed`, `cut_off`, `failed`), counts: settled by status, resumed, saves resent, given up (verified, unverified), checks made, verified, corrected, expired, carried forward, slots freed, reads failed, reads refused | `runFinished` (job status, `bulk.job.runs`) |
 | `hearing given up` | WARN | bulkId, hearing id, last step, attempt, resulting status, failure code (OUTCOME_NOT_CONFIRMED or UNATTRIBUTED), park (if any), verified (NOT_SHARED only), draft read (alternative only) | `hearingGivenUp` (`hearing_not_shared` for NOT_SHARED; UNATTRIBUTED: counters only) |
 | `give-up corrected` | INFO | bulkId, hearing id, previous status, new status | `giveUpCorrected` (`late_success`) |
 | `give-up unverified at period end` | WARN | bulkId, hearing id, last step, park (if any) | `giveUpExpired` (`give_up_unverified_expired`) |
@@ -332,7 +359,7 @@ WireMock verification that no `POST` (no command) reached any stub (FR-008, US6 
 | US2.6, read outcomes, submitter's `CJSCPPUID`, strict body rules | `ReconcileHearingReaderTest`: share lines with `offenceId`; the draft answer through the shared `DraftAnswerParser` (the hearing UI's compressed draft is another writer's draft, never a failed read); a refused read on an ALL_TARGETS_SHARED_PENDING row is a failed read | WireMock |
 | US3.1, 3.3–3.7, 3.9–3.11 | `ReconcileGiveUpIT` (a partly shared day at the deadline: NOT_SHARED, UNVERIFIED; a give-up at DRAFT_SENT writes no ownership record under the default; an ALL_TARGETS_SHARED_PENDING give-up, whether the read showed nothing, part or failed: SHARED_ELSEWHERE, UNATTRIBUTED, no `give_up_check`, done in the roll-up, `hearingGivenUp` with that status and code), `ReconcileRunnerTest` (reserved checks sized from N, once per run, rotation bound, the maximum honoured), and a saturated run in `ReconcileGiveUpIT`: 8,000 unverified give-ups and 300 overdue UNCONFIRMED rows, reads stubbed, run after run on a test clock (the worst-case timing at the maximum is the settings rule above, unit-tested), every give-up checked within its period and the UNCONFIRMED pass still reaching rows each run; at 8,100 the ones not reached expire unverified with a warning line | IT, unit |
 | US3.8, US3.10 (late success), US3.12 | `ReconcileLateSuccessIT` (with 005's listener; an UNATTRIBUTED row turned SUCCESS by a late share success and never changed back) | IT |
-| US4.1–4.6, FR-020 | `ReconcileResumeIT`: under the default, a row whose save 005 confirmed is resumed, a row at DRAFT_SENT with a matching draft and no record is not, a competing clerk save at the same version is not; a crash after (b) and before the send; under the alternative (behind a test profile until decided), the draft-match resume | IT |
+| US4.1–4.10, FR-017a, FR-018a, FR-020 | `ReconcileResumeIT`: under the default, a row whose save 005 confirmed is resumed, keeping `version_read`, `read_targets`, `confirmed_defendant_ids` and `share_correlation_ids`; stuck at attendance for the second of two defendants (ATTENDANCE_SENT, no defendant awaited; only the second defendant's attendance, then the share, sent); stuck at attendance for the first (DRAFT_SAVED); stuck at share (only the share sent again, under a new id; a 207 answered settles through 005); save resend: a row at DRAFT_SENT with hearing's draft at `version_read` (and with the `targets` answer, `version_read` 0) goes to READ in attempt + 1 and the save is sent at `version_read + 1`, with no ownership record written or checked; a row at DRAFT_SENT with the draft at `version_read + 1` and no record is not resumed and is given up NOT_SHARED at `D`; a resent save answered VERSION "101" parks CONFLICT_PENDING and is not made CONFLICT before the settle delay has passed again; a competing clerk save at the same version is not resumed; a second resume never made; a crash after (b) and before the send; under the alternative (behind a test profile until decided), the draft-match resume | IT |
 | US5.1–5.2 | `OrphanedSlotIT` (holder columns and `inflight_slot` cleared in one transaction) | IT |
 | US6.1–6.3, 6.5, SC-005 | `ReconcileLockIT`: three runners; a runner killed mid-run; a stale runner returning after another pod acquires (no write lands, its release leaves the successor's lease); a change held across the cutoff by a test row lock; a pause after the last statement and before commit, past the cutoff (commit refused with `BR001` on PostgreSQL 15); a successor's acquisition attempted while a change holds the lease row (it waits and acquires only after that change ends); a deadlock retry near the cutoff; a read delayed past the cutoff; the instance clock ten minutes ahead | IT |
 | US6.6 (settings) | `ReconcileSettingsRulesTest` | unit |
@@ -401,7 +428,7 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 ├── reconcile/                     core: no JDBC, HTTP or Spring Web imports
 │   ├── ReconcileExpiredWaitRule   implements pipeline.port.ExpiredWaitRule (004's port): FR-002 pure decision
 │   ├── ReconcileRunner            one run: order, admission, reserved checks, once-per-run, counts, outcome
-│   ├── ReconcileDecider           settle / CONFLICT / resume / give-up / give-up-check outcomes
+│   ├── ReconcileDecider           settle / CONFLICT / resume / save resend / give-up / give-up-check outcomes
 │   ├── ReconcileSettingsRules     the FR-026 consistency rules
 │   ├── RunLease, RunCounts, RunOutcome, ReadOutcome (sealed: Shared, PartlyShared, NotShared, Draft, OtherDraft, NoDraft, Failed, Refused)
 │   ├── UnconfirmedRow, GiveUpCheckRow   candidate snapshots (row version, step, times, batch submitter, date)

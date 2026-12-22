@@ -119,10 +119,29 @@ stub draft-result get-draft-result-v2 200 '{"version": 4, "resultLines": {
 share 200 '{"resultLines": []}'
 ```
 
-Expected: IN_PROGRESS, step DRAFT_SAVED, `attempt` 2, `resumed_at` set, due now, holding slot 1 if
-free (`SELECT token_id, hearing_id, bulk_id FROM bulk_inflight;` and the row's `inflight_slot` agree).
+Expected: IN_PROGRESS, `attempt` 2, `resumed_at` set, due now, holding slot 1 if free (`SELECT
+token_id, hearing_id, bulk_id FROM bulk_inflight;` and the row's `inflight_slot` agree), and
+`version_read` 3 and `read_targets` unchanged. The seeded row has no confirmed defendant, so its step
+is DRAFT_SAVED and 004 would send the defendant's attendance; with the defendant confirmed (`UPDATE
+bulk_resulting_hearing SET confirmed_defendant_ids = '{55555555-5555-4555-8555-000000000001}';`
+before the run) the step is ATTENDANCE_SENT with no defendant awaited, and 004 would send only the
+share.
 With `share 200 "{\"resultLines\": [$OURS1]}"` instead (partly shared) the row is not resumed.
 Without the `bulk_draft_owner` row it is not resumed either.
+
+**Save resend**: after `seed 5 ''`, set the row to its save step (`UPDATE bulk_resulting_hearing SET
+step = 'DRAFT_SENT';`), add no `bulk_draft_owner` row, report the day not shared and hearing's draft
+still at the version read:
+
+```bash
+stub draft-result get-draft-result-v2 200 '{"version": 3, "resultLines": {"aaaaaaaa-aaaa-4aaa-8aaa-000000000009": {}}}'
+share 200 '{"resultLines": []}'
+```
+
+Expected: IN_PROGRESS, step READ, `attempt` 2, `version_read` 3, `resumed_at` set, due now; once
+dispatch is on, 004 sends the save at version 4. With the draft stub at `"version": 4` instead (bulk's save may
+have landed, but no confirmation proves it), the row is not resumed and stays UNCONFIRMED until it
+is given up NOT_SHARED at its deadline.
 
 Each run ends with one `job run finished` line giving its outcome and counts; each give-up adds one
 `hearing given up` warning with the resulting status and failure code.

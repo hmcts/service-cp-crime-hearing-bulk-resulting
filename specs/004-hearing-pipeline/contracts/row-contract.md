@@ -22,7 +22,8 @@ by any writer, frees the slot (`bulk_id`, `hearing_id`, `taken_at` NULL, matched
 | Save confirmed | 005 (FR-012, FR-013) | unchanged, or IN_PROGRESS from UNCONFIRMED (005 FR-017) | DRAFT_SAVED; failure code and detail cleared | `attempts` 0, `step_started_at` NULL; id unchanged | now | cleared | untouched |
 | Attendance confirmed for D | 005 (FR-012, FR-013) | as above | D added to `confirmed_defendant_ids`; `pending_defendant_id` NULL | `attempts` 0, `step_started_at` NULL; id unchanged | now | cleared | untouched |
 | Park | 005 (FR-015) | UNCONFIRMED; the park reason in `failure_code` (CONFLICT_PENDING or ALL_TARGETS_SHARED_PENDING) | unchanged | unchanged | NULL | cleared | released; `inflight_slot` NULL |
-| Resume | 006 (FR-017) | IN_PROGRESS from UNCONFIRMED | DRAFT_SAVED; defendant, confirmed set, marker, `attempts`, `step_started_at` cleared | `attempt` + 1; id NULL | now | none | taken if free |
+| Resume | 006 (FR-017) | IN_PROGRESS from UNCONFIRMED | ATTENDANCE_SENT with no defendant awaited when any defendant is confirmed, else DRAFT_SAVED; defendant, marker, `attempts`, `step_started_at` cleared; confirmed set, `version_read`, `read_targets` kept (the draft is not read again) | `attempt` + 1; id NULL; `share_correlation_ids` kept | now | none | taken if free |
+| Save resend | 006 (FR-017a) | IN_PROGRESS from UNCONFIRMED, from DRAFT_SENT | READ; defendant, marker, `attempts`, `step_started_at` cleared; `version_read`, `read_targets` kept (not read again) | `attempt` + 1; id NULL; `share_correlation_ids` kept | now | none | taken if free |
 | Final | 004, 005, 006 | new status | unchanged | unchanged; `share_correlation_ids` never cleared | NULL | cleared | released; `inflight_slot` NULL |
 | Late share success | 005 (FR-016), for an id in `share_correlation_ids` | SUCCESS from any status, final included | unchanged; failure code and detail cleared | unchanged | NULL | cleared | released if held, `inflight_slot` NULL (only a PENDING or IN_PROGRESS row can hold one, V3's slot check) |
 
@@ -42,8 +43,10 @@ because a crash after (b) cannot be told from a send. For 005's matching: the cu
 005 then answers any event for it `COMMAND_NOT_SENT` (none can exist).
 
 A possibly sent save or share is never sent again in its attempt; a new attempt (006's resume)
-sends a new share id only after 006 has read the day as not shared, and hearing refuses it (207 or
-102) if the earlier one landed. A possibly sent attendance is repeated at most once, same id and
+sends a new share id only after 006 has read the day as not shared, and hearing refuses it (STATE
+"207", checked before the version) if the earlier one landed; it sends the save again (006's save resend) only after 006 has read
+hearing's draft still at `version_read`, and hearing refuses it (VERSION "101") if anything was saved
+since. 006 resumes a row once only. A possibly sent attendance is repeated at most once, same id and
 value.
 
 **Residual late request**: the pre-send check is the last read before the call, so an outcome 005
@@ -108,9 +111,11 @@ the hearing team.
 4. No step → re-check (unless passed) and read.
 5. READ → save.
 6. DRAFT_SAVED, or ATTENDANCE_SENT with no defendant awaited → attendance for the next defendant
-   not confirmed, or the share once all are. A resumed attempt's first claim checks
+   not confirmed, or the share once all are; a resumed attempt keeps the confirmed set, so it
+   carries on from the first defendant not confirmed. A resumed attempt's first claim checks
    `bulk_draft_owner` first (default: it must name this batch at L + 1, else DRAFT_IN_PROGRESS and
-   nothing sent; the alternative writes it; plan.md, FR-028).
+   nothing sent; the alternative writes it; plan.md, FR-028). A save resend at READ (step 5) is not
+   checked: it has no ownership yet.
 7. DRAFT_SENT, ATTENDANCE_SENT with a defendant, SHARE_SENT → deadline passed: `ExpiredWaitRule`
    (REPEAT → budget spent: TECHNICAL_FAILURE (DEPENDENCY_UNAVAILABLE), no (b); otherwise repeat (b), and the
    pre-send check tests the budget again, `attempts` = 0 included; UNCONFIRM → `UnconfirmedMove`;

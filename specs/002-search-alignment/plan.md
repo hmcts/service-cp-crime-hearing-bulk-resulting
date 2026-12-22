@@ -218,7 +218,7 @@ give-up-check writes hold before recording a version, and before resuming from t
 Default: evidence of the specific save bulk sent, that is hearing's correlated draft-saved applied
 by 005; without it no ownership is recorded and nothing is resumed: a resumed claim whose record
 does not name the batch ends DRAFT_IN_PROGRESS, a row whose save was never confirmed is given up
-NOT_SHARED at its deadline, and the hearing stays hidden while its draft is unrecorded (fail
+NOT_SHARED at its deadline unless hearing's draft is still at the version read, when 006 resends the save once (006 FR-017a), and the hearing stays hidden while its draft is unrecorded (fail
 closed).] Stated identically in 004's and 006's plans, which build on the default and carry the
 writer tests (a competing clerk save; a crash after commit but before send). 002 tests only that a
 recorded version lists the hearing and any other version hides it.
