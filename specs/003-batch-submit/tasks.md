@@ -229,13 +229,13 @@ submit, in each mode, a template that breaks each check.
   clean): 36 tests, 24 failed, each on an assertion (`Expecting actual: [] to contain exactly (and in
   same order): [TemplateProblem[lineIndex=1, check=NEXT_HEARING_RESULT, field=shortCode, …]]`;
   `Expecting actual: [] to contain exactly … NOT_BULK_RESULT` and `… FINANCIAL_RESULT`); the cases
-  with no problem passed against the seam (pins)
+  with no problem passed against the seam (pins) (`618c148`)
 - [x] T015 [US3] Green: `NextHearingCheck`, `BulkGuards`. Built as pure static functions over the
   lines and read 1's map: a next-hearing problem's `field` is `shortCode`, `sent` the line's short code
   and `expected` the definition's (null when none); each guard problem's `field` is
   `resultDefinitionId` with the sent id, a line out of the group and financial naming both in check
   order. Green (`./gradlew test --tests '*NextHearingCheckTest' --tests '*BulkGuardsTest'
-  -Dtest.noFailFast=true`, with Checkstyle and PMD): 36 tests, 0 failed
+  -Dtest.noFailFast=true`, with Checkstyle and PMD): 36 tests, 0 failed (`aad4e0e`)
 - [x] T016 [P] [US3] Red: `{test}/template/LineFieldCheckTest.java` (each field; level C/D/O;
   `autoPopulateBooleanResult` absent/absent, same, different, one absent; `nonStandaloneAncillaryResult`
   absent equals false; notepad for another definition or with no `resultDefinitionId` → `LINE_FIELD`
@@ -250,7 +250,7 @@ submit, in each mode, a template that breaks each check.
   and PMD clean): 49 tests, 29 failed, each on an assertion (`Expecting actual: [] to contain exactly
   (and in same order): [TemplateProblem[lineIndex=3, check=LINE_FIELD, field=shortCode, …]]`;
   `Expecting value to be false but was true` for `comparable`; `… check=PROMPT, field=prompts[3].id …`
-  and `… field=prompts …` for each prompt fault); every matching case passed against the seam (pins)
+  and `… field=prompts …` for each prompt fault); every matching case passed against the seam (pins) (`48cb31c`)
 - [x] T017 [US3] Green: `LineFieldCheck`, `PromptCheck`. Built as pure static functions; the prompt
   resolution they and `PromptValueCheck` share is the package-private `PromptIndex` (a choice whose
   `type` is `NAMEADDRESS` or `ADDRESS` with parts arrives only as its parts, one whose `type` is
@@ -258,7 +258,7 @@ submit, in each mode, a template that breaks each check.
   `LINE_FIELD` difference's `level` is the contract's `CASE`/`DEFENDANT`/`OFFENCE`; a missing
   required prompt is named on `prompts` with the missing prompt's `promptRef` as `expected`; a
   hidden choice is never required. Green (`./gradlew test --tests '*LineFieldCheckTest' --tests
-  '*PromptCheckTest' -Dtest.noFailFast=true`, with Checkstyle and PMD): 49 tests, 0 failed
+  '*PromptCheckTest' -Dtest.noFailFast=true`, with Checkstyle and PMD): 49 tests, 0 failed (`ee6da34`)
 - [x] T018 [P] [US3] Red: `{test}/template/PromptValueCheckTest.java`: one valid and one invalid case
   per row of the plan's type table (`TXT`/`HCROOM` lengths, `INT`/`INTM`, `CURR` two places, `DATE`
   with `futureDate` after the hearing date, `TIME` `0:00`, `9:30`, `23:59` accepted and `24:00`,
@@ -271,7 +271,7 @@ submit, in each mode, a template that breaks each check.
   in same order): [TemplateProblem[lineIndex=4, check=PROMPT_VALUE, field=prompts[0].value, …]]` for
   every refused value, `… field=prompts[0].welshValue …` for the Welsh text); every accepted value,
   the hidden and unknown types and the prompt the definition does not hold passed against the seam
-  (pins)
+  (pins) (`8b2d528`)
 - [x] T019 [US3] Green: `PromptValueCheck`, one validator per type. Built as a map from the type to
   its validator; a missing value is judged as an empty one; bounds are read as numbers, a bound that
   is not one not limiting; a duration unit is matched by its whole label (a label with a space
@@ -281,7 +281,7 @@ submit, in each mode, a template that breaks each check.
   `welshValue` is judged only for `TXT`, `HCROOM` and address parts. The fixture's address part
   bound in the red test was corrected (its own accepted value was longer than it). Green (`./gradlew
   test --tests '*PromptValueCheckTest' --tests '*PromptCheckTest' -Dtest.noFailFast=true`, with
-  Checkstyle and PMD): 129 tests, 0 failed
+  Checkstyle and PMD): 129 tests, 0 failed (`95334a8`)
 - [x] T020 [P] [US3] Red: `{test}/template/TemplateLinkCheckTest.java` new group `Problems`:
   `TemplateLinkCheck.problems(lines, hearingDate)` names the line index and field for a repeated id,
   a link to no line, a second parent and a cycle; `intact` stays true exactly when there is no
@@ -292,13 +292,13 @@ submit, in each mode, a template that breaks each check.
   field=lineId, …]]` for each fault; `expected: true but was: false` for `intact` against `problems`
   on the six broken templates); the intact template and the intact cases of the equivalence passed
   against the seam (pins); the existing `Intact` and `Broken` groups and 004's `TemplatePassTest`
-  unchanged
+  unchanged (`0d53197`)
 - [x] T021 [US3] Green: `TemplateLinkCheck.problems`, `intact` defined through it. A repeated id is
   named on the repeat's `lineId`; a link to no line and a second parent on that link's
   `childLineIds[n]`; a cycle once, on the link from its first line in template order to the next
   line of the cycle; problems sorted by line index (stable). `intact` is `problems` being empty, so
   004's template pass judges as before. Green (`./gradlew test --tests '*TemplateLinkCheckTest'
-  --tests '*TemplatePassTest' -Dtest.noFailFast=true`, with Checkstyle and PMD): 39 tests, 0 failed
+  --tests '*TemplatePassTest' -Dtest.noFailFast=true`, with Checkstyle and PMD): 39 tests, 0 failed (`96cb27d`)
 - [x] T022 [P] [US3] Red: `{test}/template/StructureCheckTest.java`: allowed child; `excludedFromResults`;
   `oneOf`, `atleastOneOf`, `mandatory`, `conditionalMandatory`; a requirement met by a line that is
   not a direct child; optional branch at one and two levels; a `conditionalMandatory` optional
@@ -310,7 +310,7 @@ submit, in each mode, a template that breaks each check.
   failed, each on an assertion (`Expecting actual: [] to contain exactly (and in same order):
   [TemplateProblem[lineIndex=0, check=STRUCTURE, field=childLineIds, expected=oneOf, …]]` and the
   like for each fault; `Expecting actual: [] to contain exactly … [1, 2]` for the optional branches);
-  every accepted structure passed against the seam (pins)
+  every accepted structure passed against the seam (pins) (`8e029cd`)
 - [x] T023 [US3] Green: `StructureCheck`. Built over the template as a tree (each child link resolved
   to the first line with that id, a line's parent the first line linking to it); a line not judged
   (no notepad definition of its own) gives its children no rule type. Within a line: exclusion on
@@ -320,7 +320,7 @@ submit, in each mode, a template that breaks each check.
   rule met when any listed child's `code`, or a code in its `childResultCodes`, is in the
   template). `template/package-info.java` names the checks as built and not yet applied at submit.
   Green (`./gradlew test --tests '*StructureCheckTest' --tests '*PromptCheckTest'
-  -Dtest.noFailFast=true`, with Checkstyle and PMD): 49 tests, 0 failed
+  -Dtest.noFailFast=true`, with Checkstyle and PMD): 49 tests, 0 failed (`e891c06`)
 - [ ] T024 [US3] Red: `{test}/template/TemplateCheckerTest.java` (read 1 in every mode; AECB decided
   first and alone; read 2 only in `enforce` and `log-only`; a failed read refuses even when a guard
   would also refuse; guards in every mode, consistency problems only in `enforce`; problems in line
@@ -353,6 +353,10 @@ submit, in each mode, a template that breaks each check.
 
 **Checkpoint**: a template is applied only when reference data defines it for the date, in every
 mode the bulk guards and AECB hold, and the hearing UI's own lines pass in `enforce`.
+Full build after T023 on `e891c06` (`./gradlew build -Dtest.noFailFast=true`): exit 0; 2,020 tests,
+0 failed; Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report regenerated on that commit
+(`./gradlew jacocoTestReport`) gives line 0.9920, branch 0.9428. T014 to T023 are pure units, not yet
+applied at submit (T024/T025), so no submit answer changed.
 
 ## Phase 5: User Story 1 — the end-to-end submit with every check in place (P1)
 
