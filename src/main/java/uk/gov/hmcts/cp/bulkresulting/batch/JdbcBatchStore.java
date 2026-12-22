@@ -313,8 +313,9 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
     @Override
     public Optional<SubmitResult> take(final NewBatch batch) {
         final AtomicBoolean commitSent = new AtomicBoolean();
+        Optional<SubmitResult> answer;
         try {
-            return transactions.execute(status -> {
+            answer = transactions.execute(status -> {
                 bound();
                 Optional<SubmitResult> result = Optional.empty();
                 if (insertBatch(batch)) {
@@ -331,16 +332,17 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
                 return result;
             });
         } catch (final DataAccessException | TransactionException failure) {
-            if (commitSent.get()) {
-                return readBack(batch, failure);
+            if (!commitSent.get()) {
+                throw new BatchStoreUnavailableException("The batch store could not take the hearings", failure);
             }
-            throw new BatchStoreUnavailableException("The batch store could not take the hearings", failure);
+            answer = readBack(batch, failure);
         }
+        return answer;
     }
 
     /**
      * Settles a take whose {@code COMMIT} was sent but not acknowledged, by reading the batch back by its
-     * {@code bulkId} on a fresh connection (003 plan, Uncertain commit):
+     * {@code bulkId} on a fresh connection (003 plan, Uncertain commit). What was found decides:
      * <ul>
      *     <li>found, kept by this take (the same submitter, fingerprint and telemetry reference): its
      *     recorded answer, 202 or 409 {@code NO_HEARINGS_TAKEN}, exactly as a replay;</li>
