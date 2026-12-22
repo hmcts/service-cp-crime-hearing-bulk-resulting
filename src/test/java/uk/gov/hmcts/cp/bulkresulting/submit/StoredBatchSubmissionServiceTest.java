@@ -759,6 +759,32 @@ class StoredBatchSubmissionServiceTest {
         }
 
         @Test
+        void a_reused_bulk_id_equal_to_the_submitters_id_should_be_reported_with_no_reference() {
+            when(store.find(USER)).thenReturn(Optional.of(new RecordedBatch(UUID.randomUUID(), "other",
+                    new SubmitResult.Accepted(USER, 1, List.of()))));
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(USER, List.of(H1))));
+
+            assertThat(thrown).isInstanceOf(BulkIdReusedException.class);
+            assertRefusal(thrown, "BULK_ID_REUSED", 1);
+            assertThat(told().bulkId()).isNull();
+            assertThat(told().batchRef()).isNull();
+        }
+
+        @Test
+        void a_reused_bulk_id_whose_batch_kept_a_reference_should_be_reported_as_that_reference_only() {
+            final UUID kept = UUID.randomUUID();
+            when(store.find(USER)).thenReturn(Optional.of(new RecordedBatch(UUID.randomUUID(), "other",
+                    new SubmitResult.Accepted(USER, 1, List.of()), kept)));
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(USER, List.of(H1))));
+
+            assertRefusal(thrown, "BULK_ID_REUSED", 1);
+            assertThat(told().bulkId()).isNull();
+            assertThat(told().batchRef()).isEqualTo(kept);
+        }
+
+        @Test
         void an_unknown_court_should_be_reported_as_court_not_found_with_the_calls_made() {
             final UUID bulkId = readyToSubmit();
             when(courts.ouCode(eq(COURT), any())).thenReturn(Optional.empty());
@@ -895,6 +921,20 @@ class StoredBatchSubmissionServiceTest {
 
             assertThat(thrown).isSameAs(unexpected);
             assertRefusal(thrown, "INTERNAL_ERROR", 1);
+        }
+
+        @Test
+        void an_observer_failing_on_a_refusal_should_not_hide_the_refusal() {
+            final UUID bulkId = UUID.randomUUID();
+            when(store.find(bulkId)).thenReturn(Optional.of(new RecordedBatch(UUID.randomUUID(), "other",
+                    new SubmitResult.Accepted(bulkId, 1, List.of()))));
+            final IllegalStateException observerFailure = new IllegalStateException("observer");
+            doThrow(observerFailure).when(observer).submitFinished(any());
+
+            final Throwable thrown = catchThrowable(() -> service.submit(CALLER, submission(bulkId, List.of(H1))));
+
+            assertThat(thrown).isInstanceOf(BulkIdReusedException.class);
+            assertThat(thrown.getSuppressed()).containsExactly(observerFailure);
         }
     }
 }
