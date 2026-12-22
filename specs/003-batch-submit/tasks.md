@@ -551,14 +551,30 @@ Checkstyle, PMD and the JaCoCo gate green; the JaCoCo report regenerated on that
 
 ## Phase 5: User Story 1 — the end-to-end submit with every check in place (P1)
 
-- [ ] T027 [US1] Pins through `POST /batches` with every read stubbed, in `BatchSubmitIT`: US1 sc 1
+- [x] T027 [US1] Pins through `POST /batches` with every read stubbed, in `BatchSubmitIT`: US1 sc 1
   (stored columns and rows as data-model.md); sc 4 parameterised over yesterday, a year ago, today,
   tomorrow and a year ahead on a fixed Europe/London clock, each 202; sc 5 (the WireMock journal
   holds only `GET` queries, all seven reads with the submitter's `CJSCPPUID` and the correlation id,
   no command path); and `{test}/integration/SubmitTimingIT.java` (SC-001: 100 hearings, fixed
   delays; one listing call per type, one result definitions call, one notepad call per short code,
   at most 10 hearing and 10 notepad reads in flight). Red only if a gap is found; otherwise recorded
-  as pins
+  as pins. No gap found: every case passed against the code built, so all are pins. Added to
+  `BatchSubmitIT`'s `Accepted`: sc 1, the stored template equal to the request's `template` (in
+  order, absent optional fields left out) and every row with `updated_at` set and no failure, lease
+  or share; sc 4, five dates from a fixed Europe/London clock (`2026-12-01T10:00:00Z`), each with its
+  own listing and hearing stubs, each 202 with the date stored and no `HEARING_DATE_OUT_OF_RANGE`;
+  sc 5, every journal entry a `GET` as the submitter with no `command` path, and each of the seven
+  reads (profile, organisation unit, rota business types, hearing, listing, result definitions,
+  notepad) carrying the correlation id. `SubmitTimingIT`: 100 hearings and a twelve-line template in
+  `enforce`, hearing and notepad reads delayed 100 ms and the rest 20 ms; one listing call per bulk
+  type, one result definitions call, one notepad call per short code, one read per hearing; the
+  reads under way are counted by a WireMock `ServeEventListener` from arrival to completed answer,
+  and the peak is between 2 and 10 for hearing and for notepad reads (checked to catch a wider
+  bound: with `bulkresulting.cp.parallelism=20` the hearing peak was 19 and the case failed). First
+  run (`./gradlew checkstyleTest pmdTest test --tests '*BatchSubmitIT' --tests '*SubmitTimingIT'
+  -Dtest.noFailFast=true`): 54 tests, 1 failed on the test's own path match (the profile path is a
+  prefix of the permissions path), corrected to match the whole path; PMD's field-and-method name
+  clash in the listener renamed. Run (same command): exit 0; 54 tests, 0 failed
 
 ## Phase 6: User Story 6 — support can see what a batch did (P3)
 

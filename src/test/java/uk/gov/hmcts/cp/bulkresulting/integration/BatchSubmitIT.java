@@ -21,7 +21,11 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -403,6 +407,83 @@ class BatchSubmitIT {
                     .containsEntry("case_ids", caseOf(1, 1) + "," + caseOf(1, 2));
             assertThat(rows.get(0).get("step")).isNull();
             assertThat(rows.get(0).get("taken_by_bulk_id")).isNull();
+        }
+
+        @Test
+        void submit_should_store_the_template_exactly_as_sent_and_each_row_with_its_last_change() throws Exception {
+            stubHearing(1);
+            stubHearing(2);
+            final UUID bulkId = UUID.randomUUID();
+            final String sent = body(bulkId, List.of(hearing(2), hearing(1)), "BY_VIDEO");
+
+            assertThat(submit(USER, sent).statusCode()).isEqualTo(ACCEPTED);
+
+            assertThat(MAPPER.readTree(jdbcClient.sql("SELECT template::text FROM bulk_resulting WHERE bulk_id = :b")
+                    .param("b", bulkId).query(String.class).single()))
+                    .as("the template as sent, in order, absent optional fields left out")
+                    .isEqualTo(MAPPER.readTree(sent).get("template"));
+            final List<Map<String, Object>> rows = jdbcClient.sql("""
+                            SELECT hearing_id::text AS hearing_id, updated_at IS NOT NULL AS changed,
+                                   updated_at <= now() AS changed_by_now, failure_code, lease_owner, shared_by
+                            FROM bulk_resulting_hearing WHERE bulk_id = :b ORDER BY hearing_id""")
+                    .param("b", bulkId).query().listOfRows();
+            assertThat(rows).extracting(row -> row.get("hearing_id"))
+                    .containsExactly(hearing(1).toString(), hearing(2).toString());
+            assertThat(rows).allSatisfy(row -> {
+                assertThat(row).containsEntry("changed", true).containsEntry("changed_by_now", true);
+                assertThat(row.get("failure_code")).isNull();
+                assertThat(row.get("lease_owner")).isNull();
+                assertThat(row.get("shared_by")).isNull();
+            });
+        }
+
+        /**
+         * US1 sc 4, FR-005: any hearing date, past or future, is accepted. The dates are taken from a fixed
+         * Europe/London clock, so every run submits the same dates; the stubs are set for each date.
+         */
+        @ParameterizedTest(name = "{0}")
+        @CsvSource({"yesterday, -1, 0", "a year ago, 0, -1", "today, 0, 0", "tomorrow, 1, 0", "a year ahead, 0, 1"})
+        void any_hearing_date_past_or_future_should_be_accepted(final String when, final int days, final int years)
+                throws Exception {
+            final Clock london = Clock.fixed(Instant.parse("2026-12-01T10:00:00Z"), ZoneId.of("Europe/London"));
+            final String day = LocalDate.now(london).plusYears(years).plusDays(days).toString();
+            stubListing(OU_CODE, day, "ENF", 1, List.of(hearing(1)));
+            stubListing(OU_CODE, day, "ENF_AUTO", 1, List.of());
+            stubHearing(1, COURT, day);
+            final UUID bulkId = UUID.randomUUID();
+
+            final HttpResponse<String> response = submit(USER, body(bulkId, List.of(hearing(1)), null, day));
+
+            assertThat(response.statusCode()).as(when + ": " + response.body()).isEqualTo(ACCEPTED);
+            assertThat(response.body()).doesNotContain("HEARING_DATE_OUT_OF_RANGE");
+            assertThat(json(response).get("takenCount").asInt()).isOne();
+            assertThat(jdbcClient.sql("SELECT hearing_date::text FROM bulk_resulting WHERE bulk_id = :b")
+                    .param("b", bulkId).query(String.class).single()).isEqualTo(day);
+        }
+
+        /**
+         * US1 sc 5, FR-025, FR-029: the journal holds only reads, each of the seven made as the submitter
+         * with the correlation id sent, and no command.
+         */
+        @Test
+        void submit_should_make_each_of_the_seven_reads_as_the_submitter_and_send_no_command() throws Exception {
+            stubHearing(1);
+
+            assertThat(submit(USER, body(UUID.randomUUID(), List.of(hearing(1)), null)).statusCode())
+                    .isEqualTo(ACCEPTED);
+
+            final List<LoggedRequest> calls = WIREMOCK.findAll(anyRequestedFor(anyUrl()));
+            assertThat(calls).isNotEmpty().allSatisfy(call -> {
+                assertThat(call.getMethod().getName()).as(call.getUrl()).isEqualTo("GET");
+                assertThat(call.getHeader("CJSCPPUID")).as(call.getUrl()).isEqualTo(USER);
+                assertThat(call.getUrl()).doesNotContain("command");
+            });
+            for (final String read : List.of(PROFILE, UNIT_PATH + COURT, ROTA_PATH, HEARING_PATH + hearing(1),
+                    LISTING_PATH, DEFINITIONS_PATH, NOTEPAD_PATH)) {
+                assertThat(calls).as(read).filteredOn(call -> read.equals(call.getUrl().split("\\?")[0])).isNotEmpty()
+                        .allSatisfy(call -> assertThat(call.getHeader("CPPCLIENTCORRELATIONID"))
+                                .isEqualTo(CORRELATION));
+            }
         }
 
         @Test
