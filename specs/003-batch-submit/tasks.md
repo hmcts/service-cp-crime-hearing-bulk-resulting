@@ -417,6 +417,27 @@ submit, in each mode, a template that breaks each check.
   any `oneOf` or `atleastOneOf` rule relies on a child's `childResultCodes`, which no check reads
   today (kept in `NotepadDefinition.ChildDefinition` for this question only); (4) several separate
   one-of groups under one definition are judged together as one set per rule type
+  Red (`./gradlew checkstyleTest pmdTest test --tests '*PromptCheckTest' --tests
+  '*PromptValueCheckTest' --tests '*TemplateParitySuiteIT' -Dtest.noFailFast=true`, Checkstyle and
+  PMD clean): 172 tests, 9 failed, each on an assertion. The first run of the suite on the STE-42
+  captures (`ACNOTE`, `BWTD`, `BWTD` with `HCROOM`, `BWTU`, `NBWT`, `TEXT`, `WDN`) accepted `ACNOTE` and
+  `WDN` and gave every boundary case its outcome (19 cases, as pins of code built), and refused the
+  rest: (a) reference data gives every part of a name and address the address's own code, and the
+  hearing user interface sends each part under that code with the part's own `promptRef` and label,
+  while `PromptIndex` took the first part of the code, so every later part was a `PROMPT` difference
+  and a repeat (`BWTD`, `BWTU`, `NBWT`); the plan's rule (a prompt's id is the code of a part, with
+  that part's `promptRef` and label) is met by those lines, so the code is fixed, test-first: new
+  group `PromptCheckTest.SharedCode` (5 failed: `Expecting empty but was: [TemplateProblem[…,
+  field=prompts[1].promptRef, expected=refOrg, sent=refLine1, …]`) and `PromptValueCheckTest`'s
+  shared-code bounds case (1 failed: `Expecting actual: [] to contain exactly …
+  expected=NAMEADDRESS, sent=ZZ99 9ZZZZ …`), with the suite's `BWTD`, `BWTU` and `NBWT` (3 failed:
+  `expected: 202 but was: 400`); (b) the `BWTU` and `NBWT` captures carry no `fixedList` for
+  `enforcerCode` (`FIXL`), so their own values were refused; their parity fixtures take that list
+  from the `BWTD` capture of the same prompt code, stated in each fixture's `source`; (c) not settled
+  by the spec, plan or data model, so left out of the suite and open: `TEXT` (the line sends
+  `nonStandaloneAncillaryResult: true`, the captured notepad answer says `false`: a `LINE_FIELD`
+  difference) and `BWTD` with `HCROOM` (reference data sends the courtroom prompt as `type: INT` with
+  `componentType: HCROOM`; the parse reads `type`, so `Courtroom 02` is a `PROMPT_VALUE` difference)
 
 **Checkpoint**: a template is applied only when reference data defines it for the date, in every
 mode the bulk guards and AECB hold, and the hearing UI's own lines pass in `enforce`.

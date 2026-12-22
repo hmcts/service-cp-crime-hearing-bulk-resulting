@@ -1,0 +1,190 @@
+{
+  "source": "draft/NBWT.json: template and notepad as captured; resultDefinitions synthetic, from the notepad; the enforcerCode fixedList, absent from this capture, taken from draft/BWTD.json (the same prompt code)",
+  "template": [
+    {
+      "lineId": "10000000-0000-4000-8000-000000000001",
+      "childLineIds": [],
+      "resultDefinitionId": "3f68a99b-293b-483c-a4df-8751351ba6b4",
+      "shortCode": "NBWT",
+      "resultLabel": "Enforcement warrant without bail",
+      "level": "OFFENCE",
+      "category": "F",
+      "nonStandaloneAncillaryResult": false,
+      "prompts": [
+        {
+          "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+          "promptRef": "hCHOUSEOrganisationName",
+          "label": "Courthouse organisation name",
+          "value": "Synthetic Magistrates' Court"
+        },
+        {
+          "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+          "promptRef": "hCHOUSEAddress1",
+          "label": "Courthouse address line 1",
+          "value": "1 Synthetic Street"
+        },
+        {
+          "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+          "promptRef": "hCHOUSEAddress2",
+          "label": "Courthouse address line 2",
+          "value": "London"
+        },
+        {
+          "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+          "promptRef": "hCHOUSEPostCode",
+          "label": "Courthouse post code",
+          "value": "ZZ99 9ZZ"
+        },
+        {
+          "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+          "promptRef": "hCHOUSEEmailAddress1",
+          "label": "Courthouse email address 1",
+          "value": "court@example.invalid"
+        },
+        {
+          "id": "66868c04-72c4-46d9-a4fc-860a82107475",
+          "promptRef": "hCHOUSEEmailAddress2",
+          "label": "Courthouse email address 2",
+          "value": "enforcer@example.invalid"
+        },
+        {
+          "id": "08943860-6bc3-4a15-8774-21a76d58fc97",
+          "promptRef": "enforcerCode",
+          "label": "Enforcer code",
+          "value": "No Bail Warrant"
+        }
+      ]
+    }
+  ],
+  "resultDefinitions": {
+    "resultDefinitions": [
+      {
+        "id": "3f68a99b-293b-483c-a4df-8751351ba6b4",
+        "shortCode": "NBWT",
+        "label": "Enforcement warrant without bail",
+        "level": "O",
+        "category": "F",
+        "financial": "N",
+        "resultDefinitionGroup": "Enforcement,bulkResulting"
+      }
+    ]
+  },
+  "notepad": {
+    "NBWT": {
+      "originalText": "nbwt",
+      "resultDefinitionId": "3f68a99b-293b-483c-a4df-8751351ba6b4",
+      "shortCode": "nbwt",
+      "resultLevel": "O",
+      "label": "Enforcement warrant without bail",
+      "resultDefinitionGroup": "Enforcement,bulkResulting",
+      "category": "F",
+      "nonStandaloneAncillaryResult": false,
+      "promptChoices": [
+        {
+          "code": "66868c04-72c4-46d9-a4fc-860a82107475",
+          "promptRef": "hCHOUSE",
+          "label": "Courthouse",
+          "type": "NAMEADDRESS",
+          "componentLabel": "hCHOUSE",
+          "addressType": "Organisation",
+          "children": [
+            {
+              "label": "Courthouse organisation name",
+              "type": "TXT",
+              "promptRef": "hCHOUSEOrganisationName",
+              "partName": "OrganisationName",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            },
+            {
+              "label": "Courthouse address line 1",
+              "type": "TXT",
+              "promptRef": "hCHOUSEAddress1",
+              "partName": "Address1",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            },
+            {
+              "label": "Courthouse address line 2",
+              "type": "TXT",
+              "promptRef": "hCHOUSEAddress2",
+              "partName": "Address2",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            },
+            {
+              "label": "Courthouse address line 3",
+              "type": "TXT",
+              "promptRef": "hCHOUSEAddress3",
+              "partName": "Address3",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            },
+            {
+              "label": "Courthouse address line 4",
+              "type": "TXT",
+              "promptRef": "hCHOUSEAddress4",
+              "partName": "Address4",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            },
+            {
+              "label": "Courthouse address line 5",
+              "type": "TXT",
+              "promptRef": "hCHOUSEAddress5",
+              "partName": "Address5",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            },
+            {
+              "label": "Courthouse post code",
+              "type": "TXT",
+              "promptRef": "hCHOUSEPostCode",
+              "partName": "PostCode",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            },
+            {
+              "label": "Courthouse email address 1",
+              "type": "TXT",
+              "promptRef": "hCHOUSEEmailAddress1",
+              "partName": "EmailAddress1",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            },
+            {
+              "label": "Courthouse email address 2",
+              "type": "TXT",
+              "promptRef": "hCHOUSEEmailAddress2",
+              "partName": "EmailAddress2",
+              "code": "66868c04-72c4-46d9-a4fc-860a82107475"
+            }
+          ]
+        },
+        {
+          "code": "49ec9b26-dd63-4637-b2e9-55ba9948a90f",
+          "promptRef": "HCROOM",
+          "label": "Courtroom",
+          "type": "INT",
+          "componentType": "HCROOM"
+        },
+        {
+          "code": "318c9eb2-cf3c-4592-a353-1b2166c15f81",
+          "promptRef": "reasons",
+          "label": "Reasons",
+          "type": "TXT"
+        },
+        {
+          "code": "08943860-6bc3-4a15-8774-21a76d58fc97",
+          "promptRef": "enforcerCode",
+          "label": "Enforcer code",
+          "type": "FIXL",
+          "fixedList": [
+            "Bail Warrant – Dated",
+            "Bail Warrant – Undated",
+            "Committal Warrant – For Arrest",
+            "Committal Warrant – Forthwith",
+            "NBWT – Suspended Committal",
+            "No Bail Warrant",
+            "Overnight Detention – Police",
+            "Warrant of Control – Primary",
+            "Warrant of Control – Secondary"
+          ]
+        }
+      ],
+      "unscheduled": false
+    }
+  }
+}

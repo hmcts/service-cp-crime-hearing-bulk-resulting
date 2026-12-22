@@ -1,0 +1,87 @@
+{
+  "source": "draft/ACNOTE.json: template and notepad as captured; resultDefinitions synthetic, from the notepad",
+  "template": [
+    {
+      "lineId": "10000000-0000-4000-8000-000000000001",
+      "childLineIds": [],
+      "resultDefinitionId": "4a2a7a63-c5cb-4285-947e-5e7ec35d44c5",
+      "shortCode": "ACNOTE",
+      "resultLabel": "Account note",
+      "level": "OFFENCE",
+      "category": "A",
+      "nonStandaloneAncillaryResult": false,
+      "prompts": [
+        {
+          "id": "4234cbf6-ab25-44c3-a7ba-5c84840e488b",
+          "promptRef": "accountNoteLine1",
+          "label": "Account note line1",
+          "value": "Payment plan agreed at court"
+        }
+      ]
+    }
+  ],
+  "resultDefinitions": {
+    "resultDefinitions": [
+      {
+        "id": "4a2a7a63-c5cb-4285-947e-5e7ec35d44c5",
+        "shortCode": "ACNOTE",
+        "label": "Account note",
+        "level": "O",
+        "category": "A",
+        "financial": "N",
+        "resultDefinitionGroup": "bulkResulting"
+      }
+    ]
+  },
+  "notepad": {
+    "ACNOTE": {
+      "originalText": "acnote",
+      "resultDefinitionId": "4a2a7a63-c5cb-4285-947e-5e7ec35d44c5",
+      "shortCode": "acnote",
+      "resultLevel": "O",
+      "label": "Account note",
+      "resultDefinitionGroup": "bulkResulting",
+      "category": "A",
+      "nonStandaloneAncillaryResult": false,
+      "promptChoices": [
+        {
+          "code": "4234cbf6-ab25-44c3-a7ba-5c84840e488b",
+          "promptRef": "accountNoteLine1",
+          "label": "Account note line1",
+          "type": "TXT"
+        },
+        {
+          "code": "c881af6e-d93b-458e-96e7-ac7750215784",
+          "promptRef": "accountNoteLine2",
+          "label": "Account note line 2",
+          "type": "TXT"
+        },
+        {
+          "code": "a2b8b08c-9ced-4797-9924-19d1fe21a873",
+          "promptRef": "accountNoteLine3",
+          "label": "Account note line 3",
+          "type": "TXT"
+        },
+        {
+          "code": "baa49cda-9b6d-4736-b0a3-98c16fa38f2b",
+          "promptRef": "accountNoteLine4",
+          "label": "Account note line 4",
+          "type": "TXT"
+        },
+        {
+          "code": "1a9729dd-45f5-464c-8611-8ba1cd504f90",
+          "promptRef": "accountNoteLine5",
+          "label": "Account note line 5",
+          "type": "TXT"
+        },
+        {
+          "code": "6b6c846e-8642-4aff-8f24-39e24e68b985",
+          "promptRef": "accountNoteLine6",
+          "label": "Account note line 6",
+          "type": "TXT"
+        }
+      ],
+      "unscheduled": false
+    }
+  }
+}

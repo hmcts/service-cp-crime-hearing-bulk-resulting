@@ -438,6 +438,22 @@ class PromptValueCheckTest {
         }
 
         @Test
+        void problems_with_address_parts_sharing_the_addresss_code_should_check_each_by_its_own_bounds() {
+            final NotepadDefinition.PromptPart name = new NotepadDefinition.PromptPart(id(14).toString(), "refName",
+                    "Name", "TXT", "OrganisationName", true, null, "40", null, null);
+            final NotepadDefinition.PromptPart postCode = new NotepadDefinition.PromptPart(id(14).toString(),
+                    "refPost", "Post code", "TXT", "PostCode", true, null, "8", null, null);
+            final NotepadDefinition.PromptChoice address = new NotepadDefinition.PromptChoice(id(14).toString(),
+                    "refAddress", "Address", "NAMEADDRESS", false, true, false, List.of(), null, null, null, null,
+                    false, null, List.of(name, postCode));
+
+            assertThat(check(address, new TemplatePrompt(id(14), "refName", "Name", "Synthetic Magistrates Court",
+                    null))).isEmpty();
+            assertThat(check(address, new TemplatePrompt(id(14), "refPost", "Post code", "ZZ99 9ZZZZ", null)))
+                    .containsExactly(refused("NAMEADDRESS", "ZZ99 9ZZZZ"));
+        }
+
+        @Test
         void problems_with_a_one_of_child_should_check_it_by_its_own_type() {
             final NotepadDefinition.PromptPart number = new NotepadDefinition.PromptPart(id(31).toString(), "refN",
                     "Number", "INT", null, false, null, null, "1", "5");

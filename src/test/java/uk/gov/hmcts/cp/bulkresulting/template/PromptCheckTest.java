@@ -153,6 +153,67 @@ class PromptCheckTest {
         }
     }
 
+    /**
+     * Reference data gives every part of a name and address the address's own code, and the hearing user
+     * interface sends each part under that code with the part's own reference and label (the STE-42
+     * captures under {@code parity/}): a part is the one of that code with the reference sent.
+     */
+    @Nested
+    @DisplayName("Name and address: parts sharing the address's code")
+    class SharedCode {
+
+        private static final UUID SHARED = id(41);
+        private static final NotepadDefinition.PromptPart ORGANISATION = sharing("refOrg", "Organisation name", true);
+        private static final NotepadDefinition.PromptPart LINE_1 = sharing("refLine1", "Address line 1", true);
+        private static final NotepadDefinition.PromptPart LINE_2 = sharing("refLine2", "Address line 2", false);
+        private static final NotepadDefinition.PromptChoice HOUSE = choice(SHARED, "NAMEADDRESS", true, false,
+                List.of(), List.of(ORGANISATION, LINE_1, LINE_2));
+        private static final NotepadDefinition SHARED_NOTEPAD = new NotepadDefinition(DEFINITION, false, null,
+                false, false, List.of(HOUSE), List.of());
+
+        private static NotepadDefinition.PromptPart sharing(final String promptRef, final String label,
+                                                           final boolean required) {
+            return new NotepadDefinition.PromptPart(SHARED.toString(), promptRef, label, "TXT", "part", required,
+                    null, null, null, null);
+        }
+
+        private static List<TemplateProblem> sharedProblems(final TemplatePrompt... prompts) {
+            return PromptCheck.problems(2, line(List.of(prompts)), SHARED_NOTEPAD, false, HEARING_DATE);
+        }
+
+        @Test
+        void problems_with_each_part_sent_under_the_shared_code_should_be_empty() {
+            assertThat(sharedProblems(prompt(ORGANISATION, "Synthetic Court"), prompt(LINE_1, "1 Synthetic Street"),
+                    prompt(LINE_2, "Synthetic Town"))).isEmpty();
+        }
+
+        @Test
+        void problems_with_an_optional_part_left_out_should_be_empty() {
+            assertThat(sharedProblems(prompt(ORGANISATION, "Synthetic Court"), prompt(LINE_1, "1 Synthetic Street")))
+                    .isEmpty();
+        }
+
+        @Test
+        void problems_with_a_required_part_left_out_should_name_it() {
+            assertThat(sharedProblems(prompt(ORGANISATION, "Synthetic Court"), prompt(LINE_2, "Synthetic Town")))
+                    .containsExactly(problem("prompts", "refLine1", null));
+        }
+
+        @Test
+        void problems_with_a_part_sent_twice_should_name_the_repeat() {
+            assertThat(sharedProblems(prompt(ORGANISATION, "Synthetic Court"), prompt(LINE_1, "1 Synthetic Street"),
+                    prompt(LINE_1, "2 Synthetic Street")))
+                    .containsExactly(problem("prompts[2].id", null, SHARED.toString()));
+        }
+
+        @Test
+        void problems_with_a_reference_no_part_of_the_code_has_should_name_it() {
+            assertThat(sharedProblems(prompt(ORGANISATION, "Synthetic Court"), prompt(LINE_1, "1 Synthetic Street"),
+                    new TemplatePrompt(SHARED, "refOther", "Organisation name", "x", null)))
+                    .containsExactly(problem("prompts[2].promptRef", "refOrg", "refOther"));
+        }
+    }
+
     @Nested
     @DisplayName("One-of: the chosen child unwrapped")
     class OneOf {

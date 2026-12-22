@@ -1,0 +1,57 @@
+{
+  "source": "draft/WDN.json: template and notepad as captured; resultDefinitions synthetic, from the notepad",
+  "template": [
+    {
+      "lineId": "10000000-0000-4000-8000-000000000001",
+      "childLineIds": [],
+      "resultDefinitionId": "9cf32c02-3851-4c3b-83c3-f0861cf00a01",
+      "shortCode": "WDN",
+      "resultLabel": "Enforcement warrant withdrawn",
+      "level": "OFFENCE",
+      "category": "F",
+      "nonStandaloneAncillaryResult": false,
+      "prompts": [
+        {
+          "id": "3595a98f-283a-45c5-b2d0-6ce854a2dd81",
+          "promptRef": "reasonForWithdrawingWarrant",
+          "label": "Reason for withdrawing warrant",
+          "value": "Fine paid in full"
+        }
+      ]
+    }
+  ],
+  "resultDefinitions": {
+    "resultDefinitions": [
+      {
+        "id": "9cf32c02-3851-4c3b-83c3-f0861cf00a01",
+        "shortCode": "WDN",
+        "label": "Enforcement warrant withdrawn",
+        "level": "O",
+        "category": "F",
+        "financial": "N",
+        "resultDefinitionGroup": "Enforcement,bulkResulting"
+      }
+    ]
+  },
+  "notepad": {
+    "WDN": {
+      "originalText": "wdn",
+      "resultDefinitionId": "9cf32c02-3851-4c3b-83c3-f0861cf00a01",
+      "shortCode": "wdn",
+      "resultLevel": "O",
+      "label": "Enforcement warrant withdrawn",
+      "resultDefinitionGroup": "Enforcement,bulkResulting",
+      "category": "F",
+      "nonStandaloneAncillaryResult": false,
+      "promptChoices": [
+        {
+          "code": "3595a98f-283a-45c5-b2d0-6ce854a2dd81",
+          "promptRef": "reasonForWithdrawingWarrant",
+          "label": "Reason for withdrawing warrant",
+          "type": "TXT"
+        }
+      ],
+      "unscheduled": false
+    }
+  }
+}
