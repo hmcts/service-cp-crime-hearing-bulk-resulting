@@ -232,6 +232,27 @@ class PipelineHooksIT {
         }
 
         @Test
+        void a_resumed_attempt_not_shown_as_the_batchs_draft_should_report_its_final_move_and_roll_up_not_a_claim() {
+            PipelineRows.row(jdbc, resumed, "IN_PROGRESS", "DRAFT_SAVED", "attempt = 2, version_read = 3");
+            holdSlot(resumed, 2);
+            final Rollup before = rollup();
+
+            assertThat(rows.claim("hooks-it", 10, Set.of(BULK))).isEmpty();
+
+            assertThat(recording.named("claimed")).isEmpty();
+            assertThat(recording.named("finalMove")).singleElement().satisfies(call -> {
+                assertThat(call.inTransaction()).isTrue();
+                assertThat(call.args()).containsExactly(new StatusChange(StatusChange.WORKER, BATCH, resumed,
+                        "IN_PROGRESS", "DRAFT_IN_PROGRESS", Step.DRAFT_SAVED, 2, null, null, null));
+            });
+            assertThat(recording.named("batchRolledUp")).singleElement().satisfies(call -> {
+                assertThat(call.inTransaction()).isTrue();
+                assertThat(call.args().subList(0, 4)).containsExactly(BATCH, before, rollup(),
+                        Map.of("DRAFT_IN_PROGRESS", 1));
+            });
+        }
+
+        @Test
         void a_move_to_success_should_be_reported_without_a_sharer() {
             PipelineRows.row(jdbc, first, "PENDING", null, "");
             final PipelineRow row = claimOnly(first);

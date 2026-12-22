@@ -564,6 +564,54 @@ class AttendanceIT {
             assertThat(ownerOf(hearing)).as("nothing written to the record").isEqualTo(before);
         }
 
+        @Test
+        void a_resumed_row_holding_no_slot_and_not_shown_as_the_batchs_should_be_draft_in_progress_with_no_slot_taken() {
+            final UUID hearing = UUID.randomUUID();
+            PipelineRows.batch(jdbc, "NOT_PRESENT");
+            resumed(hearing, "DRAFT_SAVED", D1);
+
+            poller.poll();
+            poller.poll();
+
+            assertThat(WIREMOCK.findAll(postRequestedFor(urlPathMatching(COMMAND + ".*")))).as("nothing sent")
+                    .isEmpty();
+            final Map<String, Object> moved = PipelineRows.read(jdbc, hearing);
+            assertThat(moved).containsEntry("status", "DRAFT_IN_PROGRESS").containsEntry("step", "DRAFT_SAVED")
+                    .containsEntry("confirmed", D1.toString()).containsEntry("unclaimed", true)
+                    .containsEntry("not_due", true);
+            assertThat(moved.get("failure_code")).isNull();
+            assertThat(moved.get("inflight_slot")).as("no slot taken").isNull();
+            assertThat(jdbc.sql("SELECT count(*) FROM bulk_inflight WHERE hearing_id IS NOT NULL").query(Integer.class)
+                    .single()).as("no slot taken").isZero();
+            assertThat(jdbc.sql("SELECT status || ':' || failed_count || ':' || done_count FROM bulk_resulting "
+                    + "WHERE bulk_id = :b").param("b", BULK).query(String.class).single()).as("rolled up")
+                    .isEqualTo("FAILED:1:0");
+            assertThat(ownerOf(hearing)).as("nothing written to the record").isEqualTo("none");
+        }
+
+        /**
+         * The check's exclusion of a defendant awaited: seeded with no command id, so only the awaited
+         * defendant keeps the row out of the check.
+         */
+        @Test
+        void a_resumed_row_awaiting_a_defendant_should_not_be_checked_and_should_wait_as_usual() {
+            final UUID hearing = UUID.randomUUID();
+            PipelineRows.batch(jdbc, "NOT_PRESENT");
+            resumed(hearing, "ATTENDANCE_SENT", D1);
+            jdbc.sql("UPDATE bulk_resulting_hearing SET pending_defendant_id = :d WHERE hearing_id = :h")
+                    .param("d", D2).param("h", hearing).update();
+
+            poller.poll();
+
+            assertThat(WIREMOCK.findAll(postRequestedFor(urlPathMatching(COMMAND + ".*")))).as("nothing sent")
+                    .isEmpty();
+            assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "IN_PROGRESS")
+                    .containsEntry("step", "ATTENDANCE_SENT").containsEntry("pending", D2.toString())
+                    .containsEntry("confirmed", D1.toString()).containsEntry("due", false)
+                    .containsEntry("unclaimed", true);
+            assertThat(ownerOf(hearing)).as("no record, none written").isEqualTo("none");
+        }
+
         @ParameterizedTest
         @ValueSource(strings = {
             "SELECT bulk_id FROM bulk_resulting FOR SHARE",
