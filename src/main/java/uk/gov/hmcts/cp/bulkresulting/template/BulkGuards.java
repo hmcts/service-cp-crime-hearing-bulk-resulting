@@ -9,8 +9,9 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
 
 /**
  * The bulk guards (FR-013), made in every template check mode: a line whose result has no definition
- * on the hearing date, or whose definition's {@code resultDefinitionGroup} values (split on commas,
- * trimmed, case ignored, never a substring) do not include {@code BulkResulting}, is
+ * on the hearing date (a line naming no result definition included), or whose definition's
+ * {@code resultDefinitionGroup} values (split on commas, trimmed, case ignored, never a substring) do not
+ * include {@code BulkResulting}, is
  * {@link TemplateCheck#NOT_BULK_RESULT}; a line whose definition's {@code financial} is {@code Y} (case
  * ignored) is {@link TemplateCheck#FINANCIAL_RESULT}. Pure.
  */
@@ -38,7 +39,8 @@ public final class BulkGuards {
         final List<TemplateProblem> problems = new ArrayList<>();
         for (int index = 0; index < lines.size(); index++) {
             final TemplateLine line = lines.get(index);
-            final ResultDefinitionFacts definition = definitions.get(line.resultDefinitionId());
+            final ResultDefinitionFacts definition = line.resultDefinitionId() == null
+                    ? null : definitions.get(line.resultDefinitionId());
             final String sent = line.resultDefinitionId() == null ? null : line.resultDefinitionId().toString();
             if (definition == null || !inBulkGroup(definition)) {
                 problems.add(new TemplateProblem(index, TemplateCheck.NOT_BULK_RESULT, FIELD, null, sent,
