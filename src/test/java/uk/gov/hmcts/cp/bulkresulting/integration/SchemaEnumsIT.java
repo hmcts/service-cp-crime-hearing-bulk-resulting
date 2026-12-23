@@ -17,10 +17,11 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeEventName;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId.CommandStep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpCheck;
 import uk.gov.hmcts.cp.bulkresulting.submit.AttendanceType;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
 
-/** The CHECK value sets of V1 to V4 against the Java enums that write them (technical rules, Persistence). */
+/** The CHECK value sets of V1 to V5 against the Java enums that write them (technical rules, Persistence). */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class SchemaEnumsIT {
@@ -59,6 +60,16 @@ class SchemaEnumsIT {
                 Arrays.stream(OutcomeEventName.values()).map(OutcomeEventName::wireName).toList());
         assertThat(values("bulk_event_inbox_step_check")).containsExactlyInAnyOrderElementsOf(
                 Arrays.stream(CommandStep.values()).map(CommandStep::token).toList());
+    }
+
+    @Test
+    void the_give_up_check_should_admit_exactly_the_give_up_check_states() {
+        final List<String> definitions = jdbc.sql("SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                + "WHERE conname = 'bulk_resulting_hearing_give_up_check_check'").query(String.class).list();
+        assertThat(definitions).as("V5's give_up_check CHECK").hasSize(1);
+        assertThat(QUOTED.matcher(definitions.getFirst()).results().map(result -> result.group(1)).toList())
+                .containsExactlyInAnyOrderElementsOf(Arrays.stream(GiveUpCheck.values()).map(GiveUpCheck::name)
+                        .toList());
     }
 
     @Test
