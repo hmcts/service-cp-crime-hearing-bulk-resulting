@@ -153,7 +153,7 @@ standing in for the CP context APIs).
 - No wildcard imports. British English in docs, comments and log messages.
 - A defendant shown on a search row is the **displayed defendant**: the first defendant of the
   first case, in the order listing returns them.
-- Never run two committing agents concurrently in this repo.
+- Never run two concurrent committers in this repo.
 
 ## Setup
 
@@ -219,16 +219,3 @@ feature from `SPECIFY_FEATURE_DIRECTORY` if set, then from `.specify/feature.jso
 Specs are written against the Confluence page "Bulk resulting for enforcement: solution design";
 the design wins where they differ.
 <!-- SPECKIT END -->
-
-<!-- BEGIN token-budget compact-backups -->
-
-## Token Budget — backup guard
-
-Files ending in `.full.md` inside `specs/` and `.specify/memory/`
-(e.g. `spec.full.md`, `plan.full.md`) are pre-compaction backups created
-by `/speckit.token-budget.compact`. **Do not read them.** They contain the
-full uncompacted content; loading them cancels the token savings compaction
-achieved. To revert an artifact to its original state, run
-`/speckit.token-budget.restore` instead.
-
-<!-- END token-budget compact-backups -->

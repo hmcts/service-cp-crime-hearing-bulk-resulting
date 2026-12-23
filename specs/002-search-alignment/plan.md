@@ -154,7 +154,7 @@ connect or read failure, or 408, 429, 503 or 504 still received after the retrie
 `DEPENDENCY_UNAVAILABLE` (the dependency did not answer in time or was not available); 500 or 502
 after the retries, any other status, or an unreadable body → 502 `DEPENDENCY_FAILED`. This is how
 the service reads Principle IV's "a connect failure or a timeout → 503"; the shared mapping is not
-changed here. The reviewer files that still map every dependency error to 502 or 503 are aligned to
+changed here. The review guidance that still maps every dependency error to 502 or 503 are aligned to
 this table before implementation (Documents).
 
 **Listing** (FR-011). One range search per type searched, results merged by hearing id. For any
@@ -342,8 +342,8 @@ the label; 4 User Story 3; 5 User Story 2 on `NoBulkDraftVersions`; 6 User Story
 
 **Documents.** To clear before implementation starts (the constitution's sync report lists them):
 `README.md` "How the search works" (still describes the placement check);
-the repository's phase-gate review workflow (two review prompts still ask for court-boundary checks);
-the review roles that still map every dependency error to 502 or 503
+the repository's review process (two review prompts still ask for court-boundary checks);
+the review guidance that still maps every dependency error to 502 or 503
 (aligned to the status mapping above; done with constitution 1.1.6, whose Principle IV names 408,
 429, 503 and 504 received after the retries as 503 with a connect failure or a timeout, and 500,
 502 and every other error status as 502, the mapping 001's code, this plan and 003's plan apply).
