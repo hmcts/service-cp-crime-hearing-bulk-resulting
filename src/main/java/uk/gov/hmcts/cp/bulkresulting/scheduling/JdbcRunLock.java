@@ -23,7 +23,7 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLock;
 public class JdbcRunLock implements RunLock {
 
     /** The lease row's name. */
-    public static final String NAME = "bulk-reconcile";
+    public static final String NAME = RunLease.NAME;
     private static final int LOCKED_BY_HOST_MAX = 200;
 
     private final JdbcClient jdbcClient;

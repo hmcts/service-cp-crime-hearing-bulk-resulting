@@ -17,6 +17,9 @@ import java.time.Instant;
  */
 public record RunLease(Instant lockedAt, Instant lockUntil, String lockedBy, Duration runMargin, long acquiredNanos) {
 
+    /** The lease row's name in {@code bulk_job_lock}, shared by the lock and the fence. */
+    public static final String NAME = "bulk-reconcile";
+
     /**
      * The run's cutoff on the database clock: no change of the run may start its commit after it.
      *

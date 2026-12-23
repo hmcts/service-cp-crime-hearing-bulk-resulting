@@ -147,7 +147,7 @@ public class RunFence {
                         WHERE name = :name AND locked_by = :by AND locked_at = :at AND lock_until = :until
                           AND clock_timestamp() < CAST(:cutoff AS timestamptz)
                         FOR SHARE""")
-                .param("name", "bulk-reconcile")
+                .param("name", RunLease.NAME)
                 .param("by", lease.lockedBy())
                 .param("at", OffsetDateTime.ofInstant(lease.lockedAt(), ZoneOffset.UTC))
                 .param("until", OffsetDateTime.ofInstant(lease.lockUntil(), ZoneOffset.UTC))
