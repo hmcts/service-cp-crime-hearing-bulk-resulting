@@ -38,11 +38,11 @@ sweep after deployment with no manual step (T006's backlog case).
   assertion changes.
 - Decision names follow plan.md where it names them (`Park`, `Settle`, `LateSuccess`,
   `NeedsSharedRead`); the save confirmation is `ConfirmSave`, beside the built `ConfirmAttendance`.
-- **US2 sc 6 waits on 002**: production search binds `NoBulkDraftVersions` (every draft hides) until
-  002's T035 to T038 bind `JdbcBulkDraftVersions`. Until then a hearing carrying bulk's draft is
-  hidden, so this branch's label checks use hearings with no draft (draft read stubbed empty), and
-  US2 sc 6 is asserted by 002's `SearchDraftIT` once T038 lands, reading the ownership record this
-  feature writes (T006).
+- **US2 sc 6 waits on 002's merge**: 002's T035 to T038 bind `JdbcBulkDraftVersions` in production
+  and delete `NoBulkDraftVersions`, on 002's branch (`dev/002-draft-ownership`, PR #39). Until that
+  merges, `main`'s search hides a hearing carrying bulk's draft, so this branch's label checks use
+  hearings with no draft (draft read stubbed empty), and US2 sc 6 is asserted by 002's
+  `SearchDraftIT`, reading the ownership record this feature writes (T006).
 - Joint suites write rows as 004 and 006 write them, per 004's row contract (plan.md, Test approach);
   no 006 code is built here.
 

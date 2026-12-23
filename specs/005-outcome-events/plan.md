@@ -544,9 +544,10 @@ tasks.md against the task that made it.
   expired-wait pair (`on` refuses start-up while 004's default pair is in place); it waits for this
   feature's outcome source to be active before the first poll, the half of `on`'s guard 005 owns. Once
   006 lands, switch it to `on`.
-- **US2 sc 6 waits on 002's T038**. Production search binds `NoBulkDraftVersions` (every draft hides)
-  until 002 binds `JdbcBulkDraftVersions`; this branch's label checks use hearings with no draft, and
-  002's `SearchDraftIT` asserts the scenario once T038 lands, reading the ownership record written here.
+- **US2 sc 6 waits on 002's merge**. 002's T038 binds `JdbcBulkDraftVersions` in production and
+  deletes `NoBulkDraftVersions`, on 002's branch (`dev/002-draft-ownership`, PR #39); until that
+  merges, `main`'s search hides every draft. This branch's label checks use hearings with no draft,
+  and 002's `SearchDraftIT` asserts the scenario, reading the ownership record written here.
 - **quickstart.md checked against the built behaviour** (T024): the local compose stack has no broker
   (run one of your own), the event body is given inline (there is no fixture file), the tests wait for
   the subscription to be active (there is no probe barrier), and the expected log line is named.
