@@ -28,11 +28,14 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.json.JsonMapper;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBulkDraftVersions;
+import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 /**
  * The service starts against a real Postgres, reports ready without a user, and serves
- * {@code GET /config} and {@code GET /} through the real authorisation filter.
+ * {@code GET /config} and {@code GET /} through the real authorisation filter; the search reads bulk's
+ * own draft versions from the ownership record.
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -52,6 +55,8 @@ class ServiceStartupIT {
     private int port;
     @Autowired
     private DataSource dataSource;
+    @Autowired
+    private BatchState batchState;
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -85,6 +90,11 @@ class ServiceStartupIT {
     void the_connection_pool_should_hold_twenty_connections_by_default() {
         assertThat(dataSource).isInstanceOf(HikariDataSource.class);
         assertThat(((HikariDataSource) dataSource).getMaximumPoolSize()).isEqualTo(20);
+    }
+
+    @Test
+    void the_search_should_read_bulks_own_draft_versions_from_the_ownership_record() {
+        assertThat(batchState).extracting("draftVersions").isInstanceOf(JdbcBulkDraftVersions.class);
     }
 
     @Test
