@@ -5,8 +5,9 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * A hearing check that refuses the whole submit (400, FR-008). In this slice only
- * {@code HEARING_NOT_FOUND} is produced: a hearing hearing does not return cannot be recorded.
+ * A hearing check that refuses the whole submit (400, FR-008, FR-009): {@code HEARING_NOT_FOUND},
+ * {@code HEARING_NOT_AT_COURT}, {@code HEARING_NOT_ON_DATE} or {@code HEARING_NOT_BULK_BUSINESS_TYPE},
+ * naming every hearing failing it.
  */
 public class HearingCheckRefusedException extends RuntimeException {
 

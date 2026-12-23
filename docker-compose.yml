@@ -10,7 +10,8 @@
 # `wiremock` stands in for every Common Platform API the service calls: usersgroups (the permissions
 # lookup made by the authorisation filter; court placements are not read), reference data,
 # listing, hearing and progression. Its stubs in docker/wiremock/ are the ones the integration
-# test uses, so a local run answers exactly as the tests expect. Try:
+# tests use (QuickstartIT runs 003's quickstart against them alone), so a local run answers exactly
+# as the tests expect. Try:
 #
 #   curl -H 'CJSCPPUID: 77777777-7777-4777-8777-777777777777' \
 #     'http://localhost:4550/bulkresulting/hearings?ouCode=B99ZZ99&hearingDate=2026-12-01'
@@ -35,6 +36,9 @@ services:
       SPRING_DATASOURCE_USERNAME: bulkresulting
       SPRING_DATASOURCE_PASSWORD: bulkresulting
       CP_BASE_URL: http://wiremock:8080
+      # Local only: the submit takes and stores hearings, so specs/003-batch-submit/quickstart.md runs
+      # against the stubs. The service's own default stays false (application.yaml).
+      BULK_SUBMIT_ENABLED: "true"
     depends_on:
       postgres:
         condition: service_healthy

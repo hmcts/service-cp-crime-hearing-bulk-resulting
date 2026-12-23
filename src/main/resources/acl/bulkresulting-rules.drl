@@ -9,20 +9,34 @@ global uk.gov.moj.cpp.authz.http.providers.UserAndGroupProvider userAndGroupProv
 // Action names are set by ActionHeaderFilter from the method and the path together, so each action
 // stands for one method on one path (bulkresulting.search-hearings is GET /hearings,
 // bulkresulting.get-config is GET /config, bulkresulting.root is GET /, bulkresulting.submit-batch is
-// POST /batches). Any other method gets no action, the filter names it "<METHOD> <path>", no rule matches and it is refused. A request
+// POST /batches, bulkresulting.list-batches is GET /batches, bulkresulting.get-batch is
+// GET /batches/{bulkId}; each GET also for HEAD). Any other method gets no action, the filter names it "<METHOD> <path>", no rule matches and it is refused. A request
 // carrying an application/vnd.* media type (which the filter would rank above CPP-ACTION) is
 // refused by ActionHeaderFilter with 415 or 406 before these rules run. A request without
 // CJSCPPUID is refused with 401 before any rule runs.
 //
 // The permission strings are built in PermissionRuleConstants, as progression builds its own.
 
-// Search, config and batch submission need the "Bulk resulting for Enforcement" permission (CRA-394), held through
-// the "Bulk resulting" role in usersgroups (002 FR-005a).
+// Search, config, batch submission and the two batch reads need the "Bulk resulting for Enforcement"
+// permission (CRA-394), held through the "Bulk resulting" role in usersgroups (002 FR-005a, 003 FR-036).
 rule "Allow - bulk resulting for enforcement"
 when
   $o: Outcome()
-  $a: Action(name in ("bulkresulting.search-hearings", "bulkresulting.get-config", "bulkresulting.submit-batch"))
+  $a: Action(name in ("bulkresulting.search-hearings", "bulkresulting.get-config", "bulkresulting.submit-batch",
+                      "bulkresulting.get-batch", "bulkresulting.list-batches"))
   eval(userAndGroupProvider.hasPermission($a, PermissionRuleConstants.bulkResultingForEnforcementAccessPermission()))
+then
+  $o.setSuccess(true);
+end
+
+// The two batch reads are for support as well: members of the existing usersgroups group
+// "Second Line Support" are admitted to them, and to nothing else, with no court scope (003 FR-036,
+// User Story 7 scenario 2).
+rule "Allow - batch reads - second line support"
+when
+  $o: Outcome()
+  $a: Action(name in ("bulkresulting.get-batch", "bulkresulting.list-batches"))
+  eval(userAndGroupProvider.isMemberOfAnyOfTheSuppliedGroups($a, PermissionRuleConstants.secondLineSupportGroup()))
 then
   $o.setSuccess(true);
 end

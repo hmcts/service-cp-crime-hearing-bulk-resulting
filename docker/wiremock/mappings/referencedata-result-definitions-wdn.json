@@ -1,0 +1,30 @@
+{
+  "priority": 5,
+  "request": {
+    "method": "GET",
+    "urlPath": "/referencedata-query-api/query/api/rest/referencedata/result-definitions",
+    "queryParameters": {
+      "on": {
+        "equalTo": "2026-12-01"
+      },
+      "ids": {
+        "equalTo": "dddddddd-dddd-4ddd-8ddd-000000000001"
+      }
+    },
+    "headers": {
+      "Accept": {
+        "equalTo": "application/vnd.referencedata.query-result-definitions-by-ids+json"
+      },
+      "CJSCPPUID": {
+        "matches": ".+"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "bodyFileName": "referencedata-result-definitions-wdn.json",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  }
+}

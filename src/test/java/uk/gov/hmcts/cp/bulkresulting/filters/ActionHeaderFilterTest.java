@@ -62,7 +62,14 @@ class ActionHeaderFilterTest {
         "GET,  /%68earings,    bulkresulting.search-hearings",
         "GET,  /config;jsessionid=1, bulkresulting.get-config",
         "POST, /batches,       bulkresulting.submit-batch",
-        "POST, /batches;x=y,   bulkresulting.submit-batch"})
+        "POST, /batches;x=y,   bulkresulting.submit-batch",
+        "GET,  /batches,       bulkresulting.list-batches",
+        "HEAD, /batches,       bulkresulting.list-batches",
+        "GET,  /batches;x=y,   bulkresulting.list-batches",
+        "GET,  /batches/b1000000-0000-4000-8000-000000000001, bulkresulting.get-batch",
+        "HEAD, /batches/b1000000-0000-4000-8000-000000000001, bulkresulting.get-batch",
+        "GET,  /batches/not-a-uuid, bulkresulting.get-batch",
+        "GET,  /batches/x;y=z, bulkresulting.get-batch"})
     void each_get_and_head_mapping_should_get_its_action(final String method, final String path,
                                                          final String action) throws Exception {
         final HttpServletRequest seen = pass(request(method, path));
@@ -75,9 +82,9 @@ class ActionHeaderFilterTest {
     @Test
     void the_action_constants_should_name_the_rule_actions() {
         assertThat(List.of(ActionHeaderFilter.SEARCH_HEARINGS, ActionHeaderFilter.GET_CONFIG, ActionHeaderFilter.ROOT,
-                ActionHeaderFilter.SUBMIT_BATCH))
+                ActionHeaderFilter.SUBMIT_BATCH, ActionHeaderFilter.LIST_BATCHES, ActionHeaderFilter.GET_BATCH))
                 .containsExactly("bulkresulting.search-hearings", "bulkresulting.get-config", "bulkresulting.root",
-                        "bulkresulting.submit-batch");
+                        "bulkresulting.submit-batch", "bulkresulting.list-batches", "bulkresulting.get-batch");
     }
 
     @Test
@@ -117,11 +124,17 @@ class ActionHeaderFilterTest {
         "DELETE, /",
         "get,    /hearings",
         "GET,    /hearings/extra",
-        "GET,    /batches",
-        "HEAD,   /batches",
         "PUT,    /batches",
         "DELETE, /batches",
+        "PATCH,  /batches",
         "POST,   /batches/extra",
+        "PUT,    /batches/x",
+        "DELETE, /batches/x",
+        "PATCH,  /batches/x",
+        "GET,    /batches/x/more",
+        "HEAD,   /batches/x/more",
+        "GET,    /batches/",
+        "get,    /batches",
         "GET,    /unknown"})
     void other_methods_and_paths_should_get_no_action_and_lose_the_callers(final String method, final String path)
             throws Exception {

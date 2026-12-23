@@ -1,0 +1,33 @@
+{
+  "priority": 5,
+  "request": {
+    "method": "GET",
+    "urlPath": "/referencedata-query-api/query/api/rest/referencedata/definition",
+    "queryParameters": {
+      "originalText": {
+        "equalTo": "WDN"
+      },
+      "orderedDate": {
+        "equalTo": "2026-12-01"
+      },
+      "hearingJurisdiction": {
+        "equalTo": "MAGISTRATES"
+      }
+    },
+    "headers": {
+      "Accept": {
+        "equalTo": "application/vnd.referencedata.notepad.parse-result-definition+json"
+      },
+      "CJSCPPUID": {
+        "matches": ".+"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "bodyFileName": "referencedata-notepad-wdn.json",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  }
+}
