@@ -1,0 +1,12 @@
+/**
+ * Reconcile's application core (006-reconcile): the rules that settle, resume or give up a hearing
+ * whose outcome was never confirmed, and that free in-flight slots no live row holds.
+ *
+ * <p>Built so far: nothing but the package. The rules, the run and its ports land with 006's tasks
+ * (specs/006-reconcile/tasks.md).</p>
+ *
+ * <p>Depends only on 004's {@code pipeline} records and rules, {@code pipeline.port} and
+ * {@code search.HearingDraft}; never on JDBC, HTTP, Spring Web, {@code config}, a generated contract
+ * type or a type of 007's.</p>
+ */
+package uk.gov.hmcts.cp.bulkresulting.reconcile;
