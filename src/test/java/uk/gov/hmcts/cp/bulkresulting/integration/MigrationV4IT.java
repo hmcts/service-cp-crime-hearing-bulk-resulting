@@ -229,9 +229,9 @@ class MigrationV4IT {
     @Test
     @DisplayName("V1 to V4 from empty, then a VALIDATION_FAILED outcome and a confirmed save's ownership record")
     void v1_to_v4_from_empty_should_take_a_validation_failed_outcome_and_an_ownership_write() {
-        // The context migrates to the latest version; V5 (006) adds nothing these statements touch.
+        // The context migrates to the latest version, V5 (006), which adds nothing these statements touch.
         assertThat(applied(jdbc)).as("the context migrated public from empty")
-                .startsWith("1:true", "2:true", "3:true", "4:true");
+                .containsExactly("1:true", "2:true", "3:true", "4:true", "5:true");
         assertChecksMatchTheEnums(jdbc);
         final UUID validated = UUID.randomUUID();
         final UUID saved = UUID.randomUUID();
