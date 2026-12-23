@@ -2,10 +2,8 @@ package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
-import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
-import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
@@ -16,6 +14,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -28,6 +27,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -36,19 +36,22 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import uk.gov.hmcts.cp.bulkresulting.cp.ReferenceDataBulkBusinessTypes;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
 /**
  * CRA-401 AC1 at the configured limit itself: {@code POST /batches} with the service's own default batch size
  * (100, {@code BULK_MAX_BATCH_SIZE}), no override. 100 hearings are all taken and answered 202; 101 are refused
- * 400 {@code BATCH_SIZE_EXCEEDED} before any of the submit's reads (the submitter profile, court, listing,
- * hearings, result definitions and notepad), with nothing stored. {@code BatchSubmitIT} pins the same refusal at
- * a configured limit of 5; this suite pins it at the limit the service ships with, as {@code GET /config}
- * publishes it. The batch tables are cleared before each test, so the two never see each other's hearings.
- * Every fixture is synthetic.
+ * 400 {@code BATCH_SIZE_EXCEEDED} before any of the submit's reads: the only request made is the authorisation
+ * filter's permissions check, with nothing stored in either batch table. The bulk business types' 5-minute hold
+ * is moved past before each test ({@link ControlledTicker}), so a read of the rota business types would be made,
+ * and seen, rather than answered from a hold the other test warmed. {@code BatchSubmitIT} pins the same refusal
+ * at a configured limit of 5; this suite pins it at the limit the service ships with, as {@code GET /config}
+ * publishes it. The batch tables are cleared before each test. Every fixture is synthetic.
  */
 @Testcontainers
+@Import(ControlledTicker.Configuration.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"bulkresulting.submit.enabled=true", "bulkresulting.cp.initial-backoff=1ms"})
 class BatchSizeLimitIT {
@@ -62,6 +65,8 @@ class BatchSizeLimitIT {
     private static final UUID DEFINITION = UUID.fromString("22222222-2222-4222-8222-000000000101");
     private static final String SHORT_CODE = "TB01";
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
+    private static final Duration CALL_TIMEOUT = Duration.ofSeconds(30);
+    private static final String PERMISSIONS = "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions";
     private static final String PROFILE = "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user";
     private static final String HEARING_PATH = "/hearing-query-api/query/api/rest/hearing/hearings/";
     private static final String UNIT_PATH = "/referencedata-query-api/query/api/rest/referencedata/organisation-units/";
@@ -83,7 +88,10 @@ class BatchSizeLimitIT {
     @Autowired
     private JdbcClient jdbc;
 
-    private final HttpClient http = HttpClient.newHttpClient();
+    @Autowired
+    private ControlledTicker ticker;
+
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(CALL_TIMEOUT).build();
 
     @BeforeAll
     static void startWireMock() {
@@ -108,6 +116,7 @@ class BatchSizeLimitIT {
         WIREMOCK.resetToDefaultMappings();
         WIREMOCK.resetRequests();
         PipelineRows.clear(jdbc);
+        ticker.advance(ReferenceDataBulkBusinessTypes.HOLD.plus(Duration.ofMinutes(1)));
     }
 
     private static UUID hearing(final int n) {
@@ -158,21 +167,21 @@ class BatchSizeLimitIT {
     private HttpResponse<String> submit(final UUID bulkId, final int count) throws IOException, InterruptedException {
         final List<UUID> hearingIds = IntStream.rangeClosed(1, count).mapToObj(BatchSizeLimitIT::hearing).toList();
         return http.send(HttpRequest.newBuilder(URI.create(baseUrl(port) + "/bulkresulting/batches"))
-                .header("CJSCPPUID", USER).header("Content-Type", "application/json")
+                .header("CJSCPPUID", USER).header("Content-Type", "application/json").timeout(CALL_TIMEOUT)
                 .POST(HttpRequest.BodyPublishers.ofString(body(bulkId, hearingIds))).build(),
                 HttpResponse.BodyHandlers.ofString());
     }
 
-    private int stored(final String table, final UUID bulkId) {
-        return jdbc.sql("SELECT count(*) FROM " + table + " WHERE bulk_id = :b").param("b", bulkId)
-                .query(Integer.class).single();
+    private int rows(final String table) {
+        return jdbc.sql("SELECT count(*) FROM " + table).query(Integer.class).single();
     }
 
     @Test
     @DisplayName("100 hearings, the default limit, are all taken and answered 202")
     void a_submit_of_100_hearings_at_the_default_limit_should_take_every_hearing() throws Exception {
         final HttpResponse<String> config = http.send(HttpRequest.newBuilder(
-                        URI.create(baseUrl(port) + "/bulkresulting/config")).header("CJSCPPUID", USER).GET().build(),
+                        URI.create(baseUrl(port) + "/bulkresulting/config")).header("CJSCPPUID", USER)
+                        .timeout(CALL_TIMEOUT).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(config.statusCode()).as(config.body()).isEqualTo(200);
         assertThat(MAPPER.readTree(config.body()).get("maxBatchSize").asInt()).as("the limit in force")
@@ -187,8 +196,17 @@ class BatchSizeLimitIT {
         assertThat(answer.get("bulkId").asString()).isEqualTo(bulkId.toString());
         assertThat(answer.get("takenCount").asInt()).isEqualTo(LIMIT);
         assertThat(answer.get("notTakenHearingIds")).isEmpty();
-        assertThat(stored("bulk_resulting", bulkId)).as("one batch stored").isOne();
-        assertThat(stored("bulk_resulting_hearing", bulkId)).as("a row for every hearing").isEqualTo(LIMIT);
+        assertThat(jdbc.sql("SELECT status FROM bulk_resulting WHERE bulk_id = :b").param("b", bulkId)
+                .query(String.class).list()).as("one batch stored, in progress").containsExactly("IN_PROGRESS");
+        assertThat(jdbc.sql("SELECT hearing_id FROM bulk_resulting_hearing WHERE bulk_id = :b").param("b", bulkId)
+                .query(UUID.class).list()).as("a row for every hearing asked for")
+                .containsExactlyInAnyOrderElementsOf(IntStream.rangeClosed(1, LIMIT)
+                        .mapToObj(BatchSizeLimitIT::hearing).toList());
+        assertThat(jdbc.sql("""
+                        SELECT count(*) FROM bulk_resulting_hearing
+                        WHERE bulk_id = :b AND status = 'PENDING' AND next_attempt_at IS NOT NULL""")
+                .param("b", bulkId).query(Integer.class).single()).as("every row pending, its first attempt due")
+                .isEqualTo(LIMIT);
     }
 
     @Test
@@ -202,11 +220,9 @@ class BatchSizeLimitIT {
 
         assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
         assertThat(MAPPER.readTree(response.body()).get("code").asString()).isEqualTo("BATCH_SIZE_EXCEEDED");
-        for (final String read : List.of(PROFILE, UNIT_PATH + ".*", LISTING_PATH, HEARING_PATH + ".*", DEFINITIONS_PATH,
-                NOTEPAD_PATH)) {
-            WIREMOCK.verify(0, getRequestedFor(urlPathMatching(read)));
-        }
-        assertThat(stored("bulk_resulting", bulkId)).as("no batch stored").isZero();
-        assertThat(stored("bulk_resulting_hearing", bulkId)).as("no hearing taken").isZero();
+        assertThat(WIREMOCK.getAllServeEvents()).as("no read of the submit's, only the permissions check")
+                .allSatisfy(served -> assertThat(served.getRequest().getUrl()).startsWith(PERMISSIONS));
+        assertThat(rows("bulk_resulting")).as("no batch stored").isZero();
+        assertThat(rows("bulk_resulting_hearing")).as("no hearing taken").isZero();
     }
 }
