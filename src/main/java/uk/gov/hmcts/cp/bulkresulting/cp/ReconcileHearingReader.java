@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -75,20 +76,26 @@ public class ReconcileHearingReader implements HearingRecordReader {
         final QueryResult<T> result = query.get();
         final long elapsedMs = Duration.ofNanos(System.nanoTime() - started).toMillis();
         final ReadOutcome outcome = switch (result) {
-            case QueryResult.Ok<T> ok -> onAnswer.apply(ok.value());
+            case QueryResult.Ok<T> ok -> Objects.requireNonNull(onAnswer.apply(ok.value()), "read outcome");
             case QueryResult.Refused<T> refused -> new ReadOutcome.Refused(refused.status());
             case QueryResult.Unavailable<T> unavailable -> new ReadOutcome.Failed(unavailable.detail());
             case QueryResult.Rejected<T> rejected -> new ReadOutcome.Failed("status=" + rejected.status());
             case QueryResult.Unreadable<T> unreadable -> new ReadOutcome.Failed("failure=unreadable");
         };
-        if (!(outcome instanceof ReadOutcome.ShareLines) && !(outcome instanceof ReadOutcome.DraftAnswer)) {
-            logFailure(row, operation, outcome, elapsedMs);
+        final String failure = switch (outcome) {
+            case ReadOutcome.ShareLines lines -> null;
+            case ReadOutcome.DraftAnswer draft -> null;
+            case ReadOutcome.Refused refused -> "status=" + refused.status();
+            case ReadOutcome.Failed failed -> failed.kind();
+        };
+        if (failure != null) {
+            logFailure(row, operation, failure, elapsedMs);
         }
         pauseAt(PausePoint.AFTER_READ);
         return outcome;
     }
 
-    private static void logFailure(final UnconfirmedRow row, final String operation, final ReadOutcome outcome,
+    private static void logFailure(final UnconfirmedRow row, final String operation, final String failure,
                                    final long elapsedMs) {
         final Map<String, String> fields = new LinkedHashMap<>();
         if (row.batchRef() == null) {
@@ -98,8 +105,7 @@ public class ReconcileHearingReader implements HearingRecordReader {
         }
         fields.put("hearingId", row.hearingId().toString());
         fields.put("operation", operation);
-        fields.put("failure", outcome instanceof ReadOutcome.Refused refused ? "status=" + refused.status()
-                : ((ReadOutcome.Failed) outcome).kind());
+        fields.put("failure", failure);
         fields.put("elapsedMs", Long.toString(elapsedMs));
         final Map<String, String> before = new LinkedHashMap<>();
         fields.keySet().forEach(key -> before.put(key, MDC.get(key)));
