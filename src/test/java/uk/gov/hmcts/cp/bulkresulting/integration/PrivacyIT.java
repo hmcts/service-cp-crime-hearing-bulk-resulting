@@ -22,6 +22,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tag;
 import io.micrometer.observation.Observation;
@@ -41,6 +42,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -574,11 +576,38 @@ class PrivacyIT {
     }
 
     /**
-     * A guard that the span scan could fail: a marker put in a span's name and attributes is found there.
+     * A guard that the log, metric and span scans could fail: a marker put in each place they read
+     * (a message, an argument, the MDC, a key-value pair, a cause's cause, a metric tag, a span's name
+     * and attributes) is found there.
      */
     @Test
-    @DisplayName("The span scan finds a marker in a span's name and attributes")
-    void the_span_scan_should_find_a_marker_in_a_spans_name_and_attributes() {
+    @DisplayName("The log, metric tag and span scans find a marker in each place they read")
+    void the_log_metric_and_span_scans_should_find_a_marker_in_each_place_they_read() {
+        final org.slf4j.Logger service = LoggerFactory.getLogger("uk.gov.hmcts.cp.bulkresulting.guard");
+        final List<String> logs = logged(() -> {
+            MDC.put("guard", SURNAME);
+            try {
+                service.atTrace().addKeyValue("guard", URN)
+                        .setCause(new IllegalStateException("outer", new IllegalArgumentException(ACCOUNT)))
+                        .log("Guard line {} with {}", FORENAME, DATE_OF_BIRTH);
+            } finally {
+                MDC.remove("guard");
+            }
+        });
+        final String all = String.join("\n", logs);
+        assertThat(all).as("message").contains("Guard line " + FORENAME);
+        assertThat(all).as("argument").contains(DATE_OF_BIRTH);
+        assertThat(all).as("MDC").contains(SURNAME);
+        assertThat(all).as("key-value pair").contains(URN);
+        assertThat(all).as("the cause's cause").contains(ACCOUNT);
+
+        final Counter counter = Counter.builder("privacy.guard").tag("guard", ORGANISATION).register(meters);
+        try {
+            assertThat(metricTags()).as("metric tag").contains(ORGANISATION);
+        } finally {
+            meters.remove(counter);
+        }
+
         // High-cardinality key values reach the span only, not the observation's meters; the meters the
         // observations make are removed so the other cases' tag scans see none of the guard's markers.
         try {
@@ -593,6 +622,6 @@ class PrivacyIT {
         final String spanText = String.join("\n", spans.lines());
         assertThat(spanText).as("span name").contains(ADDRESS);
         assertThat(spanText).as("span attributes").contains(OFFENCE_TITLE, BODY_MARKER);
-        assertThat(metricTags()).as("the guard's meters are removed").doesNotContain(BODY_MARKER);
+        assertThat(metricTags()).as("the guard's meters are removed").doesNotContain(ORGANISATION, BODY_MARKER);
     }
 }
