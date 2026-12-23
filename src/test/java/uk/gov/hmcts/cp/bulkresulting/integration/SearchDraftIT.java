@@ -300,6 +300,19 @@ class SearchDraftIT {
         }
 
         @Test
+        void search_with_a_draft_below_bulks_recorded_version_should_hide_the_hearing() throws Exception {
+            final UUID batch = batch(USER_A);
+            row(batch, hearing(9), "TECHNICAL_FAILURE");
+            owner(hearing(9), DAY, 5, batch);
+            draft(hearing(9), versioned(4));
+
+            final JsonNode body = search(USER_A, SEARCH_PATH);
+
+            assertThat(ids(body)).doesNotContain(hearing(9));
+            assertThat(body.get("totalMatched").asInt()).isEqualTo(5);
+        }
+
+        @Test
         void search_with_bulks_version_recorded_for_another_day_only_should_hide_the_hearing() throws Exception {
             final UUID batch = batch(USER_A);
             row(batch, hearing(9), "TECHNICAL_FAILURE");

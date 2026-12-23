@@ -70,7 +70,9 @@ returned, labelled and counted (plan.md, Consistency point). The in-flight and s
 queries also run once before the fan-out, outside it, only to skip draft reads for hearings
 already hidden.
 
-**Bulk's draft versions** (after V3), for the hearings whose draft answer carried a version:
+**Bulk's draft versions** (after V3), for every hearing still left after the first read, the same
+ids the rest of the snapshot reads (whatever its draft answer was); only the entry of a hearing whose
+draft answer carried a version is used:
 
 ```sql
 SELECT hearing_id, version_written FROM bulk_draft_owner
