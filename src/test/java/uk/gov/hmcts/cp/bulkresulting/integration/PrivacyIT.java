@@ -519,7 +519,7 @@ class PrivacyIT {
         eligible(hearing);
         pending(hearing);
 
-        final List<String> logs = logged(() -> poller.poll());
+        final List<String> logs = logged(poller::poll);
 
         assertThat(row(hearing)).containsEntry(STEP, "READ");
         assertThat(String.join("\n", logs)).as("log lines name the batch by its bulkId")
