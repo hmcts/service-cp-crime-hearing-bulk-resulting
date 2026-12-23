@@ -336,11 +336,12 @@ of, each with its owner:
   hearing and usersgroups teams for their rules; the release owner for the check.
 - Hearing's deployed rules refuse (401 or 403) each of the six pipeline calls, `get.hearing`,
   `get-draft-result-v2`, `get-share-result-v2`, `save-draft-result-v2`,
-  `update-defendant-attendance-on-hearing-day` and `share-days-results`, for a submitter whose account
-  is disabled and for one who no longer holds the permissions hearing requires for that call (FR-018:
+  `update-defendant-attendance-on-hearing-day` and `share-days-results`, for a submitter who does not
+  hold the permissions hearing requires for that call (FR-018:
   bulk makes no permission check after the submit, so hearing's is the one that applies while a batch
-  runs, including a batch held while dispatch is off). Evidence: each call run on STE as two test users,
-  one disabled and one with those permissions removed, each refusal recorded before release. A user who
+  runs, including a batch held while dispatch is off). Evidence: each call run on STE as an existing test
+  user without those permissions, each refusal recorded before release. A disabled account is not part
+  of the gate (dev team decision, 23 Dec 2026: a batch runs for minutes after the submit's check). A user who
   holds hearing rights through another role (dual-role) keeps them by design. Owners: the hearing team
   for its rules; the release owner runs and records the check.
 - The results validator's blocking switch confirmed per environment, with no blocking rule for bulk

@@ -223,6 +223,10 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   with the one-clause SC-008 and `PipelinePermissionReadsIT` credited with FR-018 and FR-034 instead;
   006 spec.md's out-of-scope line split; 007 data-model.md's transition matrix lists the template pass
   for 004's `finalMove` in place of the sweep.
+- [x] T057 Docs (this task's commit): the release gate narrowed to one check (dev team decision, 23 Dec
+  2026): the six calls refused for an existing STE test user without the permissions hearing requires;
+  the disabled-account case dropped, as a batch runs for minutes after the submit's check. spec.md and
+  plan.md updated; T053 and T056 left as recorded.
 
 ## Dependencies and execution order
 
