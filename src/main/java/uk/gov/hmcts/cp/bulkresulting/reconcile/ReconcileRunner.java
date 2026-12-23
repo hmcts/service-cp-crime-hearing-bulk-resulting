@@ -1,9 +1,43 @@
 package uk.gov.hmcts.cp.bulkresulting.reconcile;
 
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.LongSupplier;
 
 /**
- * One reconcile run (006 plan.md, One run; FR-007, FR-011, FR-027).
+ * One reconcile run under its lease (006 plan.md, One run and Run, lock and fence; FR-007, FR-011,
+ * FR-027). The passes, in order:
+ *
+ * <ol>
+ *   <li>free the orphaned slots: each taken slot no PENDING or IN_PROGRESS row records;</li>
+ *   <li>the reserved give-up checks, least recently checked first;</li>
+ *   <li>every UNCONFIRMED row in the store's order (give-up deadline first): its share read, then its
+ *       decision and change;</li>
+ *   <li>with time left, further give-up checks.</li>
+ * </ol>
+ *
+ * <p>Reads run on a bounded executor of {@code readsInFlight} threads, at most that many at once; the
+ * decisions and the changes are made on the run's thread in the store's order, with no read open
+ * during a change of the run's own. A read starts only while its connect and read timeouts fit before
+ * the cutoff on the monotonic clock ({@link RunLease#cutoffNanos()}); a read that returns after the
+ * cutoff is never acted on. Each row is read at most once in a run. Work not reached is left
+ * unchanged and counted as carried forward. A change cut off by its fence stops the run as
+ * {@link RunOutcome#CUT_OFF}, a failed one as {@link RunOutcome#FAILED}; any other failure also ends
+ * the run as failed and is thrown on. {@link ReconcileObserver#runFinished} is called exactly once.</p>
+ *
+ * <p>Built so far (006 tasks.md, T019): the passes, admission and outcome. The give-up checks of
+ * passes 2 and 4 are read from the store and carried forward until their reads land (T036); a
+ * decision other than {@link RowDecision.Unchanged} is carried forward until its story's change lands.</p>
  */
 public class ReconcileRunner {
 
@@ -41,7 +75,142 @@ public class ReconcileRunner {
      * @param lease the run's lease
      * @return how the run ended
      */
+    // The read executor is shut down, not awaited, in finally: a read still open at a stop is never acted on.
+    @SuppressWarnings("PMD.CloseResource")
     public RunOutcome run(final RunLease lease) {
-        return RunOutcome.COMPLETED;
+        final Tally tally = new Tally();
+        final ExecutorService reads = Executors.newFixedThreadPool(settings.readsInFlight());
+        RunOutcome outcome = RunOutcome.FAILED;
+        try {
+            final Set<Key> seen = new HashSet<>();
+            freeOrphans(lease, tally);
+            reservedChecks(lease.lockedAt(), tally, seen);
+            unconfirmed(lease, tally, reads);
+            furtherChecks(lease, tally, seen);
+            outcome = RunOutcome.COMPLETED;
+        } catch (final RunCutOffException cutOff) {
+            outcome = RunOutcome.CUT_OFF;
+        } catch (final RunFailedException failed) {
+            outcome = RunOutcome.FAILED;
+        } finally {
+            reads.shutdownNow();
+            observer.runFinished(outcome, tally.counts());
+        }
+        return outcome;
+    }
+
+    /** Pass 1. */
+    private void freeOrphans(final RunLease lease, final Tally tally) {
+        final List<TakenSlot> orphans = store.takenSlots().stream().filter(slot -> !slot.recorded()).toList();
+        for (int index = 0; index < orphans.size(); index++) {
+            try {
+                if (store.freeOrphan(lease, orphans.get(index))) {
+                    tally.slotsFreed++;
+                }
+            } catch (final RunCutOffException | RunFailedException stopped) {
+                tally.carriedForward += orphans.size() - index;
+                throw stopped;
+            }
+        }
+    }
+
+    /** Pass 2: the reserved checks, carried forward until their reads land. */
+    private void reservedChecks(final Instant runStart, final Tally tally, final Set<Key> seen) {
+        final List<GiveUpCheckRow> checks = store.giveUpChecks(runStart, settings.giveUpChecksPerRun());
+        checks.forEach(check -> seen.add(new Key(check.bulkId(), check.hearingId())));
+        tally.carriedForward += checks.size();
+    }
+
+    /** Pass 3. */
+    private void unconfirmed(final RunLease lease, final Tally tally, final ExecutorService reads) {
+        final List<UnconfirmedRow> rows = store.unconfirmed(lease.lockedAt());
+        final Deque<Pending> window = new ArrayDeque<>();
+        int next = 0;
+        try {
+            while (next < rows.size() || !window.isEmpty()) {
+                if (next < rows.size() && window.size() < settings.readsInFlight() && timeForRead(lease)) {
+                    window.add(read(reads, rows.get(next)));
+                    next++;
+                } else if (window.isEmpty()) {
+                    tally.carriedForward += rows.size() - next;
+                    next = rows.size();
+                } else {
+                    final Pending head = window.peek();
+                    act(lease, tally, head.row(), await(head.outcome()));
+                    window.poll();
+                }
+            }
+        } catch (final RunCutOffException | RunFailedException stopped) {
+            tally.carriedForward += window.size() + rows.size() - next;
+            throw stopped;
+        }
+    }
+
+    private Pending read(final ExecutorService reads, final UnconfirmedRow row) {
+        return new Pending(row, reads.submit(() -> reader.readShare(row)));
+    }
+
+    private void act(final RunLease lease, final Tally tally, final UnconfirmedRow row, final ReadOutcome outcome) {
+        if (outcome instanceof ReadOutcome.Failed) {
+            tally.readsFailed++;
+        } else if (outcome instanceof ReadOutcome.Refused) {
+            tally.readsRefused++;
+        }
+        if (nanoTime.getAsLong() - lease.cutoffNanos() >= 0) {
+            tally.carriedForward++;
+        } else if (!(decider.decide(row, outcome) instanceof RowDecision.Unchanged)) {
+            tally.carriedForward++;
+        }
+    }
+
+    /** Pass 4: with time left, further checks not already met in this run, carried forward until their reads land. */
+    private void furtherChecks(final RunLease lease, final Tally tally, final Set<Key> seen) {
+        if (timeForRead(lease)) {
+            for (final GiveUpCheckRow check : store.giveUpChecks(lease.lockedAt(), settings.giveUpChecksMaxPerRun())) {
+                if (seen.add(new Key(check.bulkId(), check.hearingId()))) {
+                    tally.carriedForward++;
+                }
+            }
+        }
+    }
+
+    /** A read starts only while its connect and read timeouts fit before the cutoff. */
+    private boolean timeForRead(final RunLease lease) {
+        return lease.cutoffNanos() - nanoTime.getAsLong()
+                >= settings.connectTimeout().plus(settings.readTimeout()).toNanos();
+    }
+
+    private static ReadOutcome await(final Future<ReadOutcome> outcome) {
+        try {
+            return outcome.get();
+        } catch (final InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("The reconcile run was interrupted", interrupted);
+        } catch (final ExecutionException failed) {
+            throw failed.getCause() instanceof RuntimeException runtime ? runtime
+                    : new IllegalStateException("A reconcile read failed", failed.getCause());
+        }
+    }
+
+    /** A read under way. */
+    private record Pending(UnconfirmedRow row, Future<ReadOutcome> outcome) {
+    }
+
+    /** A row's identity within a run. */
+    private record Key(UUID bulkId, UUID hearingId) {
+    }
+
+    /** The run's counts as they grow, on the run's thread only. */
+    private static final class Tally {
+
+        private int carriedForward;
+        private int slotsFreed;
+        private int readsFailed;
+        private int readsRefused;
+
+        private RunCounts counts() {
+            return new RunCounts(Map.of(), 0, 0, 0, 0, 0, 0, 0, 0, carriedForward, slotsFreed, readsFailed,
+                    readsRefused);
+        }
     }
 }

@@ -159,6 +159,14 @@ class ReconcileRunnerTest {
         return outcome;
     }
 
+    private static ReadOutcome byLastDigit(final UnconfirmedRow row) {
+        return switch (row.hearingId().toString().charAt(35)) {
+            case '1' -> new ReadOutcome.Failed("status=503");
+            case '2' -> new ReadOutcome.Refused(403);
+            default -> NO_LINES;
+        };
+    }
+
     // ---------------------------------------------------------------- passes
 
     @Test
@@ -195,11 +203,7 @@ class ReconcileRunnerTest {
     void each_row_should_be_read_once_and_its_outcome_counted() {
         final List<UnconfirmedRow> rows = rows(3);
         when(store.unconfirmed(LOCKED_AT)).thenReturn(rows);
-        final CountingReader counting = new CountingReader(row -> switch (row.hearingId().toString().charAt(35)) {
-            case '1' -> new ReadOutcome.Failed("status=503");
-            case '2' -> new ReadOutcome.Refused(403);
-            default -> NO_LINES;
-        });
+        final CountingReader counting = new CountingReader(ReconcileRunnerTest::byLastDigit);
 
         runner(counting, 3).run(lease);
 
