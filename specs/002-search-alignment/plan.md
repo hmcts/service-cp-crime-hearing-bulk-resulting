@@ -226,7 +226,14 @@ the hearing and any other version hides it.
 
 **Activation of the ownership reader.** Phase 7a builds and tests `JdbcBulkDraftVersions` once V3
 is on `main`. Phase 7b binds it in production. Owner: the delivery team, in 002's activation task.
-The acceptance condition, on the decided evidence, is met (23 Dec 2026): V3 is on `main`; 005's
+The condition first planned was V3 and 005's draft-saved writer on `main`, 004 and 006 built on the
+decided evidence and their writer tests passing. On 23 Dec 2026 the feature's owner accepted a
+narrower condition in its place, knowingly relaxing that one: the reader is safe once every writer
+of `bulk_draft_owner` is on the decided evidence, and 005 is the only writer. The code bears this
+out: the only INSERT into `bulk_draft_owner` is 005's `JdbcOutcomeTransactions.recordOwnership`, and
+004's `JdbcDraftOwners` only reads it. 004 reaching `main` and 006's writer tests are therefore not
+merge gates of 002; they stay gates of PR #40 and of 006. The narrower acceptance condition, on the
+decided evidence, is met (23 Dec 2026): V3 is on `main`; 005's
 draft-saved writer, the only writer of `bulk_draft_owner`, is on `main`; and 004 is built on the
 decided evidence, its resumed-attempt check being on branch `dev/004-remaining` (PR #40). 006 is not
 yet built; its own spec and plan hold it to the decided evidence (it writes no record), and its
