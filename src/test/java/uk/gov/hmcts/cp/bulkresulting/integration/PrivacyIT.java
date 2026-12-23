@@ -24,6 +24,8 @@ import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tag;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -63,8 +65,9 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
  * of birth, case URNs and account numbers in hearing's answers, the clerk's name and a prompt value
  * in the stored batch, and the same markers in the bodies of hearing's and reference data's refusals,
  * failures and unreadable answers. No log line from any logger (message, arguments, MDC, key-value
- * pairs and the throwable chain, the service's loggers at TRACE), no failure detail and no metric tag
- * holds a marker, a user id, a defendant id or an attendance's correlation id as sent; the row holds
+ * pairs and the throwable chain, the service's loggers at TRACE), no failure detail, no metric tag
+ * and no span (name, attributes, events, links and status of every span the process ends) holds a
+ * marker, a user id, a defendant id or an attendance's correlation id as sent; the row holds
  * nothing of hearing's answers beyond the ids FR-019 names and the version FR-021 reads. The clerk's
  * name and the prompt value stay only where 003 stores them (the batch's {@code court_clerk} and
  * {@code template}) and in the commands sent. One worker per poll: the runs follow one another, so the
@@ -75,7 +78,7 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 @Testcontainers
 @SpringBootTest(properties = {"bulkresulting.pipeline.dispatch=unguarded", "bulkresulting.pipeline.poll-interval=1h",
     "bulkresulting.pipeline.workers=1"})
-@Import(ControlledTicker.Configuration.class)
+@Import({ControlledTicker.Configuration.class, CapturedSpans.Configuration.class})
 class PrivacyIT {
 
     private static final String COMMANDS = "/hearing-command-api/command/api/rest/hearing/hearings";
@@ -161,6 +164,10 @@ class PrivacyIT {
     private ControlledTicker ticker;
     @Autowired
     private MeterRegistry meters;
+    @Autowired
+    private CapturedSpans spans;
+    @Autowired
+    private ObservationRegistry observations;
 
     @BeforeAll
     static void startWireMock() {
@@ -187,6 +194,7 @@ class PrivacyIT {
         ticker.advance(Duration.ofHours(1));
         PipelineRows.clear(jdbc);
         jdbc.sql("DELETE FROM bulk_draft_owner").update();
+        spans.clear();
         jdbc.sql("""
                         INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
                                                     hearing_date, template, attendance_type, court_clerk, status,
@@ -419,6 +427,11 @@ class PrivacyIT {
         assertThat(String.join("\n", metricTags())).as("metric tags: no defendant id, hearing id or correlation id")
                 .doesNotContain(D1.toString(), D2.toString(), M2.toString())
                 .doesNotContain(hearings.stream().map(UUID::toString).toArray(String[]::new));
+        final List<String> spanLines = spans.lines();
+        assertNothingIdentifying(spanLines, "spans");
+        assertThat(String.join("\n", spanLines)).as("spans: no defendant id, no attendance correlation id as sent")
+                .doesNotContain(D1.toString(), D2.toString(), M2.toString())
+                .doesNotContain(attendanceIds.toArray(String[]::new));
     }
 
     // ---------------------------------------------------------------- the journey
@@ -547,5 +560,28 @@ class PrivacyIT {
         assertThat(String.join("\n", tableText("bulk_resulting_hearing"))).contains(hearing.toString());
         assertThat(String.join("\n", batchOutsideWhat003Stores())).contains(BULK.toString())
                 .doesNotContain(CLERK_FORENAME, PROMPT_VALUE);
+    }
+
+    /**
+     * A guard that the span scan could fail: a marker put in a span's name and attributes is found there.
+     */
+    @Test
+    @DisplayName("The span scan finds a marker in a span's name and attributes")
+    void the_span_scan_should_find_a_marker_in_a_spans_name_and_attributes() {
+        // High-cardinality key values reach the span only, not the observation's meters; the meters the
+        // observations make are removed so the other cases' tag scans see none of the guard's markers.
+        try {
+            Observation.createNotStarted(ADDRESS, observations).highCardinalityKeyValue("guard", OFFENCE_TITLE)
+                    .start().stop();
+            Observation.createNotStarted("privacy.guard", observations)
+                    .highCardinalityKeyValue("guard", BODY_MARKER).start().stop();
+        } finally {
+            meters.getMeters().stream().filter(meter -> meter.getId().getName().startsWith(ADDRESS)
+                    || meter.getId().getName().startsWith("privacy.guard")).toList().forEach(meters::remove);
+        }
+        final String spanText = String.join("\n", spans.lines());
+        assertThat(spanText).as("span name").contains(ADDRESS);
+        assertThat(spanText).as("span attributes").contains(OFFENCE_TITLE, BODY_MARKER);
+        assertThat(metricTags()).as("the guard's meters are removed").doesNotContain(BODY_MARKER);
     }
 }
