@@ -212,7 +212,7 @@ given up unverified (NOT_SHARED) or UNATTRIBUTED (ALL_TARGETS_SHARED_PENDING).
 On the decided ownership evidence (plan.md, FR-028): resume a candidate (above) when the day is
 NOT_SHARED and the draft, by `DraftRule`, is bulk's own at `version_read + 1` (a draft at that
 version whose ownership record names this batch). The resume continues at the step where the row stopped and never reads the draft again for its
-version or offences (decided 21 Dec 2026). One fenced transaction, lock order lease row → slot →
+version or offences (TA decision, 21 Dec 2026). One fenced transaction, lock order lease row → slot →
 row (→ `bulk_draft_owner FOR SHARE`, re-checking it still names this batch at
 that version):
 

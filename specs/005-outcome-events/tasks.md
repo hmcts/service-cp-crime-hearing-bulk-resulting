@@ -210,14 +210,14 @@ correlation id makes it DRAFT_SAVED and due now, and writes the ownership record
   (docs only since `cd50122`; these are the results and report left in `build/`): exit 0, 1232 tests,
   0 failed; line 3661/3714, 98.6%; branch 1439/1546, 93.1% (one branch more than the run before, a
   branch reached only under some thread timings)
-  Gate round 3, decided 21 Dec 2026 (fail closed): the code-reviewer showed that an earlier attempt's
+  Review round 3, decided 21 Dec 2026 (fail closed): the code review showed that an earlier attempt's
   draft-saved, judged once the row is in a later attempt, recorded ownership at the row's current
   `version_read` + 1. Each attempt's read rewrites that column, so the record could name a draft
   saved since by a user and let it through search. Such a draft-saved now writes no record and
   changes no row: `ROW_FINAL`, `ROW_PARKED` or `ROW_MOVED_ON` as the row stands. data-model rule 9
   and FR-014 say so (`c9b13bb`). Red (`ad7fd76`): `OutcomeRulesTest` `SaveRules` attempt 1's save on
-  a row in attempt 2 that has moved on, that waits on attempt 2's save (qa's untested
-  correlation-id branch of `waitingOnSave`), that is final, or that is parked; `OutcomeEventsIT`
+  a row in attempt 2 that has moved on, that waits on attempt 2's save (the correlation-id branch of
+  `waitingOnSave` the test-coverage review found untested), that is final, or that is parked; `OutcomeEventsIT`
   `an_earlier_attempts_late_draft_saved_should_leave_the_later_attempts_save_waiting_and_record_no_ownership`.
   5 failed (each `RecordOwnership[…, versionWritten=4]` where `NoChange` was expected; the IT's
   ownership record not empty). The round-1 test
@@ -927,8 +927,8 @@ recorded; STE-42's waiting events carry on after deployment.
 - [x] T025 Final phase gate over T002 to T024 and a full `./gradlew build`; push
   `dev/005-outcomes`; open the PR into `main`
   As done: every phase (T001 to T005, T006 and T007, T008 and T009, T010 and T011, T012 and T013,
-  T014, T015 to T018, T019 to T021, T022 to T024) passed its own gate (code-reviewer PASS, qa PASS,
-  spec-validator COMPLIANT), and the commits made between gates (`ad7fd76`, `b3cb99c`, `c9b13bb`,
+  T014, T015 to T018, T019 to T021, T022 to T024) passed its own review (code review, test coverage and spec
+  compliance all passed), and the commits made between gates (`ad7fd76`, `b3cb99c`, `c9b13bb`,
   `830ba29`, `1a4b01c`, `085f8d1`, `b9d1eff`) were reviewed in the next gate's range. No separate
   review over the whole range was run. Full `./gradlew clean build jacocoTestReport
   -Dtest.noFailFast=true` on `ee9b0f7` (the code of this commit): exit 0, 1479 tests, 0 failed, 0

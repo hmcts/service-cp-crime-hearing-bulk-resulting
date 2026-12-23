@@ -78,8 +78,8 @@ reject draft `X.Y.Z-<sha>` api versions (`./gradlew validateApiSpecVersions`).
 
 The CP context APIs it calls (usersgroups, listing, hearing, progression) are **consumed, never
 redefined**: their request and response shapes are modelled only as far as this service reads
-them, and a change to them is a cross-team event. The spec-validator agent checks contract
-compliance after implementation.
+them, and a change to them is a cross-team event. Compliance with these contracts is
+checked against the spec after implementation.
 
 ## Scope Rule
 Constitution Principle X. Built: `001-hearing-search`, on `main`; `002-search-alignment` phases 1

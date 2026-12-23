@@ -85,7 +85,7 @@ SHARED_ELSEWHERE with failure code UNATTRIBUTED (done in the roll-up, no label, 
 alert; a late share success still makes it SUCCESS); such a row is never checked again, so the
 give-up checks cover NOT_SHARED rows only.
 
-Decided 21 Dec 2026 (dev team decision) and applied: a resume continues at the step where the row
+Decided 21 Dec 2026 (TA decision) and applied: a resume continues at the step where the row
 stopped, in a new attempt after the settle delay, and never reads the draft again: `version_read`,
 `read_targets`, `confirmed_defendant_ids` and `share_correlation_ids` are kept, and only
 `pending_defendant_id`, `command_correlation_id` and the repeat marker are cleared; step
@@ -174,7 +174,7 @@ decided evidence; 006's land with 006. Records are never deleted to repair an ea
   FR-006 under this reading.
 - A change refused by the fence (no matching lease row, `BR001`, or a timeout at the cutoff) stops
   the run as **`cut_off`**; the rest is carried forward. A deadlock (40P01) or serialisation failure
-  (40001) is retried in a new fenced transaction up to 3 times (004's bound) while time is left.
+  (40001) is retried in a new fenced transaction up to 3 times while time is left (006's own bound).
   Any other database failure stops the run as **`failed`**; a run that ends otherwise is
   **`completed`**.
 

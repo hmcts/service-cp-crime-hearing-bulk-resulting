@@ -293,7 +293,7 @@ ON CONFLICT (hearing_id, hearing_day) DO UPDATE
 `version_written` = the row's `version_read` + 1 (the save's version).
 
 An earlier attempt's draft-saved, answered once the row is in a later attempt, writes the record at the
-same version: a resumed attempt never reads the draft again (006, decided 21 Dec 2026: a resume
+same version: a resumed attempt never reads the draft again (006, TA decision, 21 Dec 2026: a resume
 restarts at the step where the row stopped, and a save never confirmed is resent by stepping back to
 READ in a new attempt, keeping `version_read` and `read_targets`), so `version_read` is never
 rewritten and `version_read` + 1 names exactly the draft the earlier save wrote. Every save the row
