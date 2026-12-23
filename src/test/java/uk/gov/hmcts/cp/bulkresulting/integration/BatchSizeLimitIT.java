@@ -221,7 +221,8 @@ class BatchSizeLimitIT {
         assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
         assertThat(MAPPER.readTree(response.body()).get("code").asString()).isEqualTo("BATCH_SIZE_EXCEEDED");
         assertThat(WIREMOCK.getAllServeEvents()).as("no read of the submit's, only the permissions check")
-                .allSatisfy(served -> assertThat(served.getRequest().getUrl()).startsWith(PERMISSIONS));
+                .singleElement().satisfies(served -> assertThat(served.getRequest().getMethod().getName() + " "
+                        + URI.create(served.getRequest().getUrl()).getPath()).isEqualTo("GET " + PERMISSIONS));
         assertThat(rows("bulk_resulting")).as("no batch stored").isZero();
         assertThat(rows("bulk_resulting_hearing")).as("no hearing taken").isZero();
     }
