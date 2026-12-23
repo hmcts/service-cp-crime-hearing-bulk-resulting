@@ -187,6 +187,26 @@ class ReconcileSettingsRulesTest {
         }
 
         @Test
+        void the_quickstarts_short_timings_should_break_no_rule() {
+            // quickstart.md: 10 s + 20 s + ceil(110 / 10) = 11 rounds x 6 s = 96 s, inside 110 s - 5 s = 105 s.
+            final ReconcileSettings quickstart = changed(change -> change.set("interval", Duration.ofMinutes(2))
+                    .set("lock-at-most-for", Duration.ofSeconds(110)).set("lock-at-least-for", Duration.ofSeconds(5))
+                    .set("run-margin", Duration.ofSeconds(5)).set("read-timeout", Duration.ofSeconds(5))
+                    .set("give-up-checks-max-per-run", 10));
+            assertThat(violations(quickstart)).isEmpty();
+        }
+
+        @Test
+        void the_quickstarts_short_timings_at_the_default_most_checks_should_be_refused() {
+            // At 50 checks: ceil(150 / 10) = 15 rounds x 6 s + 30 s = 120 s, past 105 s.
+            final ReconcileSettings quickstart = changed(change -> change.set("interval", Duration.ofMinutes(2))
+                    .set("lock-at-most-for", Duration.ofSeconds(110)).set("lock-at-least-for", Duration.ofSeconds(5))
+                    .set("run-margin", Duration.ofSeconds(5)).set("read-timeout", Duration.ofSeconds(5)));
+            assertThat(violations(quickstart)).as("expected a violation naming lock-at-most-for")
+                    .containsExactly(WORST_CASE);
+        }
+
+        @Test
         void a_longer_read_timeout_past_the_window_should_be_refused() {
             // 15 rounds x 12 s + 30 s = 210 s fits; 15 x 13 s + 30 s = 225 s does not.
             assertThat(violations(with("read-timeout", Duration.ofSeconds(11)))).isEmpty();
