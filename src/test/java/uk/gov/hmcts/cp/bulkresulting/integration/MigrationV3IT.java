@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -15,6 +16,7 @@ import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -126,6 +128,20 @@ class MigrationV3IT {
                 hearings.stream().collect(Collectors.toMap(hearing -> hearing, hearing -> List.of(UUID.randomUUID()))));
     }
 
+    private static List<String> constraints(final JdbcClient client, final String table, final String type) {
+        return client.sql("""
+                        SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c
+                        JOIN pg_namespace n ON n.oid = c.connamespace
+                        WHERE c.conrelid = CAST(:t AS regclass) AND c.contype = CAST(:k AS "char")
+                          AND n.nspname = current_schema() ORDER BY 1""")
+                .param("t", table).param("k", type).query(String.class).list();
+    }
+
+    private static void refused(final JdbcClient client, final String statement) {
+        assertThatThrownBy(() -> client.sql(statement).update()).as(statement)
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
     private static Map<String, Object> row(final JdbcClient client, final UUID bulkId, final UUID hearing) {
         return client.sql("""
                         SELECT status, step, attempts, inflight_slot, claim_token IS NULL AS unclaimed,
@@ -211,6 +227,62 @@ class MigrationV3IT {
         assertThat(client.sql("SELECT count(*) FROM bulk_draft_owner").query(Integer.class).single()).isZero();
         assertThat(checkValues(client, "bulk_resulting_hearing_status_check")).as("a widening of V1's check")
                 .containsAll(V1_STATUSES).contains("VALIDATION_FAILED").hasSize(V1_STATUSES.size() + 1);
+    }
+
+    // ---------------------------------------------------------------- V3's constraints
+
+    @Test
+    @DisplayName("V3's draft-ownership record, claim, deadline and slot constraints, and the ownership read")
+    void v3s_constraints_should_hold_and_the_ownership_record_should_be_read() {
+        final String schema = "v3_constraints";
+        flyway(schema, "3").migrate();
+        final DataSource dataSource = dataSource(schema);
+        final JdbcClient client = JdbcClient.create(dataSource);
+        final UUID hearing = UUID.fromString("a0000000-0000-4000-8000-000000000031");
+        final UUID other = UUID.fromString("a0000000-0000-4000-8000-000000000032");
+        final UUID batch = UUID.fromString("b0000000-0000-4000-8000-000000000031");
+        assertThat(store(dataSource).take(newBatch(batch, List.of(hearing, other))))
+                .contains(new SubmitResult.Accepted(batch, 2, List.of()));
+
+        // The draft-ownership record: keyed by the hearing day, a version of at least 1, no foreign key.
+        assertThat(constraints(client, "bulk_draft_owner", "p")).containsExactly("PRIMARY KEY (hearing_id, hearing_day)");
+        assertThat(constraints(client, "bulk_draft_owner", "c")).containsExactly("CHECK ((version_written >= 1))");
+        assertThat(constraints(client, "bulk_draft_owner", "f")).as("no foreign key to the batch").isEmpty();
+        client.sql("INSERT INTO bulk_draft_owner VALUES (:h, :d, 1, :b)").param("h", hearing).param("d", DAY)
+                .param("b", batch).update();
+        client.sql("INSERT INTO bulk_draft_owner VALUES (:h, :d, 3, :b)").param("h", other).param("d", DAY)
+                .param("b", OTHER_BULK).update();
+        refused(client, "INSERT INTO bulk_draft_owner VALUES ('" + hearing + "', '" + DAY + "', 2, '" + batch + "')");
+        refused(client, "INSERT INTO bulk_draft_owner VALUES ('" + hearing + "', '" + DAY.plusDays(1) + "', 0, '"
+                + batch + "')");
+        assertThat(new JdbcBulkDraftVersions(client).versionsWritten(List.of(hearing, other), DAY))
+                .as("the ownership read, a batch row no longer needed").containsExactlyInAnyOrderEntriesOf(
+                        Map.of(hearing, 1, other, 3));
+        assertThat(new JdbcBulkDraftVersions(client).versionsWritten(List.of(hearing), DAY.plusDays(1))).isEmpty();
+
+        // The row's claim, deadline and slot checks, and one row per slot.
+        final String row = " WHERE bulk_id = '" + batch + "' AND hearing_id = '" + hearing + "'";
+        refused(client, "UPDATE bulk_resulting_hearing SET claim_owner = 'worker'" + row);
+        refused(client, "UPDATE bulk_resulting_hearing SET claim_owner = 'worker', claim_token = gen_random_uuid(), "
+                + "claim_expires_at = now() + interval '2 minutes'" + row);
+        refused(client, "UPDATE bulk_resulting_hearing SET claim_owner = 'worker', claim_token = gen_random_uuid(), "
+                + "claim_expires_at = now() + interval '2 minutes', claim_deadline_at = now() + interval '3 minutes'"
+                + row);
+        refused(client, "UPDATE bulk_resulting_hearing SET status = 'SUCCESS', inflight_slot = 1" + row);
+        client.sql("UPDATE bulk_resulting_hearing SET status = 'IN_PROGRESS', claim_owner = 'worker', "
+                + "claim_token = gen_random_uuid(), claim_expires_at = now() + interval '2 minutes', "
+                + "claim_deadline_at = now() + interval '90 seconds', inflight_slot = 1" + row).update();
+        refused(client, "UPDATE bulk_resulting_hearing SET inflight_slot = 1 WHERE bulk_id = '" + batch
+                + "' AND hearing_id = '" + other + "'");
+
+        // The slot's taken check and its link to the row.
+        refused(client, "UPDATE bulk_inflight SET bulk_id = '" + batch + "' WHERE token_id = 1");
+        refused(client, "UPDATE bulk_inflight SET bulk_id = '" + OTHER_BULK + "', hearing_id = '" + hearing
+                + "', taken_at = now() WHERE token_id = 1");
+        client.sql("UPDATE bulk_inflight SET bulk_id = :b, hearing_id = :h, taken_at = now() WHERE token_id = 1")
+                .param("b", batch).param("h", hearing).update();
+        refused(client, "UPDATE bulk_inflight SET bulk_id = '" + batch + "', hearing_id = '" + hearing
+                + "', taken_at = now() WHERE token_id = 2");
     }
 
     // ---------------------------------------------------------------- 003's statements on V3
