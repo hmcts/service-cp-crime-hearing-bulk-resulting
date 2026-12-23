@@ -17,6 +17,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpCheckRow;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.Park;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileStore;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.TakenSlot;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
 
@@ -149,6 +150,11 @@ public class JdbcReconcileStore implements ReconcileStore {
                 .query((rs, rowNum) -> new TakenSlot(rs.getInt("token_id"), uuid(rs, "hearing_id"), uuid(rs, "bulk_id"),
                         instant(rs, "taken_at"), rs.getBoolean("recorded")))
                 .list();
+    }
+
+    @Override
+    public boolean freeOrphan(final RunLease lease, final TakenSlot slot) {
+        return false;
     }
 
     private static UUID uuid(final ResultSet rs, final String column) throws SQLException {

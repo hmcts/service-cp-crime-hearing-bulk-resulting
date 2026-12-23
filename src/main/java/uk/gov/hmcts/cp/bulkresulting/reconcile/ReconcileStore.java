@@ -41,4 +41,16 @@ public interface ReconcileStore {
      * @return the slots
      */
     List<TakenSlot> takenSlots();
+
+    /**
+     * Frees a slot no PENDING or IN_PROGRESS row records, in one fenced change that re-checks it under
+     * the slot's lock (data-model.md, Orphaned slots; FR-023).
+     *
+     * @param lease the run's lease
+     * @param slot  the slot as read
+     * @return true when freed; false when the slot was re-taken or is recorded
+     * @throws RunCutOffException when the fence cut the change off
+     * @throws RunFailedException when the change failed
+     */
+    boolean freeOrphan(RunLease lease, TakenSlot slot);
 }

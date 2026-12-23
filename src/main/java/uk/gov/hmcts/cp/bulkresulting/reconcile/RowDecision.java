@@ -1,0 +1,73 @@
+package uk.gov.hmcts.cp.bulkresulting.reconcile;
+
+import java.time.Instant;
+import java.util.UUID;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
+
+/**
+ * What reconcile decides for one row from its reads (006 data-model.md, Settling, Resume, Save resend,
+ * Give-up and Give-up check states). Each variant is written by its story's change, a compare-and-set
+ * that re-checks the decision; until then a variant is left for the next run.
+ */
+public sealed interface RowDecision permits RowDecision.Unchanged, RowDecision.Settle, RowDecision.Conflict,
+        RowDecision.NotEligible, RowDecision.Resume, RowDecision.SaveResend, RowDecision.GiveUp,
+        RowDecision.CheckOutcome {
+
+    /** Nothing changes on this run. */
+    record Unchanged() implements RowDecision {
+    }
+
+    /**
+     * Settled as shared: SUCCESS or SHARED_ELSEWHERE (FR-013 (a), (b)).
+     *
+     * @param status   the status written
+     * @param sharedBy the sharer recorded, or null
+     * @param sharedAt the shared time recorded, or null
+     */
+    record Settle(String status, UUID sharedBy, Instant sharedAt) implements RowDecision {
+    }
+
+    /** A CONFLICT_PENDING park settled as CONFLICT (FR-013 (c)). */
+    record Conflict() implements RowDecision {
+    }
+
+    /**
+     * A refused read: NOT_ELIGIBLE (FR-012).
+     *
+     * @param failureCode the failure code written
+     */
+    record NotEligible(String failureCode) implements RowDecision {
+    }
+
+    /**
+     * Resumed at the step where it stopped (FR-016, FR-017).
+     *
+     * @param step the step the resumed row is set at
+     */
+    record Resume(Step step) implements RowDecision {
+    }
+
+    /** Sent back to READ for its save to be sent again (FR-017a). */
+    record SaveResend() implements RowDecision {
+    }
+
+    /**
+     * Given up at its deadline (FR-019).
+     *
+     * @param status      the status written
+     * @param failureCode the failure code written
+     * @param check       the give-up check state written, or null for none
+     */
+    record GiveUp(String status, String failureCode, GiveUpCheck check) implements RowDecision {
+    }
+
+    /**
+     * A give-up check's result (FR-021a).
+     *
+     * @param check    the give-up check state written, or null when only the check time is recorded
+     * @param sharedBy the sharer recorded on a correction, or null
+     * @param sharedAt the shared time recorded on a correction, or null
+     */
+    record CheckOutcome(GiveUpCheck check, UUID sharedBy, Instant sharedAt) implements RowDecision {
+    }
+}
