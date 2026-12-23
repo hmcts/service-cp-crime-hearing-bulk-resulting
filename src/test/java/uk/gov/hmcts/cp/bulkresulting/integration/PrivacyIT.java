@@ -129,10 +129,12 @@ class PrivacyIT {
     /** The keys FR-019 lets the row keep of hearing's answer. */
     private static final Set<String> READ_TARGET_KEYS =
             Set.of("caseId", "defendants", "defendantId", "masterDefendantId", "offenceIds");
-    /** {@code failure_detail}: {@code key=value} pairs from the fixed set only (FR-042). */
+    /**
+     * {@code failure_detail}: {@code key=value} pairs of FR-042's step, dependency and status or failure
+     * kind only. (An outcome event's rejection adds {@code attempt} and {@code event}; none is applied here.)
+     */
     private static final Pattern DETAIL = Pattern.compile(
-            "(step|dependency|status|failure|attempt|event)=[A-Za-z0-9_.-]+"
-                    + "(;(step|dependency|status|failure|attempt|event)=[A-Za-z0-9_.-]+)*");
+            "(step|dependency|status|failure)=[A-Za-z0-9_.-]+(;(step|dependency|status|failure)=[A-Za-z0-9_.-]+)*");
 
     /** One line with a free-text prompt, its value a marker. */
     private static final String TEMPLATE = """
@@ -292,6 +294,11 @@ class PrivacyIT {
                         SELECT status, step, failure_code, failure_detail
                         FROM bulk_resulting_hearing WHERE hearing_id = :h""")
                 .param("h", hearing).query().singleRow();
+    }
+
+    private String failureDetail(final UUID hearing) {
+        return jdbc.sql("SELECT failure_detail FROM bulk_resulting_hearing WHERE hearing_id = :h")
+                .param("h", hearing).query(String.class).single();
     }
 
     private List<String> tableText(final String table) {
@@ -516,6 +523,10 @@ class PrivacyIT {
         assertThat(row(shareUncertain)).as("uncertain: waits as if accepted").containsEntry(STATUS, IN_PROGRESS)
                 .containsEntry(STEP, "SHARE_SENT");
         assertThat(failureDetails()).as("each failure recorded a detail").hasSizeGreaterThanOrEqualTo(4);
+        for (final UUID failed : List.of(readRejected, readUnreadable, saveRejected, attendanceRefused)) {
+            assertThat(failureDetail(failed)).as("the failure detail of each terminal failure").isNotNull()
+                    .matches(DETAIL);
+        }
         assertThat(String.join("\n", logs)).as("the failures are logged").contains("failed");
         assertStoredLoggedAndMeasured(logs, List.of(readRejected, readUnreadable, draftUnavailable, saveRejected,
                 attendanceRefused, shareUncertain));
