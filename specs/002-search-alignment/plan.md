@@ -205,37 +205,39 @@ index) is unchanged.
 
 **Ownership record and its writers.** The search does not re-establish who wrote a draft: a
 version recorded in `bulk_draft_owner` is bulk's, the same rule 004's and 006's draft reads apply.
-The rule is only as sound as the evidence behind each write. Under the default of the open point
-below, 005 is the only writer: it records a version on hearing's correlated draft-saved event for
-the save bulk sent. 004's claim of a resumed attempt only checks the record, and 006 resumes only
-rows whose save 005 confirmed and writes no record. Under the alternative (a version and line-id
-match is enough), 004's resume claim and 006's give-up and give-up check keep their upserts; a
-clerk's save at the expected version that keeps bulk's line ids passes that match, which is why the
-default needs the correlated event.
+The rule is only as sound as the evidence behind each write.
 
-[NEEDS CLARIFICATION: what evidence must a resumed attempt's ownership write and 006's give-up and
-give-up-check writes hold before recording a version, and before resuming from that draft?
-Default: evidence of the specific save bulk sent, that is hearing's correlated draft-saved applied
-by 005; without it no ownership is recorded and nothing is resumed: a resumed claim whose record
-does not name the batch ends DRAFT_IN_PROGRESS, a row whose save was never confirmed is given up
-NOT_SHARED at its deadline unless hearing's draft is still at the version read, when 006 resends the save once (006 FR-017a), and the hearing stays hidden while its draft is unrecorded (fail
-closed).] Stated identically in 004's and 006's plans, which build on the default and carry the
-writer tests (a competing clerk save; a crash after commit but before send). 002 tests only that a
-recorded version lists the hearing and any other version hides it.
+Decided 23 Dec 2026 (FR-028, shared with 004 and 006, stated identically in their plans): the
+evidence a resumed attempt's ownership and 006's give-up and give-up-check need before recording a
+version, and before resuming from that draft, is evidence of the specific save bulk sent, that is
+hearing's correlated draft-saved applied by 005. Without it no ownership is recorded and nothing is
+resumed: a resumed claim whose record does not name the batch ends DRAFT_IN_PROGRESS, a row whose
+save was never confirmed is given up NOT_SHARED at its deadline unless hearing's draft is still at
+the version read, when 006 resends the save once (006 FR-017a), and the hearing stays hidden while
+its draft is unrecorded (fail closed). No looser rule (a version and line-id match) is adopted: a
+clerk's save at the expected version that keeps bulk's line ids would pass that match. So 005 is the
+only writer: it records a version on hearing's correlated draft-saved event for the save bulk sent.
+004's claim of a resumed attempt only checks the record, and 006 resumes only rows whose save 005
+confirmed and writes no record. 005's rule of 21 Dec 2026 stands: attempt 1's late draft-saved
+records ownership at `version_read + 1` and confirms the resent save, because it is still a
+correlated draft-saved of a save bulk sent. Writer tests (a competing clerk save; a crash after
+commit but before send) belong to the writers' slices; 002 tests only that a recorded version lists
+the hearing and any other version hides it.
 
 **Activation of the ownership reader.** Phase 7a builds and tests `JdbcBulkDraftVersions` once V3
 is on `main`. Phase 7b binds it in production. Owner: the delivery team, in 002's activation task.
-Acceptance condition under the default: V3 and 005's draft-saved writer are on `main`, 004 and 006
-are built on the default (no other writer of `bulk_draft_owner`), and their writer tests pass; 7b
-then follows 7a with no further wait, so a hearing whose failed attempt left a confirmed bulk draft
-(for example VALIDATION_FAILED after a confirmed save) is listed with its label as soon as 005 is
-live. If the owner chooses the alternative instead, the condition is the alternative's writer tests
-passing. Ownership records are never deleted to make the reader safe: migrations are forward-only
-and nothing is purged before the purge increment. If any writer has recorded versions on weaker
-evidence in an environment before the decision, the record gains an additive provenance value (in
-004's V3 if it has not yet shipped, otherwise in a later migration owned by the writer's slice) and
-the reader keeps only versions recorded on the accepted evidence. Until 7b, `NoBulkDraftVersions`
-stays bound in every environment, so every draft hides its hearing.
+The acceptance condition, on the decided evidence, is met (23 Dec 2026): V3 is on `main`; 005's
+draft-saved writer, the only writer of `bulk_draft_owner`, is on `main`; and 004 is built on the
+decided evidence, its resumed-attempt check being on branch `dev/004-remaining` (PR #40). 006 is not
+yet built; its own spec and plan hold it to the decided evidence (it writes no record), and its
+writer tests land with 006. 7b therefore follows 7a with no further wait, so a hearing whose failed
+attempt left a confirmed bulk draft (for example VALIDATION_FAILED after a confirmed save) is listed
+with its label. Ownership records are never deleted to make the reader safe: migrations are
+forward-only and nothing is purged before the purge increment. If a writer is ever found to have
+recorded versions on weaker evidence in an environment, the record gains an additive provenance
+value in a later migration owned by the writer's slice, and the reader keeps only versions recorded
+on the decided evidence. Since 7b `JdbcBulkDraftVersions` is bound in every environment and
+`NoBulkDraftVersions` is deleted.
 
 **Label** (FR-013). `failedToShare` is true when the latest attempt is DRAFT_IN_PROGRESS, CONFLICT,
 VALIDATION_FAILED, TECHNICAL_FAILURE or NOT_SHARED. The latest attempt is the hearing's row, NOT_TAKEN rows
@@ -450,5 +452,5 @@ and `batch`.
 | Deviation | Why | Simpler alternative rejected |
 |---|---|---|
 | This feature ships no migration; its ownership adapter and two acceptance scenarios land in phase 7a, after 004's V3, as spec FR-023 states | One owner for `bulk_draft_owner` and the VALIDATION_FAILED widening, created before their first writer; the pre-assigned Flyway versions stand | A V2 here: renumbers 003 to 006 and splits one table's definition across features |
-| `NoBulkDraftVersions` bound until phase 7b (Principle X) | The table does not exist yet, and once it does, the evidence 004's resume and 006's give-up writes need is still open; finding no record errs towards hiding | Waiting for V3 to ship any of 002: blocks the date, label and order changes on an unrelated slice. Binding the reader at V3: lists hearings whose draft a clerk saved |
+| `NoBulkDraftVersions` bound until phase 7b (Principle X) | The table does not exist yet, and once it does, the evidence 004's resume and 006's give-up writes need was open until decided on 23 Dec 2026; finding no record errs towards hiding. Retired at 7b | Waiting for V3 to ship any of 002: blocks the date, label and order changes on an unrelated slice. Binding the reader at V3: lists hearings whose draft a clerk saved |
 | `FixedBulkBusinessTypes` bound until User Story 5 (Principle X) | Reference data's flag is not yet in any environment; the fixed set is `main`'s behaviour | Building User Story 5 first: blocks the slice on another team's change |
