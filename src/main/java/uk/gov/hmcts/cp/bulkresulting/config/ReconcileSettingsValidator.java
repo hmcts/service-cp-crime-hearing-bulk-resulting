@@ -1,5 +1,6 @@
 package uk.gov.hmcts.cp.bulkresulting.config;
 
+import java.util.List;
 import org.springframework.beans.factory.InitializingBean;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileSettings;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileSettingsRules;
@@ -29,9 +30,16 @@ public class ReconcileSettingsValidator implements InitializingBean {
         validate();
     }
 
-    /** Checks the settings against the rules. */
+    /**
+     * Checks the settings against the rules.
+     *
+     * @throws IllegalStateException with the first rule broken, naming its setting
+     */
     public void validate() {
-        ReconcileSettingsRules.violations(settings());
+        final List<String> violations = ReconcileSettingsRules.violations(settings());
+        if (!violations.isEmpty()) {
+            throw new IllegalStateException(violations.getFirst());
+        }
     }
 
     private ReconcileSettings settings() {

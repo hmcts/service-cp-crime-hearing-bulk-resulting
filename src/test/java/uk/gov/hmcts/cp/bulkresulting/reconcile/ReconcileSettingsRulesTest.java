@@ -141,7 +141,7 @@ class ReconcileSettingsRulesTest {
         }
 
         @Test
-        void as_many_checks_per_run_as_the_most_should_pass() {
+        void checks_per_run_equal_to_the_most_should_pass() {
             assertThat(violations(with("give-up-checks-per-run", 50))).isEmpty();
         }
     }
