@@ -38,7 +38,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jms.config.JmsListenerEndpointRegistry;
 import org.springframework.jms.core.JmsTemplate;
+import org.springframework.jms.listener.DefaultMessageListenerContainer;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -47,6 +49,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import uk.gov.hmcts.cp.bulkresulting.events.jms.HearingOutcomeListener;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ResultLineIds;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.OutcomeSource;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.PipelinePoller;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
@@ -82,7 +85,8 @@ class BulkJourneyIT {
     /** The second case of the several-case journey, and what only that journey reads. */
     private static final UUID CASE_2 = UUID.fromString("44444444-4444-4444-8444-000000000002");
     private static final UUID DEFENDANT_C = UUID.fromString("55555555-5555-4555-8555-000000000021");
-    private static final UUID MASTER_C = UUID.fromString("57575757-5757-4575-8575-000000000021");
+    /** One person on both cases: defendant B under the first and defendant C under the second share a master. */
+    private static final UUID MASTER_BC = UUID.fromString("57575757-5757-4575-8575-000000000021");
     private static final UUID OFFENCE_A2 = UUID.fromString("66666666-6666-4666-8666-000000000002");
     private static final UUID OFFENCE_A3 = UUID.fromString("66666666-6666-4666-8666-000000000003");
     private static final UUID OFFENCE_C = UUID.fromString("66666666-6666-4666-8666-000000000021");
@@ -109,8 +113,10 @@ class BulkJourneyIT {
     private OutcomeSource outcomeSource;
     @Autowired
     private PipelinePoller poller;
+    @Autowired
+    private JmsListenerEndpointRegistry listeners;
 
-    private final HttpClient http = HttpClient.newHttpClient();
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(PATIENCE).build();
 
     @BeforeAll
     static void startWireMock() {
@@ -166,20 +172,28 @@ class BulkJourneyIT {
     // ---------------------------------------------------------------- the service's endpoints
 
     private HttpResponse<String> submit(final UUID bulkId) throws IOException, InterruptedException {
+        return submit(bulkId, null);
+    }
+
+    /** The submit, with the batch's attendance type when one is given (none: the default, NOT_PRESENT). */
+    private HttpResponse<String> submit(final UUID bulkId, final String attendanceType)
+            throws IOException, InterruptedException {
+        final String attendance = attendanceType == null ? "" : ", \"attendanceType\": \"" + attendanceType + "\"";
         final String body = """
                 {"bulkId": "%s", "courtCentreId": "%s", "hearingDate": "%s", "hearingIds": ["%s"],
                  "template": [{"lineId": "10000000-0000-4000-8000-000000000001", "childLineIds": [],
                    "resultDefinitionId": "20000000-0000-4000-8000-000000000001", "shortCode": "WDN",
-                   "resultLabel": "Synthetic withdrawn", "level": "OFFENCE", "category": "F", "prompts": []}]}"""
-                .formatted(bulkId, COURT_CENTRE, DAY, HEARING);
+                   "resultLabel": "Synthetic withdrawn", "level": "OFFENCE", "category": "F", "prompts": []}]%s}"""
+                .formatted(bulkId, COURT_CENTRE, DAY, HEARING, attendance);
         return http.send(HttpRequest.newBuilder(URI.create(baseUrl(port) + "/bulkresulting/batches"))
-                .header("CJSCPPUID", USER).header("Content-Type", "application/json")
+                .header("CJSCPPUID", USER).header("Content-Type", "application/json").timeout(PATIENCE)
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private JsonNode search() throws IOException, InterruptedException {
         final HttpResponse<String> response = http.send(HttpRequest.newBuilder(
-                        URI.create(baseUrl(port) + "/bulkresulting" + SEARCH_PATH)).header("CJSCPPUID", USER).GET().build(),
+                        URI.create(baseUrl(port) + "/bulkresulting" + SEARCH_PATH)).header("CJSCPPUID", USER)
+                        .timeout(PATIENCE).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).as("search").isEqualTo(200);
         return MAPPER.readTree(response.body());
@@ -216,6 +230,16 @@ class BulkJourneyIT {
         return commandsSent().getLast().getHeader("CPPCLIENTCORRELATIONID");
     }
 
+    /**
+     * Waits until the outcome source is active and its shared durable subscription has a consumer on the topic,
+     * so no publish can precede the subscription and be lost (as {@code OwnershipSearchJourneyIT} does).
+     */
+    private void subscribed() {
+        await().atMost(PATIENCE).until(outcomeSource::active);
+        await().atMost(PATIENCE).until(() -> listeners.getListenerContainer("hearingOutcomes")
+                instanceof DefaultMessageListenerContainer container && container.isRegisteredWithDestination());
+    }
+
     /** Waits until the inbox holds exactly {@code expected} kept events, every one of them APPLIED. */
     private void appliedAll(final int expected) {
         await().atMost(PATIENCE).until(() -> jdbc.sql(
@@ -226,6 +250,7 @@ class BulkJourneyIT {
     private Map<String, Object> row(final UUID bulkId) {
         return jdbc.sql("""
                         SELECT status, step, version_read, inflight_slot, failure_code,
+                               pending_defendant_id::text AS pending,
                                array_to_string(confirmed_defendant_ids, ',') AS confirmed
                         FROM bulk_resulting_hearing WHERE bulk_id = :b AND hearing_id = :h""")
                 .param("b", bulkId).param("h", HEARING).query().singleRow();
@@ -251,7 +276,7 @@ class BulkJourneyIT {
     @DisplayName("A submitted hearing is saved, attended and shared, recorded from hearing's events, and rolls up")
     void a_submitted_hearing_should_be_saved_attended_shared_and_recorded_from_hearings_events_to_the_roll_up()
             throws Exception {
-        await().atMost(PATIENCE).until(outcomeSource::active);
+        subscribed();
         assertThat(listed(search())).as("listed before the submit").contains(HEARING.toString());
         final UUID bulkId = UUID.randomUUID();
 
@@ -323,18 +348,20 @@ class BulkJourneyIT {
 
     /**
      * CRA-401 AC1 across several cases and defendants: one hearing with two cases, three defendants and five
-     * offences, defendant A under both cases and defendant C with a master defendant. After the 202 the work
-     * goes on in the background: the save carries a line for every offence of every defendant of every case,
-     * attendance is sent once for each distinct defendant, one at a time, each after the previous one is
-     * confirmed through hearing's events, and the share, sent only once all three are confirmed, carries the
-     * same lines; every call is made as the submitter.
+     * offences, defendant A under both cases, and defendants B and C (one under each case) sharing a master
+     * defendant, as one person on two cases usually appears. After the 202 the work goes on in the background,
+     * and each step waits for its confirmation: a poll before the confirmation sends nothing and leaves the row
+     * on its waiting step. The save carries a line for every offence of every defendant of every case, under the
+     * line ids built from the batch, the hearing and each offence; attendance is sent once for each distinct
+     * defendant id, one at a time, with the batch's attendance type; the share, sent only once all three are
+     * confirmed, carries the same lines under the same ids; every call is made as the submitter.
      */
     @Test
     @DisplayName("A hearing of two cases and three defendants is saved, attended per defendant and shared, "
             + "as the submitter")
     void a_hearing_of_several_cases_and_defendants_should_be_resulted_on_every_offence_attended_per_defendant_and_shared()
             throws Exception {
-        await().atMost(PATIENCE).until(outcomeSource::active);
+        subscribed();
         // Replaces reset()'s one-case hearing: at equal priority WireMock answers with the stub added last.
         WIREMOCK.stubFor(get(urlPathEqualTo(QUERY + HEARING)).atPriority(1).willReturn(okJson("""
                 {"hearing": {"id": "%s", "courtCentre": {"id": "%s"}, "hasSharedResults": false,
@@ -343,29 +370,39 @@ class BulkJourneyIT {
                   "prosecutionCases": [
                     {"id": "%s", "defendants": [
                       {"id": "%s", "offences": [{"id": "%s"}, {"id": "%s"}]},
-                      {"id": "%s", "offences": [{"id": "%s"}]}]},
+                      {"id": "%s", "masterDefendantId": "%s", "offences": [{"id": "%s"}]}]},
                     {"id": "%s", "defendants": [
                       {"id": "%s", "offences": [{"id": "%s"}]},
                       {"id": "%s", "masterDefendantId": "%s", "offences": [{"id": "%s"}]}]}]}}"""
                 .formatted(HEARING, COURT_CENTRE, DAY, CASE, DEFENDANT_A, OFFENCE_A, OFFENCE_A2, DEFENDANT_B,
-                        OFFENCE_B, CASE_2, DEFENDANT_A, OFFENCE_A3, DEFENDANT_C, MASTER_C, OFFENCE_C))));
+                        MASTER_BC, OFFENCE_B, CASE_2, DEFENDANT_A, OFFENCE_A3, DEFENDANT_C, MASTER_BC, OFFENCE_C))));
         final UUID bulkId = UUID.randomUUID();
 
-        final HttpResponse<String> accepted = submit(bulkId);
+        final HttpResponse<String> accepted = submit(bulkId, "BY_VIDEO");
         assertThat(accepted.statusCode()).as(accepted.body()).isEqualTo(202);
         assertThat(commandsSent()).as("nothing sent before the background work runs").isEmpty();
 
         poller.poll();
         poller.poll();
         assertThat(row(bulkId)).as("save sent").containsEntry("step", "DRAFT_SENT");
+        poller.poll();
+        assertThat(commandsSent()).as("nothing more sent while the save waits").hasSize(1);
+        assertThat(row(bulkId)).as("still waiting for the save").containsEntry("step", "DRAFT_SENT");
         publish("public.hearing.draft-result-saved", lastCorrelationId(), ", \"hearingId\": \"%s\"".formatted(HEARING));
         appliedAll(1);
+        assertThat(row(bulkId)).as("save confirmed").containsEntry("step", "DRAFT_SAVED");
 
         int kept = 1;
         for (final UUID defendant : List.of(DEFENDANT_A, DEFENDANT_B, DEFENDANT_C)) {
             poller.poll();
-            assertThat(row(bulkId)).as("attendance sent").containsEntry("step", "ATTENDANCE_SENT");
+            assertThat(row(bulkId)).as("attendance sent").containsEntry("step", "ATTENDANCE_SENT")
+                    .containsEntry("pending", defendant.toString());
             assertThat(lastCorrelationId()).as("one defendant at a time").endsWith(":att:" + defendant);
+            final int sentSoFar = commandsSent().size();
+            poller.poll();
+            assertThat(commandsSent()).as("nothing more sent while the attendance waits").hasSize(sentSoFar);
+            assertThat(row(bulkId)).as("still waiting for this defendant").containsEntry("step", "ATTENDANCE_SENT")
+                    .containsEntry("pending", defendant.toString());
             publish("public.hearing.defendant-attendance-updated", lastCorrelationId(), """
                     , "hearingId": "%s", "defendantId": "%s", "attendanceDay": {"day": "%s"}"""
                     .formatted(HEARING, defendant, DAY));
@@ -377,6 +414,9 @@ class BulkJourneyIT {
         poller.poll();
         assertThat(row(bulkId)).as("share sent").containsEntry("step", "SHARE_SENT");
         final String share = lastCorrelationId();
+        poller.poll();
+        assertThat(commandsSent()).as("nothing more sent while the share waits").hasSize(5);
+        assertThat(row(bulkId)).as("still waiting for the share").containsEntry("step", "SHARE_SENT");
         publish("public.events.hearing.hearing-resulted-success", share, ", \"hearingId\": \"%s\"".formatted(HEARING));
         appliedAll(kept + 1);
         poller.poll();
@@ -388,21 +428,37 @@ class BulkJourneyIT {
                         bulkId + ":" + HEARING + ":" + DAY + ":1:att:" + DEFENDANT_B,
                         bulkId + ":" + HEARING + ":" + DAY + ":1:att:" + DEFENDANT_C,
                         bulkId + ":" + HEARING + ":" + DAY + ":1:share");
-        assertThat(sent.subList(1, 4)).extracting(command -> body(command).get("defendantId").asString())
-                .as("each attendance command names its defendant").containsExactly(DEFENDANT_A.toString(),
-                        DEFENDANT_B.toString(), DEFENDANT_C.toString());
+        final List<UUID> attended = List.of(DEFENDANT_A, DEFENDANT_B, DEFENDANT_C);
+        for (int i = 0; i < attended.size(); i++) {
+            assertThat(body(sent.get(i + 1))).as("the attendance for defendant %d, in full", i + 1)
+                    .isEqualTo(MAPPER.readTree("""
+                            {"hearingId": "%s", "defendantId": "%s",
+                             "attendanceDay": {"day": "%s", "attendanceType": "BY_VIDEO"}}"""
+                            .formatted(HEARING, attended.get(i), DAY)));
+        }
         final List<String> everyOffence = List.of(
                 CASE + "|" + DEFENDANT_A + "|-|" + OFFENCE_A,
                 CASE + "|" + DEFENDANT_A + "|-|" + OFFENCE_A2,
-                CASE + "|" + DEFENDANT_B + "|-|" + OFFENCE_B,
+                CASE + "|" + DEFENDANT_B + "|" + MASTER_BC + "|" + OFFENCE_B,
                 CASE_2 + "|" + DEFENDANT_A + "|-|" + OFFENCE_A3,
-                CASE_2 + "|" + DEFENDANT_C + "|" + MASTER_C + "|" + OFFENCE_C);
+                CASE_2 + "|" + DEFENDANT_C + "|" + MASTER_BC + "|" + OFFENCE_C);
+        final List<String> lineIds = List.of(OFFENCE_A, OFFENCE_A2, OFFENCE_B, OFFENCE_A3, OFFENCE_C).stream()
+                .map(offence -> ResultLineIds.lineId(bulkId, HEARING, offence, 0).toString()).toList();
+        final JsonNode saveLines = body(sent.getFirst()).get("resultLines");
+        assertThat(saveLines.propertyNames()).as("the save's lines, keyed by the batch's line ids")
+                .containsExactlyInAnyOrderElementsOf(lineIds);
         final List<JsonNode> saved = new ArrayList<>();
-        body(sent.getFirst()).get("resultLines").forEach(saved::add);
+        saveLines.properties().forEach(entry -> {
+            assertThat(entry.getValue().get("resultLineId").asString()).as("keyed by its own id")
+                    .isEqualTo(entry.getKey());
+            saved.add(entry.getValue());
+        });
         assertThat(targets(saved)).as("the save: a line for every offence of every defendant of every case")
                 .containsExactlyInAnyOrderElementsOf(everyOffence);
         final List<JsonNode> shared = new ArrayList<>();
         body(sent.getLast()).get("resultLines").forEach(shared::add);
+        assertThat(shared).extracting(line -> line.get("resultLineId").asString()).as("the share: the save's line ids")
+                .containsExactlyInAnyOrderElementsOf(lineIds);
         assertThat(targets(shared)).as("the share: the same lines").containsExactlyInAnyOrderElementsOf(everyOffence);
         assertThat(WIREMOCK.getAllServeEvents()).as("every CP call of the journey").isNotEmpty()
                 .allSatisfy(served -> assertThat(served.getRequest().getHeader("CJSCPPUID"))
