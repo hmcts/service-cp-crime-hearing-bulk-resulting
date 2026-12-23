@@ -74,12 +74,16 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
  * name and the prompt value stay only where 003 stores them (the batch's {@code court_clerk} and
  * {@code template}) and in the commands sent. One worker per poll: the runs follow one another, so the
  * batch's final moves never wait on each other's lock of the batch row (that is not this suite's subject).
+ * A row that backs off is not due again within a test (10-minute back-off), so which row a poll claims
+ * never depends on how long the test has taken. Neither the bulkId nor a batch reference is a metric tag
+ * or in a span; where 003 withholds the bulkId, log lines carry the batch's {@code batch_ref} instead.
  * Every fixture is synthetic: the names below are
  * invented markers, not people.
  */
 @Testcontainers
 @SpringBootTest(properties = {"bulkresulting.pipeline.dispatch=unguarded", "bulkresulting.pipeline.poll-interval=1h",
-    "bulkresulting.pipeline.workers=1"})
+    "bulkresulting.pipeline.workers=1", "bulkresulting.pipeline.backoff-steps=10m",
+    "bulkresulting.pipeline.backoff-repeat=10m"})
 @Import({ControlledTicker.Configuration.class, CapturedSpans.Configuration.class})
 class PrivacyIT {
 
@@ -99,6 +103,8 @@ class PrivacyIT {
 
     private static final UUID BULK = PipelineRows.BULK;
     private static final UUID USER = PipelineRows.USER;
+    /** The batch's telemetry reference where 003 withholds the bulkId (003 FR-033a). */
+    private static final UUID BATCH_REF = UUID.fromString("b7000000-0000-4000-8000-000000000044");
     private static final String DAY = PipelineRows.DAY;
     private static final UUID CLERK = UUID.fromString("70000000-0000-4000-8000-000000000044");
     private static final UUID C1 = UUID.fromString("c0000000-0000-4000-8000-000000000001");
@@ -433,12 +439,14 @@ class PrivacyIT {
                 .doesNotContain(D1.toString(), D2.toString(), M2.toString())
                 .doesNotContain(attendanceIds.toArray(String[]::new));
         assertNothingIdentifying(metricTags(), "metric tags");
-        assertThat(String.join("\n", metricTags())).as("metric tags: no defendant id, hearing id or correlation id")
+        assertThat(String.join("\n", metricTags())).as("metric tags: no bulkId, defendant id, hearing id or correlation id")
+                .doesNotContain(BULK.toString(), BATCH_REF.toString())
                 .doesNotContain(D1.toString(), D2.toString(), M2.toString())
                 .doesNotContain(hearings.stream().map(UUID::toString).toArray(String[]::new));
         final List<String> spanLines = spans.lines();
         assertNothingIdentifying(spanLines, "spans");
-        assertThat(String.join("\n", spanLines)).as("spans: no defendant id, no attendance correlation id as sent")
+        assertThat(String.join("\n", spanLines)).as("spans: no bulkId, defendant id or attendance correlation id as sent")
+                .doesNotContain(BULK.toString(), BATCH_REF.toString())
                 .doesNotContain(D1.toString(), D2.toString(), M2.toString())
                 .doesNotContain(attendanceIds.toArray(String[]::new));
     }
@@ -477,6 +485,45 @@ class PrivacyIT {
         assertThat(jdbc.sql("SELECT read_targets::text FROM bulk_resulting_hearing WHERE hearing_id = :h")
                 .param("h", hearing).query(String.class).single())
                 .as("the scan reads the ids FR-019 keeps").contains(C1.toString(), D1.toString(), M2.toString());
+        assertStoredLoggedAndMeasured(logs, List.of(hearing));
+    }
+
+    @Test
+    @DisplayName("A batch whose bulkId 003 withholds: log lines carry its batch_ref, never the bulkId")
+    void a_journey_of_a_batch_with_a_batch_ref_should_log_the_batch_ref_and_never_the_bulk_id() {
+        jdbc.sql("UPDATE bulk_resulting SET batch_ref = :r WHERE bulk_id = :b").param("r", BATCH_REF)
+                .param("b", BULK).update();
+        final UUID hearing = UUID.randomUUID();
+        eligible(hearing);
+        commandsAnswer(hearing, aResponse().withStatus(202));
+        pending(hearing);
+
+        final List<String> logs = logged(() -> {
+            poller.poll();
+            poller.poll();
+            PipelineRows.saved(jdbc, hearing);
+            poller.poll();
+        });
+
+        assertThat(row(hearing)).containsEntry(STATUS, IN_PROGRESS).containsEntry(STEP, "ATTENDANCE_SENT");
+        final String all = String.join("\n", logs);
+        assertThat(all).as("log lines name the batch by its batch_ref").contains(BATCH_REF.toString());
+        assertThat(all).as("log lines: the withheld bulkId").doesNotContain(BULK.toString());
+        assertStoredLoggedAndMeasured(logs, List.of(hearing));
+    }
+
+    @Test
+    @DisplayName("A batch whose bulkId is not withheld: log lines carry the bulkId")
+    void a_journey_of_a_batch_without_a_batch_ref_should_log_the_bulk_id() {
+        final UUID hearing = UUID.randomUUID();
+        eligible(hearing);
+        pending(hearing);
+
+        final List<String> logs = logged(() -> poller.poll());
+
+        assertThat(row(hearing)).containsEntry(STEP, "READ");
+        assertThat(String.join("\n", logs)).as("log lines name the batch by its bulkId")
+                .contains(BULK.toString()).doesNotContain(BATCH_REF.toString());
         assertStoredLoggedAndMeasured(logs, List.of(hearing));
     }
 
