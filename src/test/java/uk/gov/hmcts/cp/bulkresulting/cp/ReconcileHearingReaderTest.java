@@ -87,10 +87,10 @@ class ReconcileHearingReaderTest {
     @BeforeEach
     void reset() {
         WIREMOCK.resetAll();
-        reader = reader(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(5));
+        reader = readerAt(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(5));
     }
 
-    private static ReconcileHearingReader reader(final String baseUrl, final Duration readTimeout) {
+    private static ReconcileHearingReader readerAt(final String baseUrl, final Duration readTimeout) {
         return new ReconcileHearingReader(baseUrl, Duration.ofSeconds(2), readTimeout, new NoOpCallObserver());
     }
 
@@ -261,7 +261,7 @@ class ReconcileHearingReaderTest {
                 port = socket.getLocalPort();
             }
 
-            assertThat(reader(Loopback.baseUrl(port), Duration.ofSeconds(5)).readShare(row(null)))
+            assertThat(readerAt(Loopback.baseUrl(port), Duration.ofSeconds(5)).readShare(row(null)))
                     .isEqualTo(new ReadOutcome.Failed("failure=connection-refused"));
         }
 
@@ -270,7 +270,7 @@ class ReconcileHearingReaderTest {
             WIREMOCK.stubFor(get(urlPathEqualTo(SHARE_PATH)).willReturn(okJson("{\"resultLines\": []}")
                     .withFixedDelay(2_000)));
 
-            assertThat(reader(Loopback.baseUrl(WIREMOCK), Duration.ofMillis(500)).readShare(row(null)))
+            assertThat(readerAt(Loopback.baseUrl(WIREMOCK), Duration.ofMillis(500)).readShare(row(null)))
                     .isEqualTo(new ReadOutcome.Failed("failure=timeout"));
             WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(SHARE_PATH)));
         }

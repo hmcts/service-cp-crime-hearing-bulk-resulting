@@ -1,15 +1,39 @@
 package uk.gov.hmcts.cp.bulkresulting.cp;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.QueryResult;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareLine;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.HearingRecordReader;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReadOutcome;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
 
 /**
- * Reconcile's reads of hearing's record, as the batch's submitter (006 contracts/consumed-apis.md).
+ * Reconcile's reads of hearing's record, as the batch's submitter (006 contracts/consumed-apis.md;
+ * FR-011, FR-012): {@code get-share-result-v2} and {@code get-draft-result-v2} for the batch's hearing
+ * date, through reconcile's own instance of 004's {@link HearingReadClient} (its own connect and read
+ * timeouts, one attempt, no correlation id, 004's parsers), which is not a {@code HearingQueries} bean.
+ *
+ * <p>The client's result is mapped to a {@link ReadOutcome} and judged by the core, not here: the raw
+ * share lines, the draft's classification, a refusal (401, 403), or a failed read (anything else that
+ * is not a readable 2xx). Each failed or refused read writes 006's one WARN line, {@code hearing read
+ * failed}, with the batch (its {@code batchRef} where the bulkId is withheld), the hearing, the
+ * operation, the status or failure kind and the elapsed time in the MDC, never a body or a user id;
+ * 004's client writes its own line too.</p>
  */
 public class ReconcileHearingReader implements HearingRecordReader {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ReconcileHearingReader.class);
+    private static final String SHARE = "hearing.get-share-result-v2";
+    private static final String DRAFT = "hearing.get-draft-result-v2";
 
     private final HearingReadClient client;
 
@@ -28,12 +52,72 @@ public class ReconcileHearingReader implements HearingRecordReader {
 
     @Override
     public ReadOutcome readShare(final UnconfirmedRow row) {
-        return new ReadOutcome.Failed("failure=unbuilt");
+        return read(row, SHARE, () -> client.shareResult(row.hearingId(), row.hearingDate(), row.createdBy()),
+                ReconcileHearingReader::shareLines);
     }
 
     @Override
     public ReadOutcome readDraft(final UnconfirmedRow row) {
-        return new ReadOutcome.Failed("failure=unbuilt");
+        return read(row, DRAFT, () -> client.draft(row.hearingId(), row.hearingDate(), row.createdBy()),
+                ReadOutcome.DraftAnswer::new);
+    }
+
+    private static ReadOutcome shareLines(final List<ShareLine> lines) {
+        return new ReadOutcome.ShareLines(lines);
+    }
+
+    // Every variant is named so a new one fails to compile; Unreadable carries nothing to use.
+    @SuppressWarnings("PMD.UnusedLocalVariable")
+    private <T> ReadOutcome read(final UnconfirmedRow row, final String operation,
+                                 final Supplier<QueryResult<T>> query,
+                                 final Function<T, ReadOutcome> onAnswer) {
+        final long started = System.nanoTime();
+        final QueryResult<T> result = query.get();
+        final long elapsedMs = Duration.ofNanos(System.nanoTime() - started).toMillis();
+        final ReadOutcome outcome = switch (result) {
+            case QueryResult.Ok<T> ok -> onAnswer.apply(ok.value());
+            case QueryResult.Refused<T> refused -> new ReadOutcome.Refused(refused.status());
+            case QueryResult.Unavailable<T> unavailable -> new ReadOutcome.Failed(unavailable.detail());
+            case QueryResult.Rejected<T> rejected -> new ReadOutcome.Failed("status=" + rejected.status());
+            case QueryResult.Unreadable<T> unreadable -> new ReadOutcome.Failed("failure=unreadable");
+        };
+        if (!(outcome instanceof ReadOutcome.ShareLines) && !(outcome instanceof ReadOutcome.DraftAnswer)) {
+            logFailure(row, operation, outcome, elapsedMs);
+        }
+        pauseAt(PausePoint.AFTER_READ);
+        return outcome;
+    }
+
+    private static void logFailure(final UnconfirmedRow row, final String operation, final ReadOutcome outcome,
+                                   final long elapsedMs) {
+        final Map<String, String> fields = new LinkedHashMap<>();
+        if (row.batchRef() == null) {
+            fields.put("bulkId", row.bulkId().toString());
+        } else {
+            fields.put("batchRef", row.batchRef().toString());
+        }
+        fields.put("hearingId", row.hearingId().toString());
+        fields.put("operation", operation);
+        fields.put("failure", outcome instanceof ReadOutcome.Refused refused ? "status=" + refused.status()
+                : ((ReadOutcome.Failed) outcome).kind());
+        fields.put("elapsedMs", Long.toString(elapsedMs));
+        final Map<String, String> before = new LinkedHashMap<>();
+        fields.keySet().forEach(key -> before.put(key, MDC.get(key)));
+        try {
+            fields.forEach(MDC::put);
+            LOGGER.warn("hearing read failed: operation={}, failure={}, elapsedMs={}", operation,
+                    fields.get("failure"), elapsedMs);
+        } finally {
+            before.forEach(ReconcileHearingReader::restore);
+        }
+    }
+
+    private static void restore(final String key, final String value) {
+        if (value == null) {
+            MDC.remove(key);
+        } else {
+            MDC.put(key, value);
+        }
     }
 
     /** The points of a read at which a test may pause it. */
