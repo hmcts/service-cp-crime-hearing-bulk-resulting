@@ -93,6 +93,16 @@ class JdbcRunLockIT {
     }
 
     @Test
+    @DisplayName("A host longer than 200 characters is cut to 200 in locked_by")
+    void a_long_host_should_be_cut_to_two_hundred_characters() {
+        final String host = "h".repeat(250);
+
+        final RunLease lease = lock(host).acquire().orElseThrow(() -> new AssertionError("expected a lease"));
+
+        assertThat(lease.lockedBy()).isEqualTo(row().get(LOCKED_BY)).matches("h{200}/[0-9a-f-]{36}");
+    }
+
+    @Test
     @DisplayName("One statement acquires bulk-reconcile and returns the lease as it was written")
     void acquire_should_return_the_lease_as_written_on_the_database_clock() {
         final Instant before = databaseNow();

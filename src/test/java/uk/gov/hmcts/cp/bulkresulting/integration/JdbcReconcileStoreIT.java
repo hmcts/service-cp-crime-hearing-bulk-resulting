@@ -211,6 +211,25 @@ class JdbcReconcileStoreIT {
     }
 
     @Test
+    @DisplayName("unconfirmed: a null step and read_targets read as none; no defendant confirmed is an empty list")
+    void unconfirmed_should_read_null_columns_as_none() {
+        final UUID hearing = UUID.randomUUID();
+        // confirmed_defendant_ids is NOT NULL (its default, the empty array, stands for none confirmed).
+        client.sql("""
+                        INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, step, attempt, read_targets,
+                                                            first_unconfirmed_at, last_unconfirmed_at, row_version)
+                        VALUES (:b, :h, 'UNCONFIRMED', NULL, 1, NULL, now(), now(), 1)""")
+                .param("b", BULK_1).param("h", hearing).update();
+
+        final List<UnconfirmedRow> rows = store.unconfirmed(databaseNow());
+
+        assertThat(rows).as("expected 1 row").hasSize(1);
+        assertThat(rows.getFirst().step()).as("no step").isNull();
+        assertThat(rows.getFirst().targetOffenceIds()).as("no targets").isEmpty();
+        assertThat(rows.getFirst().confirmedDefendantIds()).as("no confirmed defendants").isEmpty();
+    }
+
+    @Test
     @DisplayName("unconfirmed: the ownership flag names this batch at version_read + 1 only; shares and parks read")
     void unconfirmed_should_read_the_ownership_flag_the_share_ids_and_the_park() {
         final UUID otherVersion = unconfirmed(BULK_1, "now()", "now()");
