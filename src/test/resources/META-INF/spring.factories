@@ -1,0 +1,2 @@
+org.springframework.boot.EnvironmentPostProcessor=\
+uk.gov.hmcts.cp.bulkresulting.support.ReconcileTestSchedule

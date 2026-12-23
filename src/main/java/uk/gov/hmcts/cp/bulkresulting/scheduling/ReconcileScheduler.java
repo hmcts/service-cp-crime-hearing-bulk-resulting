@@ -1,19 +1,32 @@
 package uk.gov.hmcts.cp.bulkresulting.scheduling;
 
+import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.scheduling.annotation.Scheduled;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PollGate;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileRunner;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLock;
 
 /**
- * Fires reconcile's runs (006 plan.md, Run, lock and fence; FR-005).
+ * Fires reconcile's runs (006 plan.md, Run, lock and fence; FR-005): at a fixed rate of
+ * {@code bulkresulting.reconcile.interval}, first after one interval, on Spring Boot's own task
+ * scheduler (enabled on {@code PipelineConfiguration}). A firing runs only while 004's poll gate is
+ * open and the context is not closing. It never asks 004's dispatch gate: reconcile sends no command,
+ * so it keeps settling, giving up and freeing slots while dispatch is off. A firing that cannot take
+ * the lease is skipped; a lease taken is released in {@code finally}.
  */
 public class ReconcileScheduler implements ApplicationListener<ContextClosedEvent> {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ReconcileScheduler.class);
 
     private final RunLock lock;
     private final ReconcileRunner runner;
     private final PollGate pollGate;
+    private volatile boolean closing;
 
     /**
      * Creates the scheduler.
@@ -28,13 +41,26 @@ public class ReconcileScheduler implements ApplicationListener<ContextClosedEven
         this.pollGate = pollGate;
     }
 
-    /** One firing. */
+    /** One firing: a run under the lease, when the gate is open and the lease free. */
+    @Scheduled(initialDelayString = "${bulkresulting.reconcile.interval}",
+            fixedRateString = "${bulkresulting.reconcile.interval}")
     public void fire() {
-        // Seam (006 tasks.md, T020): the firing lands in T021.
+        if (!closing && pollGate.open()) {
+            final Optional<RunLease> lease = lock.acquire();
+            if (lease.isPresent()) {
+                try {
+                    runner.run(lease.get());
+                } finally {
+                    lock.release(lease.get());
+                }
+            } else {
+                LOGGER.debug("Reconcile run skipped: the lease is held");
+            }
+        }
     }
 
     @Override
     public void onApplicationEvent(final ContextClosedEvent event) {
-        // Seam (006 tasks.md, T020): the closing flag lands in T021.
+        closing = true;
     }
 }

@@ -1,25 +1,153 @@
 package uk.gov.hmcts.cp.bulkresulting.config;
 
+import java.util.Optional;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcReconcileStore;
+import uk.gov.hmcts.cp.bulkresulting.batch.RunFence;
+import uk.gov.hmcts.cp.bulkresulting.cp.ReconcileHearingReader;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PollGate;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.HearingRecordReader;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileDecider;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileObserver;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileRunner;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileStore;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLock;
+import uk.gov.hmcts.cp.bulkresulting.scheduling.JdbcRunLock;
+import uk.gov.hmcts.cp.bulkresulting.scheduling.ReconcileScheduler;
 
 /**
- * 006's beans. So far the start-up check of reconcile's settings; the run's beans join it as they land
- * (006 tasks.md, T021).
+ * 006's beans (006 tasks.md, T021): the start-up check of reconcile's settings, hearing's record read
+ * as the submitter, the lease, the fence, the store, the decisions, one run and its firing. The firing
+ * runs on the scheduling {@code PipelineConfiguration} enables. No setting turns reconcile off. The
+ * settings check is its own nested configuration, so that it can be started alone.
  */
 @Configuration(proxyBeanMethods = false)
+@Import(ReconcileConfiguration.Settings.class)
 public class ReconcileConfiguration {
 
+    /** The host part of a lease's {@code locked_by} when the platform names none. */
+    private static final String DEFAULT_HOST = "bulkresulting";
+
     /**
-     * The start-up check of reconcile's settings: the context refuses to start on an inconsistent one.
+     * Hearing's share result and draft, read as the batch's submitter with reconcile's own timeouts.
      *
-     * @param reconcile 006's settings
-     * @param pipeline  004's settings, for the event wait
-     * @return the validator, already run
+     * @param properties the service's settings, for the base URL
+     * @param reconcile  006's settings
+     * @param observer   the call hook
+     * @return the reader
      */
     @Bean
-    public ReconcileSettingsValidator reconcileSettingsValidator(final ReconcileProperties reconcile,
-                                                                 final PipelineProperties pipeline) {
-        return new ReconcileSettingsValidator(reconcile, pipeline);
+    public HearingRecordReader reconcileHearingReader(final BulkResultingProperties properties,
+                                                      final ReconcileProperties reconcile,
+                                                      final CallObserver observer) {
+        return new ReconcileHearingReader(properties.cp().baseUrl(), reconcile.connectTimeout(),
+                reconcile.readTimeout(), observer);
+    }
+
+    /**
+     * The run's lease on the database clock.
+     *
+     * @param jdbcClient the JDBC client
+     * @param reconcile  006's settings
+     * @return the lock
+     */
+    @Bean
+    public RunLock reconcileRunLock(final JdbcClient jdbcClient, final ReconcileProperties reconcile) {
+        final String host = Optional.ofNullable(System.getenv("HOSTNAME")).filter(name -> !name.isBlank())
+                .orElse(DEFAULT_HOST);
+        return new JdbcRunLock(jdbcClient, reconcile.lockAtMostFor(), reconcile.lockAtLeastFor(), reconcile.runMargin(),
+                host, System::nanoTime);
+    }
+
+    /**
+     * The fence around each of the run's changes.
+     *
+     * @param jdbcClient         the JDBC client
+     * @param transactionManager the transaction manager
+     * @return the fence
+     */
+    @Bean
+    public RunFence reconcileRunFence(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager) {
+        return new RunFence(jdbcClient, new TransactionTemplate(transactionManager), System::nanoTime);
+    }
+
+    /**
+     * Reconcile's store over the batch tables.
+     *
+     * @param jdbcClient the JDBC client
+     * @param reconcile  006's settings
+     * @param pipeline   004's settings, for the event wait
+     * @return the store
+     */
+    @Bean
+    public ReconcileStore reconcileStore(final JdbcClient jdbcClient, final ReconcileProperties reconcile,
+                                         final PipelineProperties pipeline) {
+        return new JdbcReconcileStore(jdbcClient, reconcile.giveUpBudget(), pipeline.eventWait(),
+                reconcile.verificationPeriod());
+    }
+
+    /**
+     * The decisions.
+     *
+     * @return the decider
+     */
+    @Bean
+    public ReconcileDecider reconcileDecider() {
+        return new ReconcileDecider();
+    }
+
+    /**
+     * One run.
+     *
+     * @param store     the store
+     * @param reader    hearing's record
+     * @param decider   the decisions
+     * @param observer  the observation hook
+     * @param validator the checked settings
+     * @return the runner
+     */
+    @Bean
+    public ReconcileRunner reconcileRunner(final ReconcileStore store, final HearingRecordReader reader,
+                                           final ReconcileDecider decider, final ReconcileObserver observer,
+                                           final ReconcileSettingsValidator validator) {
+        return new ReconcileRunner(store, reader, decider, observer, validator.settings(), System::nanoTime);
+    }
+
+    /**
+     * The firing.
+     *
+     * @param lock     the lease
+     * @param runner   one run
+     * @param pollGate 004's poll gate
+     * @return the scheduler
+     */
+    @Bean
+    public ReconcileScheduler reconcileScheduler(final RunLock lock, final ReconcileRunner runner,
+                                                 final PollGate pollGate) {
+        return new ReconcileScheduler(lock, runner, pollGate);
+    }
+
+    /** The start-up check of reconcile's settings, on its own. */
+    @Configuration(proxyBeanMethods = false)
+    public static class Settings {
+
+        /**
+         * The start-up check of reconcile's settings: the context refuses to start on an inconsistent one.
+         *
+         * @param reconcile 006's settings
+         * @param pipeline  004's settings, for the event wait
+         * @return the validator, already run
+         */
+        @Bean
+        public ReconcileSettingsValidator reconcileSettingsValidator(final ReconcileProperties reconcile,
+                                                                     final PipelineProperties pipeline) {
+            return new ReconcileSettingsValidator(reconcile, pipeline);
+        }
     }
 }
