@@ -1313,6 +1313,20 @@ fixtures only; nothing is changed on STE-42.
   `e704f31` (JDK 25, eight test forks applied after the global init script, see T078): BUILD
   SUCCESSFUL in 2 m 59 s; 2,598 tests, 0 failed, 0 skipped; Checkstyle (main and test), PMD (main
   and test) and the JaCoCo gate green; `SubmitTimingIT elapsed_ms=1423`
+- [x] T087 [US1] Flake: `{test}/integration/SubmitTimingIT.java` failed on GitHub CI (main run
+  51294713101): "hearing reads under way at once" expected between 2 and 10, was 12. The count over-read,
+  not the service: the WireMock listener counted a read from its arrival until `afterComplete`, which runs
+  after the answer is written, so on a slow runner the service could have the answer, free its place in
+  `BoundedParallel` and start its next read before the count came down. Fix: the hearing and notepad
+  stubs' 100 ms delay moves into a response transformer (`UnderWay`) that counts a read only while it
+  delays it, before the answer is written, so the count never exceeds the reads the service holds; the
+  stub runs on 50 threads so it never caps the count, and both peaks are logged with `elapsed_ms`. The
+  bounds are unchanged (2 to 10). Evidence (JDK 25): 20 runs alone, 20 passed, both peaks 10; 20 runs
+  pinned to four cores shared with eight CPU-bound stressors, 20 passed, both peaks 10 (`elapsed_ms` 1853
+  to 2032); with a 20 ms pause injected after the write, the old count read 19 (3 of 3 failed, with
+  `elapsed_ms` unchanged at about 1540, so only the count moved), and the new count read 10 with the same
+  pause both before and after the write (3 of 3 passed); with `bulkresulting.cp.parallelism=20`, 3 of 3
+  failed the upper bound (hearing peak 20, notepad peak 12)
 
 ## Dependencies and execution order
 
