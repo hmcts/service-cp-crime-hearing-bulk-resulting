@@ -59,7 +59,7 @@ class JdbcReconcileStoreIT {
             [{"caseId": "%s", "defendants": [
               {"defendantId": "%s", "masterDefendantId": null, "offenceIds": ["%s"]},
               {"defendantId": "%s", "offenceIds": ["%s"]}]}]""".formatted(CASE, D1, O1, D2, O2);
-    private static final String UNCONFIRMED = "UNCONFIRMED";
+    private static final String STATUS_UNCONFIRMED = "UNCONFIRMED";
     private static final String NOT_SHARED = "NOT_SHARED";
     private static final String UNVERIFIED = "UNVERIFIED";
 
@@ -203,7 +203,7 @@ class JdbcReconcileStoreIT {
         final List<UnconfirmedRow> rows = store.unconfirmed(databaseNow());
 
         assertThat(rows).as("expected 1 row").hasSize(1);
-        assertThat(rows.getFirst()).isEqualTo(new UnconfirmedRow(BULK_3, BATCH_REF, hearing, 7, UNCONFIRMED,
+        assertThat(rows.getFirst()).isEqualTo(new UnconfirmedRow(BULK_3, BATCH_REF, hearing, 7, STATUS_UNCONFIRMED,
                 Step.ATTENDANCE_SENT, 2, 4, Set.of(O1, O2), List.of(D1), false, "synthetic-attendance",
                 Park.CONFLICT_PENDING, "step=attendance;attempt=2", column(hearing, "resumed_at"),
                 column(hearing, "first_unconfirmed_at"), column(hearing, "last_unconfirmed_at"), SUBMITTER, DAY, 2,
