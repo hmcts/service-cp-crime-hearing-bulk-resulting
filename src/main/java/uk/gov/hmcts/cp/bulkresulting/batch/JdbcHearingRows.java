@@ -78,7 +78,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
  * it has no ownership yet.</p>
  *
  * <p>Transaction bounds (004 plan, Transaction bounds). Every transaction run under a claim (a
- * worker's writes, the pre-send check and the permission sweep) starts by setting
+ * worker's writes and the pre-send check) starts by setting
  * {@code idle_in_transaction_session_timeout} to the idle limit, and before each statement checks the
  * worker's monotonic deadline (none left: the transaction is rolled back, nothing written, and the
  * write answered as lost) and sets {@code lock_timeout} and {@code statement_timeout}, in one
@@ -756,9 +756,13 @@ public class JdbcHearingRows implements HearingRows {
 
     @Override
     public boolean recordRead(final PipelineRow row, final int versionRead, final ReadTargets targets) {
+        // recheck_passed_at is written, never read (FR-045): the previous release's permission sweep takes a
+        // NULL as "not past the re-check", so while its instances run beside these, or after a rollback, a
+        // row this release has read must not look withdrawable.
         return underClaim(row, false, bounds -> jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET step = 'READ', version_read = :versionRead, read_targets = CAST(:targets AS jsonb),
+                               recheck_passed_at = COALESCE(recheck_passed_at, now()),
                                attempts = 0, step_started_at = NULL, failure_detail = NULL,
                                next_attempt_at = now(), updated_at = now(),
                         """ + RELEASE_CLAIM + FENCE)
@@ -770,9 +774,12 @@ public class JdbcHearingRows implements HearingRows {
 
     @Override
     public boolean backOff(final PipelineRow row, final Duration delay, final Duration budget, final String detail) {
+        // recheck_passed_at is written, never read (FR-045), as in recordRead: every back-off now follows a
+        // hearing or reference data query, which the previous release made only once the re-check had passed.
         return underClaim(row, false, bounds -> jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET attempts = attempts + 1, failure_detail = :detail,
+                               recheck_passed_at = COALESCE(recheck_passed_at, now()),
                                step_started_at = COALESCE(step_started_at, now()),
                                next_attempt_at = LEAST(now() + :delayMillis * interval '1 millisecond',
                                                        COALESCE(step_started_at, now())

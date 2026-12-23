@@ -172,7 +172,8 @@ public interface HearingRows {
     /**
      * Records the read (row-contract.md, "Read recorded"): step READ, the version read and the ids
      * read; {@code attempts} 0 and {@code step_started_at} cleared, as the save is a new step; failure
-     * detail cleared; due now; claim released; slot kept.
+     * detail cleared; due now; claim released; slot kept. {@code recheck_passed_at} is set when NULL,
+     * written and never read, so the previous release's permission sweep leaves the row alone (FR-045).
      *
      * @param row         the claimed row
      * @param versionRead the version read, L
@@ -183,8 +184,8 @@ public interface HearingRows {
 
     /**
      * Backs off a query that may pass later (row-contract.md, "Back-off"): {@code attempts} + 1, the
-     * cause recorded, due after the delay capped at the step's budget end, claim released, slot kept.
-     * A back-off from a row
+     * cause recorded, due after the delay capped at the step's budget end, claim released, slot kept;
+     * {@code recheck_passed_at} set when NULL, written and never read (FR-045). A back-off from a row
      * with no budget running (the save's reference data read at READ, whose read ended the read's
      * budget) starts one: {@code step_started_at} is set when NULL.
      *
