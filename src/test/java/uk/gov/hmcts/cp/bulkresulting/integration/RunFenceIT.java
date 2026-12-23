@@ -34,6 +34,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -370,6 +371,80 @@ class RunFenceIT {
 
         assertThat(attempts).as("attempts").hasValue(1);
         assertThat(result).as(EXPECTED_CUT_OFF).isEqualTo(new Fenced.CutOff<>(Fenced.Reason.NO_TIME_LEFT));
+    }
+
+    @Test
+    @DisplayName("A lock wait reaching the cutoff (lock_timeout, 55P03) is cut off as TIMED_OUT, and nothing lands")
+    void a_lock_wait_reaching_the_cutoff_should_be_cut_off_as_timed_out() throws Exception {
+        final RunLease lease = lease(Duration.ofSeconds(3), Duration.ofSeconds(1));
+        try (Connection other = DriverManager.getConnection(url, POSTGRES.getUsername(), POSTGRES.getPassword())) {
+            other.setAutoCommit(false);
+            try (Statement statement = other.createStatement()) {
+                statement.executeUpdate("UPDATE bulk_resulting_hearing SET failure_detail = 'other' WHERE hearing_id = '"
+                        + SECOND + "'");
+            }
+
+            // statement_timeout off for this change, so only the lock_timeout the fence set can end the wait.
+            final Fenced<Integer> result = fenced(fence(), lease, jdbc -> {
+                mark(jdbc, FIRST, FENCED_VALUE);
+                jdbc.sql("SET LOCAL statement_timeout = 0").update();
+                return mark(jdbc, SECOND, FENCED_VALUE);
+            });
+
+            other.rollback();
+            assertThat(result).as(EXPECTED_CUT_OFF).isEqualTo(new Fenced.CutOff<>(Fenced.Reason.TIMED_OUT));
+        }
+        assertThat(detail(FIRST)).isNull();
+        assertThat(detail(SECOND)).isNull();
+    }
+
+    @Test
+    @DisplayName("A statement running past the cutoff (statement_timeout, 57014) is cut off as TIMED_OUT")
+    void a_statement_running_past_the_cutoff_should_be_cut_off_as_timed_out() {
+        final RunLease lease = lease(Duration.ofSeconds(3), Duration.ofSeconds(1));
+
+        final Fenced<Integer> result = fenced(fence(), lease, jdbc -> {
+            mark(jdbc, FIRST, FENCED_VALUE);
+            jdbc.sql("SELECT pg_sleep(10)").query().listOfRows();
+            return 1;
+        });
+
+        assertThat(result).as(EXPECTED_CUT_OFF).isEqualTo(new Fenced.CutOff<>(Fenced.Reason.TIMED_OUT));
+        assertThat(detail(FIRST)).isNull();
+    }
+
+    @Test
+    @DisplayName("No time left on the database clock, though the monotonic clock shows some: cut off before any write")
+    void no_time_left_on_the_database_clock_should_be_cut_off_before_the_change_runs() throws Exception {
+        final RunLease lease = lease(Duration.ofSeconds(1), Duration.ofMillis(500));
+        sleepUntil(System.nanoTime() + Duration.ofMillis(800).toNanos());
+        final RunFence fence = new RunFence(JdbcClient.create(dataSource),
+                new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
+                () -> System.nanoTime() - Duration.ofMinutes(10).toNanos());
+        final AtomicBoolean ran = new AtomicBoolean();
+
+        final Fenced<Integer> result = fenced(fence, lease, jdbc -> {
+            ran.set(true);
+            return mark(jdbc, FIRST, FENCED_VALUE);
+        });
+
+        assertThat(result).as(EXPECTED_CUT_OFF).isEqualTo(new Fenced.CutOff<>(Fenced.Reason.NO_TIME_LEFT));
+        assertThat(ran).as("the change ran").isFalse();
+        assertThat(detail(FIRST)).isNull();
+    }
+
+    @Test
+    @DisplayName("A database failure with no SQLSTATE in its causes is Failed with none, and nothing lands")
+    void a_database_failure_with_no_sql_state_should_be_failed_with_none() {
+        final RunLease lease = lease(Duration.ofMinutes(4), Duration.ofSeconds(30));
+
+        final Fenced<Integer> result = fenced(fence(), lease, jdbc -> {
+            mark(jdbc, FIRST, FENCED_VALUE);
+            throw new DataRetrievalFailureException("synthetic");
+        });
+
+        assertThat(result).isEqualTo(new Fenced.Failed<>(null));
+        assertThat(detail(FIRST)).isNull();
     }
 
     @Test
