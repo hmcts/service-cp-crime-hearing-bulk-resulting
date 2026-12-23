@@ -66,12 +66,13 @@ class RunFenceIT {
     private static final UUID FIRST = UUID.fromString("a0000000-0000-4000-8000-000000000601");
     private static final UUID SECOND = UUID.fromString("a0000000-0000-4000-8000-000000000602");
     private static final LocalDate DAY = LocalDate.parse("2026-12-01");
-    private static final String MARK = "UPDATE bulk_resulting_hearing SET failure_detail = :d WHERE hearing_id = :h";
-    private static final String DETAIL = "d";
+    private static final String MARK_SQL = "UPDATE bulk_resulting_hearing SET failure_detail = :d WHERE hearing_id = :h";
+    private static final String DETAIL_PARAM = "d";
     private static final String HEARING = "h";
-    private static final String FENCED = "fenced";
+    private static final String FENCED_VALUE = "fenced";
     private static final String EXPECTED_CUT_OFF = "expected CutOff";
     private static final int RETRIES = 3;
+    private static final int FIRST_ATTEMPT = 1;
 
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
@@ -127,7 +128,7 @@ class RunFenceIT {
     }
 
     private static int mark(final JdbcClient jdbc, final UUID hearing, final String value) {
-        return jdbc.sql(MARK).param(DETAIL, value).param(HEARING, hearing).update();
+        return jdbc.sql(MARK_SQL).param(DETAIL_PARAM, value).param(HEARING, hearing).update();
     }
 
     private static Instant databaseNow() {
@@ -179,10 +180,10 @@ class RunFenceIT {
     void a_change_under_a_matching_lease_should_commit() {
         final RunLease lease = lease(Duration.ofMinutes(4), Duration.ofSeconds(30));
 
-        final Fenced<Integer> result = fenced(fence(), lease, jdbc -> mark(jdbc, FIRST, FENCED));
+        final Fenced<Integer> result = fenced(fence(), lease, jdbc -> mark(jdbc, FIRST, FENCED_VALUE));
 
         assertThat(result).isEqualTo(new Fenced.Done<>(1));
-        assertThat(detail(FIRST)).isEqualTo(FENCED);
+        assertThat(detail(FIRST)).isEqualTo(FENCED_VALUE);
     }
 
     @Test
@@ -194,7 +195,7 @@ class RunFenceIT {
 
         final Fenced<Integer> result = fenced(fence(), lease, jdbc -> {
             ran.set(true);
-            return mark(jdbc, FIRST, FENCED);
+            return mark(jdbc, FIRST, FENCED_VALUE);
         });
 
         assertThat(result).as(EXPECTED_CUT_OFF).isEqualTo(new Fenced.CutOff<>(Fenced.Reason.LEASE_LOST));
@@ -208,7 +209,7 @@ class RunFenceIT {
         final RunLease lease = lease(Duration.ofMinutes(4), Duration.ofSeconds(30));
         client.sql("DELETE FROM bulk_job_lock").update();
 
-        final Fenced<Integer> result = fenced(fence(), lease, jdbc -> mark(jdbc, FIRST, FENCED));
+        final Fenced<Integer> result = fenced(fence(), lease, jdbc -> mark(jdbc, FIRST, FENCED_VALUE));
 
         assertThat(result).as(EXPECTED_CUT_OFF).isEqualTo(new Fenced.CutOff<>(Fenced.Reason.LEASE_LOST));
         assertThat(detail(FIRST)).isNull();
@@ -222,7 +223,7 @@ class RunFenceIT {
 
         final Fenced<Integer> result = fenced(fence, lease, jdbc -> {
             jdbc.sql("SELECT pg_sleep(0.6)").query().listOfRows();
-            return mark(jdbc, FIRST, FENCED);
+            return mark(jdbc, FIRST, FENCED_VALUE);
         });
 
         assertThat(result).as(EXPECTED_CUT_OFF).isEqualTo(new Fenced.CutOff<>(Fenced.Reason.COMMIT_REFUSED));
@@ -269,7 +270,7 @@ class RunFenceIT {
                 await(finish);
                 lastStatement.set(jdbc.sql("SELECT clock_timestamp()").query(OffsetDateTime.class).single()
                         .toInstant());
-                return mark(jdbc, FIRST, FENCED);
+                return mark(jdbc, FIRST, FENCED_VALUE);
             }));
             assertThat(holding.await(10, TimeUnit.SECONDS)).isTrue();
             final Future<Optional<RunLease>> successor = executor.submit(() -> new JdbcRunLock(
@@ -316,20 +317,20 @@ class RunFenceIT {
             });
 
             final Fenced<Integer> result = fenced(fence(), lease, jdbc -> {
-                if (attempts.incrementAndGet() == 1) {
+                if (attempts.incrementAndGet() == FIRST_ATTEMPT) {
                     jdbc.sql("SET LOCAL deadlock_timeout = '200ms'").update();
-                    mark(jdbc, SECOND, FENCED);
+                    mark(jdbc, SECOND, FENCED_VALUE);
                     secondLocked.countDown();
                     await(otherHolds);
                     sleep(300);
                 }
-                return mark(jdbc, FIRST, FENCED);
+                return mark(jdbc, FIRST, FENCED_VALUE);
             });
 
             otherWaits.get(30, TimeUnit.SECONDS);
             assertThat(attempts).as("attempts").hasValue(2);
             assertThat(result).isEqualTo(new Fenced.Done<>(1));
-            assertThat(detail(FIRST)).isEqualTo(FENCED);
+            assertThat(detail(FIRST)).isEqualTo(FENCED_VALUE);
             assertThat(detail(SECOND)).isEqualTo("other");
         }
     }
@@ -342,7 +343,7 @@ class RunFenceIT {
 
         final Fenced<Integer> result = fenced(fence(), lease, jdbc -> {
             attempts.incrementAndGet();
-            mark(jdbc, FIRST, FENCED);
+            mark(jdbc, FIRST, FENCED_VALUE);
             return raise(jdbc, "40001");
         });
 
@@ -377,7 +378,7 @@ class RunFenceIT {
         final RunLease lease = lease(Duration.ofMinutes(4), Duration.ofSeconds(30));
 
         final Fenced<Integer> result = fenced(fence(), lease, jdbc -> {
-            mark(jdbc, FIRST, FENCED);
+            mark(jdbc, FIRST, FENCED_VALUE);
             return jdbc.sql("UPDATE bulk_resulting_hearing SET status = 'NOT_A_STATUS' WHERE hearing_id = :h")
                     .param(HEARING, SECOND).update();
         });
@@ -393,7 +394,7 @@ class RunFenceIT {
         final RunFence fence = new PausingFence(lease.cutoffNanos() + Duration.ofMillis(200).toNanos());
         final CompletableFuture<Fenced<Integer>> change = CompletableFuture.supplyAsync(() -> fence.run(lease, jdbc -> {
             jdbc.sql("SELECT pg_sleep(0.6)").query().listOfRows();
-            return mark(jdbc, FIRST, FENCED);
+            return mark(jdbc, FIRST, FENCED_VALUE);
         }));
         sleepUntil(lease.cutoffNanos() + Duration.ofMillis(100).toNanos());
 
