@@ -20,7 +20,8 @@ import java.util.function.LongSupplier;
  *
  * <ol>
  *   <li>free the orphaned slots: each taken slot no PENDING or IN_PROGRESS row records;</li>
- *   <li>the reserved give-up checks, least recently checked first;</li>
+ *   <li>expire the unverified give-ups past their verification period (not built yet, see below), then
+ *       the reserved give-up checks, least recently checked first;</li>
  *   <li>every UNCONFIRMED row in the store's order (give-up deadline first): its share read, then its
  *       decision and change;</li>
  *   <li>with time left, further give-up checks.</li>
@@ -31,13 +32,16 @@ import java.util.function.LongSupplier;
  * during a change of the run's own. A read starts only while its connect and read timeouts fit before
  * the cutoff on the monotonic clock ({@link RunLease#cutoffNanos()}); a read that returns after the
  * cutoff is never acted on. Each row is read at most once in a run. Work not reached is left
- * unchanged and counted as carried forward. A change cut off by its fence stops the run as
- * {@link RunOutcome#CUT_OFF}, a failed one as {@link RunOutcome#FAILED}; any other failure also ends
- * the run as failed and is thrown on. {@link ReconcileObserver#runFinished} is called exactly once.</p>
+ * unchanged and counted as carried forward, however the run stops. A change cut off by its fence stops
+ * the run as {@link RunOutcome#CUT_OFF}, a failed one as {@link RunOutcome#FAILED}; any other failure,
+ * a read's included, also ends the run as failed and is thrown on. {@link ReconcileObserver#runFinished} is called exactly once.</p>
  *
- * <p>Built so far (006 tasks.md, T019): the passes, admission and outcome. The give-up checks of
- * passes 2 and 4 are read from the store and carried forward until their reads land (T036); a
- * decision other than {@link RowDecision.Unchanged} is carried forward until its story's change lands.</p>
+ * <p>Built so far (006 tasks.md, T019): the passes, admission and outcome. Not built yet: pass 2's
+ * first half, expiring the unverified give-ups past their verification period before any read (plan.md,
+ * One run step 2), lands with US3 (T035, T036 here; T038 in the store); until then no
+ * {@link GiveUpCheckRow#periodEnded()} is read and no give-up is expired. The give-up checks of passes 2
+ * and 4 are read from the store and carried forward until their reads land (T036); a decision other than
+ * {@link RowDecision.Unchanged} is carried forward until its story's change lands.</p>
  */
 public class ReconcileRunner {
 
@@ -102,15 +106,17 @@ public class ReconcileRunner {
     /** Pass 1. */
     private void freeOrphans(final RunLease lease, final Tally tally) {
         final List<TakenSlot> orphans = store.takenSlots().stream().filter(slot -> !slot.recorded()).toList();
-        for (int index = 0; index < orphans.size(); index++) {
-            try {
+        int index = 0;
+        try {
+            while (index < orphans.size()) {
                 if (store.freeOrphan(lease, orphans.get(index))) {
                     tally.slotsFreed++;
                 }
-            } catch (final RunCutOffException | RunFailedException stopped) {
-                tally.carriedForward += orphans.size() - index;
-                throw stopped;
+                index++;
             }
+        } finally {
+            // Whatever stopped the pass, the slots not reached are carried forward.
+            tally.carriedForward += orphans.size() - index;
         }
     }
 
@@ -140,9 +146,9 @@ public class ReconcileRunner {
                     window.poll();
                 }
             }
-        } catch (final RunCutOffException | RunFailedException stopped) {
+        } finally {
+            // Whatever stopped the pass, the open reads and the rows not read are carried forward.
             tally.carriedForward += window.size() + rows.size() - next;
-            throw stopped;
         }
     }
 
