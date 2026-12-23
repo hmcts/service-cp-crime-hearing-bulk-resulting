@@ -78,7 +78,7 @@ compliance after implementation.
 
 ## Scope Rule
 Constitution Principle X. Built: `001-hearing-search`; `005-outcome-events` T001 to T026, on `main`
-(PR #35 and #38); `002-search-alignment` phases 1 to 9 on its branch (`dev/002-draft-ownership`, PR #39); `003-batch-submit` T001 to T086 on its branch, except T057 (open). Next, in order, each a separate feature with
+(PR #35 and #38); `002-search-alignment` phases 1 to 9 on its branch (`dev/002-draft-ownership`, PR #39); `003-batch-submit` T001 to T087 on its branch, except T057 (open). Next, in order, each a separate feature with
 its own `specs/<NNN>-<slug>/` folder: `002-search-alignment`, `003-batch-submit`,
 `004-hearing-pipeline`, `005-outcome-events`, `006-reconcile`, `007-observability`,
 `008-aec-slot-booking`. None of their
@@ -154,7 +154,7 @@ Features, in order (constitution 1.2.0, Increments):
    (reference data's bulk flag released and set in every environment before merge), T042 (the
    SC-003 run).
 3. `003-batch-submit` — submit a batch: validate, take the hearings, hand over. Tasked; T001 to
-   T086 done on its branch (`dev/003-submit-checks`), except T057: `POST /batches` with the request, court
+   T087 done on its branch (`dev/003-submit-checks`), except T057: `POST /batches` with the request, court
    consistency (FR-007 to FR-011) and template (FR-012 to FR-018) checks and their reads as the
    submitter, the take, the batch reads and one summary per submit. `BULK_SUBMIT_ENABLED` may be set
    true in an environment once the branch is on `main` (T037's final gate is done); its default stays

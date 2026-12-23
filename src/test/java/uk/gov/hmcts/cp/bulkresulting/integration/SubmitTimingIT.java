@@ -11,8 +11,8 @@ import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
-import com.github.tomakehurst.wiremock.extension.Parameters;
-import com.github.tomakehurst.wiremock.extension.ServeEventListener;
+import com.github.tomakehurst.wiremock.extension.ResponseDefinitionTransformerV2;
+import com.github.tomakehurst.wiremock.http.ResponseDefinition;
 import com.github.tomakehurst.wiremock.stubbing.ServeEvent;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -49,8 +49,15 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
  * would take 10 s or more and fail that check. An untimed warm-up submit through the same context, refused
  * before the take, comes first, so the timed one does not measure a cold start. The 10-second p95 itself is
  * measured in performance testing.
- * The reads under way are counted by a WireMock listener from the moment a request arrives until its
- * answer is complete, so the fixed delay is inside the count. Every fixture is synthetic.
+ * The hearing and notepad reads are delayed, and counted, by a WireMock response transformer ({@link UnderWay}):
+ * a read is counted from the start of its delay until the delay is over, before the answer is written. The
+ * service holds its place among the reads it allows under way at once from before it sends a read until after
+ * it has the answer, so the stub's count never exceeds what the service holds. Counting until WireMock's
+ * {@code afterComplete}, which runs after the answer is written, over-counted on a slow runner: the service
+ * could have the answer, free its place and start the next read before the count came down (12 for at most 10
+ * seen on CI). Counting only inside the delay can under-count a read that has arrived but not yet started its
+ * delay; at 100 ms a read, genuinely parallel reads still overlap, so the lower bound of 2 holds. The stub runs
+ * on {@link #STUB_THREADS} threads so it never caps the count itself. Every fixture is synthetic.
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -68,6 +75,8 @@ class SubmitTimingIT {
     private static final int PARALLELISM = 10;
     private static final int READ_DELAY_MILLIS = 100;
     private static final int OTHER_DELAY_MILLIS = 20;
+    /** More stub threads than reads the service could send at once, so the stub never caps the count. */
+    private static final int STUB_THREADS = 50;
     /**
      * Calibrated to the GitHub ubuntu runner, the slowest place this test runs: PR #37 CI run 51110066170 took
      * 1.5 s for this submit (22 Dec 2026). 5 s leaves room for a slow runner while still failing a submit that
@@ -84,15 +93,16 @@ class SubmitTimingIT {
             "/referencedata-query-api/query/api/rest/referencedata/result-definitions";
     private static final String NOTEPAD_PATH = "/referencedata-query-api/query/api/rest/referencedata/definition";
 
-    private static final UnderWay HEARING_READS = new UnderWay("hearing-reads", HEARING_PATH);
-    private static final UnderWay NOTEPAD_READS = new UnderWay("notepad-reads", NOTEPAD_PATH);
+    private static final UnderWay HEARING_READS = new UnderWay("hearing-reads");
+    private static final UnderWay NOTEPAD_READS = new UnderWay("notepad-reads");
 
     @Container
     @ServiceConnection
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
 
     static final WireMockServer WIREMOCK = new WireMockServer(wireMockOptions()
-            .usingFilesUnderDirectory("docker/wiremock").extensions(HEARING_READS, NOTEPAD_READS));
+            .usingFilesUnderDirectory("docker/wiremock").containerThreads(STUB_THREADS)
+            .extensions(HEARING_READS, NOTEPAD_READS));
 
     @LocalServerPort
     private int port;
@@ -100,37 +110,38 @@ class SubmitTimingIT {
     private final HttpClient http = HttpClient.newHttpClient();
 
     /**
-     * Counts the requests to one path that have arrived and whose answer is not yet complete, and the
-     * most there have been at once.
+     * Answers the reads of one kind after the read delay, counting those inside that delay now and the most
+     * there have been at once. The count goes up when the stub starts a read's delay and down when the delay
+     * is over, before WireMock writes the answer, so a read is counted only while the service is still waiting
+     * for it, holding its place among the reads it allows under way at once.
      */
-    static final class UnderWay implements ServeEventListener {
+    static final class UnderWay implements ResponseDefinitionTransformerV2 {
 
         private final String name;
-        private final String pathPrefix;
         private final AtomicInteger now = new AtomicInteger();
         private final AtomicInteger peak = new AtomicInteger();
 
-        UnderWay(final String name, final String pathPrefix) {
+        UnderWay(final String name) {
             this.name = name;
-            this.pathPrefix = pathPrefix;
         }
 
         @Override
-        public void beforeMatch(final ServeEvent serveEvent, final Parameters parameters) {
-            if (counted(serveEvent)) {
-                peak.accumulateAndGet(now.incrementAndGet(), Math::max);
-            }
-        }
-
-        @Override
-        public void afterComplete(final ServeEvent serveEvent, final Parameters parameters) {
-            if (counted(serveEvent)) {
+        public ResponseDefinition transform(final ServeEvent serveEvent) {
+            peak.accumulateAndGet(now.incrementAndGet(), Math::max);
+            try {
+                Thread.sleep(READ_DELAY_MILLIS);
+            } catch (final InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("The delayed read was interrupted", interrupted);
+            } finally {
                 now.decrementAndGet();
             }
+            return serveEvent.getResponseDefinition();
         }
 
-        private boolean counted(final ServeEvent serveEvent) {
-            return serveEvent.getRequest().getUrl().startsWith(pathPrefix);
+        @Override
+        public boolean applyGlobally() {
+            return false;
         }
 
         @Override
@@ -142,7 +153,7 @@ class SubmitTimingIT {
             return peak.get();
         }
 
-        /** Forgets the highest count so far, leaving the requests under way counted. */
+        /** Forgets the highest count so far, leaving the reads under way counted. */
         void resetHighest() {
             peak.set(0);
         }
@@ -200,7 +211,7 @@ class SubmitTimingIT {
                       "hearingDays": [{"sittingDay": "%sT10:00:00.000Z"}],
                       "prosecutionCases": [{"id": "%s", "defendants": [{"id": "%s"}]}]}}"""
                     .formatted(hearing(n), COURT, DAY, UUID.randomUUID(), UUID.randomUUID()))
-                    .withFixedDelay(READ_DELAY_MILLIS)));
+                    .withTransformers(HEARING_READS.getName())));
         }
         final String definitions = String.join(",", IntStream.rangeClosed(1, SHORT_CODES).mapToObj(n -> """
                 {"id": "%s", "shortCode": "%s", "label": "Synthetic result %d", "level": "O", "category": "F",
@@ -212,7 +223,7 @@ class SubmitTimingIT {
             WIREMOCK.stubFor(get(urlPathEqualTo(NOTEPAD_PATH)).atPriority(1)
                     .withQueryParam("originalText", equalTo(shortCode(n))).willReturn(okJson("""
                             {"resultDefinitionId": "%s", "promptChoices": [], "childResultDefinitions": []}"""
-                            .formatted(definition(n))).withFixedDelay(READ_DELAY_MILLIS)));
+                            .formatted(definition(n))).withTransformers(NOTEPAD_READS.getName())));
         }
     }
 
@@ -270,7 +281,8 @@ class SubmitTimingIT {
         final long started = System.nanoTime();
         final HttpResponse<String> response = http.send(submit, HttpResponse.BodyHandlers.ofString());
         final long elapsedMillis = (System.nanoTime() - started) / 1_000_000;
-        LOG.info("SubmitTimingIT elapsed_ms={}", elapsedMillis);
+        LOG.info("SubmitTimingIT elapsed_ms={} hearing_reads_peak={} notepad_reads_peak={}", elapsedMillis,
+                HEARING_READS.highest(), NOTEPAD_READS.highest());
 
         assertThat(response.statusCode()).as(response.body()).isEqualTo(202);
         assertThat(elapsedMillis).as("POST /batches elapsed ms").isLessThan(MAX_SUBMIT_MILLIS);
