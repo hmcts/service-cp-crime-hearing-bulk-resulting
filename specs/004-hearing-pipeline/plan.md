@@ -129,6 +129,13 @@ gate; the partly shared day (NOT_ELIGIBLE, PARTLY_SHARED); share ids dropped whe
 - **FR-003**: claim 2 min, processing deadline 90 s enforced as above, poll order above,
   migration that leaves the previous release working (003's statements only touch columns it
   already wrote).
+- **FR-045** (rolling deploy and rollback, with the access re-check removed, FR-018): the previous
+  release's permission sweep treats `recheck_passed_at` NULL as "not past the re-check". So this release
+  keeps writing it where that release did, `COALESCE(recheck_passed_at, now())` in the read recorded and
+  in every back-off (each follows a hearing or reference data query, which that release made only after
+  the re-check passed), and never reads it. Old and new instances running together, or a rollback, then
+  never withdraw a row this release has read or backed off; a row still PENDING, or claimed and not yet
+  read, is as exposed as it was under the previous release alone.
 - **FR-028** (shared with 002 and 006, stated identically in their plans): Decided (TA decision: decided 19 Dec 2026, confirmed 22 Dec 2026): the evidence a resumed attempt's ownership write and 006's give-up and give-up-check writes must hold before recording a version, and before resuming from that draft, is evidence of the specific save bulk sent, that is hearing's correlated draft-saved applied by 005; without it no ownership is recorded and nothing is resumed: a resumed claim whose record does not name the batch ends DRAFT_IN_PROGRESS, a row whose save was never confirmed is given up NOT_SHARED at its deadline unless hearing's draft is still at the version read, when 006 resends the save once (006 FR-017a), and the hearing stays hidden while its draft is unrecorded (fail closed). No looser "version and line ids match" rule is adopted. 005's rule of 21 Dec 2026 stands: attempt 1's late draft-saved records ownership and confirms the resent save, as it is still a correlated draft-saved of a save bulk sent. On this decision 006 resumes past the save only rows whose save 005
   confirmed, so the record already names this batch, and 004's resume claim only checks it
   (Resumed attempt ownership); 006's save resend (006 FR-017a, TA decision, 21 Dec 2026), at READ with
@@ -215,7 +222,7 @@ Testcontainers PostgreSQL + WireMock, outcomes written as 005 and 006 would:
 | `TemplatePassIT` | US3 7 with every slot held by other batches: each row TECHNICAL_FAILURE (TEMPLATE_LINK) with no slot, no claim and no call; the batch rolled up; a row claimed meanwhile by an expired claim is left to the next pass |
 | `DispatchGateIT` | `off` claims nothing while PENDING rows are due; `on` refused at start-up with 004's default wait pair or outcome source, naming the setting; `on` with test beans claims once `active()` is true; `unguarded` claims and logs the WARN |
 | `RollupTest` (unit) | NOT_TAKEN counted in neither done nor failed; COMPLETED, PARTIAL, FAILED judged on taken rows; `updated_at` set by every status, step or failure-code change |
-| `PipelinePermissionReadsIT` | FR-018; SC-008: a batch submitted through the authorisation filter and processed by the pipeline makes exactly one usersgroups permissions read (the submit's); hearing's 401 or 403 on the read or the save still ends each row NOT_ELIGIBLE (NOT_PERMITTED) |
+| `PipelinePermissionReadsIT` | FR-018 and FR-034's 401/403 row (not SC-008, a deployed check below): a batch submitted through the authorisation filter and processed by the pipeline makes exactly one usersgroups permissions read (the submit's); every hearing read and save is sent as the submitter; hearing's 401 or 403 on the read or the save still ends each row NOT_ELIGIBLE (NOT_PERMITTED) |
 | `SlotsIT` (3 instances) | US4 1-4; SC-003; cap 15, 5 and mixed 10/5; final-move CAS loss rolls back the release |
 | `FaultIT` (3 instances) | US5 1, 2, 4-8; SC-004; both sides of the restart window: an instance stopped after (b) commits and before the send (nothing in the WireMock journal; the row waits as possibly sent and is never resent in the attempt), and one stopped after the send and before its result is recorded (one request; the outcome written as 005 would moves the row on); a share rolled back as not sent drops its id from `share_correlation_ids`, and a lost rollback keeps it; the attendance overwrite race (a clerk's attendance written between bulk's attendance and its repeat is replaced, as the spec accepts); an expired worker against a second instance holding the new token; a worker with a current token past `claim_deadline_at` writes nothing (DB clock); a lock wait that would outlast the deadline ends by `lock_timeout`; a retry whose budget ends between (b) and the pre-send check is not sent; a repeat with `attempts` = 0 whose budget ends between its (b) and the pre-send check is not sent and its next claim makes it TECHNICAL_FAILURE; a worker paused (test hook) after its `set_config` and before the statement, and one paused after the CAS before the next statement, past the idle limit: session ended, nothing written, row and slot unchanged; a final move whose slot lock waits ends by the allowance; the guard pause hook |
 | `OutageIT` (test clock) | US5 3; SC-005 (10 and 20 minutes) |
@@ -227,7 +234,7 @@ Testcontainers PostgreSQL + WireMock, outcomes written as 005 and 006 would:
 unchanged.
 
 Left elsewhere: SC-007 (three batches, clerks'
-single-case shares under 10 s) is a deployed performance test; SC-008's second half (a bulk-role-only
+single-case shares under 10 s) is a deployed performance test; SC-008 (a bulk-role-only
 submitter accepted by hearing) and the downstream checks are release-gate tests in an environment;
 SC-011 and joint 005/006 races (early outcome applied after (b), late success after a final move,
 confirmation racing the expired-wait rule) are joint suites added when 005 and 006 land, including
@@ -325,13 +332,17 @@ of, each with its owner:
   files came from the draft spike, 18 Dec 2026.)
 - A submitter holding only the bulk permission completes every read and write the flow needs with one
   `CJSCPPUID` (003's listing range search, hearing's six calls and the share's per-hearing access
-  check, 005's and 006's reads), in an environment with the permission rule enabled (SC-008 second
-  half). Stub tests cannot show this. Owners: the listing,
+  check, 005's and 006's reads), in an environment with the permission rule enabled (SC-008). Stub tests cannot show this. Owners: the listing,
   hearing and usersgroups teams for their rules; the release owner for the check.
-- Hearing's deployed access rules enforce the submitter's current permissions on the six pipeline calls,
-  disabled accounts included (FR-018: bulk makes no permission check after the submit, so hearing's
-  is the one that applies while a batch runs). Owner: the hearing team for its rules; the release
-  owner for the check.
+- Hearing's deployed rules refuse (401 or 403) each of the six pipeline calls, `get.hearing`,
+  `get-draft-result-v2`, `get-share-result-v2`, `save-draft-result-v2`,
+  `update-defendant-attendance-on-hearing-day` and `share-days-results`, for a submitter whose account
+  is disabled and for one who no longer holds the permissions hearing requires for that call (FR-018:
+  bulk makes no permission check after the submit, so hearing's is the one that applies while a batch
+  runs, including a batch held while dispatch is off). Evidence: each call run on STE as two test users,
+  one disabled and one with those permissions removed, each refusal recorded before release. A user who
+  holds hearing rights through another role (dual-role) keeps them by design. Owners: the hearing team
+  for its rules; the release owner runs and records the check.
 - The results validator's blocking switch confirmed per environment, with no blocking rule for bulk
   results; a blocking-validation fixture is run separately from this check, so VALIDATION_FAILED
   is exercised whatever the setting. Owners: the hearing and results validator teams.

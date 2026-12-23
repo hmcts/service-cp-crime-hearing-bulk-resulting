@@ -50,7 +50,7 @@ never block a later purge of batches.
 | `confirmed_defendant_ids` | UUID[] | NOT NULL `'{}'` | Attendance confirmed (written by 005; kept across 006's resume, so a resumed attempt sends attendance only for the defendants not yet confirmed) |
 | `repeat_used_correlation_id` | TEXT | null | Attendance-repeat marker |
 | `read_targets` | JSONB | null | `[{caseId, defendants:[{defendantId, masterDefendantId, offenceIds:[…]}]}]`, hearing's order; ids only |
-| `recheck_passed_at` | TIMESTAMPTZ | null | Unused since the access re-check was removed (FR-018, dev team decision, 23 Dec 2026): neither read nor written; rows from before keep their value. Dropping the column is a later migration (tasks.md) |
+| `recheck_passed_at` | TIMESTAMPTZ | null | Written, never read, since the access re-check was removed (FR-018, dev team decision, 23 Dec 2026): set to `now()` when NULL by the read recorded and by every back-off, where the previous release set it, so that release's permission sweep never withdraws a row this release has advanced while both run or after a rollback (FR-045). The column stays: Principle VIII drops no column, and no removal is planned |
 
 Constraints added:
 

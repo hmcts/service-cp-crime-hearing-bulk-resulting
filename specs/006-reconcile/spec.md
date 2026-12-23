@@ -221,5 +221,6 @@ a worker or event that changes a row first.
 ## Out of scope
 
 - AEC next-hearing slot booking: deferred to a later AEC slice.
-- Sending commands and back-off (004). There is no access re-check: the pipeline makes no permission check after the submit (004 FR-018, dev team decision, 23 Dec 2026), so a resumed row's commands rely on hearing's own access control, as the submitter; applying events and the late-success rule (005); alert rules, dashboards and the runbook (007).
+- Sending commands and back-off (004); applying events and the late-success rule (005); alert rules, dashboards and the runbook (007).
+- An access re-check of a resumed row: there is none to make or skip, as the pipeline makes no permission check after the submit (004 FR-018, dev team decision, 23 Dec 2026); a resumed row's commands, sent as the submitter, rely on hearing's own access control.
 - Data purge and retention (not yet decided); how long the "Failed to share" label lasts (an open design question); a failed-only filter or status screen; a second resume; any change to Common Platform contexts or the user interface.

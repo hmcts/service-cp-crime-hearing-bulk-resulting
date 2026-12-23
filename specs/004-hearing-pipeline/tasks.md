@@ -159,11 +159,11 @@ The draft form is contracts/consumed-apis.md (Draft body, Draft line, Draft prom
 
 The only permission check is the submit's (`POST /batches` through the authorisation filter with the
 "Bulk resulting for Enforcement" permission rule, 003 FR-036a); bulk authorisation is granted at
-submission for the lifetime of the accepted batch (FR-018). Reasons: a permission withdrawn between
-submit and processing is not a realistic case; every hearing command is still sent as the submitter, so
-hearing's own access control applies (a 401 or 403 still ends the row NOT_ELIGIBLE (NOT_PERMITTED));
-and each re-check cost a usersgroups read and a rules evaluation that compiled the rules per call, a
-load that restarted a 1-CPU STE pod.
+submission for the lifetime of the accepted batch (FR-018), including a batch held while dispatch is off
+(FR-008a, the pre-release state). Reasons: hearing's own access control, applied to every command and
+query sent as the submitter, is the control for later changes to the submitter's rights (a 401 or 403
+still ends the row NOT_ELIGIBLE (NOT_PERMITTED)); and a re-check per hearing cost a usersgroups read
+and a rules compilation each, a load that restarted a 1-CPU STE pod.
 
 - [x] T051 Red (`d30aaba`): `{test}/integration/PipelinePermissionReadsIT.java`, against the committed
   `docker/wiremock` stubs, dispatch `unguarded`, the poll driven by the test: a batch submitted
@@ -178,7 +178,7 @@ load that restarted a 1-CPU STE pod.
   reads the hearing first, with no usersgroups dependency; `ReadDecision` without
   `PermissionWithdrawn` and `BackOff` without its pass flag; `PipelineRow` without `recheckPassed`;
   the worker without the sweep; `HearingRows` / `JdbcHearingRows` without `withdrawPermission`, and
-  neither the claim, `recordRead` nor `backOff` reads or writes `recheck_passed_at`;
+  neither the claim, `recordRead` nor `backOff` reads or writes `recheck_passed_at` (writing restored by T055);
   `PipelineConfiguration` without the re-check's beans. `FinalOutcome.PERMISSION_WITHDRAWN` removed: the
   stored code is read as text (`BatchView.Row` to `TakenBatchHearing.failureCode`), so a row recorded
   with it still reads through `GET /batches/{bulkId}` (new `BatchReadsIT` case). Tests of the removed
@@ -197,8 +197,32 @@ load that restarted a 1-CPU STE pod.
   data-model.md, row-contract.md and consumed-apis.md here; 005 data-model.md's note on
   `recheck_passed_at`; 006 spec.md and contracts/slice-seams.md (no re-check to skip; resumed commands
   rely on hearing's own access control); 007 contracts/consumed-apis.md and hook-calls.md; CLAUDE.md.
-- [ ] T054 Follow-up (not now): drop the unused `recheck_passed_at` column in a later migration (006
-  plans V5); `MigrationV3IT` keeps asserting V3 as shipped.
+- [x] T054 No column removal (decision recorded, nothing to build): `recheck_passed_at` stays.
+  Constitution Principle VIII makes migrations forward-only and additive, with no column dropped, so no
+  migration removing it is planned; it is written, never read, for rolling-deploy and rollback safety
+  (FR-045, T055). `MigrationV3IT` keeps asserting V3 as shipped.
+- [x] T055 Review fix, rolling deploy and rollback (FR-045). Red (`1ef323c`): `ReadStepIT` expects
+  `recheck_passed_at` written by the read recorded and by a back-off; on `c821567`'s code 2 of 24 tests
+  failed, each on that assertion (`recheck_passed_written` false, expected true). The same commit adds
+  to `PipelinePermissionReadsIT` that each save command carries the submitter's `CJSCPPUID` (a pin,
+  green on its first run). Green (`ea82eda`): `JdbcHearingRows.recordRead` and `backOff` set
+  `recheck_passed_at = COALESCE(recheck_passed_at, now())`, where the previous release wrote it, written
+  and never read, so that release's permission sweep (NULL taken as "not past the re-check") cannot
+  withdraw a row this release has read or backed off while both run or after a rollback; comments that
+  still named the permission sweep or usersgroups as a pipeline dependency corrected (`JdbcHearingRows`,
+  `batch/package-info`, `PipelineObserver`, `CallAttempt`). Targeted run (`PipelinePermissionReadsIT`,
+  `ReadStepIT`, `FaultIT`, `PipelineHooksIT`) green.
+- [x] T056 Review fixes, docs only (this task's commit): plan.md's FR-045 note; `recheck_passed_at`
+  described as written, never read, in data-model.md, row-contract.md and 005 data-model.md, and kept
+  under Principle VIII (T054 reworded); FR-018's rationale and the assumption reworded (hearing's own
+  access control is the control for later changes, a batch held while dispatch is off runs on the
+  submit-time authorisation); the release gate made precise in spec.md and plan.md (the six calls
+  named, refused for a disabled submitter and for one without the permissions hearing requires, run on
+  STE as two such test users with the refusals recorded by the release owner; dual-role users keep
+  their own hearing rights by design); FR-016's sentence repaired; plan.md's SC-008 references aligned
+  with the one-clause SC-008 and `PipelinePermissionReadsIT` credited with FR-018 and FR-034 instead;
+  006 spec.md's out-of-scope line split; 007 data-model.md's transition matrix lists the template pass
+  for 004's `finalMove` in place of the sweep.
 
 ## Dependencies and execution order
 
