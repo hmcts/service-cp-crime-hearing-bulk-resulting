@@ -524,12 +524,12 @@ class AttendanceIT {
             "DRAFT_SAVED, no version read"
         })
         void a_record_not_naming_this_batch_at_the_saved_version_should_be_draft_in_progress_with_nothing_sent(
-                final String step, final String record) {
+                final String step, final String ownerRecord) {
             final UUID hearing = UUID.randomUUID();
             PipelineRows.batch(jdbc, "NOT_PRESENT");
             resumed(hearing, step, D1);
             holdSlot(hearing);
-            switch (record) {
+            switch (ownerRecord) {
                 case "another batch" -> owner(hearing, OTHER_BATCH, VERSION_READ + 1);
                 case "the version read" -> owner(hearing, BULK, VERSION_READ);
                 case "a later version" -> owner(hearing, BULK, VERSION_READ + 2);
