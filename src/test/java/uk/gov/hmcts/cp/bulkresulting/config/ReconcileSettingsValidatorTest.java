@@ -4,8 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.validation.BindValidationException;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.validation.autoconfigure.ValidationAutoConfiguration;
@@ -17,6 +20,8 @@ import org.springframework.context.annotation.Configuration;
  */
 @DisplayName("Reconcile's settings checked at start-up (FR-026)")
 class ReconcileSettingsValidatorTest {
+
+    private static final String PREFIX = "bulkresulting.reconcile.";
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withInitializer(new ConfigDataApplicationContextInitializer())
@@ -58,6 +63,101 @@ class ReconcileSettingsValidatorTest {
             assertThat(context).as("expected the context to refuse to start").hasFailed();
             assertThat(context.getStartupFailure()).rootCause()
                     .hasMessageContaining("bulkresulting.reconcile.verification-period");
+        });
+    }
+
+    @Test
+    void the_quickstarts_short_timings_should_start() {
+        runner.withPropertyValues("bulkresulting.reconcile.interval=2m", "bulkresulting.reconcile.lock-at-most-for=110s",
+                "bulkresulting.reconcile.lock-at-least-for=5s", "bulkresulting.reconcile.run-margin=5s",
+                "bulkresulting.reconcile.read-timeout=5s", "bulkresulting.reconcile.give-up-checks-max-per-run=10")
+                .run(context -> assertThat(context).hasNotFailed());
+    }
+
+    /** Each duration bound at zero is refused under its own name, so no two settings are swapped. */
+    @ParameterizedTest
+    @ValueSource(strings = {"interval", "give-up-budget", "lock-at-most-for", "lock-at-least-for", "run-margin",
+        "connect-timeout", "read-timeout", "verification-period"})
+    void a_zero_duration_should_stop_start_up_naming_that_setting(final String setting) {
+        runner.withPropertyValues(PREFIX + setting + "=0s").run(context -> {
+            assertThat(context).as("expected the context to refuse to start").hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessage(PREFIX + setting + " must be positive");
+        });
+    }
+
+    @Test
+    void fewer_reads_in_flight_should_stop_start_up_on_the_worst_case_run() {
+        // ceil(150 / 9) = 17 rounds x 11 s + 30 s = 217 s, past 4 min - 30 s = 210 s.
+        runner.withPropertyValues(PREFIX + "reads-in-flight=9").run(context -> {
+            assertThat(context).as("expected the context to refuse to start").hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageStartingWith(PREFIX + "lock-at-most-for must exceed run-margin + the worst-case run");
+        });
+    }
+
+    @Test
+    void more_checks_per_run_than_the_most_should_stop_start_up_naming_the_setting() {
+        runner.withPropertyValues(PREFIX + "give-up-checks-per-run=51").run(context -> {
+            assertThat(context).as("expected the context to refuse to start").hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessage(PREFIX + "give-up-checks-per-run must not exceed give-up-checks-max-per-run");
+        });
+    }
+
+    @Test
+    void a_most_checks_per_run_below_the_least_should_stop_start_up_naming_the_least() {
+        runner.withPropertyValues(PREFIX + "give-up-checks-max-per-run=9").run(context -> {
+            assertThat(context).as("expected the context to refuse to start").hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessage(PREFIX + "give-up-checks-per-run must not exceed give-up-checks-max-per-run");
+        });
+    }
+
+    @Test
+    void a_most_checks_per_run_past_the_window_should_stop_start_up_on_the_worst_case_run() {
+        // ceil(200 / 10) = 20 rounds x 11 s + 30 s = 250 s, past 210 s.
+        runner.withPropertyValues(PREFIX + "give-up-checks-max-per-run=100").run(context -> {
+            assertThat(context).as("expected the context to refuse to start").hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageStartingWith(PREFIX + "lock-at-most-for must exceed run-margin + the worst-case run");
+        });
+    }
+
+    @Test
+    void a_longer_read_timeout_should_stop_start_up_on_the_worst_case_run() {
+        // 15 rounds x 13 s + 30 s = 225 s, past 210 s.
+        runner.withPropertyValues(PREFIX + "read-timeout=12s").run(context -> {
+            assertThat(context).as("expected the context to refuse to start").hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageStartingWith(PREFIX + "lock-at-most-for must exceed run-margin + the worst-case run");
+        });
+    }
+
+    @Test
+    void a_give_up_budget_as_long_as_the_event_wait_should_stop_start_up_naming_the_budget() {
+        runner.withPropertyValues(PREFIX + "give-up-budget=60s").run(context -> {
+            assertThat(context).as("expected the context to refuse to start").hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessage(PREFIX + "give-up-budget must exceed bulkresulting.pipeline.event-wait");
+        });
+    }
+
+    @Test
+    void a_zero_count_should_fail_binding_naming_the_setting() {
+        runner.withPropertyValues(PREFIX + "reads-in-flight=0").run(context -> {
+            assertThat(context).as("expected the context to refuse to start").hasFailed();
+            assertThat(context.getStartupFailure()).hasRootCauseInstanceOf(BindValidationException.class)
+                    .rootCause().hasMessageContaining("readsInFlight");
+        });
+    }
+
+    @Test
+    void a_blank_duration_should_fail_binding_naming_the_setting() {
+        runner.withPropertyValues(PREFIX + "interval=").run(context -> {
+            assertThat(context).as("expected the context to refuse to start").hasFailed();
+            assertThat(context.getStartupFailure()).hasRootCauseInstanceOf(BindValidationException.class)
+                    .rootCause().hasMessageContaining("interval");
         });
     }
 
