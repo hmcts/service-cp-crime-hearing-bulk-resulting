@@ -67,6 +67,7 @@ class BatchStateRepositoryIT {
     void emptyStore() {
         jdbcClient.sql("DELETE FROM bulk_resulting_hearing").update();
         jdbcClient.sql("DELETE FROM bulk_resulting").update();
+        jdbcClient.sql("DELETE FROM bulk_draft_owner").update();
     }
 
     @Nested
@@ -140,12 +141,71 @@ class BatchStateRepositoryIT {
         void snapshot_of_no_hearings_should_still_count_the_callers_in_flight_hearings() {
             row(batch(USER, DAY), IN_FLIGHT, "IN_PROGRESS");
 
-            final BatchSnapshot snapshot = repository(new NoBulkDraftVersions()).snapshot(List.of(), DAY, USER);
+            final BatchSnapshot snapshot = repository(new JdbcBulkDraftVersions(jdbcClient)).snapshot(List.of(), DAY, USER);
 
             assertThat(snapshot.inFlight()).isEmpty();
             assertThat(snapshot.versionsWritten()).isEmpty();
             assertThat(snapshot.inFlightCount()).isEqualTo(1);
         }
+    }
+
+    @Nested
+    @DisplayName("The ownership reader, inside the snapshot")
+    class BulksDraftVersions {
+
+        @Test
+        void snapshot_should_read_the_versions_bulk_recorded_for_the_searched_day_only() {
+            final UUID batch = batch(USER, DAY);
+            owner(FAILED, DAY, 3, batch);
+            owner(PLAIN, DAY.minusDays(1), 4, batch);
+            owner(SHARED, DAY, 7, batch);
+
+            final BatchSnapshot snapshot = repository(new JdbcBulkDraftVersions(jdbcClient))
+                    .snapshot(List.of(FAILED, PLAIN, IN_FLIGHT), DAY, USER);
+
+            assertThat(snapshot.versionsWritten()).containsExactlyInAnyOrderEntriesOf(Map.of(FAILED, 3));
+        }
+
+        @Test
+        void snapshot_should_not_see_an_ownership_record_committed_after_it_began() {
+            final UUID batch = batch(USER, DAY);
+            final JdbcBulkDraftVersions reader = new JdbcBulkDraftVersions(jdbcClient);
+            final List<Boolean> committed = new ArrayList<>();
+            // Runs inside the snapshot, after its first reads: another connection commits a record.
+            final BulkDraftVersions versions = (ids, day) -> {
+                commitOwnerElsewhere(FAILED, DAY, 3, batch);
+                committed.add(true);
+                return reader.versionsWritten(ids, day);
+            };
+
+            final BatchSnapshot snapshot = repository(versions).snapshot(List.of(FAILED), DAY, USER);
+
+            assertThat(committed).containsExactly(true);
+            assertThat(snapshot.versionsWritten()).isEmpty();
+            assertThat(reader.versionsWritten(List.of(FAILED), DAY)).containsExactlyEntriesOf(Map.of(FAILED, 3));
+        }
+
+        @Test
+        void snapshot_of_no_hearings_should_read_no_versions() {
+            owner(FAILED, DAY, 3, UUID.randomUUID());
+
+            final BatchSnapshot snapshot = repository(new JdbcBulkDraftVersions(jdbcClient))
+                    .snapshot(List.of(), DAY, USER);
+
+            assertThat(snapshot.versionsWritten()).isEmpty();
+        }
+    }
+
+    private void owner(final UUID hearingId, final LocalDate day, final int version, final UUID bulkId) {
+        jdbcClient.sql("""
+                        INSERT INTO bulk_draft_owner (hearing_id, hearing_day, version_written, bulk_id)
+                        VALUES (:h, :d, :v, :b)
+                        """)
+                .param("h", hearingId)
+                .param("d", day)
+                .param("v", version)
+                .param("b", bulkId)
+                .update();
     }
 
     private BatchStateRepository repository(final BulkDraftVersions versions) {
@@ -181,6 +241,25 @@ class BatchStateRepositoryIT {
             connection.commit();
         } catch (final SQLException failure) {
             throw new IllegalStateException("could not commit the concurrent batch", failure);
+        }
+    }
+
+    private void commitOwnerElsewhere(final UUID hearingId, final LocalDate day, final int version,
+                                      final UUID bulkId) {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement insert = connection.prepareStatement("""
+                     INSERT INTO bulk_draft_owner (hearing_id, hearing_day, version_written, bulk_id)
+                     VALUES (?, ?, ?, ?)
+                     """)) {
+            connection.setAutoCommit(false);
+            insert.setObject(1, hearingId);
+            insert.setObject(2, day);
+            insert.setInt(3, version);
+            insert.setObject(4, bulkId);
+            insert.executeUpdate();
+            connection.commit();
+        } catch (final SQLException failure) {
+            throw new IllegalStateException("could not commit the concurrent ownership record", failure);
         }
     }
 

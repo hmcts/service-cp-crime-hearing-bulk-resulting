@@ -90,10 +90,12 @@ responsibility and what it may depend on; keep them true as code lands.
 - **Hiding**, each hearing counted under the first reason: 001's rules; in flight in any batch
   (PENDING, IN_PROGRESS, UNCONFIRMED); shared by bulk for the searched date (SUCCESS,
   SHARED_ELSEWHERE); a draft that is not bulk's own, read fresh through `get-draft-result-v2` for
-  every hearing left, never cached (until the ownership reader is bound, every draft hides). A
-  failed draft read fails the whole search. The counts are logged, never the date or a user id.
+  every hearing left, never cached. Bulk's own draft is the version `bulk_draft_owner` holds for
+  (hearing, searched date), read inside the snapshot; that hearing is listed (labelled if its latest
+  attempt failed) and every other draft hides its hearing. Only 005 writes the record, on hearing's
+  correlated draft-saved for a save bulk sent (decided 23 Dec 2026). A failed draft read fails the whole search. The counts are logged, never the date or a user id.
 - **Snapshot.** After the draft reads, one read-only `REPEATABLE READ` transaction decides what is
-  hidden, labelled and counted, and the caller's `inFlightCount`.
+  hidden, labelled and counted, bulk's own draft versions and the caller's `inFlightCount`.
 - **Label.** "Failed to share" when the latest attempt (latest batch by `created_at`, then the
   higher `bulk_id`, NOT_TAKEN ignored) is DRAFT_IN_PROGRESS, CONFLICT, VALIDATION_FAILED,
   TECHNICAL_FAILURE or NOT_SHARED.

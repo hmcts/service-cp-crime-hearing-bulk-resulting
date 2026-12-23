@@ -25,7 +25,7 @@ sweep. This feature replaces that wait with the rules below, so those events are
 sweep after deployment with no manual step (T006's backlog case).
 
 **Decisions taken for this task list** (recorded in plan.md by T024):
-- Draft ownership (decided 19 Dec 2026): recorded only once hearing's draft-saved confirms bulk's own
+- Draft ownership (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026): recorded only once hearing's draft-saved confirms bulk's own
   save. This feature is the only writer of `bulk_draft_owner`; 004's resume claim and 006 read it.
   A save hearing applied whose draft-saved never arrives records no ownership: the row goes
   UNCONFIRMED (006) and stays hidden from bulk search while its draft is unrecorded (fail closed).
@@ -38,11 +38,12 @@ sweep after deployment with no manual step (T006's backlog case).
   assertion changes.
 - Decision names follow plan.md where it names them (`Park`, `Settle`, `LateSuccess`,
   `NeedsSharedRead`); the save confirmation is `ConfirmSave`, beside the built `ConfirmAttendance`.
-- **US2 sc 6 waits on 002**: production search binds `NoBulkDraftVersions` (every draft hides) until
-  002's T035 to T038 bind `JdbcBulkDraftVersions`. Until then a hearing carrying bulk's draft is
-  hidden, so this branch's label checks use hearings with no draft (draft read stubbed empty), and
-  US2 sc 6 is asserted by 002's `SearchDraftIT` once T038 lands, reading the ownership record this
-  feature writes (T006).
+- **US2 sc 6 waits on 002's merge**: 002's T035 to T038 bind `JdbcBulkDraftVersions` in production
+  and delete `NoBulkDraftVersions`, on 002's branch (`dev/002-draft-ownership`, PR #39). Until that
+  merges, `main`'s search hides a hearing carrying bulk's draft, so this branch's label checks use
+  hearings with no draft (draft read stubbed empty). US2 sc 6 is asserted by 002's
+  `OwnershipSearchJourneyIT` (002 T045): this feature's listener writes the ownership record from
+  hearing's correlated draft-saved (T006) and the production search reads it.
 - Joint suites write rows as 004 and 006 write them, per 004's row contract (plan.md, Test approach);
   no 006 code is built here.
 
@@ -876,7 +877,7 @@ recorded; STE-42's waiting events carry on after deployment.
   As written: `events/package-info.java` describes the whole rule order as built, the logging and the
   observer, with `RULE_NOT_BUILT` historic; `OutcomeRules`' class javadoc says every rule and table row
   is built; `events/persistence/package-info.java` names `OutcomeLogLine`. plan.md gains "As built":
-  the ownership decision (19 Dec 2026); an earlier attempt's late draft-saved recording no ownership
+  the ownership decision (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026); an earlier attempt's late draft-saved recording no ownership
   (fail closed, 21 Dec 2026); a late success clearing `shared_by` and `shared_at` (21 Dec 2026);
   `OutcomeRollup`; the observer default and `OTHER_EVENT`; the read claim in its own short transaction
   after judging (a deviation from the plan's wording); the receipt in its own transaction; the
@@ -1207,7 +1208,8 @@ recorded; STE-42's waiting events carry on after deployment.
 ## Not in this feature's build
 
 - SC-002 (three batches of 100 and the busy hour) is a performance test outside the build (plan.md).
-- US2 sc 6 is asserted by 002's `SearchDraftIT` once 002's T038 binds the ownership reader.
+- US2 sc 6 is asserted by 002's `OwnershipSearchJourneyIT` (002 T045), over the ownership reader
+  002's T038 binds in production.
 
 ## Dependencies and execution order
 

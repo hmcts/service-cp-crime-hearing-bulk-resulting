@@ -15,7 +15,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import uk.gov.hmcts.cp.bulkresulting.batch.BatchStateRepository;
-import uk.gov.hmcts.cp.bulkresulting.batch.NoBulkDraftVersions;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBulkDraftVersions;
 import uk.gov.hmcts.cp.bulkresulting.cp.CpHttpClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingDraftClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingQueryClient;
@@ -82,7 +82,8 @@ public class ServiceConfiguration {
     }
 
     /**
-     * The batch store reads.
+     * The batch store reads, with bulk's own draft versions read from the ownership record
+     * ({@code bulk_draft_owner}) inside the snapshot.
      *
      * @param jdbcClient         the JDBC client
      * @param transactionManager the transaction manager the snapshot runs under
@@ -91,7 +92,7 @@ public class ServiceConfiguration {
     @Bean
     public BatchState batchState(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager) {
         return new BatchStateRepository(jdbcClient, new TransactionTemplate(transactionManager),
-                new NoBulkDraftVersions());
+                new JdbcBulkDraftVersions(jdbcClient));
     }
 
     /**
