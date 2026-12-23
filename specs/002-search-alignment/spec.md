@@ -172,7 +172,7 @@ The business-type filter accepts only the bulk business types in reference data 
 - **Search settings**: batch size (100), page size (100), listing cap, candidate cache (5 minutes); no date setting.
 - **Bulk business type**: a rota business type reference data marks as bulk resulting; today `ENF`, `ENF_AUTO`.
 - **Hearing draft**: hearing's draft result for a hearing and day; it exists when it has a version.
-- **Draft-ownership record**: the draft version bulk wrote for a hearing and date, and the batch; read here, written by 004 to 006.
+- **Draft-ownership record**: the draft version bulk wrote for a hearing and date, and the batch; read here, written by 005 alone.
 - **Batch hearing row**: a hearing's status in one batch. In flight: PENDING, IN_PROGRESS, UNCONFIRMED. Failed (labelled): DRAFT_IN_PROGRESS, CONFLICT, VALIDATION_FAILED, TECHNICAL_FAILURE, NOT_SHARED. Not labelled: SUCCESS, SHARED_ELSEWHERE, NOT_ELIGIBLE. Ignored for the label: NOT_TAKEN.
 - **Hearing row** and **group**: as in spec 001, and a hearing row also carries its business type code (FR-009a); a group is one courtroom's consecutive rows in the labelled part or the rest. Group headers are user interface wording built from the group's hearing date and courtroom name.
 
@@ -193,7 +193,7 @@ The business-type filter accepts only the bulk business types in reference data 
 - Business-confirmed (2026-12-07): there is no date-range restriction at all; `hearingDate` may be any past or future date (FR-002). This also touches the submit date check of 003, not yet updated to match.
 - The labelled part is one block at the top, ordered by surname, ahead of the courtroom groups (CRA-395 as updated on 3 Dec 2026).
 - The label lasts until the hearing is shared or a later batch's outcome replaces it.
-- Until the ownership reader is bound in production (after 004's V3 and the decision on the evidence its writers need), every draft hides its hearing.
+- The ownership reader is bound in production: a draft is bulk's own only when its version is the one recorded in `bulk_draft_owner`, which 005 alone writes, on hearing's correlated draft-saved for the save bulk sent (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026); every other draft hides its hearing (fail closed).
 - With no look-back, a hearing older than batch retention is reachable but has no rows, so it carries no label.
 - Reference data marks bulk business types per entry once its change is made; no bulk type gives 502, to confirm with the design owner.
 - SLOTS_UNAVAILABLE is left out of the label, as in the contract's `BatchHearingStatus`; no slice from 002 to 007 writes it.

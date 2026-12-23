@@ -42,7 +42,7 @@ You are a senior Spring Boot developer on the Crime Common Platform (MOJ/HMCTS),
 ### Service-specific rules (feature 001)
 - Search allocated hearings of the bulk business types (the rota business types reference data flags `bulkResulting`, today `ENF` / `ENF_AUTO`) at the requested court on one `hearingDate`, any date, past or future, with no range restriction (only a missing or malformed date is 400 `INVALID_FILTER`; `HEARING_DATE_OUT_OF_RANGE` is retired); listing gets that date as both `startDate` and `endDate`.
 - Share state through hearing `get.hearings` once per (hearing date, courtroom).
-- Hide hearings in flight or shared by bulk, and hearings with a draft that is not bulk's own (draft read fresh, never cached); label "failed to share" from the latest batch's attempt; one read-only snapshot decides. Read only — writes belong to the submit feature.
+- Hide hearings in flight or shared by bulk, and hearings with a draft that is not bulk's own (draft read fresh, never cached; bulk's own is the version `bulk_draft_owner` records for the hearing and date, read inside the snapshot); label "failed to share" from the latest batch's attempt; one read-only snapshot decides. Read only — writes belong to the submit feature.
 - Add the account number from progression for the page returned only.
 - Group rows by hearing date and courtroom, 100 per page. The defendant shown is the **displayed defendant**: the first defendant of the first case, in listing's order.
 - `GET /config` returns `maxBatchSize` (100) only, from typed configuration.

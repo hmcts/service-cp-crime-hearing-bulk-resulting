@@ -6,7 +6,7 @@ of them in one action. Every call it makes to the Common Platform (CP) context A
 the user**: the `CJSCPPUID` header set by the IDAM gateway is passed through unchanged.
 
 Feature 001-hearing-search is built and on `main`; `002-search-alignment` phases 1 to 9 (User
-Story 5 and the ownership reader included) change it on that feature's branch (PR #39). `GET /hearings` takes a court's OU code and one hearing date, any date past or
+Story 5 and the ownership reader included) change it and are on `main` (PR #39, `c361563`). `GET /hearings` takes a court's OU code and one hearing date, any date past or
 future with no range restriction (only a missing or malformed date is 400 `INVALID_FILTER`), with an optional
 courtroom, session and business type (a code outside the bulk business types, the rota business
 types reference data flags `bulkResulting`, read as the user and held 5 minutes, is 400
@@ -16,23 +16,25 @@ courtroom names through reference data, searches listing's range search for allo
 each bulk business type with that date as both `startDate` and `endDate`, drops multi-day hearings,
 checks share state through hearing `get.hearings` once per courtroom, hides hearings in flight in a
 bulk batch or already shared by bulk for that date, reads each remaining hearing's draft fresh
-(`get-draft-result-v2`) and hides any hearing with a draft that is not bulk's own (until 002's
-phase 9, every draft hides), then decides from one read-only batch snapshot what is hidden, the
+(`get-draft-result-v2`), lists a hearing whose draft is the version bulk recorded writing
+(`bulk_draft_owner`, written only by 005 on hearing's correlated draft-saved; labelled if its latest
+attempt failed) and hides every other draft, then decides from one read-only batch snapshot what is hidden, the
 "failed to share" label (the latest batch's attempt, five failure statuses) and the caller's
 in-flight count. Rows carry their business type; labelled rows come first by the displayed
 defendant's surname, then courtroom groups by surname; 100 per page (fixed). Account numbers come
 from progression for the page shown. `GET /config` returns `maxBatchSize` (100) only.
 
 Not built yet, each a separate feature specified and planned before any of its code lands, in
-order: the rest of `002-search-alignment` (phases 1 to 9 built on its branch, PR #39; open: its
-merge gates and the SC-003 run, T042), the rest of `004-hearing-pipeline` (save draft, attendance
-and share through the existing hearing commands, as the submitter; on `main` through PR #32, the
-remaining tasks on its branch, PR #40; dispatch `off` until 005 and 006 are in place),
+order: the rest of `002-search-alignment` (User Story 5's gate and the SC-003 run, T042), the rest of
+`004-hearing-pipeline` (save draft, attendance and share through the existing hearing commands, as the
+submitter, are on `main` through PR #32; the resumed-attempt ownership check, the cap and fairness
+tests and polish are on its branch, PR #40; dispatch `off` until 005 and 006 are in place),
 `006-reconcile` (waits, give-ups and unconfirmed hearings) and `007-observability` (readiness, privacy-safe telemetry, alerts that page only when an
 engineer must act at once, and a runbook). Batch reads also admit the existing usersgroups group
 "Second Line Support" for support. `003-batch-submit` (`POST /batches`, the batch reads, the
-REFUSED batch status and the template check mode setting) and `005-outcome-events` (outcomes from
-the shared durable event subscription, behind one outcome source port) are on `main`. AEC
+REFUSED batch status and the template check mode setting; open: T057, an informational run) and
+`005-outcome-events` (outcomes from the shared durable event subscription, behind one outcome
+source port) are on `main`. AEC
 next-hearing slot booking, with the recovery of a submit that died while reserving, is
 `008-aec-slot-booking`, being specified.
 The purge of old batch data is a later increment, once the batch data retention period is
@@ -64,7 +66,7 @@ constitution's Increments
 | **Design (authoritative)** | Confluence: [Bulk resulting for enforcement: solution design](https://hmcts.atlassian.net/wiki/spaces/CRA/pages/390956203). This repo carries **no** design narrative: link the page, do not copy or summarise it |
 | Constitution | `.specify/memory/constitution.md` |
 | Feature 001 | `specs/001-hearing-search/` — spec, plan, data model, contracts, quickstart, tasks and checklist |
-| Features 002 to 007 | `specs/<NNN>-<slug>/` — spec, plan, data model, contracts and quickstart; tasks next, on each feature's own branch |
+| Features 002 to 008 | `specs/<NNN>-<slug>/` — spec, plan, data model, contracts, quickstart and tasks for 002 to 005; 006 and 007 specified and planned, tasks next on each feature's own branch; 008 being specified (spec only) |
 | REST contract | `hmcts/api-cp-crime-hearing-bulk-resulting` — the OpenAPI document and the generated Spring interfaces (`uk.gov.hmcts.cp.bulkresulting.openapi.api` / `.model`) |
 
 ## Contract Rule
@@ -80,13 +82,14 @@ them, and a change to them is a cross-team event. The spec-validator agent check
 compliance after implementation.
 
 ## Scope Rule
-Constitution Principle X. Built: `001-hearing-search`, on `main`; `003-batch-submit` T001 to T087
-except T057 (open), on `main` (PR #37); `005-outcome-events` T001 to T026, on `main` (PR #35 and
-#38); `004-hearing-pipeline` T001 to T047, on `main` through PR #32 plus `dev/004-remaining`
-(PR #40) (dispatch `off` until 005 and 006); `002-search-alignment` phases 1 to 9 on its branch
-(`dev/002-draft-ownership`, PR #39). Next, in order, each a separate feature with its own
-`specs/<NNN>-<slug>/` folder: `006-reconcile`, `007-observability`, `008-aec-slot-booking`.
-None of their
+Constitution Principle X. Built: `001-hearing-search`, on `main`; `002-search-alignment` phases 1
+to 9, on `main` (PR #39, `c361563`); `003-batch-submit` T001 to T087 except T057 (open), on `main`
+(PR #37, `35705e2`); `005-outcome-events` T001 to T026, on `main` (PR #35 and #38);
+`004-hearing-pipeline` T001 to T047: T001 to T036 and T041 to T043 on `main` through PR #32, T037 to
+T040 and T044 to T047 on `dev/004-remaining` (PR #40) (dispatch `off` until 005 and 006). Still open
+on built features: 002's User Story 5 gate and T042, 003's T057, 004's PR #40. Next, in order, each a
+separate feature with its own `specs/<NNN>-<slug>/` folder: `006-reconcile`, `007-observability`,
+`008-aec-slot-booking`. None of their
 behaviour is built ahead of its spec. The batch tables are read only until `003-batch-submit`; from
 then on each feature writes only what its spec names. AEC next-hearing slot booking is feature
 `008-aec-slot-booking` (constitution 1.2.0); its courtscheduler calls are the one system-user
@@ -151,13 +154,14 @@ Features, in order (constitution 1.2.0, Increments):
    `spec.md`, `plan.md`, `data-model.md`, `contracts/`, `quickstart.md`, `tasks.md`,
    `checklists/`).
 2. `002-search-alignment` — align hearing search with the design: any hearing date, past or
-   future, with no range restriction, hide drafted hearings, failed hearings first. Tasked; phases 1 to 9 built on its branch
-   (`dev/002-draft-ownership`, PR #39, not yet merged).
-   Open: T001 (past dates confirmed in a test environment, a merge gate), User Story 5's gate
-   (reference data's bulk flag released and set in every environment before merge), T042 (the
-   SC-003 run).
+   future, with no range restriction, hide drafted hearings other than bulk's own, failed hearings first. Tasked; phases 1 to 9 built and
+   on `main` (PR #39, `c361563`): the ownership reader is bound in production
+   (ownership evidence: hearing's correlated draft-saved, applied by 005; user decision: decided
+   19 Dec 2026, confirmed 22 Dec 2026. Bound once 005, the only writer, was on `main`: user decision,
+   23 Dec 2026; `OwnershipSearchJourneyIT` runs 005's writer into the production search).
+   Open: User Story 5's gate (reference data's bulk flag released and set in every environment), T042 (the SC-003 run).
 3. `003-batch-submit` — submit a batch: validate, take the hearings, hand over. Tasked; T001 to
-   T087 done and merged to `main` (PR #37, `35705e2`), except T057: `POST /batches` with the request, court
+   T087 done and on `main` (PR #37, `35705e2`), except T057: `POST /batches` with the request, court
    consistency (FR-007 to FR-011) and template (FR-012 to FR-018) checks and their reads as the
    submitter, the take, the batch reads and one summary per submit. `BULK_SUBMIT_ENABLED` may be set
    true in an environment now that it is on `main` (T037's final gate is done); its default stays
@@ -182,9 +186,9 @@ Features, in order (constitution 1.2.0, Increments):
    `specs/004-hearing-pipeline/quickstart.md` against the `docker/wiremock` stubs
    (`PipelineQuickstartIT`).
 5. `005-outcome-events` — learn each step's outcome from hearing's public events. Tasked; T001 to
-   T026 built and on `main` (PR #35 and #38). Open: US2 sc 6, asserted once 002's T038 (done on
-   002's branch) lands with 002's merge (PR #39); `BulkJourneyIT` to dispatch `on` once 006
-   supplies its pair.
+   T026 built and on `main` (PR #35 and #38); US2 sc 6 is asserted by 002's
+   `OwnershipSearchJourneyIT`, on `main` with PR #39. Open: `BulkJourneyIT` to dispatch `on` once
+   006 supplies its pair.
 6. `006-reconcile` — reconcile: waits, give-up and unconfirmed hearings. Specified and planned;
    next: `/speckit-tasks`.
 7. `007-observability` — observability, alerting and operability. Specified and planned; next:

@@ -19,6 +19,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -48,10 +49,12 @@ import tools.jackson.databind.json.JsonMapper;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 /**
- * User Story 2 on {@code NoBulkDraftVersions} (FR-014 to FR-017): hearing's draft answer stubbed per
- * hearing over the committed stubs, where hearing 11 answers a draft and every other hearing none.
- * Eligible with no draft and no batch rows: hearings 1, 2, 3, 8, 9 and 10. The candidate cache keeps its configured
- * lifetime here, so a draft saved within it must still hide its hearing.
+ * User Story 2 (FR-014 to FR-017): hearing's draft answer stubbed per hearing over the committed
+ * stubs, where hearing 11 answers a draft and every other hearing none. Eligible with no draft and
+ * no batch rows: hearings 1, 2, 3, 8, 9 and 10. The candidate cache keeps its configured lifetime
+ * here, so a draft saved within it must still hide its hearing. The ownership reader over
+ * {@code bulk_draft_owner} is production's binding; with no record seeded every draft hides its
+ * hearing.
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -60,6 +63,7 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 class SearchDraftIT {
 
     private static final String OU_CODE = "B99ZZ99";
+    private static final LocalDate DAY = LocalDate.of(2026, 12, 1);
     private static final String USER_A = "77777777-7777-4777-8777-777777777777";
     private static final String USER_B = "88888888-8888-4888-8888-888888888888";
     private static final String SEARCH_PATH = "/hearings?ouCode=" + OU_CODE + "&hearingDate=2026-12-01";
@@ -115,6 +119,7 @@ class SearchDraftIT {
         WIREMOCK.resetRequests();
         jdbcClient.sql("DELETE FROM bulk_resulting_hearing").update();
         jdbcClient.sql("DELETE FROM bulk_resulting").update();
+        jdbcClient.sql("DELETE FROM bulk_draft_owner").update();
     }
 
     @Nested
@@ -264,6 +269,110 @@ class SearchDraftIT {
     }
 
     @Nested
+    @DisplayName("Bulk's own draft: the version the ownership record holds")
+    class BulksOwnDraft {
+
+        @Test
+        void search_with_bulks_recorded_version_on_a_failed_hearing_should_list_it_labelled() throws Exception {
+            final UUID batch = batch(USER_A);
+            row(batch, hearing(9), "TECHNICAL_FAILURE");
+            owner(hearing(9), DAY, 5, batch);
+            draft(hearing(9), versioned(5));
+
+            for (final String user : List.of(USER_A, USER_B)) {
+                final JsonNode body = search(user, SEARCH_PATH);
+                assertThat(label(body, hearing(9))).as(user).isTrue();
+                assertThat(body.get("totalMatched").asInt()).isEqualTo(6);
+            }
+        }
+
+        @Test
+        void search_with_a_draft_moved_on_from_bulks_recorded_version_should_hide_the_hearing() throws Exception {
+            final UUID batch = batch(USER_A);
+            row(batch, hearing(9), "TECHNICAL_FAILURE");
+            owner(hearing(9), DAY, 5, batch);
+            draft(hearing(9), versioned(6));
+
+            final JsonNode body = search(USER_A, SEARCH_PATH);
+
+            assertThat(ids(body)).doesNotContain(hearing(9));
+            assertThat(body.get("totalMatched").asInt()).isEqualTo(5);
+        }
+
+        @Test
+        void search_with_a_draft_below_bulks_recorded_version_should_hide_the_hearing() throws Exception {
+            final UUID batch = batch(USER_A);
+            row(batch, hearing(9), "TECHNICAL_FAILURE");
+            owner(hearing(9), DAY, 5, batch);
+            draft(hearing(9), versioned(4));
+
+            final JsonNode body = search(USER_A, SEARCH_PATH);
+
+            assertThat(ids(body)).doesNotContain(hearing(9));
+            assertThat(body.get("totalMatched").asInt()).isEqualTo(5);
+        }
+
+        @Test
+        void search_with_bulks_version_recorded_for_another_day_only_should_hide_the_hearing() throws Exception {
+            final UUID batch = batch(USER_A);
+            row(batch, hearing(9), "TECHNICAL_FAILURE");
+            owner(hearing(9), DAY.minusDays(1), 5, batch);
+            draft(hearing(9), versioned(5));
+
+            assertThat(ids(search(USER_A, SEARCH_PATH))).doesNotContain(hearing(9));
+        }
+
+        @Test
+        void search_with_bulks_recorded_version_and_not_eligible_latest_should_list_it_unlabelled() throws Exception {
+            final UUID batch = batch(USER_A);
+            row(batch, hearing(9), "NOT_ELIGIBLE");
+            owner(hearing(9), DAY, 2, batch);
+            draft(hearing(9), versioned(2));
+
+            assertThat(label(search(USER_A, SEARCH_PATH), hearing(9))).isFalse();
+        }
+
+        @Test
+        void search_with_bulks_recorded_version_and_no_batch_rows_should_list_it_unlabelled() throws Exception {
+            owner(hearing(2), DAY, 3, UUID.randomUUID());
+            draft(hearing(2), versioned(3));
+
+            final JsonNode body = search(USER_A, SEARCH_PATH);
+
+            assertThat(label(body, hearing(2))).isFalse();
+            assertThat(body.get("totalMatched").asInt()).isEqualTo(6);
+        }
+
+        @Test
+        void search_should_leave_the_ownership_record_unchanged() throws Exception {
+            final UUID batch = batch(USER_A);
+            row(batch, hearing(9), "TECHNICAL_FAILURE");
+            owner(hearing(9), DAY, 5, batch);
+            owner(hearing(2), DAY, 1, batch);
+            draft(hearing(9), versioned(5));
+            draft(hearing(2), versioned(4));
+            final List<String> before = owners();
+
+            search(USER_A, SEARCH_PATH);
+            search(USER_B, SEARCH_PATH);
+
+            assertThat(owners()).hasSize(2).isEqualTo(before);
+        }
+
+        /** The hearing's label; fails when the hearing is not listed. */
+        private boolean label(final JsonNode body, final UUID hearingId) {
+            return rows(body).stream().filter(row -> hearingId.toString().equals(row.get("hearingId").asString()))
+                    .findFirst().map(row -> row.get("failedToShare").asBoolean())
+                    .orElseThrow(() -> new AssertionError("hearing " + hearingId + " is not listed"));
+        }
+
+        private List<String> owners() {
+            return jdbcClient.sql("SELECT row_to_json(o)::text FROM bulk_draft_owner o ORDER BY o.hearing_id")
+                    .query(String.class).list();
+        }
+    }
+
+    @Nested
     @DisplayName("Paging after the drafts")
     class Paging {
 
@@ -400,6 +509,18 @@ class SearchDraftIT {
                 .param("createdBy", UUID.fromString(createdBy))
                 .update();
         return bulkId;
+    }
+
+    private void owner(final UUID hearingId, final LocalDate day, final int version, final UUID bulkId) {
+        jdbcClient.sql("""
+                        INSERT INTO bulk_draft_owner (hearing_id, hearing_day, version_written, bulk_id)
+                        VALUES (:h, :d, :v, :b)
+                        """)
+                .param("h", hearingId)
+                .param("d", day)
+                .param("v", version)
+                .param("b", bulkId)
+                .update();
     }
 
     private void row(final UUID bulkId, final UUID hearingId, final String status) {

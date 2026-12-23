@@ -7,8 +7,9 @@
  * implement the pipeline's row, draft-ownership, batch and in-flight slot ports ({@code pipeline.port});
  * {@code JdbcInflightSlots} inserts at start-up the slots missing up to the instance's cap and never
  * deletes one. {@code BatchStateRepository} implements
- * {@code search.port.BatchState} and {@code NoBulkDraftVersions} implements
- * {@code search.port.BulkDraftVersions}; this package may depend on those ports and their records,
+ * {@code search.port.BatchState}; {@code JdbcBulkDraftVersions} (the reader over
+ * {@code bulk_draft_owner}, run inside the snapshot) implements {@code search.port.BulkDraftVersions}; this package may
+ * depend on those ports and their records,
  * and the core never depends on it. {@code JdbcHearingRows} and {@code BatchRollup} tell 007's hook
  * ({@code PipelineObserver}) of each claim, each final move (the template pass's and the permission
  * sweep's included) and each roll-up that changes the batch, inside the transaction that made it.
