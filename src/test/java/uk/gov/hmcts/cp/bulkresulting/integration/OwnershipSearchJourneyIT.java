@@ -32,7 +32,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jms.config.JmsListenerEndpointRegistry;
 import org.springframework.jms.core.JmsTemplate;
+import org.springframework.jms.listener.DefaultMessageListenerContainer;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -40,7 +42,9 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import uk.gov.hmcts.cp.bulkresulting.events.OutcomeRules;
 import uk.gov.hmcts.cp.bulkresulting.events.jms.HearingOutcomeListener;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.OutcomeSource;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
@@ -85,6 +89,12 @@ class OwnershipSearchJourneyIT {
     @Autowired
     private ConnectionFactory connectionFactory;
 
+    @Autowired
+    private OutcomeSource outcomeSource;
+
+    @Autowired
+    private JmsListenerEndpointRegistry listeners;
+
     private final HttpClient http = HttpClient.newHttpClient();
 
     @BeforeAll
@@ -112,6 +122,17 @@ class OwnershipSearchJourneyIT {
         PipelineRows.clear(jdbc);
         jdbc.sql("DELETE FROM bulk_draft_owner").update();
         PipelineRows.batch(jdbc, "NOT_PRESENT");
+        subscribed();
+    }
+
+    /**
+     * Waits until the outcome source is active and its shared durable subscription has a consumer on the
+     * topic, so no publish on a fresh broker can precede the subscription and be lost.
+     */
+    private void subscribed() {
+        await().atMost(PATIENCE).until(outcomeSource::active);
+        await().atMost(PATIENCE).until(() -> listeners.getListenerContainer("hearingOutcomes")
+                instanceof DefaultMessageListenerContainer container && container.isRegisteredWithDestination());
     }
 
     @Test
@@ -178,9 +199,14 @@ class OwnershipSearchJourneyIT {
         publish(UUID.randomUUID(), SAVED, "ui-session-1", hearing);
         publish(UUID.randomUUID(), SAVED, UUID.randomUUID() + ":" + hearing + ":" + PipelineRows.DAY + ":1:save",
                 hearing);
+        final UUID otherSave = UUID.randomUUID();
+        publish(otherSave, SAVED, PipelineRows.BULK + ":" + hearing + ":" + PipelineRows.DAY + ":2:save", hearing);
+        await().atMost(PATIENCE).until(() -> "APPLIED".equals(state(otherSave)));
+        assertThat(reason(otherSave)).as("this batch's row, a save id it never sent: judged, nothing recorded")
+                .isEqualTo(OutcomeRules.ROW_FINAL);
         final UUID controlSaved = UUID.randomUUID();
         publish(controlSaved, SAVED, PipelineRows.saveId(control), control);
-        applied(controlSaved, 1);
+        applied(controlSaved, 2);
 
         assertThat(owner(hearing)).as("nothing recorded without the correlated draft-saved").isEmpty();
         for (final String user : List.of(USER_A, USER_B)) {
@@ -263,6 +289,11 @@ class OwnershipSearchJourneyIT {
         await().atMost(PATIENCE).until(() -> keptCount() == kept && "APPLIED".equals(state(eventId)));
         assertThat(jdbc.sql("SELECT reason FROM bulk_event_inbox WHERE event_id = :e").param("e", eventId)
                 .query(String.class).single()).isEqualTo("CHANGED");
+    }
+
+    private String reason(final UUID eventId) {
+        return jdbc.sql("SELECT reason FROM bulk_event_inbox WHERE event_id = :e").param("e", eventId)
+                .query(String.class).single();
     }
 
     private String state(final UUID eventId) {
