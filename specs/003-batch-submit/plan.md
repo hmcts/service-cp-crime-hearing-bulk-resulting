@@ -197,7 +197,7 @@ unreadable body or a missing or blank field → 502 `DEPENDENCY_FAILED`. Never 4
     `promptRef` (the first of that code when none has it), and a part repeats only when a prompt
     resolves to a part already sent (its code and `promptRef` sent again, or a reference no part has
     falling back to a part already sent).
-    Amendment (gate round 2 on T024 to T026, the hearing UI's one-of patch): when a one-of's first
+    Amendment (review round 2 on T024 to T026, the hearing UI's one-of patch): when a one-of's first
     two children share a `promptRef`, the hearing UI renames every child with its 1-based index
     (`ref1`, `ref2`, …) and sends those names; the submit's notepad parse renames them the same way,
     so the `promptRef` a child must carry is the renamed one. A hidden one-of is typed `HIDDEN` by

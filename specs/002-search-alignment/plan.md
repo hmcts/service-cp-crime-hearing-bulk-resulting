@@ -342,14 +342,14 @@ the label; 4 User Story 3; 5 User Story 2 on `NoBulkDraftVersions`; 6 User Story
 
 **Documents.** To clear before implementation starts (the constitution's sync report lists them):
 `README.md` "How the search works" (still describes the placement check);
-the repository's review process (two review prompts still ask for court-boundary checks);
+the repository's review guidance where it still asks for court-boundary checks;
 the review guidance that still maps every dependency error to 502 or 503
 (aligned to the status mapping above; done with constitution 1.1.6, whose Principle IV names 408,
 429, 503 and 504 received after the retries as 503 with a connect failure or a timeout, and 500,
 502 and every other error status as 502, the mapping 001's code, this plan and 003's plan apply).
 On landing: repository `CLAUDE.md` feature summary,
-`README.md` date window and business type wording, and the review roles' quick-reference lines
-that still state `main`'s date window, fixed business types or `searchWindowDays`. The
+`README.md` date window and business type wording, and the repository's review guidance where it
+still states `main`'s date window, fixed business types or `searchWindowDays`. The
 committed WireMock stubs move to the contract's example OU code `B99ZZ99` when this feature edits
 them.
 
