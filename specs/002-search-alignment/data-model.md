@@ -8,9 +8,9 @@ there, by their one owner, before their first writer:
 - `bulk_draft_owner (hearing_id UUID, hearing_day DATE, version_written INTEGER CHECK >= 1,
   bulk_id UUID, PRIMARY KEY (hearing_id, hearing_day))`, with no foreign key to `bulk_resulting`.
 
-Until phase 7b, `BulkDraftVersions` was bound to an adapter that found no record (bound to
-`JdbcBulkDraftVersions` since), and the tests that seed VALIDATION_FAILED or ownership rows wait for phase 7a (plan.md, Delivery and
-migration): V1's status check refuses a VALIDATION_FAILED row, and V1 has no ownership table.
+V3 is on `main`. `BulkDraftVersions` is bound in production to `JdbcBulkDraftVersions` (phase 7b),
+which reads the ownership record inside the snapshot, and the tests seed VALIDATION_FAILED and
+ownership rows directly (plan.md, Delivery and migration).
 
 ## Tables read
 
@@ -81,7 +81,7 @@ SELECT hearing_id, version_written FROM bulk_draft_owner
 
 A draft is bulk's own when its `version` equals `version_written` for its hearing. The search
 trusts the record as written: 005 alone writes it, on hearing's correlated draft-saved for a save
-bulk sent (decided 23 Dec 2026; plan.md, Ownership record and its writers). The query is bound in
+bulk sent (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026 with the activation condition; plan.md, Ownership record and its writers). The query is bound in
 production since phase 7b (Activation of the ownership reader); before that a stand-in found no
 record and every draft hid its hearing. Records are never deleted for this; if any are ever found
 written on weaker evidence, an additive provenance value filters them out.

@@ -27,8 +27,7 @@ from progression for the page shown. `GET /config` returns `maxBatchSize` (100) 
 Not built yet, each a separate feature specified and planned before any of its code lands, in
 order: the rest of `002-search-alignment` (its merge gates and the SC-003 run, T042), the rest of `003-batch-submit` (`POST /batches`, the batch reads, the
 REFUSED batch status and the template check mode setting are built on its branch), `004-hearing-pipeline` (save draft, attendance and share through the existing
-hearing commands, as the submitter), `005-outcome-events` (outcomes from the shared durable event
-subscription, behind one outcome source port), `006-reconcile` (waits, give-ups and unconfirmed
+hearing commands, as the submitter), `006-reconcile` (waits, give-ups and unconfirmed
 hearings) and `007-observability` (readiness, privacy-safe telemetry, alerts that page only when an
 engineer must act at once, and a runbook). Batch reads also admit the existing usersgroups group
 "Second Line Support" for support. AEC next-hearing slot booking, with the recovery of a submit that
@@ -78,8 +77,8 @@ them, and a change to them is a cross-team event. The spec-validator agent check
 compliance after implementation.
 
 ## Scope Rule
-Constitution Principle X. Built: `001-hearing-search`; `002-search-alignment` phases 1 to 7 on its
-branch; `003-batch-submit` T001 to T086 on its branch, except T057 (open). Next, in order, each a separate feature with
+Constitution Principle X. Built: `001-hearing-search`; `005-outcome-events` T001 to T026, on `main`
+(PR #35 and #38); `002-search-alignment` phases 1 to 9 on its branch (`dev/002-draft-ownership`, PR #39); `003-batch-submit` T001 to T086 on its branch, except T057 (open). Next, in order, each a separate feature with
 its own `specs/<NNN>-<slug>/` folder: `002-search-alignment`, `003-batch-submit`,
 `004-hearing-pipeline`, `005-outcome-events`, `006-reconcile`, `007-observability`,
 `008-aec-slot-booking`. None of their
@@ -149,7 +148,8 @@ Features, in order (constitution 1.2.0, Increments):
 2. `002-search-alignment` — align hearing search with the design: any hearing date, past or
    future, with no range restriction, hide drafted hearings other than bulk's own, failed hearings first. Tasked; phases 1 to 9 built on
    its branch (`dev/002-draft-ownership`, PR #39): the ownership reader is bound in production
-   (ownership evidence decided 23 Dec 2026: hearing's correlated draft-saved, applied by 005).
+   (ownership evidence, user decision: decided 19 Dec 2026, confirmed 22 Dec 2026 with the activation condition: hearing's correlated draft-saved, applied by 005;
+   `OwnershipSearchJourneyIT` runs 005's writer into the production search).
    Open: T001 (past dates confirmed in a test environment, a merge gate), User Story 5's gate
    (reference data's bulk flag released and set in every environment before merge), T042 (the
    SC-003 run).
@@ -163,8 +163,9 @@ Features, in order (constitution 1.2.0, Increments):
 4. `004-hearing-pipeline` — per-hearing pipeline: save draft, attendance, share, as the submitter.
    Specified and planned; next: `/speckit-tasks`.
 5. `005-outcome-events` — learn each step's outcome from hearing's public events. Tasked; T001 to
-   T025 built on its branch (`dev/005-outcomes`, PR #35). Open: US2 sc 6 (waits on 002's T038, done on 002's branch) and
-   `BulkJourneyIT` to dispatch `on` once 006 supplies its pair.
+   T026 built and on `main` (PR #35 and #38). Open: US2 sc 6, asserted by 002's
+   `OwnershipSearchJourneyIT` on 002's branch, lands with 002's merge (PR #39); `BulkJourneyIT` to
+   dispatch `on` once 006 supplies its pair.
 6. `006-reconcile` — reconcile: waits, give-up and unconfirmed hearings. Specified and planned;
    next: `/speckit-tasks`.
 7. `007-observability` — observability, alerting and operability. Specified and planned; next:

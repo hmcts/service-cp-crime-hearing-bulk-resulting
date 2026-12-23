@@ -207,7 +207,7 @@ index) is unchanged.
 version recorded in `bulk_draft_owner` is bulk's, the same rule 004's and 006's draft reads apply.
 The rule is only as sound as the evidence behind each write.
 
-Decided 23 Dec 2026 (FR-028, shared with 004 and 006, stated identically in their plans): the
+Decided (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026 with the activation condition; FR-028, shared with 004 and 006, stated identically in their plans): the
 evidence a resumed attempt's ownership and 006's give-up and give-up-check need before recording a
 version, and before resuming from that draft, is evidence of the specific save bulk sent, that is
 hearing's correlated draft-saved applied by 005. Without it no ownership is recorded and nothing is
@@ -227,11 +227,11 @@ the hearing and any other version hides it.
 **Activation of the ownership reader.** Phase 7a builds and tests `JdbcBulkDraftVersions` once V3
 is on `main`. Phase 7b binds it in production. Owner: the delivery team, in 002's activation task.
 The condition first planned was V3 and 005's draft-saved writer on `main`, 004 and 006 built on the
-decided evidence and their writer tests passing. On 23 Dec 2026 the feature's owner accepted a
-narrower condition in its place, knowingly relaxing that one: the reader is safe once every writer
+decided evidence and their writer tests passing. A narrower condition replaced it (user decision,
+23 Dec 2026), knowingly relaxing that one: the reader is safe once every writer
 of `bulk_draft_owner` is on the decided evidence, and 005 is the only writer. The code bears this
-out: the only INSERT into `bulk_draft_owner` is 005's `JdbcOutcomeTransactions.recordOwnership`, and
-004's `JdbcDraftOwners` only reads it. 004 reaching `main` and 006's writer tests are therefore not
+out: the only INSERT into `bulk_draft_owner` is 005's `JdbcOutcomeTransactions.upsertOwnership`,
+called from `confirmSave` and `recordOwnership`, and 004's `JdbcDraftOwners` only reads it. 004 reaching `main` and 006's writer tests are therefore not
 merge gates of 002; they stay gates of PR #40 and of 006. The narrower acceptance condition, on the
 decided evidence, is met (23 Dec 2026): V3 is on `main`; 005's
 draft-saved writer, the only writer of `bulk_draft_owner`, is on `main`; and 004 is built on the
@@ -342,14 +342,14 @@ the label; 4 User Story 3; 5 User Story 2 on `NoBulkDraftVersions`; 6 User Story
 
 **Documents.** To clear before implementation starts (the constitution's sync report lists them):
 `README.md` "How the search works" (still describes the placement check);
-`.claude/workflows/phase-gate.js` (two review prompts still ask for court-boundary checks); the
-reviewer agent files under `.claude/agents/` that still map every dependency error to 502 or 503
+the repository's phase-gate review workflow (two review prompts still ask for court-boundary checks);
+the review roles that still map every dependency error to 502 or 503
 (aligned to the status mapping above; done with constitution 1.1.6, whose Principle IV names 408,
 429, 503 and 504 received after the retries as 503 with a connect failure or a timeout, and 500,
 502 and every other error status as 502, the mapping 001's code, this plan and 003's plan apply).
 On landing: repository `CLAUDE.md` feature summary,
-`README.md` date window and business type wording, and the reviewer quick-reference files under
-`.claude/` that still state `main`'s date window, fixed business types or `searchWindowDays`. The
+`README.md` date window and business type wording, and the review roles' quick-reference lines
+that still state `main`'s date window, fixed business types or `searchWindowDays`. The
 committed WireMock stubs move to the contract's example OU code `B99ZZ99` when this feature edits
 them.
 
@@ -391,6 +391,7 @@ them.
 | Paging | `HearingSearchIT`: a valid page beyond the end and `page=2147483647` → 200, empty `results`, correct totals | IT |
 | US2 1, 3–5 | `SearchDraftIT`: a version hides H for two users, the drafting one included; `targets` lists it; deleted draft lists again; a draft saved within the candidate cache window hides H; 150 eligible with 20 drafts → `totalMatched` 130, page 2 = 30 rows; draft read 401, 403, 408, 429, 500, 502, 503, 504, connection reset, empty body, `{}` on a candidate off the page → 403 / 503 / 502 per the mapping | IT |
 | US2 2, US3 3 (VALIDATION_FAILED) | `SearchDraftIT`, `SearchLabelIT` (phase 7a, after V3, reader bound in the test context): bulk's version → listed labelled; a moved-on version → hidden; bulk's version with NOT_ELIGIBLE latest or no rows → listed unlabelled; VALIDATION_FAILED latest → labelled | IT |
+| US2 2, 005 US2 sc 6 (the writer end to end) | `OwnershipSearchJourneyIT` (005's listener through an embedded broker, production's reader): hearing's correlated draft-saved for bulk's save writes `bulk_draft_owner`; once the share fails, users A and B see the hearing listed labelled; a clerk's newer draft hides it; a later batch's NOT_ELIGIBLE row → listed unlabelled; a draft-saved not correlated to bulk's save (the UI's own, or another batch's) writes nothing and the hearing stays hidden until attempt 1's late correlated draft-saved records ownership | IT |
 | Edge cases | `SearchDraftIT`: someone else's draft on a failed hearing → hidden, then listed labelled once deleted; a clerk's draft after a failed batch keeps the hearing out. `SearchLabelIT`: NOT_TAKEN in one batch while in flight in another → hidden until that batch ends; a labelled hearing the hearing stub now reports shared, or with an application → dropped | IT |
 | Hidden counts, FR-016 | `HearingSearchIT` with log capture: a hearing both in flight and drafted counts once, as in flight; one line per bucket with the expected counts for in flight, shared by bulk and draft, and 001's buckets; no line carries the hearing date, the user id, draft content or the personal data fields listed in the spec | IT |
 | Consistency point | `HearingSearchServiceTest`: a batch made in flight between the first read and the snapshot → hidden and in `inFlightCount`; `BatchStateRepositoryIT`: the snapshot is one transaction | unit, IT |
@@ -448,7 +449,7 @@ src/main/resources/application.yaml   search-window-days and page-size removed
 gradle/libs.versions.toml             api-bulkresulting 0.3.0 (was 0.2.0)
 docker/wiremock/   draft answers, rota business types (with and without the flag), OU code B99ZZ99 (synthetic)
 src/test/…         unit and WireMock tests per class; HearingSearchIT, SearchDraftIT, SearchLabelIT,
-                   ConfigIT, BatchStateRepositoryIT
+                   OwnershipSearchJourneyIT, ConfigIT, BatchStateRepositoryIT
 ```
 
 **Structure Decision**: one service, as in 001; new reads behind core ports with adapters in `cp`
@@ -459,5 +460,5 @@ and `batch`.
 | Deviation | Why | Simpler alternative rejected |
 |---|---|---|
 | This feature ships no migration; its ownership adapter and two acceptance scenarios land in phase 7a, after 004's V3, as spec FR-023 states | One owner for `bulk_draft_owner` and the VALIDATION_FAILED widening, created before their first writer; the pre-assigned Flyway versions stand | A V2 here: renumbers 003 to 006 and splits one table's definition across features |
-| `NoBulkDraftVersions` bound until phase 7b (Principle X) | The table does not exist yet, and once it does, the evidence 004's resume and 006's give-up writes need was open until decided on 23 Dec 2026; finding no record errs towards hiding. Retired at 7b | Waiting for V3 to ship any of 002: blocks the date, label and order changes on an unrelated slice. Binding the reader at V3: lists hearings whose draft a clerk saved |
+| `NoBulkDraftVersions` bound until phase 7b (Principle X) | The table does not exist yet, and once it does, the evidence 004's resume and 006's give-up writes need was open until decided (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026 with the activation condition); finding no record errs towards hiding. Retired at 7b | Waiting for V3 to ship any of 002: blocks the date, label and order changes on an unrelated slice. Binding the reader at V3: lists hearings whose draft a clerk saved |
 | `FixedBulkBusinessTypes` bound until User Story 5 (Principle X) | Reference data's flag is not yet in any environment; the fixed set is `main`'s behaviour | Building User Story 5 first: blocks the slice on another team's change |

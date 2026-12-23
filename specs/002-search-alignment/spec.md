@@ -193,7 +193,7 @@ The business-type filter accepts only the bulk business types in reference data 
 - Business-confirmed (2026-12-07): there is no date-range restriction at all; `hearingDate` may be any past or future date (FR-002). This also touches the submit date check of 003, not yet updated to match.
 - The labelled part is one block at the top, ordered by surname, ahead of the courtroom groups (CRA-395 as updated on 3 Dec 2026).
 - The label lasts until the hearing is shared or a later batch's outcome replaces it.
-- Until the ownership reader is bound in production (after 004's V3 and the decision on the evidence its writers need), every draft hides its hearing.
+- The ownership reader is bound in production: a draft is bulk's own only when its version is the one recorded in `bulk_draft_owner`, which 005 alone writes, on hearing's correlated draft-saved for the save bulk sent (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026 with the activation condition); every other draft hides its hearing (fail closed).
 - With no look-back, a hearing older than batch retention is reachable but has no rows, so it carries no label.
 - Reference data marks bulk business types per entry once its change is made; no bulk type gives 502, to confirm with the design owner.
 - SLOTS_UNAVAILABLE is left out of the label, as in the contract's `BatchHearingStatus`; no slice from 002 to 007 writes it.
