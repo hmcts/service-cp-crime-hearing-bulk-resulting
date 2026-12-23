@@ -105,7 +105,7 @@ reconcile change that keeps a row in flight persists the effective times first (
 | From | To | Failure code | When |
 |---|---|---|---|
 | IN_PROGRESS (step sent, wait expired) | UNCONFIRMED | unchanged (none) | 004's poller on UNCONFIRM, through 006's `UnconfirmedMove`; CAS includes `claim_token` and `claim_deadline_at > t` (004's write fence) |
-| UNCONFIRMED (any) | SUCCESS | cleared; `shared_by` the batch's `created_by`, `shared_at` the start of the latest shared date of this batch's lines (Sachin, technical decision, 22 Dec 2026) | SHARED, one or more shared lines this batch's |
+| UNCONFIRMED (any) | SUCCESS | cleared; `shared_by` the batch's `created_by`, `shared_at` the start of the latest shared date of this batch's lines (user decision, 22 Dec 2026) | SHARED, one or more shared lines this batch's |
 | UNCONFIRMED (any) | SHARED_ELSEWHERE | cleared; `shared_by`, `shared_at` where given | SHARED, none of the shared lines this batch's |
 | UNCONFIRMED, CONFLICT_PENDING | CONFLICT | none; 005's detail kept | NOT_SHARED or PARTLY_SHARED, settle delay passed |
 | UNCONFIRMED, not ALL_TARGETS_SHARED_PENDING | NOT_ELIGIBLE | NOT_PERMITTED | Either read refused (401/403) |

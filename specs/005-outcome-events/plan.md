@@ -201,7 +201,7 @@ taken:
 - **"Shared by" and "shared at" for a share success.** The success names no sharer and no time bulk
   keeps: `shared_by` is the batch's `created_by` (bulk shares as the submitter) and `shared_at` the
   kept event's `received_at`. The envelope's `_metadata.createdAt` is read for the lag only and not
-  stored, so keeping it would need a migration (Sachin, technical decision, 22 Dec 2026).
+  stored, so keeping it would need a migration (user decision, 22 Dec 2026).
 - **An answer whose command 004 rolled back as not sent.** APPLIED with no change
   (`COMMAND_NOT_SENT`); the re-sent command draws its own answer.
 - **An unrecognised rejection with an unusual type or code.** Any type and code that are non-empty
@@ -412,7 +412,7 @@ tasks.md against the task that made it.
 - **A late success clears `shared_by` and `shared_at`** (decided 21 Dec 2026; superseded on 22 Dec
   2026, next entry). A late success on a SHARED_ELSEWHERE row makes it SUCCESS with no sharer and no
   shared time (data-model's row updated).
-- **A SUCCESS records who shared the hearing and when** (Sachin, technical decision, 22 Dec 2026, superseding the 21 Dec 2026
+- **A SUCCESS records who shared the hearing and when** (user decision, 22 Dec 2026, superseding the 21 Dec 2026
   rule above). A share success, in time or late,
   writes the batch's `created_by` and the kept event's `received_at`; a late success over
   SHARED_ELSEWHERE replaces that row's sharer and time rather than clearing them. A SUCCESS from a
@@ -420,7 +420,7 @@ tasks.md against the task that made it.
   backfilled. A late success over SHARED_ELSEWHERE
   replaces the other sharer with the submitter, keeping no record of the earlier one. data-model's row
   and outcome tables say so.
-- **A SUCCESS from a read records the submitter and this batch's own shared day** (Sachin, technical decision, 22 Dec 2026; settles
+- **A SUCCESS from a read records the submitter and this batch's own shared day** (user decision, 22 Dec 2026; settles
   the two points the entry above left open). On both read paths (STATE "207" through
   `SharedReadOutcome`, and 004's read step through `ReadDecision.Succeeded` and
   `HearingRows.finishSuccess`) `shared_by` is the batch's `created_by`, as for a share success: never

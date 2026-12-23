@@ -1109,7 +1109,7 @@ recorded; STE-42's waiting events carry on after deployment.
   0 skipped; line 4193/4231; branch 1722/1821. `OutcomeResilienceIT`, `OutcomeEventsIT`,
   `OutcomeConcurrencyIT` and `SharedReadIT` run three times: 105 tests each run, 0 failed.
 
-- [X] T025 follow-up: final PR review fixes (21 Dec 2026, decided by Sachin). (1) The sweep has its own scheduler
+- [X] T025 follow-up: final PR review fixes (21 Dec 2026, user decision). (1) The sweep has its own scheduler
   (`5cebe68`): with virtual threads on, Boot's `SimpleAsyncTaskScheduler` runs every fixed-delay
   `@Scheduled` task on its one scheduler thread in turn (checked against Spring Framework 7.1.0 and Boot
   4.1.2), so a sweep in its STATE "207" reads held back 004's pipeline poller. `ScheduledSweep` now names
@@ -1148,7 +1148,7 @@ recorded; STE-42's waiting events carry on after deployment.
   `./gradlew clean build jacocoTestReport -Dtest.noFailFast=true`: exit 0, 1558 tests, 0 failed, 0
   skipped; line 4242/4278; branch 1739/1837.
 
-- [X] T026 A SUCCESS records who shared the hearing and when (Sachin, technical decision, 22 Dec 2026; supersedes the 21 Dec 2026
+- [X] T026 A SUCCESS records who shared the hearing and when (user decision, 22 Dec 2026; supersedes the 21 Dec 2026
   rule, recorded in T011, that a late success clears `shared_by` and `shared_at`). A share success,
   in time (`Settle(SUCCESS)`) or late (`LateSuccess`), writes `shared_by` = the batch's `created_by`
   and `shared_at` = the kept event's `received_at` (read by a subquery on the inbox row in the row's
@@ -1190,7 +1190,7 @@ recorded; STE-42's waiting events carry on after deployment.
   with `IllegalArgumentException` (javadocs of `FinalOutcome`, `HearingRows.finish` and
   `ReadDecision.Settled` updated): 271 tests across the touched classes, 0 failed.
   Full `./gradlew build`: exit 0, 1581 tests, 0 failed, 0 skipped.
-  Read-path SUCCESS settled (Sachin, technical decision, 22 Dec 2026; plan.md's entry). On both read
+  Read-path SUCCESS settled (user decision, 22 Dec 2026; plan.md's entry). On both read
   paths `shared_by` is the batch's `created_by` (from the row's batch in the row's one compare-and-set,
   never a line's sharer, never empty) and `shared_at` the start (Europe/London) of the latest shared
   date of this batch's own shared target lines; SHARED_ELSEWHERE unchanged. The own-line sharer is

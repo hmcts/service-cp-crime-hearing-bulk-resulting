@@ -85,7 +85,7 @@ SHARED_ELSEWHERE with failure code UNATTRIBUTED (done in the roll-up, no label, 
 alert; a late share success still makes it SUCCESS); such a row is never checked again, so the
 give-up checks cover NOT_SHARED rows only.
 
-Decided 21 Dec 2026 (Sachin, technical decision) and applied: a resume continues at the step where the row
+Decided 21 Dec 2026 (user decision) and applied: a resume continues at the step where the row
 stopped, in a new attempt after the settle delay, and never reads the draft again: `version_read`,
 `read_targets`, `confirmed_defendant_ids` and `share_correlation_ids` are kept, and only
 `pending_defendant_id`, `command_correlation_id` and the repeat marker are cleared; step

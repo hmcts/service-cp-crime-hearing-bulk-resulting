@@ -66,7 +66,7 @@ V1 columns used: `status`, `step`, `version_read` (L), `attempt`, `pending_defen
 `next_attempt_at`. `shared_by` and `shared_at` record who shared the hearing and when, written by the
 read step for SUCCESS (the batch's `created_by`, `shared_at` the start of the latest shared date of this
 batch's lines) and SHARED_ELSEWHERE (the first shared line's sharer, `shared_at` the start of the latest
-shared date of every line), each start of day Europe/London (Sachin, technical decision, 22 Dec 2026;
+shared date of every line), each start of day Europe/London (user decision, 22 Dec 2026;
 005 writes them for a share success too). Left unused: `lease_owner`, `lease_until`, `current_correlation_id`.
 
 ## V3: `bulk_inflight` (new columns)
