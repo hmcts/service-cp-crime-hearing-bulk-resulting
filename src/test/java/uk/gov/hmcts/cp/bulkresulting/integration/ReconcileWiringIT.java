@@ -87,6 +87,8 @@ class ReconcileWiringIT {
     }
 
     @DynamicPropertySource
+    // A lambda, not broker::url: the broker is started after registration, and a method reference would bind null.
+    @SuppressWarnings("PMD.LambdaCanBeMethodReference")
     static void dependencies(final DynamicPropertyRegistry registry) {
         registry.add(Loopback.SERVER_ADDRESS_PROPERTY, () -> Loopback.ADDRESS);
         registry.add("bulkresulting.cp.base-url", () -> Loopback.baseUrl(WIREMOCK));
@@ -120,30 +122,24 @@ class ReconcileWiringIT {
 
     @Test
     @DisplayName("With 005's outcome source active, dispatch on starts and opens")
-    @SuppressWarnings("PMD.CloseResource") // the context is closed in finally
     void dispatch_on_should_start_with_reconciles_pair_and_an_active_outcome_source() {
         final AtomicReference<ConfigurableApplicationContext> started = new AtomicReference<>();
-        try {
-            assertThatCode(() -> started.set(new SpringApplicationBuilder(Application.class).run(
-                    "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
-                    "--spring.datasource.username=" + POSTGRES.getUsername(),
-                    "--spring.datasource.password=" + POSTGRES.getPassword(),
-                    "--spring.artemis.mode=native", "--spring.artemis.broker-url=" + broker.url(),
-                    "--bulkresulting.events.enabled=true", "--bulkresulting.events.sweep-interval=1h",
-                    "--bulkresulting.pipeline.dispatch=on", "--bulkresulting.pipeline.poll-interval=1h",
-                    "--bulkresulting.cp.base-url=" + Loopback.baseUrl(WIREMOCK), "--server.port=0",
-                    "--" + Loopback.SERVER_ADDRESS_PROPERTY + "=" + Loopback.ADDRESS,
-                    "--logging.level.org.apache.activemq=WARN")))
-                    .as("dispatch on starts with 006's pair and 005's source").doesNotThrowAnyException();
-            final ConfigurableApplicationContext on = started.get();
+        assertThatCode(() -> started.set(new SpringApplicationBuilder(Application.class).run(
+                "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
+                "--spring.datasource.username=" + POSTGRES.getUsername(),
+                "--spring.datasource.password=" + POSTGRES.getPassword(),
+                "--spring.artemis.mode=native", "--spring.artemis.broker-url=" + broker.url(),
+                "--bulkresulting.events.enabled=true", "--bulkresulting.events.sweep-interval=1h",
+                "--bulkresulting.pipeline.dispatch=on", "--bulkresulting.pipeline.poll-interval=1h",
+                "--bulkresulting.cp.base-url=" + Loopback.baseUrl(WIREMOCK), "--server.port=0",
+                "--" + Loopback.SERVER_ADDRESS_PROPERTY + "=" + Loopback.ADDRESS,
+                "--logging.level.org.apache.activemq=WARN")))
+                .as("dispatch on starts with 006's pair and 005's source").doesNotThrowAnyException();
+        try (ConfigurableApplicationContext on = started.get()) {
             assertReconcilePair(on);
             await().atMost(PATIENCE).until(() -> on.getBean(OutcomeSource.class).active());
             assertThat(on.getBean(DispatchGate.class).open()).as("dispatch on opens once the source is active")
                     .isTrue();
-        } finally {
-            if (started.get() != null) {
-                started.get().close();
-            }
         }
     }
 

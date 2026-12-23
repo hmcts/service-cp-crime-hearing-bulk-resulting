@@ -44,6 +44,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -53,6 +54,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.PipelinePoller;
+import uk.gov.hmcts.cp.bulkresulting.support.DefaultRulePoller;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
@@ -82,6 +84,9 @@ class AttendanceIT {
 
     @Autowired
     private PipelinePoller poller;
+
+    @Autowired
+    private ApplicationContext context;
 
     @Autowired
     private HearingRows rows;
@@ -601,7 +606,7 @@ class AttendanceIT {
             jdbc.sql("UPDATE bulk_resulting_hearing SET pending_defendant_id = :d WHERE hearing_id = :h")
                     .param("d", D2).param("h", hearing).update();
 
-            poller.poll();
+            DefaultRulePoller.of(context).poll();
 
             assertThat(WIREMOCK.findAll(postRequestedFor(urlPathMatching(COMMAND + ".*")))).as("nothing sent")
                     .isEmpty();
@@ -671,7 +676,7 @@ class AttendanceIT {
         PipelineRows.row(jdbc, hearing, "IN_PROGRESS", "ATTENDANCE_SENT",
                 "pending_defendant_id = '" + D1 + "', command_correlation_id = '" + attendanceId(hearing, D1) + "'");
 
-        poller.poll();
+        DefaultRulePoller.of(context).poll();
 
         assertThat(attendanceCalls()).isEmpty();
         assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "IN_PROGRESS").containsEntry("due", false)
