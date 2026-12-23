@@ -186,7 +186,7 @@ public record NotepadDefinition(UUID resultDefinitionId, boolean nonStandaloneAn
     /**
      * A result definition allowed as a child. A {@code oneOf} or {@code atleastOneOf} rule is met only by
      * a listed child's own {@code code} ({@link StructureCheck}), as in the hearing user interface's draft
-     * validation, so reference data's {@code childResultCodes} is not read (user decision, 22 Dec 2026).
+     * validation, so reference data's {@code childResultCodes} is not read (dev team decision, 22 Dec 2026).
      *
      * @param code                the child's result definition id, as reference data sends it
      * @param shortCode           its short code; null when absent

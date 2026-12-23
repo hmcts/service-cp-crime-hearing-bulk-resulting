@@ -26,6 +26,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcDraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.FinalOutcome;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
@@ -121,7 +122,7 @@ class PipelineHooksIT {
         PipelineRows.batch(jdbc, "NOT_PRESENT");
         rows = new JdbcHearingRows(jdbc, new TransactionTemplate(transactionManager), new JdbcHearingRows.Settings(
                 Duration.ofMinutes(2), Duration.ofSeconds(90), Duration.ofMinutes(15), Duration.ofSeconds(5),
-                Duration.ofSeconds(1), 10), recording);
+                Duration.ofSeconds(1), 10), recording, new JdbcDraftOwners(jdbc));
     }
 
     private void holdSlot(final UUID hearingId, final int slot) {
@@ -229,6 +230,27 @@ class PipelineHooksIT {
             assertThat(recording.named("finalMove")).singleElement().extracting(call -> call.args().getFirst())
                     .isEqualTo(new StatusChange(StatusChange.WORKER, BATCH, first, "IN_PROGRESS", "SHARED_ELSEWHERE",
                             null, 1, null, null, null));
+        }
+
+        @Test
+        void a_resumed_attempt_not_shown_as_the_batchs_draft_should_report_its_final_move_and_roll_up_not_a_claim() {
+            PipelineRows.row(jdbc, resumed, "IN_PROGRESS", "DRAFT_SAVED", "attempt = 2, version_read = 3");
+            holdSlot(resumed, 2);
+            final Rollup before = rollup();
+
+            assertThat(rows.claim("hooks-it", 10, Set.of(BULK))).isEmpty();
+
+            assertThat(recording.named("claimed")).isEmpty();
+            assertThat(recording.named("finalMove")).singleElement().satisfies(call -> {
+                assertThat(call.inTransaction()).isTrue();
+                assertThat(call.args()).containsExactly(new StatusChange(StatusChange.WORKER, BATCH, resumed,
+                        "IN_PROGRESS", "DRAFT_IN_PROGRESS", Step.DRAFT_SAVED, 2, null, null, null));
+            });
+            assertThat(recording.named("batchRolledUp")).singleElement().satisfies(call -> {
+                assertThat(call.inTransaction()).isTrue();
+                assertThat(call.args().subList(0, 4)).containsExactly(BATCH, before, rollup(),
+                        Map.of("DRAFT_IN_PROGRESS", 1));
+            });
         }
 
         @Test

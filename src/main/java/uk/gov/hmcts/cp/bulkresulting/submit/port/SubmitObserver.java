@@ -12,7 +12,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.SubmitSummary;
  * the submit attaches the failure to a refusal as suppressed and passes the refusal on. A failure after
  * an accepted take, or on a request-step refusal, is caught and logged as a WARN naming the exception
  * class only (its message could carry what the summary withholds), and the answer stands: after a take
- * the stored 202 is answered, since the batch and its rows are committed (user decision, 22 Dec
+ * the stored 202 is answered, since the batch and its rows are committed (dev team decision, 22 Dec
  * 2026).</p>
  */
 public interface SubmitObserver {

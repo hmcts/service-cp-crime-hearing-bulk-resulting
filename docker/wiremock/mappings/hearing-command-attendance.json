@@ -1,0 +1,21 @@
+{
+  "priority": 5,
+  "request": {
+    "method": "POST",
+    "urlPathPattern": "/hearing-command-api/command/api/rest/hearing/hearings",
+    "headers": {
+      "Content-Type": {
+        "equalTo": "application/vnd.hearing.update-defendant-attendance-on-hearing-day+json"
+      },
+      "CJSCPPUID": {
+        "matches": ".+"
+      },
+      "CPPCLIENTCORRELATIONID": {
+        "matches": ".+"
+      }
+    }
+  },
+  "response": {
+    "status": 202
+  }
+}

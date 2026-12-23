@@ -105,7 +105,7 @@ reconcile change that keeps a row in flight persists the effective times first (
 | From | To | Failure code | When |
 |---|---|---|---|
 | IN_PROGRESS (step sent, wait expired) | UNCONFIRMED | unchanged (none) | 004's poller on UNCONFIRM, through 006's `UnconfirmedMove`; CAS includes `claim_token` and `claim_deadline_at > t` (004's write fence) |
-| UNCONFIRMED (any) | SUCCESS | cleared; `shared_by` the batch's `created_by`, `shared_at` the start of the latest shared date of this batch's lines (Sachin, technical decision, 22 Dec 2026) | SHARED, one or more shared lines this batch's |
+| UNCONFIRMED (any) | SUCCESS | cleared; `shared_by` the batch's `created_by`, `shared_at` the start of the latest shared date of this batch's lines (dev team decision, 22 Dec 2026) | SHARED, one or more shared lines this batch's |
 | UNCONFIRMED (any) | SHARED_ELSEWHERE | cleared; `shared_by`, `shared_at` where given | SHARED, none of the shared lines this batch's |
 | UNCONFIRMED, CONFLICT_PENDING | CONFLICT | none; 005's detail kept | NOT_SHARED or PARTLY_SHARED, settle delay passed |
 | UNCONFIRMED, not ALL_TARGETS_SHARED_PENDING | NOT_ELIGIBLE | NOT_PERMITTED | Either read refused (401/403) |
@@ -212,7 +212,7 @@ given up unverified (NOT_SHARED) or UNATTRIBUTED (ALL_TARGETS_SHARED_PENDING).
 On the decided ownership evidence (plan.md, FR-028): resume a candidate (above) when the day is
 NOT_SHARED and the draft, by `DraftRule`, is bulk's own at `version_read + 1` (a draft at that
 version whose ownership record names this batch). The resume continues at the step where the row stopped and never reads the draft again for its
-version or offences (decided 21 Dec 2026). One fenced transaction, lock order lease row → slot →
+version or offences (TA decision, 21 Dec 2026). One fenced transaction, lock order lease row → slot →
 row (→ `bulk_draft_owner FOR SHARE`, re-checking it still names this batch at
 that version):
 
@@ -251,7 +251,7 @@ parser:
 | Draft read | Result |
 |---|---|
 | The day's version (004's draft rule: a draft or an empty draft at that version, or `L = 0` for the `targets` answer) equals `version_read`: bulk's save never landed | save resend, below |
-| A draft at `version_read + 1` with no confirmation | not resumed: bulk cannot prove it wrote it; given up at `D` (Give-up), with no ownership write (fail closed; the draft-ownership decision, user decision: decided 19 Dec 2026, confirmed 22 Dec 2026) |
+| A draft at `version_read + 1` with no confirmation | not resumed: bulk cannot prove it wrote it; given up at `D` (Give-up), with no ownership write (fail closed; the draft-ownership decision, TA decision: decided 19 Dec 2026, confirmed 22 Dec 2026) |
 | Another writer's draft (the compressed form), any other version | not resumed |
 | A failed read | the row unchanged, or given up unverified at `D` |
 

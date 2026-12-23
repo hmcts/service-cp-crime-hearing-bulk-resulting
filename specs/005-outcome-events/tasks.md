@@ -25,7 +25,7 @@ sweep. This feature replaces that wait with the rules below, so those events are
 sweep after deployment with no manual step (T006's backlog case).
 
 **Decisions taken for this task list** (recorded in plan.md by T024):
-- Draft ownership (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026): recorded only once hearing's draft-saved confirms bulk's own
+- Draft ownership (TA decision: decided 19 Dec 2026, confirmed 22 Dec 2026): recorded only once hearing's draft-saved confirms bulk's own
   save. This feature is the only writer of `bulk_draft_owner`; 004's resume claim and 006 read it.
   A save hearing applied whose draft-saved never arrives records no ownership: the row goes
   UNCONFIRMED (006) and stays hidden from bulk search while its draft is unrecorded (fail closed).
@@ -38,10 +38,10 @@ sweep after deployment with no manual step (T006's backlog case).
   assertion changes.
 - Decision names follow plan.md where it names them (`Park`, `Settle`, `LateSuccess`,
   `NeedsSharedRead`); the save confirmation is `ConfirmSave`, beside the built `ConfirmAttendance`.
-- **US2 sc 6 waits on 002's merge**: 002's T035 to T038 bind `JdbcBulkDraftVersions` in production
-  and delete `NoBulkDraftVersions`, on 002's branch (`dev/002-draft-ownership`, PR #39). Until that
-  merges, `main`'s search hides a hearing carrying bulk's draft, so this branch's label checks use
-  hearings with no draft (draft read stubbed empty). US2 sc 6 is asserted by 002's
+- **US2 sc 6** is covered on `main`: 002's T035 to T038 bind `JdbcBulkDraftVersions` in production
+  and delete `NoBulkDraftVersions` (PR #39, merged as `c361563`). This feature's earlier label checks
+  use hearings with no draft (draft read stubbed empty), written while that was unmerged. US2 sc 6 is
+  asserted by 002's
   `OwnershipSearchJourneyIT` (002 T045): this feature's listener writes the ownership record from
   hearing's correlated draft-saved (T006) and the production search reads it.
 - Joint suites write rows as 004 and 006 write them, per 004's row contract (plan.md, Test approach);
@@ -79,7 +79,7 @@ sweep after deployment with no manual step (T006's backlog case).
   auto-configuration (004's pattern) and the observer must exist whatever the events setting; the
   envelope reads `_metadata.createdAt` for the lag. Green: 34 tests, 0 failed; `OutcomeEventsIT` 10
   tests, 0 failed with the default bean; Checkstyle and PMD clean (`c3e2ac4`)
-  Gate round 1 fix: the event name told to `messageReceived` is bounded (one of the six wire names,
+  Review round 1 fix: the event name told to `messageReceived` is bounded (one of the six wire names,
   else `other`, as 007's `bulk.events.received` tag expects). Red (`./gradlew test --tests
   '*EventIntakeTest'`): 6 tests, 1 failed, `ArgumentsAreDifferent` (the raw name was told) (`a0f9226`);
   green: 6 tests, 0 failed (`17eb1a2`); full build green, 1196 tests, 0 failed
@@ -106,7 +106,7 @@ sweep after deployment with no manual step (T006's backlog case).
   (same command, with `OutcomeEventsIT`): 29 tests, 0 failed. Full `./gradlew build
   -Dtest.noFailFast=true`: exit 0, 1195 tests, 0 failed; Checkstyle, PMD and the coverage gate passed
   (report: line 98.2%, branch 92.9%) (`9e68d70`)
-  Gate round 1 refactors, touching 004's `JdbcHearingRows` without changing its behaviour:
+  Review round 1 refactors, touching 004's `JdbcHearingRows` without changing its behaviour:
   `e63b072` moves the `read_targets` parse into `{main}/batch/ReadTargetsJson.java`, shared with
   `JdbcOutcomeTransactions` (the private `readTargets` keeps its null check and the parse is the same
   code); `2c424e9` moves `finalMove`'s two lock queries into `{main}/batch/BatchLocks.java`, used by
@@ -183,7 +183,7 @@ correlation id makes it DRAFT_SAVED and due now, and writes the ownership record
   `recordOwnership` and `upsertOwnership`): line 3649/3714, 98.2%; branch 1435/1546, 92.8%. The
   figures first quoted here (line 3601/3666, branch 1394/1501) came from a report written before
   T007's classes and were T005's (`06e1809`)
-  Gate round 1 pins (each passed on its first run, being existing behaviour; the `RulesNotBuilt` and
+  Review round 1 pins (each passed on its first run, being existing behaviour; the `RulesNotBuilt` and
   share-answer pins were shown to fail by turning the rule they pin into `NoChange`, 6 failed, then
   restored): `OutcomeRulesTest`
   `RulesNotBuilt` (a save's manage-results-failed and each of the four share answers stay
@@ -196,7 +196,7 @@ correlation id makes it DRAFT_SAVED and due now, and writes the ownership record
   4]`), then restored. The figures first quoted for `4d0f2fa` (1224 tests; line 3651/3714, branch
   1437/1546) had no build results left on disk to check them; they are superseded by round 2's run
   below.
-  Gate round 2: `SaveRules` split into one scenario a method, named `judge_<scenario>_should_<expectation>`
+  Review round 2: `SaveRules` split into one scenario a method, named `judge_<scenario>_should_<expectation>`
   (12 methods to 19, every assertion kept; `a_saves_late_draft_saved_after_the_row_moved_on_...` keeps
   the name T006's tick gives it) (`14894a5`). Pin: `OutcomeEventsIT`
   `a_draft_saved_for_a_recorded_save_with_no_version_read_should_be_counted_and_write_nothing` (a
@@ -210,14 +210,14 @@ correlation id makes it DRAFT_SAVED and due now, and writes the ownership record
   (docs only since `cd50122`; these are the results and report left in `build/`): exit 0, 1232 tests,
   0 failed; line 3661/3714, 98.6%; branch 1439/1546, 93.1% (one branch more than the run before, a
   branch reached only under some thread timings)
-  Gate round 3, decided 21 Dec 2026 (fail closed): the code-reviewer showed that an earlier attempt's
+  Review round 3, decided 21 Dec 2026 (fail closed): the code review showed that an earlier attempt's
   draft-saved, judged once the row is in a later attempt, recorded ownership at the row's current
   `version_read` + 1. Each attempt's read rewrites that column, so the record could name a draft
   saved since by a user and let it through search. Such a draft-saved now writes no record and
   changes no row: `ROW_FINAL`, `ROW_PARKED` or `ROW_MOVED_ON` as the row stands. data-model rule 9
   and FR-014 say so (`c9b13bb`). Red (`ad7fd76`): `OutcomeRulesTest` `SaveRules` attempt 1's save on
-  a row in attempt 2 that has moved on, that waits on attempt 2's save (qa's untested
-  correlation-id branch of `waitingOnSave`), that is final, or that is parked; `OutcomeEventsIT`
+  a row in attempt 2 that has moved on, that waits on attempt 2's save (the correlation-id branch of
+  `waitingOnSave` the test-coverage review found untested), that is final, or that is parked; `OutcomeEventsIT`
   `an_earlier_attempts_late_draft_saved_should_leave_the_later_attempts_save_waiting_and_record_no_ownership`.
   5 failed (each `RecordOwnership[…, versionWritten=4]` where `NoChange` was expected; the IT's
   ownership record not empty). The round-1 test
@@ -227,7 +227,7 @@ correlation id makes it DRAFT_SAVED and due now, and writes the ownership record
   -Dtest.noFailFast=true` exit 0, 1236 tests, 0 failed; Checkstyle, PMD and the coverage gate passed;
   line 3672/3725, 98.6%; branch 1446/1554, 93.1%. (A run before it hung in one context's Flyway
   connection to Postgres and was stopped; the rerun is the one quoted.)
-  Gate round 3 LOW, closed before T008 as a pin: `JdbcOutcomeTransactionsIT`
+  Review round 3 LOW, closed before T008 as a pin: `JdbcOutcomeTransactionsIT`
   `a_lost_attendance_confirmation_should_not_tell_the_observer_and_should_be_judged_again` (a
   `ConfirmAttendance` at a stale row version is LOST, the observer told nothing, the row and the
   event unchanged; judged again at the current version it is DONE and `confirmationApplied` is told
@@ -319,7 +319,7 @@ recorded; STE-42's waiting events carry on after deployment.
   (results and report left in `build/`): 186 result files, 1303 tests, 0 failed, 0 skipped; Checkstyle,
   PMD and the coverage gate passed; line 3765/3815, 98.7%; branch 1520/1618, 93.9% (the report holds
   `RejectionMapping` and `recordedRejection`)
-  Gate round 1, pins of existing behaviour (each passed on its first run and was shown to fail under a
+  Review round 1, pins of existing behaviour (each passed on its first run and was shown to fail under a
   mutation, then the code restored): `OutcomeRulesTest$Rejections`
   `judge_an_answer_not_recorded_on_a_row_at_its_attempts_share_under_another_command_should_be_moved_on`
   (a share rejection and an attendance not recorded as sent, the row at its attempt's share under
@@ -411,7 +411,7 @@ recorded; STE-42's waiting events carry on after deployment.
   `./gradlew jacocoTestReport` on the same commit (results and report left in `build/`): 188 result
   files, 1325 tests, 0 failed, 0 skipped; Checkstyle, PMD and the coverage gate passed; line
   3793/3839, 98.8%; branch 1537/1629, 94.4% (the report holds `recordedSuccess` and `lateSuccess`)
-  Gate round 1: tests added to pin behaviour already built, so no red run exists for them.
+  Review round 1: tests added to pin behaviour already built, so no red run exists for them.
   `OutcomeRulesTest$ShareSuccess`'s failure list now holds every final non-SUCCESS status of V3's check
   (CONFLICT, DRAFT_IN_PROGRESS and SLOTS_UNAVAILABLE added; NOT_TAKEN left out, a row not taken sends no
   share) (`d579a60`). To show it bites, a rule special-casing CONFLICT was tried and not committed: the
@@ -536,7 +536,7 @@ recorded; STE-42's waiting events carry on after deployment.
   (results and report left in `build/`): 190 result files, 1397 tests, 0 failed, 0 skipped; Checkstyle,
   PMD and the coverage gate passed; line 3882/3930, 98.8%; branch 1571/1666, 94.3% (the report holds
   `SharedReadOutcome` and `claimForRead`)
-  Gate round 1 (tests pinning behaviour already built, so green on their first run; no production
+  Review round 1 (tests pinning behaviour already built, so green on their first run; no production
   change): `JdbcOutcomeTransactionsIT` (+2): a SHARED_ELSEWHERE judged on a stale `row_version` is LOST
   with nothing written (no `shared_by` or `shared_at`, the slot still held, the batch not rolled up, the
   observer not told) and the event still RECEIVED with its token; a judgement asking for another read
@@ -802,7 +802,7 @@ recorded; STE-42's waiting events carry on after deployment.
   `2f09c9a` (`./gradlew build -Dtest.noFailFast=true`): exit 0; Checkstyle, PMD and the coverage gate
   green; then `./gradlew jacocoTestReport` on the same commit: 199 result files, 1436 tests, 0 failed,
   0 skipped; line 99.02% (3923 of 3962), branch 94.80% (1585 of 1672)
-  Gate round 1 (test-only, no production change): the journey waits for the expected count of kept
+  Review round 1 (test-only, no production change): the journey waits for the expected count of kept
   events, every one APPLIED, before its next poll (`6d06161`; before, an empty inbox passed the wait,
   racing delivery); every CP call of the journey, reads included, carries the submitter's `CJSCPPUID`
   (`f435003`); the share's two successes are judged as an unordered pair, since their receipts can
@@ -877,7 +877,7 @@ recorded; STE-42's waiting events carry on after deployment.
   As written: `events/package-info.java` describes the whole rule order as built, the logging and the
   observer, with `RULE_NOT_BUILT` historic; `OutcomeRules`' class javadoc says every rule and table row
   is built; `events/persistence/package-info.java` names `OutcomeLogLine`. plan.md gains "As built":
-  the ownership decision (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026); an earlier attempt's late draft-saved recording no ownership
+  the ownership decision (TA decision: decided 19 Dec 2026, confirmed 22 Dec 2026); an earlier attempt's late draft-saved recording no ownership
   (fail closed, 21 Dec 2026); a late success clearing `shared_by` and `shared_at` (21 Dec 2026);
   `OutcomeRollup`; the observer default and `OTHER_EVENT`; the read claim in its own short transaction
   after judging (a deviation from the plan's wording); the receipt in its own transaction; the
@@ -892,7 +892,7 @@ recorded; STE-42's waiting events carry on after deployment.
   connection and was stopped, the rerun): exit 0; Checkstyle, PMD and the coverage gate green; then
   `./gradlew jacocoTestReport` on the same commit: 200 result files, 1440 tests, 0 failed, 0 skipped;
   line 98.97% (4041 of 4083), branch 94.33% (1631 of 1729)
-  Gate round 1 remediation (T022 to T024): `RejectionMappingTest$MappedPair` pins
+  Review round 1 remediation (T022 to T024): `RejectionMappingTest$MappedPair` pins
   `isMappedPair` (every mapped pair, STATE 207 on a share only, a type or code not storable, any event
   other than manage-results-failed) and `OutcomeEventsIT$Logging` adds a save's STATE 207, logged as
   UNRECOGNISED_HEARING_ERROR with no `hearingErrorType` or `hearingErrorCode` (`67ce012`; pins of
@@ -913,7 +913,7 @@ recorded; STE-42's waiting events carry on after deployment.
   (`./gradlew build -Dtest.noFailFast=true`): exit 0; then `./gradlew jacocoTestReport` on the same
   commit: 202 result files, 1474 tests, 0 failed, 0 skipped; line 99.17% (4052 of 4086), branch
   94.97% (1644 of 1731)
-  Gate round 2 remediation (T022 to T024): `JdbcOutcomeTransactionsIT` pins the Java copy of the
+  Review round 2 remediation (T022 to T024): `JdbcOutcomeTransactionsIT` pins the Java copy of the
   confirmations' CASE (a save and an attendance confirmed on an UNCONFIRMED row log `fromStatus`
   UNCONFIRMED and `toStatus` IN_PROGRESS, equal to the stored status) and the waiting, ownership,
   late-success and shared-elsewhere lines' level, message and statuses against the stored row
@@ -924,12 +924,12 @@ recorded; STE-42's waiting events carry on after deployment.
   (`./gradlew build -Dtest.noFailFast=true`): exit 0; Checkstyle, PMD and the coverage gate green;
   then `./gradlew jacocoTestReport` on the same commit: 202 result files, 1479 tests, 0 failed,
   0 skipped; line 99.17% (4052 of 4086), branch 94.97% (1644 of 1731)
-- [x] T025 Final phase gate over T002 to T024 and a full `./gradlew build`; push
+- [x] T025 Final phase review over T002 to T024 and a full `./gradlew build`; push
   `dev/005-outcomes`; open the PR into `main`
   As done: every phase (T001 to T005, T006 and T007, T008 and T009, T010 and T011, T012 and T013,
-  T014, T015 to T018, T019 to T021, T022 to T024) passed its own gate (code-reviewer PASS, qa PASS,
-  spec-validator COMPLIANT), and the commits made between gates (`ad7fd76`, `b3cb99c`, `c9b13bb`,
-  `830ba29`, `1a4b01c`, `085f8d1`, `b9d1eff`) were reviewed in the next gate's range. No separate
+  T014, T015 to T018, T019 to T021, T022 to T024) passed its own review (code review, test coverage and spec
+  compliance all passed), and the commits made between reviews (`ad7fd76`, `b3cb99c`, `c9b13bb`,
+  `830ba29`, `1a4b01c`, `085f8d1`, `b9d1eff`) were reviewed in the next review's range. No separate
   review over the whole range was run. Full `./gradlew clean build jacocoTestReport
   -Dtest.noFailFast=true` on `ee9b0f7` (the code of this commit): exit 0, 1479 tests, 0 failed, 0
   skipped; Checkstyle, PMD and the coverage gate passed; line 4052/4086, 99.2%; branch 1644/1731,
@@ -945,7 +945,7 @@ recorded; STE-42's waiting events carry on after deployment.
   `JdbcKeptEventStore`'s failure count) rewritten without it (`72903da`). Full `./gradlew clean build
   jacocoTestReport -Dtest.noFailFast=true` on `72903da`: exit 0, 1479 tests, 0 failed, 0 skipped;
   line 4051/4085, 99.2%; branch 1642/1729, 95.0%.
-  PR review, rule 9 (21 Dec 2026): gate round 3's "an earlier attempt's late draft-saved records no
+  PR review, rule 9 (21 Dec 2026): review round 3's "an earlier attempt's late draft-saved records no
   ownership" rested on a later attempt's read rewriting `version_read`. None does: a resume restarts
   at the step where the row stopped, and a save never confirmed is resent by stepping back to READ in a
   new attempt that keeps `version_read` and `read_targets` (006, decided 21 Dec 2026). So
@@ -1110,7 +1110,7 @@ recorded; STE-42's waiting events carry on after deployment.
   0 skipped; line 4193/4231; branch 1722/1821. `OutcomeResilienceIT`, `OutcomeEventsIT`,
   `OutcomeConcurrencyIT` and `SharedReadIT` run three times: 105 tests each run, 0 failed.
 
-- [X] T025 follow-up: final PR review fixes (21 Dec 2026, decided by Sachin). (1) The sweep has its own scheduler
+- [X] T025 follow-up: final PR review fixes (21 Dec 2026, dev team decision). (1) The sweep has its own scheduler
   (`5cebe68`): with virtual threads on, Boot's `SimpleAsyncTaskScheduler` runs every fixed-delay
   `@Scheduled` task on its one scheduler thread in turn (checked against Spring Framework 7.1.0 and Boot
   4.1.2), so a sweep in its STATE "207" reads held back 004's pipeline poller. `ScheduledSweep` now names
@@ -1149,7 +1149,7 @@ recorded; STE-42's waiting events carry on after deployment.
   `./gradlew clean build jacocoTestReport -Dtest.noFailFast=true`: exit 0, 1558 tests, 0 failed, 0
   skipped; line 4242/4278; branch 1739/1837.
 
-- [X] T026 A SUCCESS records who shared the hearing and when (Sachin, technical decision, 22 Dec 2026; supersedes the 21 Dec 2026
+- [X] T026 A SUCCESS records who shared the hearing and when (dev team decision, 22 Dec 2026; supersedes the 21 Dec 2026
   rule, recorded in T011, that a late success clears `shared_by` and `shared_at`). A share success,
   in time (`Settle(SUCCESS)`) or late (`LateSuccess`), writes `shared_by` = the batch's `created_by`
   and `shared_at` = the kept event's `received_at` (read by a subquery on the inbox row in the row's
@@ -1191,7 +1191,7 @@ recorded; STE-42's waiting events carry on after deployment.
   with `IllegalArgumentException` (javadocs of `FinalOutcome`, `HearingRows.finish` and
   `ReadDecision.Settled` updated): 271 tests across the touched classes, 0 failed.
   Full `./gradlew build`: exit 0, 1581 tests, 0 failed, 0 skipped.
-  Read-path SUCCESS settled (Sachin, technical decision, 22 Dec 2026; plan.md's entry). On both read
+  Read-path SUCCESS settled (dev team decision, 22 Dec 2026; plan.md's entry). On both read
   paths `shared_by` is the batch's `created_by` (from the row's batch in the row's one compare-and-set,
   never a line's sharer, never empty) and `shared_at` the start (Europe/London) of the latest shared
   date of this batch's own shared target lines; SHARED_ELSEWHERE unchanged. The own-line sharer is
@@ -1228,6 +1228,6 @@ recorded; STE-42's waiting events carry on after deployment.
 ## Implementation strategy
 
 One sole committer in the worktree, task by task in this order, each phase closed by
-`.claude/workflows/phase-gate.js` (code-reviewer, qa, spec-validator) until every verdict passes.
+the repository's phase review (code review, QA and spec compliance) until every verdict passes.
 MVP: Phases 2 and 3 (the save confirmation and the ownership record), which unblock the six STE-42
 rows and 002's ownership reader.

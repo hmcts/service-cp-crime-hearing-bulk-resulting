@@ -37,7 +37,7 @@ public final class SharedDayRule {
 
         /**
          * The day a SUCCESS records as shared: the latest shared date of this batch's own shared target
-         * lines, not another sharer's later line (Sachin, technical decision, 22 Dec 2026). Who shared it is
+         * lines, not another sharer's later line (dev team decision, 22 Dec 2026). Who shared it is
          * always the batch's submitter, never a line's sharer, so the rule names no sharer for SUCCESS.
          *
          * @return the shared date

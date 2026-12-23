@@ -154,7 +154,7 @@ connect or read failure, or 408, 429, 503 or 504 still received after the retrie
 `DEPENDENCY_UNAVAILABLE` (the dependency did not answer in time or was not available); 500 or 502
 after the retries, any other status, or an unreadable body → 502 `DEPENDENCY_FAILED`. This is how
 the service reads Principle IV's "a connect failure or a timeout → 503"; the shared mapping is not
-changed here. The reviewer files that still map every dependency error to 502 or 503 are aligned to
+changed here. The review guidance that still maps every dependency error to 502 or 503 are aligned to
 this table before implementation (Documents).
 
 **Listing** (FR-011). One range search per type searched, results merged by hearing id. For any
@@ -207,7 +207,7 @@ index) is unchanged.
 version recorded in `bulk_draft_owner` is bulk's, the same rule 004's and 006's draft reads apply.
 The rule is only as sound as the evidence behind each write.
 
-Decided (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026; FR-028, shared with 004 and 006, stated identically in their plans): the
+Decided (TA decision: decided 19 Dec 2026, confirmed 22 Dec 2026; FR-028, shared with 004 and 006, stated identically in their plans): the
 evidence a resumed attempt's ownership and 006's give-up and give-up-check need before recording a
 version, and before resuming from that draft, is evidence of the specific save bulk sent, that is
 hearing's correlated draft-saved applied by 005. Without it no ownership is recorded and nothing is
@@ -227,7 +227,7 @@ the hearing and any other version hides it.
 **Activation of the ownership reader.** Phase 7a builds and tests `JdbcBulkDraftVersions` once V3
 is on `main`. Phase 7b binds it in production. Owner: the delivery team, in 002's activation task.
 The condition first planned was V3 and 005's draft-saved writer on `main`, 004 and 006 built on the
-decided evidence and their writer tests passing. A narrower condition replaced it (user decision,
+decided evidence and their writer tests passing. A narrower condition replaced it (dev team decision,
 23 Dec 2026), knowingly relaxing that one: the reader is safe once every writer
 of `bulk_draft_owner` is on the decided evidence, and 005 is the only writer. The code bears this
 out: the only INSERT into `bulk_draft_owner` is 005's `JdbcOutcomeTransactions.upsertOwnership`,
@@ -342,14 +342,14 @@ the label; 4 User Story 3; 5 User Story 2 on `NoBulkDraftVersions`; 6 User Story
 
 **Documents.** To clear before implementation starts (the constitution's sync report lists them):
 `README.md` "How the search works" (still describes the placement check);
-the repository's phase-gate review workflow (two review prompts still ask for court-boundary checks);
-the review roles that still map every dependency error to 502 or 503
+the repository's review guidance where it still asks for court-boundary checks;
+the review guidance that still maps every dependency error to 502 or 503
 (aligned to the status mapping above; done with constitution 1.1.6, whose Principle IV names 408,
 429, 503 and 504 received after the retries as 503 with a connect failure or a timeout, and 500,
 502 and every other error status as 502, the mapping 001's code, this plan and 003's plan apply).
 On landing: repository `CLAUDE.md` feature summary,
-`README.md` date window and business type wording, and the review roles' quick-reference lines
-that still state `main`'s date window, fixed business types or `searchWindowDays`. The
+`README.md` date window and business type wording, and the repository's review guidance where it
+still states `main`'s date window, fixed business types or `searchWindowDays`. The
 committed WireMock stubs move to the contract's example OU code `B99ZZ99` when this feature edits
 them.
 
@@ -460,5 +460,5 @@ and `batch`.
 | Deviation | Why | Simpler alternative rejected |
 |---|---|---|
 | This feature ships no migration; its ownership adapter and two acceptance scenarios land in phase 7a, after 004's V3, as spec FR-023 states | One owner for `bulk_draft_owner` and the VALIDATION_FAILED widening, created before their first writer; the pre-assigned Flyway versions stand | A V2 here: renumbers 003 to 006 and splits one table's definition across features |
-| `NoBulkDraftVersions` bound until phase 7b (Principle X) | The table does not exist yet, and once it does, the evidence 004's resume and 006's give-up writes need was open until decided (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026); finding no record errs towards hiding. Retired at 7b | Waiting for V3 to ship any of 002: blocks the date, label and order changes on an unrelated slice. Binding the reader at V3: lists hearings whose draft a clerk saved |
+| `NoBulkDraftVersions` bound until phase 7b (Principle X) | The table does not exist yet, and once it does, the evidence 004's resume and 006's give-up writes need was open until decided (TA decision: decided 19 Dec 2026, confirmed 22 Dec 2026); finding no record errs towards hiding. Retired at 7b | Waiting for V3 to ship any of 002: blocks the date, label and order changes on an unrelated slice. Binding the reader at V3: lists hearings whose draft a clerk saved |
 | `FixedBulkBusinessTypes` bound until User Story 5 (Principle X) | Reference data's flag is not yet in any environment; the fixed set is `main`'s behaviour | Building User Story 5 first: blocks the slice on another team's change |

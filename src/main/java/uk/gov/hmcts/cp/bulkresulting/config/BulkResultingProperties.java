@@ -46,7 +46,7 @@ public record BulkResultingProperties(@Valid @NotNull Cp cp, @Valid @NotNull Sea
 
     /**
      * The batch reads' transaction bounds, {@code bulkresulting.submit.reads.*}: the batch, its rows and the
-     * batches at a court, the replay read and the read back after an uncertain commit (user decision,
+     * batches at a court, the replay read and the read back after an uncertain commit (dev team decision,
      * 22 Dec 2026).
      *
      * @param statementTimeout PostgreSQL {@code statement_timeout}

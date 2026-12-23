@@ -25,7 +25,7 @@ by any writer, frees the slot (`bulk_id`, `hearing_id`, `taken_at` NULL, matched
 | Resume | 006 (FR-017) | IN_PROGRESS from UNCONFIRMED | ATTENDANCE_SENT with no defendant awaited when any defendant is confirmed, else DRAFT_SAVED; defendant, marker, `attempts`, `step_started_at` cleared; confirmed set, `version_read`, `read_targets` kept (the draft is not read again) | `attempt` + 1; id NULL; `share_correlation_ids` kept | now | none | taken if free |
 | Save resend | 006 (FR-017a) | IN_PROGRESS from UNCONFIRMED, from DRAFT_SENT | READ; defendant, marker, `attempts`, `step_started_at` cleared; `version_read`, `read_targets` kept (not read again) | `attempt` + 1; id NULL; `share_correlation_ids` kept | now | none | taken if free |
 | Final | 004, 005, 006 | new status | unchanged | unchanged; `share_correlation_ids` never cleared | NULL | cleared | released; `inflight_slot` NULL |
-| Late share success | 005 (FR-016), for an id in `share_correlation_ids` | SUCCESS from any status, final included | unchanged; failure code and detail cleared; `shared_by` = the batch's `created_by`, `shared_at` = the kept event's `received_at` (Sachin, technical decision, 22 Dec 2026) | unchanged | NULL | cleared | released if held, `inflight_slot` NULL (only a PENDING or IN_PROGRESS row can hold one, V3's slot check) |
+| Late share success | 005 (FR-016), for an id in `share_correlation_ids` | SUCCESS from any status, final included | unchanged; failure code and detail cleared; `shared_by` = the batch's `created_by`, `shared_at` = the kept event's `received_at` (dev team decision, 22 Dec 2026) | unchanged | NULL | cleared | released if held, `inflight_slot` NULL (only a PENDING or IN_PROGRESS row can hold one, V3's slot check) |
 
 Accepted and uncertain write the same row change; they differ in the run's log line
 (`result=accepted|uncertain`). An outcome that arrives before 004's (b) commit is kept by 005
@@ -153,8 +153,9 @@ move made from inside `decide`. 006 does not delete 004's defaults; they step as
 ## Lock order
 
 batch row → slot → hearing row → `bulk_draft_owner`, for every transaction that waits; 005 and 006
-follow it. 004's claim takes row, batch (`FOR SHARE`) and slot locks with `SKIP LOCKED` only, so it
-never waits for them (007's first-start write at the `claimed` call upgrades the batch lock with
+follow it. 004's claim takes row, batch (`FOR SHARE`) and slot locks with `SKIP LOCKED` only, in this
+order: due rows already holding a slot, then free slots at or below the instance's cap, then only as
+many waiting rows as slots it locked (plan.md, Claim transaction), so it never waits for them (007's first-start write at the `claimed` call upgrades the batch lock with
 `NOWAIT`, last, and is skipped if the lock is busy); the one lock it may wait for is the draft-ownership record of a resumed
 attempt, which is last in the order. The permission sweep locks its batch `FOR UPDATE` first, so no
 claim of that batch commits a slot while it runs, and validates the initiating worker's claim, row

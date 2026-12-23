@@ -33,7 +33,7 @@ call, below. The REST contract is unchanged: no endpoint or field is added (api 
   of those offences is partly shared and settles nothing (004's shared-day rule).
 - **SUCCESS**: `shared_by` = the batch's `created_by` (the submitter), never the
   `delegatedPowers.userId` a line names; `shared_at` = the latest `sharedDate` of this batch's shared
-  lines (start of day, Europe/London), not a later one of another sharer's (Sachin, technical decision, 22 Dec 2026).
+  lines (start of day, Europe/London), not a later one of another sharer's (dev team decision, 22 Dec 2026).
 - **SHARED_ELSEWHERE**: `shared_by` = the first shared line's `delegatedPowers.userId`, `shared_at` = the
   latest `sharedDate` (start of day, Europe/London), each where hearing gives it. The user id is kept on
   the row for support and never logged.

@@ -93,7 +93,7 @@ A refusal decided before the service is entered (the body reader, Bean Validatio
 percent-encoding decoded, repeated slashes merged). It is reported once, as `INVALID_REQUEST` with no
 court, date or reference, the requested count (0 when the body could not be read, or when the refusal
 does not expose the bound body; unknown, logged `requested=unknown`, for a `badParameter` refusal,
-which comes before any body is bound: user decision, 22 Dec 2026), no calls and zero elapsed time. A refusal from `checkRequest` (empty lists, a
+which comes before any body is bound: dev team decision, 22 Dec 2026), no calls and zero elapsed time. A refusal from `checkRequest` (empty lists, a
 repeated id) is reported by the submit itself, never again by the handler.
 
 ### Fingerprint and replay (FR-003)
@@ -161,7 +161,7 @@ unreadable body or a missing or blank field → 502 `DEPENDENCY_FAILED`. Never 4
 - **Next-hearing check, every mode, decided first**: a line whose sent `shortCode`, or whose
   definition's `shortCode`, is `AECB`, `NEXH`, `NHMC` or `NHCCS` (case ignored) →
   400 `AECB_NOT_SUPPORTED`, one `NEXT_HEARING_RESULT` problem per such line and no other problem.
-  Amendment (review of PR #37, user decision, 22 Dec 2026; order corrected at the second review):
+  Amendment (review of PR #37, dev team decision, 22 Dec 2026; order corrected at the second review):
   read 1 is made first, in every mode. When it answers, the check is decided with read 1's
   definitions and lists every line whose sent short code, or whose definition on the date, is a
   next-hearing result (FR-017). Only when read 1 fails are the sent short codes judged alone: a
@@ -197,7 +197,7 @@ unreadable body or a missing or blank field → 502 `DEPENDENCY_FAILED`. Never 4
     `promptRef` (the first of that code when none has it), and a part repeats only when a prompt
     resolves to a part already sent (its code and `promptRef` sent again, or a reference no part has
     falling back to a part already sent).
-    Amendment (gate round 2 on T024 to T026, the hearing UI's one-of patch): when a one-of's first
+    Amendment (review round 2 on T024 to T026, the hearing UI's one-of patch): when a one-of's first
     two children share a `promptRef`, the hearing UI renames every child with its 1-based index
     (`ref1`, `ref2`, …) and sends those names; the submit's notepad parse renames them the same way,
     so the `promptRef` a child must carry is the renamed one. A hidden one-of is typed `HIDDEN` by
@@ -223,7 +223,7 @@ unreadable body or a missing or blank field → 502 `DEPENDENCY_FAILED`. Never 4
     Amendment (T026, the BWTD courtroom capture): a prompt choice's type is its `componentType` when
     reference data sends one, else its `type`, as the hearing UI types it (and as 004's draft does);
     reference data sends the courtroom as `type: INT` with `componentType: HCROOM`, judged as `HCROOM`.
-    Amendment (review of PR #37, user decision, 22 Dec 2026; T026 carried note 1): a one-of's chosen
+    Amendment (review of PR #37, dev team decision, 22 Dec 2026; T026 carried note 1): a one-of's chosen
     child is judged by its own type (its `componentType` when sent, else its `type`), bounds,
     `fixedList`, `multipleAllowed`, `futureDate`, `durationSequence` and duration units, as the
     notepad answer gives them for that child; a prompt of a hidden choice, a name-and-address part or
@@ -238,7 +238,7 @@ unreadable body or a missing or blank field → 502 `DEPENDENCY_FAILED`. Never 4
       parent's `childResultDefinitions` (`code`, `ruleType`). No line's definition is
       `excludedFromResults`: not by read 1's definition on the date (judged whether or not the line's
       notepad definition is its own), not by its own notepad definition, not by its parent's entry
-      for it (user decision, 22 Dec 2026). Reference data's `childResultCodes` is not read: a `oneOf`
+      for it (dev team decision, 22 Dec 2026). Reference data's `childResultCodes` is not read: a `oneOf`
       or `atleastOneOf` rule is met only by a listed child's own `code`, and the CRA-435 patch's rules
       carry none.
     - Child requirements, grouped by level: the hearing UI checks a line's child requirements
@@ -392,11 +392,11 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
   throws `BatchDataCorruptedException` and both reads answer 503 `BATCH_DATA_CORRUPTED`, detail "The
   stored batch is corrupted and cannot be read: <reason>. Contact support with batch reference
   <reference>" (`COALESCE(batch_ref, bulk_id)`, so a withheld `bulkId` is never shown), and an ERROR
-  line names the same reference and the column, never a stored value (user decision, 22 Dec 2026).
+  line names the same reference and the column, never a stored value (dev team decision, 22 Dec 2026).
   `DEPENDENCY_UNAVAILABLE` stays for a store that cannot be read or times out.
 - Decision: the corrupted-batch detail's reference is the batch's `batch_ref`, or its `bulkId` when
   no `batch_ref` was generated, as the caller's own key: a `bulkId` with no `batch_ref` is not
-  withheld (FR-033a), so it is the one reference support and the caller share (user decision, 22 Dec
+  withheld (FR-033a), so it is the one reference support and the caller share (dev team decision, 22 Dec
   2026).
 - `GET /batches?court&days`: batches with `court_centre_id = court` and `created_at >= now() -
   days × 24 h` (database clock), newest first, then `bulk_id`; `days` default 30, 1 to 90. A
@@ -407,10 +407,10 @@ share" (V1 already excludes them; 001's queries filter by in-flight status).
   uncertain commit's read back is bounded at the start of its read-only transaction with
   `statement_timeout` and `idle_in_transaction_session_timeout`, 5 s each
   (`bulkresulting.submit.reads.statement-timeout` and `idle-timeout`), as the take is bounded; a read
-  past a bound answers 503 `DEPENDENCY_UNAVAILABLE` (user decision, 22 Dec 2026).
+  past a bound answers 503 `DEPENDENCY_UNAVAILABLE` (dev team decision, 22 Dec 2026).
 - `resultShortCodes` gives one entry per stored line, in order; a line with no `shortCode` string
   (absent, null, not a string, or the line not an object), which the submit never stores, makes the
-  batch corrupted (above), not a line left out and never a 500 (user decision, 22 Dec 2026; replaces
+  batch corrupted (above), not a line left out and never a 500 (dev team decision, 22 Dec 2026; replaces
   the earlier decision to leave the line out).
 
 ### Authorisation (FR-031, FR-031a, FR-036, FR-036a, FR-037)
@@ -489,7 +489,7 @@ once per submit, accepted or refused, after the answer is decided and before it 
 never changing it. `SubmitSummary` carries: outcome (`accepted` or the problem code), court centre
 id and hearing date where they were checked, the reference once decided (`bulkId`, or `batch_ref`
 when withheld), requested (unknown, written `requested=unknown`, for a request-step refusal made
-before any body was bound: user decision, 22 Dec 2026), taken and not-taken counts, calls per
+before any body was bound: dev team decision, 22 Dec 2026), taken and not-taken counts, calls per
 dependency and elapsed time.
 `StoredBatchSubmissionService` writes no summary line itself: the default bean `LoggingSubmitObserver`
 (in `telemetry`, wired `@ConditionalOnMissingBean` in `SubmitDefaultsAutoConfiguration`) writes the
@@ -498,7 +498,7 @@ so there is never a second line. Never logged: the submitter's id, the clerk's n
 a body, a defendant field. An observer must not throw; should one throw on a refusal, its failure is
 attached to the refusal, which is passed on unchanged; should one throw after an accepted take or on a
 request-step refusal, it is caught and logged at WARN naming its exception class only, and the stored
-202 (or the refusal) is answered unchanged (user decision, 22 Dec 2026; the contract's resend guidance
+202 (or the refusal) is answered unchanged (dev team decision, 22 Dec 2026; the contract's resend guidance
 covers 503 only). A replay, and a `BULK_ID_REUSED` found before any hearing read, read no hearing, so their
 summaries carry no court or date. A replay of the same submitter's same content carries the
 reference its take decided (the `batch_ref` kept with the batch, else the `bulkId`). A
@@ -520,7 +520,7 @@ handler maps a failure to it.
 ### Spec NEEDS CLARIFICATION and assumptions, as built
 
 - Decisions taken by the task list (tasks.md header), as built:
-  - Reference data, no new client class (user decision, 21 Dec 2026): the organisation unit read
+  - Reference data, no new client class (dev team decision, 21 Dec 2026): the organisation unit read
     (consumed read 2) and the result definitions by ids read (consumed read 6) are methods on the
     existing `cp/ReferenceDataClient`; the notepad read (consumed read 7) is the existing
     `cp/NotepadDefinitionsClient`'s parse, extended with 003's fields and sent through `CpHttpClient`
@@ -537,20 +537,20 @@ handler maps a failure to it.
     `BWTD-HCROOM` capture takes BWTD's); it was cross-checked against STE-42 the same day: every read 1
     field the checks read agrees (T038 lists the differences no check reads).
 
-- FR-016, template check mode per environment: decided (user decision, 22 Dec 2026): `enforce`
+- FR-016, template check mode per environment: decided (dev team decision, 22 Dec 2026): `enforce`
   everywhere (the code default); an environment that meets a false refusal may set `log-only` through
   `BULK_TEMPLATE_VALIDATION_MODE` (property `bulkresulting.template-validation.mode`) in its deployment
   configuration, without a code change.
-- Batch reads' bounds: 5 s `statement_timeout` and idle-in-transaction bound, configurable (user
+- Batch reads' bounds: 5 s `statement_timeout` and idle-in-transaction bound, configurable (dev team
   decision, 22 Dec 2026). The 5 s statement limit also applies to the replay read and the uncertain
-  commit's read back, and is kept there (user decision, 22 Dec 2026).
+  commit's read back, and is kept there (dev team decision, 22 Dec 2026).
 - An observer that throws after an accepted take: the stored 202 is answered and the failure logged
-  at WARN naming its exception class only; kept (user decision, 22 Dec 2026).
+  at WARN naming its exception class only; kept (dev team decision, 22 Dec 2026).
 - A `POST /batches` parameter-level refusal (`badParameter`, before any body is bound) is reported
-  with its requested count unknown and logged `requested=unknown`; built (user decision,
+  with its requested count unknown and logged `requested=unknown`; built (dev team decision,
   22 Dec 2026).
 - A stored batch holding data the contract does not define, a template line with no short code
-  included, answers 503 `BATCH_DATA_CORRUPTED` on both batch reads (user decision, 22 Dec 2026;
+  included, answers 503 `BATCH_DATA_CORRUPTED` on both batch reads (dev team decision, 22 Dec 2026;
   replaces leaving the line out of `resultShortCodes`).
 - FR-005, hearing dates: no range check (business-confirmed, 8 Dec 2026); any past or future date
   is accepted, as in 002's search. `RequestChecks` reads no clock and `HEARING_DATE_OUT_OF_RANGE` is
@@ -701,7 +701,7 @@ variant and, for each refusal, that no batch, row or template was stored.
 | Fixtures after V2 | The batch-store seed helpers of 001's and 002's suites (`HearingSearchIT`, `SearchLabelIT`, `BatchStateRepositoryIT` and the others that insert into `bulk_resulting`) and 002's quickstart seed write `hearing_date` (equal to `hearing_day`) and `template_validation_mode`, in the same task as V2, so those suites stay green once V2 is on `main` | Testcontainers, IT |
 | FR-035, SC-006 | `ProblemDetailsHandlerTest` and every IT: each refusal's body validated against its 0.4.0 variant; the 0.4.0 `SubmitRequestProblem` codes pinned, with no `HEARING_DATE_OUT_OF_RANGE` (T058, T075) | unit, IT |
 | No RESERVING | `MigrationV2IT` and `BatchSubmitIT`: no RESERVING value, `reserve_until` or REFUSED row written by any suite | IT |
-| SC-001 | `SubmitTimingIT`: 100 hearings with WireMock fixed delays (hearing and notepad reads 100 ms, other reads 20 ms, parallelism 10, so reading hearings one at a time would take 10 s or more); asserts the call counts (one listing call per type, one result definition call, one notepad call per short code), at most 10 hearing and notepad reads in flight, and that `POST /batches` alone answers in under 5 s (`MAX_SUBMIT_MILLIS`, calibrated to the GitHub ubuntu runner: PR #37 CI run 51110066170, 1.5 s, user decision, 22 Dec 2026; revisit from the CI value after the push). After #37 is deployed to STE-42, an informational p95 run: about 20 submits of the same 100 hearings; all but the first are answered 409 `NO_HEARINGS_TAKEN` after the full read path, so they time the reads and checks, not the take (T057). The real SC-001 test (95% of valid 100-hearing submits under 10 s) is done in the NFT environment | IT, STE-42 (informational), NFT |
+| SC-001 | `SubmitTimingIT`: 100 hearings with WireMock fixed delays (hearing and notepad reads 100 ms, other reads 20 ms, parallelism 10, so reading hearings one at a time would take 10 s or more); asserts the call counts (one listing call per type, one result definition call, one notepad call per short code), at most 10 hearing and notepad reads in flight, and that `POST /batches` alone answers in under 5 s (`MAX_SUBMIT_MILLIS`, calibrated to the GitHub ubuntu runner: PR #37 CI run 51110066170, 1.5 s, dev team decision, 22 Dec 2026; revisit from the CI value after the push). After #37 is deployed to STE-42, an informational p95 run: about 20 submits of the same 100 hearings; all but the first are answered 409 `NO_HEARINGS_TAKEN` after the full read path, so they time the reads and checks, not the take (T057). The real SC-001 test (95% of valid 100-hearing submits under 10 s) is done in the NFT environment | IT, STE-42 (informational), NFT |
 
 **Seams for the red run**, landed with the first test task of each story so each test compiles and
 fails on an assertion: the ports (`SubmitterProfiles`, `CourtCentres`, `Hearings`, `BulkListings`,
