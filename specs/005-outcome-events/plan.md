@@ -201,7 +201,7 @@ taken:
 - **"Shared by" and "shared at" for a share success.** The success names no sharer and no time bulk
   keeps: `shared_by` is the batch's `created_by` (bulk shares as the submitter) and `shared_at` the
   kept event's `received_at`. The envelope's `_metadata.createdAt` is read for the lag only and not
-  stored, so keeping it would need a migration (user decision, 22 Dec 2026).
+  stored, so keeping it would need a migration (dev team decision, 22 Dec 2026).
 - **An answer whose command 004 rolled back as not sent.** APPLIED with no change
   (`COMMAND_NOT_SENT`); the re-sent command draws its own answer.
 - **An unrecognised rejection with an unusual type or code.** Any type and code that are non-empty
@@ -393,7 +393,7 @@ defendant 2 leaves the row unchanged. The same run with 006's own job is 006's j
 Decisions taken while building, and where the build differs from the wording above. Each is in
 tasks.md against the task that made it.
 
-- **Draft ownership** (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026). Recorded only once hearing's draft-saved confirms bulk's
+- **Draft ownership** (TA decision: decided 19 Dec 2026, confirmed 22 Dec 2026). Recorded only once hearing's draft-saved confirms bulk's
   own save (rule 9). This feature is the only writer of `bulk_draft_owner`; 004's resume claim and
   006 read it. A save applied whose draft-saved never arrives records nothing: the row goes
   UNCONFIRMED (006) and stays hidden from bulk search while its draft is unrecorded (fail closed). No
@@ -412,7 +412,7 @@ tasks.md against the task that made it.
 - **A late success clears `shared_by` and `shared_at`** (decided 21 Dec 2026; superseded on 22 Dec
   2026, next entry). A late success on a SHARED_ELSEWHERE row makes it SUCCESS with no sharer and no
   shared time (data-model's row updated).
-- **A SUCCESS records who shared the hearing and when** (user decision, 22 Dec 2026, superseding the 21 Dec 2026
+- **A SUCCESS records who shared the hearing and when** (dev team decision, 22 Dec 2026, superseding the 21 Dec 2026
   rule above). A share success, in time or late,
   writes the batch's `created_by` and the kept event's `received_at`; a late success over
   SHARED_ELSEWHERE replaces that row's sharer and time rather than clearing them. A SUCCESS from a
@@ -420,7 +420,7 @@ tasks.md against the task that made it.
   backfilled. A late success over SHARED_ELSEWHERE
   replaces the other sharer with the submitter, keeping no record of the earlier one. data-model's row
   and outcome tables say so.
-- **A SUCCESS from a read records the submitter and this batch's own shared day** (user decision, 22 Dec 2026; settles
+- **A SUCCESS from a read records the submitter and this batch's own shared day** (dev team decision, 22 Dec 2026; settles
   the two points the entry above left open). On both read paths (STATE "207" through
   `SharedReadOutcome`, and 004's read step through `ReadDecision.Succeeded` and
   `HearingRows.finishSuccess`) `shared_by` is the batch's `created_by`, as for a share success: never

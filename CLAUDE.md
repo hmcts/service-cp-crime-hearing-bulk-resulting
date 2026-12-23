@@ -110,6 +110,15 @@ link; those links are the only hostnames allowed. Never cite a local file or pri
 this repo. Environment-specific values are environment-variable placeholders (for example
 `CP_BASE_URL`). Test fixtures are synthetic.
 
+People are never named in committed files. Credit a decision by role: high-level architecture
+(service boundaries, the choice of mechanism, such as acting as the submitter through hearing
+commands, the draft-ownership model and its writer, the batch store as source of truth, the
+in-flight cap and slots, reconcile on one instance, contract and API versioning) as `TA decision,
+<date>`; a detailed technical decision (timeouts, defaults, retries, wording, test approach,
+specific limits) as `dev team decision, <date>`; a business decision of the product owner
+(retention, scope, what users see) as `PO decision, <date>`; analysis from the business analyst
+as `BA`. Never write `user decision`.
+
 ## Deployment
 - **CI/CD**: GitHub Actions → **ADO Pipeline 460** → ACR → deployed with the shared
   **`springboot-app`** Helm chart.
@@ -156,8 +165,8 @@ Features, in order (constitution 1.2.0, Increments):
 2. `002-search-alignment` — align hearing search with the design: any hearing date, past or
    future, with no range restriction, hide drafted hearings other than bulk's own, failed hearings first. Tasked; phases 1 to 9 built and
    on `main` (PR #39, `c361563`): the ownership reader is bound in production
-   (ownership evidence: hearing's correlated draft-saved, applied by 005; user decision: decided
-   19 Dec 2026, confirmed 22 Dec 2026. Bound once 005, the only writer, was on `main`: user decision,
+   (ownership evidence: hearing's correlated draft-saved, applied by 005; TA decision: decided
+   19 Dec 2026, confirmed 22 Dec 2026. Bound once 005, the only writer, was on `main`: dev team decision,
    23 Dec 2026; `OwnershipSearchJourneyIT` runs 005's writer into the production search).
    Open: User Story 5's gate (reference data's bulk flag released and set in every environment), T042 (the SC-003 run).
 3. `003-batch-submit` — submit a batch: validate, take the hearings, hand over. Tasked; T001 to

@@ -48,7 +48,7 @@ import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
  * suppressed and the refusal is passed on. One that throws after an accepted take, or on a request-step
  * refusal, is caught and logged as a warning naming its exception class only, and the answer is
  * unchanged: after a take the stored 202 is answered, since the batch and its rows are committed and
- * the contract's resend guidance covers 503 only (user decision, 22 Dec 2026).</p>
+ * the contract's resend guidance covers 503 only (dev team decision, 22 Dec 2026).</p>
  */
 public class StoredBatchSubmissionService implements BatchSubmissionService {
 

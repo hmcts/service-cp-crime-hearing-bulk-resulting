@@ -64,7 +64,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.port.BatchStore;
  * mapper to judge, the hearing and not-taken counts included (no arithmetic on them here, so a count
  * that would overflow is judged, not a store failure). Every read (the batch with its rows, the batches at a court, the replay read and the
  * read back) runs under its own {@code statement_timeout} and {@code idle_in_transaction_session_timeout}
- * ({@link ReadTimeouts}, {@code bulkresulting.submit.reads.*}; user decision, 22 Dec 2026), so a read held
+ * ({@link ReadTimeouts}, {@code bulkresulting.submit.reads.*}; dev team decision, 22 Dec 2026), so a read held
  * up by a lock answers 503 instead of holding a pooled connection.</p>
  */
 public class JdbcBatchStore implements BatchStore, BatchRecords {
@@ -247,7 +247,7 @@ public class JdbcBatchStore implements BatchStore, BatchRecords {
      * one entry, in template order: a line with no short code string (absent, null, not a string, or the
      * line not an object; the submit never stores one, as the contract requires it) gives a null entry,
      * and a template that is not an array gives no list at all, so the web mapper refuses the batch as
-     * corrupted (503 {@code BATCH_DATA_CORRUPTED}; user decision, 22 Dec 2026) rather than leaving the
+     * corrupted (503 {@code BATCH_DATA_CORRUPTED}; dev team decision, 22 Dec 2026) rather than leaving the
      * line out or failing here. A null case id is passed on the same way; a {@code case_ids} array of
      * another shape cannot be, so it is refused here as corrupted ({@link #asStored}).
      */

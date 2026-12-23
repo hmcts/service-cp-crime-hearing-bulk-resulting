@@ -77,7 +77,7 @@ code, roll-up and stored ids, and that no command was sent (`ReadStepIT`).
 
 **Checkpoint**: a handed-over batch is read and settled or left at READ; nothing is written to hearing. Phase gate: code-reviewer PASS, qa and spec-validator findings fixed in round 1 (see T013, T015, T018, T020, T021); `./gradlew build jacocoTestReport -Dtest.noFailFast=true` → BUILD SUCCESSFUL, 676 tests, 0 failed, line 2483/2546 (0.975), branch 967/1069 (0.905).
 
-- Note (user decision, 22 Dec 2026): a read-step SUCCESS records the batch's `created_by` as `shared_by` and the start of the latest shared date of this batch's lines as `shared_at` (`ReadDecision.Succeeded`, `HearingRows.finishSuccess` through `finalMove`; `finish` and `ReadDecision.Settled` refuse SUCCESS). The code change and its red/green evidence are recorded under 005's T026 (`specs/005-outcome-events/tasks.md`).
+- Note (dev team decision, 22 Dec 2026): a read-step SUCCESS records the batch's `created_by` as `shared_by` and the start of the latest shared date of this batch's lines as `shared_at` (`ReadDecision.Succeeded`, `HearingRows.finishSuccess` through `finalMove`; `finish` and `ReadDecision.Settled` refuse SUCCESS). The code change and its red/green evidence are recorded under 005's T026 (`specs/005-outcome-events/tasks.md`).
 
 ## Phase 4: User Story 3 — re-check and permission sweep (P1) ✅
 

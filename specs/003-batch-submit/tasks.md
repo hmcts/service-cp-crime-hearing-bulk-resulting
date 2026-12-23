@@ -26,7 +26,7 @@ and its permission rule with the UI stub (FR-031, FR-031a, FR-036a), and `Templa
 (used by 004). Missing: FR-007 to FR-018, FR-026 to FR-028, and FR-029 to FR-037 for the new calls.
 
 **Decisions taken for this task list** (recorded in plan.md by T036):
-- Reference data, no new client class (user decision, 21 Dec 2026): the organisation unit read
+- Reference data, no new client class (dev team decision, 21 Dec 2026): the organisation unit read
   (consumed read 2) and the result definitions by ids read (read 1 of the template, consumed read 6)
   are new methods on the existing `cp/ReferenceDataClient`; the notepad read (consumed read 7) is the
   existing `cp/NotepadDefinitionsClient`'s parse, extended with 003's fields, sent through
@@ -352,7 +352,7 @@ submit, in each mode, a template that breaks each check.
   contract enum's (which puts `TEMPLATE_LINK` before `NEXT_HEARING_RESULT`); within a check, in the
   order the check names them; pinned in `TemplateCheckerTest` and `TemplateChecksIT`. (2) Left as it
   is, the least change: read 1's `excludedFromResults` is not passed into `StructureCheck`; open for
-  T026. Settled by T055 (user decision, 22 Dec 2026): read 1's flag is used. Also landed: `{main}/config/SubmitDefaultsAutoConfiguration.java` (an auto-configuration, as
+  T026. Settled by T055 (dev team decision, 22 Dec 2026): read 1's flag is used. Also landed: `{main}/config/SubmitDefaultsAutoConfiguration.java` (an auto-configuration, as
   004's defaults are, so `@ConditionalOnMissingBean` is decided after every service bean and 007's
   bean wins) wiring `TemplateCheckMetrics` as the default recorder; `SubmitConfiguration` gains the
   `TemplateChecker` bean and passes the recorder to the mode bean; `StoredBatchSubmissionService` takes
@@ -420,7 +420,7 @@ submit, in each mode, a template that breaks each check.
   any `oneOf` or `atleastOneOf` rule relies on a child's `childResultCodes`, which no check reads
   today (kept in `NotepadDefinition.ChildDefinition` for this question only); (4) several separate
   one-of groups under one definition are judged together as one set per rule type. Settled by T055
-  (user decision, 22 Dec 2026): (1) a one-of child is judged by its own type, fixed list, units,
+  (dev team decision, 22 Dec 2026): (1) a one-of child is judged by its own type, fixed list, units,
   duration sequence and future date; (3) `childResultCodes` is no longer read; (4) stays as built
   Red (`./gradlew checkstyleTest pmdTest test --tests '*PromptCheckTest' --tests
   '*PromptValueCheckTest' --tests '*TemplateParitySuiteIT' -Dtest.noFailFast=true`, Checkstyle and
@@ -951,7 +951,7 @@ reads' `statement_timeout` (no bound in spec, plan or data model), for the phase
 
 The review of PR #37 (`fd56dd9`) found five bugs (A to E), three nits, four open decisions closed
 without an owner and two gaps (FR-035 on api 0.3.0, SC-001 untimed). Each is settled below, test
-first. Decisions are user decisions, 22 Dec 2026. The 22 Dec CRA-435 reference data patch is used for
+first. Decisions are dev team decisions, 22 Dec 2026. The 22 Dec CRA-435 reference data patch is used for
 fixtures only; nothing is changed on STE-42.
 
 - [x] T038 [US3] Parity read 1 from the CRA-435 reference data patch of 22 Dec 2026. Red:
@@ -1012,7 +1012,7 @@ fixtures only; nothing is changed on STE-42.
   submit alone (`7fdb5a1`, `6466b6b`). Green (`StoredBatchSubmissionServiceTest`, `BatchSubmitIT`,
   `ProblemDetailsHandlerTest`, `BatchesControllerTest`, `SubmitLogPrivacyIT`,
   `BatchSubmitDisabledIT`): 186 tests, 0 failed
-- [x] T045 [US1] Observer nit (user decision, 22 Dec 2026; the contract's resend guidance covers 503
+- [x] T045 [US1] Observer nit (dev team decision, 22 Dec 2026; the contract's resend guidance covers 503
   only): an observer failing after an accepted take, or on a request-step refusal, is caught and
   logged at WARN naming its exception class only, and the stored 202 (or the refusal) is answered
   unchanged (`BatchSubmitIT$Replay.an_observer_failing_after_the_take_should_answer_the_stored_202_and_a_resend_replay_it`,
@@ -1041,10 +1041,10 @@ fixtures only; nothing is changed on STE-42.
   reads the batch. Seams: the store test hook `JdbcBatchStore.Hooks`, `JdbcBatchStore.ReadTimeouts`
   and the `bulkresulting.submit.reads.*` settings, bound and passed but not applied. Red
   (`68d05e4`): 4 of 4 failed (500 instead of 200; 200 instead of 503, twice; no failure raised)
-- [x] T049 [US6] Green (bug E, user decision, 22 Dec 2026): a stored line with no short code is left
+- [x] T049 [US6] Green (bug E, dev team decision, 22 Dec 2026): a stored line with no short code is left
   out of `resultShortCodes` (the contract types its items as strings; the submit never stores such a
   line), never a 500 (`e4adb22`)
-- [x] T050 [US6] Green (user decision, 22 Dec 2026): the batch reads (the batch with its rows, the
+- [x] T050 [US6] Green (dev team decision, 22 Dec 2026): the batch reads (the batch with its rows, the
   batches at a court), the replay read and the uncertain commit's read back run under
   `statement_timeout` and `idle_in_transaction_session_timeout`, 5 s each, set as the take's
   `bound()` sets its own (`bulkresulting.submit.reads.statement-timeout` /
@@ -1085,7 +1085,7 @@ fixtures only; nothing is changed on STE-42.
   unknown mode refused, no other check widened (only the batch status gains REFUSED; V2 adds only the
   date and mode checks), no RESERVING value, no `reserve_until` column, REFUSED and RESERVING refused
   as row statuses. A pin of V2 as built: 6 tests, green on the first run (`68d05e4`)
-- [x] T054 [US3] Red (open decisions closed, user decisions, 22 Dec 2026):
+- [x] T054 [US3] Red (open decisions closed, dev team decisions, 22 Dec 2026):
   `{test}/template/StructureCheckTest.java` (a top-level line, a child, and a line whose notepad
   definition is not its own, each excluded from results by read 1 → one `STRUCTURE resultDefinitionId`
   problem); `{test}/template/TemplateCheckerTest.java` (read 1's excluded flag refuses
@@ -1120,7 +1120,7 @@ fixtures only; nothing is changed on STE-42.
   `'*TemplateChecksIT'`): exit 0; 560 tests, 0 failed. Carried note 4 (several one-of groups judged as
   one set) stays as built: reference data's child result definitions carry no group id, so separate
   groups cannot be told apart
-- [x] T056 [US1] SC-001 elapsed-time check in `{test}/integration/SubmitTimingIT.java` (user decision,
+- [x] T056 [US1] SC-001 elapsed-time check in `{test}/integration/SubmitTimingIT.java` (dev team decision,
   22 Dec 2026): only the `POST /batches` call is timed and must answer in under `MAX_SUBMIT_MILLIS`
   (5 s), calibrated to the GitHub ubuntu runner (PR #37 CI run 51110066170: 1.5 s); one log line
   `SubmitTimingIT elapsed_ms=<n>`. Delays unchanged (hearing and notepad reads 100 ms, others 20 ms,
@@ -1197,7 +1197,7 @@ fixtures only; nothing is changed on STE-42.
   "Expecting code to raise a throwable"
 - [x] T069 [US2] Green: `CpHttpClient.getJsonOrNotFound`, where only a 404 is absent, used by
   `HearingClient`; consumed read 3 updated (`73714e8`)
-- [x] T070 [US1] Red (user decision, 22 Dec 2026: requested=unknown for parameter-level refusals):
+- [x] T070 [US1] Red (dev team decision, 22 Dec 2026: requested=unknown for parameter-level refusals):
   `{test}/telemetry/LoggingSubmitObserverTest.java`, `{test}/web/ProblemDetailsHandlerTest.java` and
   `{test}/submit/StoredBatchSubmissionServiceTest.java`: a `POST /batches` refused by `badParameter`
   (before any body is bound) is reported with its requested count unknown and logged
@@ -1217,7 +1217,7 @@ fixtures only; nothing is changed on STE-42.
 - [x] T074 Docs for T060 to T073: spec.md (FR-014, FR-017, FR-019's uncertain commit), plan.md
   (Order of work step 10, Template checks, Uncertain commit, Logging, Decisions),
   contracts/consumed-apis.md (reads 3 and 7) and the repository's CLAUDE.md. Decisions recorded
-  (user decisions, 22 Dec 2026): the stored 202 answered after an observer failure is kept;
+  (dev team decisions, 22 Dec 2026): the stored 202 answered after an observer failure is kept;
   `requested=unknown` for parameter-level refusals is built (T070, T071); the 5 s statement limit
   also on the replay read is kept (T050). Green for T060 to T072 (the nine changed test classes,
   `-Dtest.noFailFast=true`, JDK 25): 360 tests, 0 failed (18 failed at `5ad9993`);
@@ -1230,7 +1230,7 @@ fixtures only; nothing is changed on STE-42.
   (`INVALID_REQUEST`, `BATCH_SIZE_EXCEEDED`, `COURT_NOT_FOUND`), with no `HEARING_DATE_OUT_OF_RANGE`;
   the variant comments read 0.4.0. Red (`39c82a5`, built against 0.3.0): 1 failed, on its assertion
   (the 0.3.0 enum also held `HEARING_DATE_OUT_OF_RANGE`). Green with T058 (`892ac4a`): 0 failed
-- [x] T076 [US6] Red (user decision, 22 Dec 2026: `BATCH_DATA_CORRUPTED`):
+- [x] T076 [US6] Red (dev team decision, 22 Dec 2026: `BATCH_DATA_CORRUPTED`):
   `{test}/web/BatchModelMapperTest.java`, `{test}/web/ProblemDetailsHandlerTest.java`,
   `{test}/integration/BatchReadBoundsIT.java` and `{test}/integration/BatchReadsIT.java` (group
   Corrupted, which lifts the status, mode and step checks for its seeds): stored data the contract
@@ -1307,7 +1307,7 @@ fixtures only; nothing is changed on STE-42.
   corrupted; a missing step means no step is recorded yet; a missing attendance reads as
   `NOT_PRESENT`; the counts are judged raw. The `StoredBatchSubmissionService.requestRefused`
   `@param requested` reads "null when the count is unknown" (T071). Decision recorded in plan.md,
-  Batch reads (user decision, 22 Dec 2026): the corrupted-batch detail's reference is the
+  Batch reads (dev team decision, 22 Dec 2026): the corrupted-batch detail's reference is the
   `batch_ref`, or the `bulkId` when no `batch_ref` was generated, as the caller's own key
   (`e704f31`). Full `./gradlew clean` then `./gradlew build --parallel -Dtest.noFailFast=true` on
   `e704f31` (JDK 25, eight test forks applied after the global init script, see T078): BUILD

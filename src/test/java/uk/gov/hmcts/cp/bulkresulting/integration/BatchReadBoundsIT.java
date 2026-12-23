@@ -53,7 +53,7 @@ import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 /**
- * The batch reads' bounds and the stored template's short codes (003 plan, Batch reads; user decisions,
+ * The batch reads' bounds and the stored template's short codes (003 plan, Batch reads; dev team decisions,
  * 22 Dec 2026): {@code GET /batches/{bulkId}} and {@code GET /batches?court&amp;days} run under a
  * {@code statement_timeout} and an {@code idle_in_transaction_session_timeout}
  * ({@code bulkresulting.submit.reads.*}), so a read held up by a lock answers 503

@@ -27,7 +27,7 @@ import uk.gov.hmcts.cp.bulkresulting.template.port.TemplateCheckRecorder;
  *       distinct ids. Should it fail, the next-hearing check ({@link NextHearingCheck}) is decided on
  *       the sent short codes alone: a line sent as AECB or a next-hearing code refuses as
  *       {@code AECB_NOT_SUPPORTED}, naming only those lines (with no expected value), so a read 1
- *       failure never answers such a template (user decision, 22 Dec 2026); with no such line the
+ *       failure never answers such a template (dev team decision, 22 Dec 2026); with no such line the
  *       failure is passed on;</li>
  *   <li>the next-hearing check with read 1, decided first and alone: a line whose sent short code, or
  *       whose definition on the date, is a next-hearing result refuses as {@code AECB_NOT_SUPPORTED},

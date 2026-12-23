@@ -66,7 +66,7 @@ V1 columns used: `status`, `step`, `version_read` (L), `attempt`, `pending_defen
 `next_attempt_at`. `shared_by` and `shared_at` record who shared the hearing and when, written by the
 read step for SUCCESS (the batch's `created_by`, `shared_at` the start of the latest shared date of this
 batch's lines) and SHARED_ELSEWHERE (the first shared line's sharer, `shared_at` the start of the latest
-shared date of every line), each start of day Europe/London (user decision, 22 Dec 2026;
+shared date of every line), each start of day Europe/London (dev team decision, 22 Dec 2026;
 005 writes them for a share success too). Left unused: `lease_owner`, `lease_until`, `current_correlation_id`.
 
 ## V3: `bulk_inflight` (new columns)
@@ -153,7 +153,7 @@ NOT_TAKEN excluded. Once no row is PENDING, IN_PROGRESS or UNCONFIRMED, with tak
 
 ## `bulk_draft_owner`: checked for a resumed attempt (FR-028)
 
-On the decided ownership evidence (plan.md, FR-028; user decision: decided 19 Dec 2026, confirmed 22 Dec 2026), stated identically in 002 and 006: in
+On the decided ownership evidence (plan.md, FR-028; TA decision: decided 19 Dec 2026, confirmed 22 Dec 2026), stated identically in 002 and 006: in
 the claim transaction of a resumed attempt's first
 command (at DRAFT_SAVED, or at ATTENDANCE_SENT with no defendant awaited; never a save resend at
 READ, which has no ownership yet) the record is read `FOR SHARE`; it must name this `bulk_id` with `version_written` = L + 1
