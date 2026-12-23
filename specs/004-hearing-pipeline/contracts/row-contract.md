@@ -113,8 +113,9 @@ the hearing team.
 6. DRAFT_SAVED, or ATTENDANCE_SENT with no defendant awaited → attendance for the next defendant
    not confirmed, or the share once all are; a resumed attempt keeps the confirmed set, so it
    carries on from the first defendant not confirmed. A resumed attempt's first claim checks
-   `bulk_draft_owner` first (default: it must name this batch at L + 1, else DRAFT_IN_PROGRESS and
-   nothing sent; the alternative writes it; plan.md, FR-028). A save resend at READ (step 5) is not
+   `bulk_draft_owner` first (it must name this batch at L + 1, written by 005 from hearing's
+   correlated draft-saved, else DRAFT_IN_PROGRESS and nothing sent; nothing is written here; plan.md,
+   FR-028). A save resend at READ (step 5) is not
    checked: it has no ownership yet.
 7. DRAFT_SENT, ATTENDANCE_SENT with a defendant, SHARE_SENT → deadline passed: `ExpiredWaitRule`
    (REPEAT → budget spent: TECHNICAL_FAILURE (DEPENDENCY_UNAVAILABLE), no (b); otherwise repeat (b), and the

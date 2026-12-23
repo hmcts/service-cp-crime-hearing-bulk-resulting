@@ -112,7 +112,7 @@ pass frees a slot no live row records.
 | PENDING (unclaimed, no slot) | TECHNICAL_FAILURE | Template pass: the batch's template links are broken | TEMPLATE_LINK |
 | IN_PROGRESS | SUCCESS / SHARED_ELSEWHERE | Read finds the day shared | none |
 | IN_PROGRESS | NOT_ELIGIBLE | Read checks; partly shared day; 401/403 | MULTI_DAY, WRONG_DATE, WRONG_COURT, HAS_APPLICATION, NO_OFFENCES, PARTLY_SHARED, NOT_PERMITTED |
-| IN_PROGRESS | DRAFT_IN_PROGRESS | Someone else's draft (compressed form included); a resumed attempt's claim finding no ownership record for this batch at L + 1 (default of plan.md's FR-028 point; never a save resend at READ) | none |
+| IN_PROGRESS | DRAFT_IN_PROGRESS | Someone else's draft (compressed form included); a resumed attempt's claim finding no ownership record for this batch at L + 1 (plan.md, FR-028; never a save resend at READ) | none |
 | IN_PROGRESS | TECHNICAL_FAILURE | Rejected, unreadable, budget spent; at the save, a result definition or definition prompt (or a child's rule type) missing on the hearing date | REQUEST_REJECTED, UNREADABLE_RESPONSE, DEPENDENCY_UNAVAILABLE, TEMPLATE_LINK |
 
 UNCONFIRMED is written only through 006's `UnconfirmedMove` bean (row-contract.md), never by 004's
@@ -151,23 +151,16 @@ NOT_TAKEN excluded. Once no row is PENDING, IN_PROGRESS or UNCONFIRMED, with tak
 `hearing_count − not_taken_count`: COMPLETED (done = taken), PARTIAL (0 < done < taken) or FAILED
 (done = 0).
 
-## `bulk_draft_owner`: checked, or written, for a resumed attempt (FR-028)
+## `bulk_draft_owner`: checked for a resumed attempt (FR-028)
 
-Which branch applies is the open point in plan.md (Spec NEEDS CLARIFICATION, FR-028), stated
-identically in 002 and 006. **Default**: in the claim transaction of a resumed attempt's first
+On the decided ownership evidence (plan.md, FR-028; user decision: decided 19 Dec 2026, confirmed 22 Dec 2026 with the activation condition), stated identically in 002 and 006: in
+the claim transaction of a resumed attempt's first
 command (at DRAFT_SAVED, or at ATTENDANCE_SENT with no defendant awaited; never a save resend at
 READ, which has no ownership yet) the record is read `FOR SHARE`; it must name this `bulk_id` with `version_written` = L + 1
 (written by 005 from hearing's correlated draft-saved), otherwise the row becomes DRAFT_IN_PROGRESS
-and nothing is sent; nothing is written here. **Alternative** (a version and line-id match is
-enough), with the same rule 005 uses:
-
-```sql
-INSERT INTO bulk_draft_owner (hearing_id, hearing_day, version_written, bulk_id)
-VALUES (:hearingId, :hearingDate, :versionRead + 1, :bulkId)
-ON CONFLICT (hearing_id, hearing_day) DO UPDATE
-   SET version_written = EXCLUDED.version_written, bulk_id = EXCLUDED.bulk_id
- WHERE bulk_draft_owner.version_written <= EXCLUDED.version_written;
-```
+and nothing is sent; nothing is written here. 005 is the only writer of the record, on hearing's
+correlated draft-saved for the save bulk sent (005 FR-014); no version and line-id match records
+ownership.
 
 Read by the draft rule (`version_written` equals the draft's `version` → bulk's own).
 

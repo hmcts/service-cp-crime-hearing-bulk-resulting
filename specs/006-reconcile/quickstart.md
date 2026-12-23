@@ -106,8 +106,8 @@ failure_code, give_up_check, shared_by, shared_at, resumed_at FROM bulk_resultin
 | `31 ''` | `503`, `{}` | NOT_SHARED, `give_up_check` = UNVERIFIED; checked again on later runs |
 | `5 ''` | `403`, `{}` | NOT_ELIGIBLE (NOT_PERMITTED) |
 
-**Resume** (default of the ownership-evidence point: the save was confirmed, so 005's record names
-this batch at version 4). After `seed 5 ''`, add the record and the draft, and report the day not
+**Resume** (on the decided ownership evidence: the save was confirmed, so 005's record names this
+batch at version 4). After `seed 5 ''`, add the record and the draft, and report the day not
 shared:
 
 ```bash

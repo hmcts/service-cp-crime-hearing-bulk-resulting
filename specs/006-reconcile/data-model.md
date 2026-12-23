@@ -98,7 +98,7 @@ reconcile change that keeps a row in flight persists the effective times first (
 | `bulk_resulting_hearing` | `first_unconfirmed_at`, `last_unconfirmed_at` | V4 (005) | Deadline and settle delay; set by the move to UNCONFIRMED |
 | `bulk_inflight` | `token_id` (slot number), `hearing_id` | V1 | Slot holder |
 | `bulk_inflight` | `bulk_id`, `taken_at` | V3 (004) | Slot holder; set on a resume's slot taking, cleared on every release |
-| `bulk_draft_owner` | `hearing_id`, `hearing_day`, `version_written`, `bulk_id` | V3 (004) | Read for a resume (written by 005 on a confirmed save); written here only under the alternative of the ownership-evidence point (Give-up) |
+| `bulk_draft_owner` | `hearing_id`, `hearing_day`, `version_written`, `bulk_id` | V3 (004) | Read for a resume (written by 005 on a confirmed save); never written here (plan.md, FR-028) |
 
 ## Statuses and codes written
 
@@ -174,13 +174,10 @@ At most once per row per run, as the submitter:
 - **Share result**: every UNCONFIRMED row taken in the run, and every give-up check.
 - **Draft**, only after a share read that succeeded showing NOT_SHARED, and only for a **resume
   candidate**: not parked, `resumed_at` null, settle delay passed, budget not ended, and either
-  (under the default of the ownership-evidence point) step past DRAFT_SENT with `bulk_draft_owner`
+  (on the decided ownership evidence, plan.md FR-028) step past DRAFT_SENT with `bulk_draft_owner`
   for (hearing, `hearing_date`) naming this `bulk_id` at `version_read + 1`, which the candidate
   query reads from the database before any call, or step DRAFT_SENT (a **save-resend candidate**,
   no record needed: the draft read decides, see "Save resend").
-- Under the alternative of that point only, also for a **give-up at the save step** (step
-  DRAFT_SENT, `D` passed, not parked) and a **give-up check** of an `UNVERIFIED` row at step
-  DRAFT_SENT, to decide the ownership write that branch keeps.
 
 A failed share read means no draft read on that run. The draft answer is classified by the shared
 `cp/hearing/DraftAnswerParser` and judged by 004's `DraftRule` ([contracts/consumed-apis.md](contracts/consumed-apis.md)).
@@ -212,14 +209,11 @@ given up unverified (NOT_SHARED) or UNATTRIBUTED (ALL_TARGETS_SHARED_PENDING).
 
 ## Resume (FR-016 to FR-018a)
 
-**Default** (ownership-evidence point): resume a candidate (above) when the day is NOT_SHARED and
-the draft, by `DraftRule`, is bulk's own at `version_read + 1` (a draft at that version whose
-ownership record names this batch). **Alternative**: as the default, but a candidate needs no
-ownership record or confirmed save, and the draft must be at `version_read + 1` with a non-empty
-line map whose every key is one of this batch's line ids (the parser then also returns the keys).
-The resume continues at the step where the row stopped and never reads the draft again for its
+On the decided ownership evidence (plan.md, FR-028): resume a candidate (above) when the day is
+NOT_SHARED and the draft, by `DraftRule`, is bulk's own at `version_read + 1` (a draft at that
+version whose ownership record names this batch). The resume continues at the step where the row stopped and never reads the draft again for its
 version or offences (decided 21 Dec 2026). One fenced transaction, lock order lease row → slot →
-row (→ `bulk_draft_owner FOR SHARE` under the default, re-checking it still names this batch at
+row (→ `bulk_draft_owner FOR SHARE`, re-checking it still names this batch at
 that version):
 
 - take the lowest free slot numbered at or below the cap, if any (004's `InflightSlots` rule), `FOR
@@ -245,9 +239,8 @@ to it is kept.
 
 A lost CAS rolls the whole transaction back, so the slot and `inflight_slot` are both left as they
 were. A resumed row with no slot stays due and takes one when a poller claims it (004 FR-010), once
-dispatch is on. Under the default, 004's claim of the resumed attempt only checks the record; if no
-record names this batch at `L + 1`, the row becomes DRAFT_IN_PROGRESS and nothing is sent. Under the
-alternative, 004 upserts it (004 FR-028).
+dispatch is on. 004's claim of the resumed attempt only checks the record (004 FR-028); if no record
+names this batch at `L + 1`, the row becomes DRAFT_IN_PROGRESS and nothing is sent.
 
 ## Save resend (FR-017a)
 
@@ -258,7 +251,7 @@ parser:
 | Draft read | Result |
 |---|---|
 | The day's version (004's draft rule: a draft or an empty draft at that version, or `L = 0` for the `targets` answer) equals `version_read`: bulk's save never landed | save resend, below |
-| A draft at `version_read + 1` with no confirmation | not resumed: bulk cannot prove it wrote it; given up at `D` (Give-up), with no ownership write under the default (fail closed, the draft-ownership decision of 19 Dec 2026) |
+| A draft at `version_read + 1` with no confirmation | not resumed: bulk cannot prove it wrote it; given up at `D` (Give-up), with no ownership write (fail closed; the draft-ownership decision, user decision: decided 19 Dec 2026, confirmed 22 Dec 2026 with the activation condition) |
 | Another writer's draft (the compressed form), any other version | not resumed |
 | A failed read | the row unchanged, or given up unverified at `D` |
 
@@ -292,15 +285,14 @@ counts as the row's one resume (`resumed_at`).
 ## Give-up (FR-019 to FR-021)
 
 One fenced transaction, lock order lease row → batch → slot (only when the row records one) → row
-compare-and-set (→ draft-ownership record, under the alternative only) → batch roll-up:
+compare-and-set → batch roll-up:
 
 - CAS the row where `row_version` matches, `status = 'UNCONFIRMED'` and `D` has passed at `t`;
 - **not parked, or CONFLICT_PENDING** (only on a failed read: (c) settles it otherwise):
   `status = 'NOT_SHARED'`, `failure_code = 'OUTCOME_NOT_CONFIRMED'`, the park (if any) kept in
   `failure_detail`, `given_up_at = t`,
   `give_up_checked_at = t`, step kept; `give_up_check` = `VERIFIED` when the share-result read
-  succeeded showing NOT_SHARED (under the alternative, at step DRAFT_SENT, also only when the draft
-  read succeeded), otherwise `UNVERIFIED` (a failed read, or PARTLY_SHARED);
+  succeeded showing NOT_SHARED, otherwise `UNVERIFIED` (a failed read, or PARTLY_SHARED);
 - **ALL_TARGETS_SHARED_PENDING** (only a row 005 parked on hearing's 207 to bulk's own share, which
   is positive evidence that every target offence is shared: 004 row contract, Shared-day rule):
   `status = 'SHARED_ELSEWHERE'`, `failure_code = 'UNATTRIBUTED'`,
@@ -308,17 +300,15 @@ compare-and-set (→ draft-ownership record, under the alternative only) → bat
   `give_up_check` NULL (never checked again); counted as done by the roll-up; no label in search;
   the observer call carries the status and code, and 007 records it for the dashboard only;
 - `updated_at = now()`;
-- **default**: no `bulk_draft_owner` write. **Alternative only**: at DRAFT_SENT with the draft read
-  at `version_read + 1` with this batch's line ids, upsert `bulk_draft_owner` for (`hearing_id`,
-  `hearing_day` = the batch's `hearing_date`) with `version_written` = that version and this
-  `bulk_id`, never replacing a higher `version_written` (005's upsert);
+- no `bulk_draft_owner` write: 005 alone writes it, on hearing's correlated draft-saved for the
+  save bulk sent (plan.md, FR-028);
 - roll up the batch (004's `BatchRollup`).
 
 ## Give-up check states (FR-021a)
 
 | State | Checked | Moves to |
 |---|---|---|
-| `UNVERIFIED` | at most once per run, least recently checked first | `VERIFIED` (NOT_SHARED; under the alternative, at DRAFT_SENT only once the draft read also succeeds, writing the ownership record by the same rule), `VERIFIED` (SHARED, none of this batch's lines: stays NOT_SHARED), `CORRECTED` (SHARED with this batch's lines: row SUCCESS, `shared_by` the batch's `created_by`, `shared_at` the start of the latest shared date of this batch's lines, Europe/London), unchanged (PARTLY_SHARED, or a failed or refused read), `EXPIRED` (period ended) |
+| `UNVERIFIED` | at most once per run, least recently checked first | `VERIFIED` (NOT_SHARED), `VERIFIED` (SHARED, none of this batch's lines: stays NOT_SHARED), `CORRECTED` (SHARED with this batch's lines: row SUCCESS, `shared_by` the batch's `created_by`, `shared_at` the start of the latest shared date of this batch's lines, Europe/London), unchanged (PARTLY_SHARED, or a failed or refused read), `EXPIRED` (period ended) |
 | `VERIFIED`, `CORRECTED`, `EXPIRED` | never | – |
 
 A run reserves checks before the UNCONFIRMED pass (sized from the backlog, between
