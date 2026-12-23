@@ -2,6 +2,7 @@ package uk.gov.hmcts.cp.bulkresulting.reconcile;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -12,6 +13,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -21,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -157,6 +160,22 @@ class ReconcileRunnerTest {
             Thread.currentThread().interrupt();
         }
         return outcome;
+    }
+
+    /** Throws the given failure, checked or not, from a reader that declares none. */
+    @SuppressWarnings("unchecked")
+    private static <E extends Throwable> ReadOutcome thrown(final Throwable failure) throws E {
+        throw (E) failure;
+    }
+
+    /** A read that never answers until the run's executor interrupts it. */
+    private static ReadOutcome unanswered() {
+        try {
+            new CountDownLatch(1).await(10, TimeUnit.SECONDS);
+        } catch (final InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        return NO_LINES;
     }
 
     private static ReadOutcome byLastDigit(final UnconfirmedRow row) {
@@ -323,6 +342,76 @@ class ReconcileRunnerTest {
                 .hasMessage("synthetic");
 
         assertThat(finished(RunOutcome.FAILED)).isEqualTo(counts(0, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("An orphaned slot's change throwing anything else: FAILED, the slots not freed carried forward")
+    void an_orphan_change_throwing_anything_else_should_carry_the_slots_forward() {
+        final TakenSlot first = slot(3, false);
+        final TakenSlot second = slot(4, false);
+        when(store.takenSlots()).thenReturn(List.of(first, second));
+        when(store.freeOrphan(lease, first)).thenThrow(new IllegalStateException("synthetic"));
+
+        assertThatThrownBy(() -> runner(reader, 3).run(lease)).isInstanceOf(IllegalStateException.class)
+                .hasMessage("synthetic");
+
+        verify(store, never()).freeOrphan(lease, second);
+        verify(store, never()).unconfirmed(any());
+        assertThat(finished(RunOutcome.FAILED)).as("both slots carried forward").isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A read that throws: FAILED once, no later row read or decided, the rest carried forward")
+    void a_read_that_throws_should_finish_the_run_as_failed_and_carry_the_rest_forward() {
+        final List<UnconfirmedRow> rows = rows(3);
+        when(store.unconfirmed(LOCKED_AT)).thenReturn(rows);
+        final CountingReader counting = new CountingReader(row -> row.equals(rows.get(1))
+                ? thrown(new IllegalStateException("synthetic")) : NO_LINES);
+
+        assertThatThrownBy(() -> runner(counting, 1).run(lease)).isInstanceOf(IllegalStateException.class)
+                .hasMessage("synthetic");
+
+        assertThat(counting.read).as("no row read after the failure")
+                .containsExactly(rows.get(0).hearingId(), rows.get(1).hearingId());
+        verify(decider).decide(rows.get(0), NO_LINES);
+        verify(decider, times(1)).decide(any(), any());
+        verify(store, never()).giveUpChecks(LOCKED_AT, MAX_PER_RUN);
+        assertThat(finished(RunOutcome.FAILED)).as("the failed read's row and the unread one carried forward")
+                .isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A read that throws a checked failure: wrapped, FAILED once, the rest carried forward")
+    void a_read_that_throws_a_checked_failure_should_be_wrapped_and_finish_the_run_as_failed() {
+        final IOException failure = new IOException("synthetic");
+        when(store.unconfirmed(LOCKED_AT)).thenReturn(rows(2));
+        final CountingReader counting = new CountingReader(row -> thrown(failure));
+
+        assertThatThrownBy(() -> runner(counting, 1).run(lease)).isInstanceOf(IllegalStateException.class)
+                .hasMessage("A reconcile read failed").hasCause(failure);
+
+        assertThat(counting.read).as("no row read after the failure").hasSize(1);
+        verify(decider, never()).decide(any(), any());
+        assertThat(finished(RunOutcome.FAILED)).isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("The run's thread interrupted while it waits for a read: FAILED once, the reads carried forward")
+    void an_interrupted_wait_should_finish_the_run_as_failed_and_keep_the_interrupt() {
+        when(store.unconfirmed(LOCKED_AT)).thenAnswer(call -> {
+            Thread.currentThread().interrupt();
+            return rows(2);
+        });
+        final CountingReader counting = new CountingReader(row -> unanswered());
+
+        final Throwable failure = catchThrowable(() -> runner(counting, 3).run(lease));
+        final boolean interrupted = Thread.interrupted();
+
+        assertThat(failure).isInstanceOf(IllegalStateException.class).hasMessage("The reconcile run was interrupted")
+                .hasCauseInstanceOf(InterruptedException.class);
+        assertThat(interrupted).as("the interrupt kept").isTrue();
+        verify(decider, never()).decide(any(), any());
+        assertThat(finished(RunOutcome.FAILED)).as("both open reads carried forward").isEqualTo(counts(2, 0, 0, 0));
     }
 
     @Test
