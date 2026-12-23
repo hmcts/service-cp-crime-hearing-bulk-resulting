@@ -138,7 +138,7 @@ payload that differs from the correlation id's makes it ERROR `PAYLOAD_MISMATCH`
 | `row_version` | V1 | yes | + 1 on every change (compare-and-set) |
 | `claim_owner`, `claim_token`, `claim_expires_at` | V3 | no | cleared on every change |
 | `attempts`, `step_started_at` | V3 | no | on a confirmation only: `attempts` = 0, `step_started_at` NULL (the confirmed command's budget ends; the next command's (b) starts a new one, 004's row contract) |
-| `repeat_used_correlation_id`, `recheck_passed_at` | V3 | `repeat_used_correlation_id` (recorded as sent) | never |
+| `repeat_used_correlation_id`, `recheck_passed_at` (unused since the access re-check was removed: 004 FR-018, dev team decision, 23 Dec 2026; kept until a later migration drops it) | V3 | `repeat_used_correlation_id` (recorded as sent) | never |
 | `next_attempt_at` (due time) | V2 | no | `now()` on a confirmation; null on a move to final or UNCONFIRMED |
 | `inflight_slot` | V3 | yes | cleared when the slot is freed |
 | `failure_code`, `failure_detail` | V1 | yes | set per the outcome table; cleared on a confirmation and on a late success |

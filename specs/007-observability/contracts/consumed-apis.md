@@ -55,13 +55,15 @@ upstream work.
 | `hearing` | `hearing.share-days-results` (command) | `POST /hearings/{hearingId}/{hearingDay}` | 004 | `pipeline` | as the draft read: depends on upstream for a bulk-only user |
 | `progression` | `progression.query.prosecutioncase-v2` | `GET /prosecutioncases/{caseId}` | 001 | `search` | shipped for users in existing groups; depends on upstream for a bulk-only user: progression's v2 rule must admit the bulk permission (hmcts/cpp-context-progression#796) |
 | `usersgroups` | `usersgroups.get-logged-in-user-details` | `GET /users/logged-in-user` | 003 | `submit` | shipped |
-| `usersgroups` | `usersgroups.get-logged-in-user-permissions` (the access re-check) | `GET /users/logged-in-user/permissions` | 004 | `pipeline` | shipped |
 
 Interfaces marked as depending on upstream work are verified before go-live in each environment with
 the stored submitter's `CJSCPPUID` and with a user who holds only the bulk resulting role.
 
 The authorisation filter's own usersgroups call does not go through the service's client and is not in
-this table; its effect shows in the inbound request meter (403 by route) and the replacement line.
+this table; its effect shows in the inbound request meter (403 by route) and the replacement line. The
+pipeline makes no usersgroups call: its access re-check, which read
+`usersgroups.get-logged-in-user-permissions` as the submitter, was removed (004 FR-018, dev team
+decision, 23 Dec 2026); the identity client above is unchanged.
 
 The CP `RestClient` is built without an observation registry: its URIs are expanded, so an observed
 `uri` would carry path and query values. The service times each attempt itself with the tags above.

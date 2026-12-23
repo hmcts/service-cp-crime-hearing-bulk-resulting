@@ -181,7 +181,7 @@ Features, in order (constitution 1.2.0, Increments):
    (`dev/CRA-477`), T037 to T040 and T044 to T047 on `dev/004-remaining` (PR #40), on Flyway V3. Every 2 s an instance's poller claims due rows from the batch store
    (`FOR UPDATE SKIP LOCKED`, up to 10 workers, at most `BULK_INFLIGHT_MAX_HEARINGS` hearings in
    flight through numbered slots, rows already holding a slot first) and each run does one step,
-   as the submitter: the read (the permission re-check, `get.hearing`, the shared day through
+   as the submitter: the read (`get.hearing`, the shared day through
    `get-share-result-v2`, eligibility, `get-draft-result-v2`), the save
    (`save-draft-result-v2` at the day's last version + 1, the lines built from the stored template
    and reference data's notepad parse), one attendance per defendant, then the share. A command is

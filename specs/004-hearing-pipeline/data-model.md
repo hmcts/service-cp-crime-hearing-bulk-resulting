@@ -50,7 +50,7 @@ never block a later purge of batches.
 | `confirmed_defendant_ids` | UUID[] | NOT NULL `'{}'` | Attendance confirmed (written by 005; kept across 006's resume, so a resumed attempt sends attendance only for the defendants not yet confirmed) |
 | `repeat_used_correlation_id` | TEXT | null | Attendance-repeat marker |
 | `read_targets` | JSONB | null | `[{caseId, defendants:[{defendantId, masterDefendantId, offenceIds:[…]}]}]`, hearing's order; ids only |
-| `recheck_passed_at` | TIMESTAMPTZ | null | When the access re-check passed |
+| `recheck_passed_at` | TIMESTAMPTZ | null | Unused since the access re-check was removed (FR-018, dev team decision, 23 Dec 2026): neither read nor written; rows from before keep their value. Dropping the column is a later migration (tasks.md) |
 
 Constraints added:
 
@@ -108,7 +108,6 @@ pass frees a slot no live row records.
 | From | To | When | Code |
 |---|---|---|---|
 | PENDING | IN_PROGRESS | First claim with a slot | none |
-| PENDING / IN_PROGRESS | NOT_ELIGIBLE | Re-check refused (batch sweep) | PERMISSION_WITHDRAWN |
 | PENDING (unclaimed, no slot) | TECHNICAL_FAILURE | Template pass: the batch's template links are broken | TEMPLATE_LINK |
 | IN_PROGRESS | SUCCESS / SHARED_ELSEWHERE | Read finds the day shared | none |
 | IN_PROGRESS | NOT_ELIGIBLE | Read checks; partly shared day; 401/403 | MULTI_DAY, WRONG_DATE, WRONG_COURT, HAS_APPLICATION, NO_OFFENCES, PARTLY_SHARED, NOT_PERMITTED |
@@ -122,16 +121,16 @@ Every write that changes a row's status, step or failure code sets `updated_at` 
 same statement (003's `updatedAt`); 005 and 006 do the same.
 
 `failure_detail`: `step=<step>;dependency=<name>;status=<http status>` or
-`;failure=<timeout|connection-refused|reset|send-window|unreadable|shared-flag-without-lines|permission-withdrawn>`
-(`send-window`: the write guard's own exception, a command not sent). `<name>` is `hearing`,
-`usersgroups` or, for the save's notepad definitions read, `referencedata`. The save also writes
+`;failure=<timeout|connection-refused|reset|send-window|unreadable|shared-flag-without-lines>`
+(`send-window`: the write guard's own exception, a command not sent). `<name>` is `hearing`
+or, for the save's notepad definitions read, `referencedata`. The save also writes
 `step=save;dependency=referencedata;failure=<definition-missing|definition-mismatch|definition-prompt-missing|one-of-prompt|hidden-address-prompt|child-rule-missing>`
 with TECHNICAL_FAILURE (TEMPLATE_LINK), before any command is sent; its back-off can carry
 `failure=deadline` (the notepad answers not in by the run's answer-by time) or `failure=interrupted`; and a command not sent because the
 pre-send check found too little time left writes `step=<step>;failure=pre-send-check` (no dependency).
-`permission-withdrawn` is written only with `step=read;dependency=usersgroups` (FR-018, FR-018b): the
-access re-check's row and every row its permission sweep withdraws carry the same detail. A back-off writes it
-as the cause so far; a final move keeps or replaces it; 005 clears it on a confirmation.
+No detail names `dependency=usersgroups` any more: the pipeline reads no permissions (FR-018), and
+rows recorded before the removal keep `step=read;dependency=usersgroups;failure=permission-withdrawn` with
+PERMISSION_WITHDRAWN. A back-off writes the detail as the cause so far; a final move keeps or replaces it; 005 clears it on a confirmation.
 Every final move: `next_attempt_at` NULL, claim cleared, `inflight_slot` NULL, slot released,
 roll-up; `share_correlation_ids`, `command_correlation_id`, `attempt` and `step` kept.
 
