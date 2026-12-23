@@ -1204,6 +1204,22 @@ recorded; STE-42's waiting events carry on after deployment.
   sharer's line is later). Green (`cd3fc82`, those plus `PipelineWorkerTest`, `FaultIT`,
   `OutcomeEventsIT`, `ReadDecisionTest`): 544 tests, 0 failed; Checkstyle and PMD clean. Full
   `./gradlew clean` then `./gradlew build`: exit 0, 1585 tests, 0 failed, 0 skipped.
+- [X] T027 Pin (CRA-401 AC1): `{test}/integration/BulkJourneyIT.java`, a hearing of several cases and
+  defendants (`8641da6`; PR #42 review `a41d861`). One hearing, two cases, three defendants and five
+  offences: defendant A under both cases, defendants B and C (one under each case) sharing a master
+  defendant; submitted with attendance `BY_VIDEO`. The suite waits for the shared durable subscription to
+  be registered on the topic before publishing (as `OwnershipSearchJourneyIT`). Asserted: nothing sent
+  before the poller runs; before each confirmation (the save, each attendance, the share) a further poll
+  sends nothing and leaves the row on its waiting step (`DRAFT_SENT`, `ATTENDANCE_SENT` with that
+  defendant pending, `SHARE_SENT`); `DRAFT_SAVED` once the save is confirmed; one attendance per distinct
+  defendant id, in order, each body in full (`hearingId`, `defendantId`, `attendanceDay.day`,
+  `attendanceType` `BY_VIDEO`); the save's lines keyed by, and carrying, the ids `ResultLineIds` builds for
+  the batch, the hearing and each offence, and the share carrying the same ids; both target every offence of
+  every defendant of every case with its master; every CP call as the submitter; the row SUCCESS with no
+  slot, the batch `COMPLETED:1:1:0`. Green on its first run (a pin). Mutations: `DraftBuilder` reading
+  only the first case, the test failed (three lines for five); `ReadTargets` without its dedupe, no
+  failure, as expected: `StepPlanner` skips a defendant already confirmed, so the duplicate never reaches
+  a command (equivalent mutant); both reverted. Full `./gradlew build` at `a41d861`: BUILD SUCCESSFUL, 2653 tests, 0 failed.
 
 ## Not in this feature's build
 
