@@ -24,7 +24,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.hmcts.cp.bulkresulting.batch.BatchStateRepository;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBatchStore;
-import uk.gov.hmcts.cp.bulkresulting.batch.NoBulkDraftVersions;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBulkDraftVersions;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BatchSnapshot;
 import uk.gov.hmcts.cp.bulkresulting.submit.AttendanceType;
 import uk.gov.hmcts.cp.bulkresulting.submit.NewBatch;
@@ -268,7 +268,7 @@ class MigrationV3IT {
                 .query(String.class).single()).isEqualTo("REFUSED");
 
         final BatchSnapshot snapshot = new BatchStateRepository(client,
-                new TransactionTemplate(new DataSourceTransactionManager(dataSource)), new NoBulkDraftVersions())
+                new TransactionTemplate(new DataSourceTransactionManager(dataSource)), new JdbcBulkDraftVersions(client))
                 .snapshot(Set.of(first, second, third), DAY, USER);
         assertThat(snapshot.inFlight()).as("the search's reads on V3").containsExactlyInAnyOrder(first, second, third);
         assertThat(snapshot.labelled()).isEmpty();
