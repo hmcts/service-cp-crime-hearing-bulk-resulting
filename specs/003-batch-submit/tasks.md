@@ -1335,8 +1335,8 @@ fixtures only; nothing is changed on STE-42.
   authorisation filter's permissions check; the bulk business types' 5-minute hold is moved past before
   each test with `ControlledTicker`, so a rota business types read would be seen) and both batch tables
   empty. `BatchSubmitIT` pins the same refusal at a configured limit of 5. Green on its first run (a pin:
-  the behaviour was built in T005 to T013). Mutation: the default limit raised to 101, the 101 test failed
-  (202 for 400); reverted. Full `./gradlew build` at `a41d861`: BUILD SUCCESSFUL, 2653 tests, 0 failed.
+  the behaviour was built in T005 to T013). Mutation: the default limit raised to 101, both tests failed (the
+  100 test on `GET /config` answering 101, the 101 test on 202 for 400); reverted. Full `./gradlew build` at `a41d861`: BUILD SUCCESSFUL, 2653 tests, 0 failed.
 
 ## Dependencies and execution order
 
