@@ -142,7 +142,7 @@ payload that differs from the correlation id's makes it ERROR `PAYLOAD_MISMATCH`
 | `next_attempt_at` (due time) | V2 | no | `now()` on a confirmation; null on a move to final or UNCONFIRMED |
 | `inflight_slot` | V3 | yes | cleared when the slot is freed |
 | `failure_code`, `failure_detail` | V1 | yes | set per the outcome table; cleared on a confirmation and on a late success |
-| `shared_by`, `shared_at` | V1 | no | who shared the hearing and when, for SUCCESS and SHARED_ELSEWHERE (Sachin, technical decision, 22 Dec 2026; replaces the 21 Dec 2026 rule that a late success clears them). A share success, in time or late: `shared_by` = the batch's `created_by` (bulk shares as the submitter), `shared_at` = the kept event's `received_at` (the envelope's `_metadata.createdAt` is not stored). A STATE "207" read: SUCCESS with the batch's `created_by` and `shared_at` the start of the latest shared date of this batch's lines; SHARED_ELSEWHERE with the first shared line's sharer where hearing gives it and `shared_at` the start of the latest shared date of every line; each start of day Europe/London. A late success over SHARED_ELSEWHERE or a failure writes the share success's values; nothing is cleared |
+| `shared_by`, `shared_at` | V1 | no | who shared the hearing and when, for SUCCESS and SHARED_ELSEWHERE (dev team decision, 22 Dec 2026; replaces the 21 Dec 2026 rule that a late success clears them). A share success, in time or late: `shared_by` = the batch's `created_by` (bulk shares as the submitter), `shared_at` = the kept event's `received_at` (the envelope's `_metadata.createdAt` is not stored). A STATE "207" read: SUCCESS with the batch's `created_by` and `shared_at` the start of the latest shared date of this batch's lines; SHARED_ELSEWHERE with the first shared line's sharer where hearing gives it and `shared_at` the start of the latest shared date of every line; each start of day Europe/London. A late success over SHARED_ELSEWHERE or a failure writes the share success's values; nothing is cleared |
 | `first_unconfirmed_at`, `last_unconfirmed_at` | **V4** | yes | on every park or late move to UNCONFIRMED: `last` = now, `first` = now if null. Kept on a later confirmation |
 | `updated_at` | V1 | no | `now()` on every change this feature makes (004's row contract) |
 
@@ -293,7 +293,7 @@ ON CONFLICT (hearing_id, hearing_day) DO UPDATE
 `version_written` = the row's `version_read` + 1 (the save's version).
 
 An earlier attempt's draft-saved, answered once the row is in a later attempt, writes the record at the
-same version: a resumed attempt never reads the draft again (006, decided 21 Dec 2026: a resume
+same version: a resumed attempt never reads the draft again (006, TA decision, 21 Dec 2026: a resume
 restarts at the step where the row stopped, and a save never confirmed is resent by stepping back to
 READ in a new attempt, keeping `version_read` and `read_targets`), so `version_read` is never
 rewritten and `version_read` + 1 names exactly the draft the earlier save wrote. Every save the row

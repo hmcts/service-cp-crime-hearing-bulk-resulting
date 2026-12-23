@@ -104,7 +104,7 @@ public class ProblemDetailsHandler {
      * {@code GET /batches/{bulkId}}) is {@code INVALID_REQUEST}, a query parameter {@code INVALID_FILTER}
      * (003 FR-026, FR-027). On {@code POST /batches} it is a body the contract refuses, and the submit is
      * told once, with the requested count unknown: no body was bound, so no hearing count is known
-     * (user decision, 22 Dec 2026).
+     * (dev team decision, 22 Dec 2026).
      *
      * @param exception the failure
      * @param request   the request
@@ -245,7 +245,7 @@ public class ProblemDetailsHandler {
 
     /**
      * The stored batch holds data the contract does not define, so it is corrupted and cannot be read
-     * (003 FR-028; user decision, 22 Dec 2026). The detail gives the reason and the batch's reference
+     * (003 FR-028; dev team decision, 22 Dec 2026). The detail gives the reason and the batch's reference
      * ({@code COALESCE(batch_ref, bulk_id)}), so a withheld {@code bulkId} (FR-033a) is never shown; the
      * ERROR line names the same reference and the column, and no stored value.
      *

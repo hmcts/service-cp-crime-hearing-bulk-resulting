@@ -1,0 +1,21 @@
+{
+  "priority": 5,
+  "request": {
+    "method": "POST",
+    "urlPathPattern": "/hearing-command-api/command/api/rest/hearing/hearings/[0-9a-f-]+/[0-9]{4}-[0-9]{2}-[0-9]{2}",
+    "headers": {
+      "Content-Type": {
+        "equalTo": "application/vnd.hearing.shared-results+json"
+      },
+      "CJSCPPUID": {
+        "matches": ".+"
+      },
+      "CPPCLIENTCORRELATIONID": {
+        "matches": ".+"
+      }
+    }
+  },
+  "response": {
+    "status": 202
+  }
+}

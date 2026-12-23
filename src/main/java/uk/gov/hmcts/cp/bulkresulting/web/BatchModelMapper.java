@@ -82,7 +82,7 @@ final class BatchModelMapper {
      * no short code, a null case id, a NOT_TAKEN row with no holder, a negative hearing or not-taken
      * count, or a not-taken count above the hearing count) is never mapped to other data or left out:
      * the stored batch is corrupted and the read fails, naming the batch's reference and the column only
-     * (503 {@code BATCH_DATA_CORRUPTED}; user decision, 22 Dec 2026). A missing step is not corrupted: no
+     * (503 {@code BATCH_DATA_CORRUPTED}; dev team decision, 22 Dec 2026). A missing step is not corrupted: no
      * step is recorded yet, so the row has none; a missing attendance reaches here as
      * {@code NOT_PRESENT} (the store reads it so). The taken count is the hearing count less the
      * not-taken count, computed here.

@@ -79,6 +79,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.json.JsonMapper;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBatches;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcDraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
 import uk.gov.hmcts.cp.bulkresulting.cp.GuardedCommandClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
@@ -452,7 +453,8 @@ class FaultIT {
         private volatile Runnable preSendWork = () -> {};
 
         FaultyRows(final Settings settings) {
-            super(jdbc, new TransactionTemplate(transactionManager), settings, new NoOpPipelineObserver());
+            super(jdbc, new TransactionTemplate(transactionManager), settings, new NoOpPipelineObserver(),
+                    new JdbcDraftOwners(jdbc));
         }
 
         /** Stalls the worker once, at the given point, for the given time. */

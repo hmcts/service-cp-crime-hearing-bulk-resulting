@@ -4,7 +4,7 @@ import java.io.Serial;
 
 /**
  * The stored batch holds data the contract does not define, so it is corrupted and cannot be read
- * (503 {@code BATCH_DATA_CORRUPTED}; 003 FR-028, user decision, 22 Dec 2026): a template line with no
+ * (503 {@code BATCH_DATA_CORRUPTED}; 003 FR-028, dev team decision, 22 Dec 2026): a template line with no
  * short code, a template that is not an array, or a status, step, attendance, mode, case id, holder or
  * count the contract does not define. It names the batch's reference ({@code COALESCE(batch_ref,
  * bulk_id)}) and the column only, never a stored value or any other id. A store that cannot be read or
