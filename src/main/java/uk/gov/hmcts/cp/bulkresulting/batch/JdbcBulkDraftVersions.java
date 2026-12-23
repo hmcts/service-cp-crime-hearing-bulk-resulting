@@ -12,8 +12,8 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.BulkDraftVersions;
  * Bulk's own draft versions from the draft-ownership record ({@code bulk_draft_owner}, 004's V3),
  * read inside the search's batch snapshot: it runs on the snapshot's connection, so it sees the same
  * committed state as the rest of the snapshot. A hearing with no record for the searched day is
- * absent, so its draft hides it (fail closed). Built and tested in phase 7a; bound in production
- * only at phase 7b (plan.md, Activation of the ownership reader).
+ * absent, so its draft hides it (fail closed). The record is written only by 005, on hearing's
+ * correlated draft-saved for a save bulk sent (plan.md, Ownership record and its writers).
  */
 public class JdbcBulkDraftVersions implements BulkDraftVersions {
 

@@ -141,7 +141,7 @@ class BatchStateRepositoryIT {
         void snapshot_of_no_hearings_should_still_count_the_callers_in_flight_hearings() {
             row(batch(USER, DAY), IN_FLIGHT, "IN_PROGRESS");
 
-            final BatchSnapshot snapshot = repository(new NoBulkDraftVersions()).snapshot(List.of(), DAY, USER);
+            final BatchSnapshot snapshot = repository(new JdbcBulkDraftVersions(jdbcClient)).snapshot(List.of(), DAY, USER);
 
             assertThat(snapshot.inFlight()).isEmpty();
             assertThat(snapshot.versionsWritten()).isEmpty();

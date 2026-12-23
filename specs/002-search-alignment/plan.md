@@ -429,7 +429,7 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 │                  CallerContext, Court, ListingQuery, ListingResult, HearingShareState,
 │                  CpDependencyException (moved from cp)
 ├── batch/         BatchStateRepository (snapshot, label by latest batch, shared by bulk, five
-│                  statuses), NoBulkDraftVersions (until 7b), JdbcBulkDraftVersions (7a; bound at 7b)
+│                  statuses), NoBulkDraftVersions (until 7b, deleted), JdbcBulkDraftVersions (7a; bound at 7b)
 ├── cp/            FixedBulkBusinessTypes (until US5), ReferenceDataBulkBusinessTypes (US5, with
 │                  the shared 5-minute cache), HearingDraftClient, ListingClient (no total → 502,
 │                  pageCount > 1 → 422), ReferenceDataClient (blank courtroom name → absent)

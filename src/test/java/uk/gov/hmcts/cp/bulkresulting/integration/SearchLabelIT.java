@@ -34,7 +34,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -51,13 +50,12 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
  * whose hearing answer
  * reports every stubbed hearing day unshared unless the stub says otherwise. Eligible with no batch
  * rows: hearings 1, 2, 3, 8, 9 and 10; hearing 6 is shared, hearing 7 has an application and
- * hearing 11 has a draft. The ownership reader over {@code bulk_draft_owner} is bound in this
- * context only ({@link OwnershipReader}, phase 7a).
+ * hearing 11 has a draft. The ownership reader over {@code bulk_draft_owner} is production's
+ * binding.
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"bulkresulting.cp.initial-backoff=1ms", "bulkresulting.search.candidate-cache-ttl=0s"})
-@Import(OwnershipReader.class)
 class SearchLabelIT {
 
     private static final String USER_A = "77777777-7777-4777-8777-777777777777";

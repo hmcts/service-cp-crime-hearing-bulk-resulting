@@ -53,13 +53,13 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
  * stubs, where hearing 11 answers a draft and every other hearing none. Eligible with no draft and
  * no batch rows: hearings 1, 2, 3, 8, 9 and 10. The candidate cache keeps its configured lifetime
  * here, so a draft saved within it must still hide its hearing. The ownership reader over
- * {@code bulk_draft_owner} is bound in this context only ({@link OwnershipReader}, phase 7a); with no
- * record seeded every draft hides its hearing, as on production's {@code NoBulkDraftVersions}.
+ * {@code bulk_draft_owner} is production's binding; with no record seeded every draft hides its
+ * hearing.
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "bulkresulting.cp.initial-backoff=1ms")
-@Import({ControlledTicker.Configuration.class, OwnershipReader.class})
+@Import(ControlledTicker.Configuration.class)
 class SearchDraftIT {
 
     private static final String OU_CODE = "B99ZZ99";
