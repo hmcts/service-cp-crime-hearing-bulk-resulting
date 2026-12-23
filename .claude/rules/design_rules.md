@@ -136,6 +136,9 @@ responsibility and what it may depend on; keep them true as code lands.
 - The batch tables are this service's own. They are read only until `003-batch-submit`; from then
   on each feature writes only what its spec names.
 - Hearing and defendant data from the CP APIs is **never persisted** beyond what a spec names.
+- No database triggers, apart from 006's pre-commit run-cutoff check in `V5__reconcile.sql` (two
+  deferred constraint triggers, FR-006), justified in `specs/006-reconcile/plan.md`, Complexity
+  Tracking.
 
 ## Privacy and Logging
 
