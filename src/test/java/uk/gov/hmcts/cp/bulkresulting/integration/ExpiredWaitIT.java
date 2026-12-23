@@ -21,6 +21,7 @@ import java.lang.reflect.Field;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -300,6 +301,11 @@ class ExpiredWaitIT {
                 .findFirst().orElseThrow().getLoggedDate().toInstant();
     }
 
+    /** A timestamp column, as the row map gives it. */
+    private static Instant instant(final Object column) {
+        return ((Timestamp) column).toInstant();
+    }
+
     // ---- assertions ----
 
     /** The move's whole write (FR-003): UNCONFIRMED, slot free, claim and due time cleared, both times t. */
@@ -318,7 +324,7 @@ class ExpiredWaitIT {
                 .containsOnlyNulls();
         assertThat(row.get("first_unconfirmed_at")).as("first_unconfirmed_at = last_unconfirmed_at = t").isNotNull()
                 .isEqualTo(row.get("last_unconfirmed_at"));
-        assertThat(((OffsetDateTime) row.get("updated_at")).toInstant()).as("updated_at changed")
+        assertThat(instant(row.get("updated_at"))).as("updated_at changed")
                 .isAfter(move.updatedBefore());
         assertThat(observer.unconfirmed).as("movedToUnconfirmed once per committed move").hasSize(1);
         assertThat(observer.unconfirmed.getFirst().change().hearingId()).isEqualTo(hearing);
@@ -389,9 +395,9 @@ class ExpiredWaitIT {
 
             final Map<String, Object> row = moved();
             assertThat(row.get("status")).as("expected UNCONFIRMED").isEqualTo(UNCONFIRMED);
-            assertThat(((OffsetDateTime) row.get("first_unconfirmed_at")).toInstant()).as("first_unconfirmed_at kept")
+            assertThat(instant(row.get("first_unconfirmed_at"))).as("first_unconfirmed_at kept")
                     .isEqualTo(first.toInstant());
-            assertThat(((OffsetDateTime) row.get("last_unconfirmed_at")).toInstant()).as("last_unconfirmed_at = t")
+            assertThat(instant(row.get("last_unconfirmed_at"))).as("last_unconfirmed_at = t")
                     .isAfter(last.toInstant());
             assertThat(holdsSlot()).as("the slot free").isFalse();
         }

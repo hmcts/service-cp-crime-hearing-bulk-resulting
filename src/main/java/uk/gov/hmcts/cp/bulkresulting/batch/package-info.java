@@ -23,7 +23,8 @@
  * 005's applying transaction and 006's store.
  *
  * <p>006: {@code JdbcReconcileStore} implements {@code reconcile.ReconcileStore} (so far its candidate
- * reads, on the database clock); {@code RunFence} wraps each change of a reconcile run in one transaction
+ * reads, on the database clock) and 004's {@code pipeline.port.UnconfirmedMove} (an expired wait's move
+ * to UNCONFIRMED, in a transaction of its own bounded from the row's processing deadline); {@code RunFence} wraps each change of a reconcile run in one transaction
  * bounded by the run's cutoff and its lease row, answering a {@code Fenced} outcome.</p>
  */
 package uk.gov.hmcts.cp.bulkresulting.batch;

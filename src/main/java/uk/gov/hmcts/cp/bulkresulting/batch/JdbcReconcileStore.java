@@ -10,8 +10,13 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRowRef;
@@ -38,11 +43,22 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
  *       and the verification period ended at {@code given_up_at + verificationPeriod}.</li>
  * </ul>
  *
+ * <p>It is also 004's {@link UnconfirmedMove}: the move of a claimed row whose wait ran out, in a
+ * transaction of its own (see {@link #moveToUnconfirmed}).</p>
+ *
  * <p>In package {@code batch} so that later writes reach 004's package-private {@code BatchLocks} and
  * {@code BatchRollup}.</p>
  */
 public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(JdbcReconcileStore.class);
+    private static final String BULK_ID = "bulkId";
+    private static final String HEARING_ID = "hearingId";
+    private static final String TOKEN = "token";
+    private static final String SLOT = "slot";
+    private static final String SLOT_COLUMN = "inflight_slot";
+    /** The one slot a move frees. */
+    private static final int ONE_SLOT = 1;
     private static final String BUDGET = "budgetMillis";
     private static final String WAIT = "waitMillis";
     private static final String NOT_SHARED_UNVERIFIED = """
@@ -163,9 +179,119 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
         return false;
     }
 
+    /**
+     * 004's move of a claimed row whose wait ran out to UNCONFIRMED (006 plan.md, Expired waits, steps
+     * 1 to 4; FR-003). 004 calls it outside any transaction of its own, so it opens one and bounds it
+     * from the row's processing deadline: {@code lock_timeout} and {@code statement_timeout} are set by
+     * the server to {@code claim_deadline_at - clock_timestamp()}. Its safety does not rest on those
+     * bounds but on the compare-and-set, which loses once the processing deadline has passed. It locks
+     * the row's slot, then the row, and only then reads {@code t = clock_timestamp()}, so a wait on
+     * either lock is never counted as claim time. It never runs under a reconcile run's lease or
+     * cutoff: it sets no {@code bulkresulting.run_cutoff} and makes no observer call (004 tells its own
+     * hook once this returns true). A bound that ends a statement is the processing deadline running
+     * out: the transaction is rolled back and the move is lost, as on a lost compare-and-set.
+     *
+     * @param row        the row
+     * @param rowVersion the version the worker holds
+     * @param claimToken the worker's claim
+     * @return whether the move committed
+     */
     @Override
     public boolean moveToUnconfirmed(final HearingRowRef row, final int rowVersion, final UUID claimToken) {
-        return false;
+        boolean moved;
+        try {
+            moved = Boolean.TRUE.equals(transactions.execute(status -> {
+                final boolean applied = move(row, rowVersion, claimToken);
+                if (!applied) {
+                    status.setRollbackOnly();
+                }
+                return applied;
+            }));
+        } catch (final PessimisticLockingFailureException | QueryTimeoutException outOfTime) {
+            LOGGER.info("Move to UNCONFIRMED not made: hearing={}, the processing deadline ended the wait;"
+                    + " the transaction was rolled back", row.hearingId());
+            moved = false;
+        }
+        return moved;
+    }
+
+    /** Steps 1 to 4 in the caller's transaction; false when lost. */
+    private boolean move(final HearingRowRef row, final int rowVersion, final UUID claimToken) {
+        final Map<String, Object> keys = Map.of(BULK_ID, row.bulkId(), HEARING_ID, row.hearingId());
+        final List<HeldSlot> read = jdbcClient.sql("""
+                        SELECT h.inflight_slot,
+                               set_config('lock_timeout', a.allowed, true),
+                               set_config('statement_timeout', a.allowed, true)
+                        FROM bulk_resulting_hearing h
+                        CROSS JOIN LATERAL (
+                            SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM (h.claim_deadline_at - clock_timestamp()))
+                                                    * 1000))::bigint || 'ms' AS allowed) a
+                        WHERE h.bulk_id = :bulkId AND h.hearing_id = :hearingId AND h.claim_token = :token""")
+                .params(keys).param(TOKEN, claimToken)
+                .query((rs, rowNum) -> new HeldSlot(rs.getObject(SLOT_COLUMN, Integer.class)))
+                .list();
+        boolean applied = false;
+        if (!read.isEmpty()) {
+            final Integer slot = read.getFirst().slot();
+            if (slotLocked(keys, slot) && rowLockedWithSlot(keys, slot)) {
+                applied = jdbcClient.sql("""
+                                WITH t AS MATERIALIZED (SELECT clock_timestamp() AS t)
+                                UPDATE bulk_resulting_hearing h
+                                   SET status = 'UNCONFIRMED', claim_owner = NULL, claim_token = NULL,
+                                       claim_expires_at = NULL, claim_deadline_at = NULL, next_attempt_at = NULL,
+                                       inflight_slot = NULL, last_unconfirmed_at = t.t,
+                                       first_unconfirmed_at = COALESCE(h.first_unconfirmed_at, t.t),
+                                       updated_at = now(), row_version = h.row_version + 1
+                                  FROM t
+                                 WHERE h.bulk_id = :bulkId AND h.hearing_id = :hearingId AND h.row_version = :version
+                                   AND h.status = 'IN_PROGRESS'
+                                   AND h.step IN ('DRAFT_SENT', 'ATTENDANCE_SENT', 'SHARE_SENT')
+                                   AND h.claim_token = :token AND h.claim_deadline_at > t.t""")
+                        .params(keys).param("version", rowVersion).param(TOKEN, claimToken)
+                        .update() == 1;
+            }
+            if (applied && slot != null) {
+                freeSlot(keys, slot);
+            }
+        }
+        return applied;
+    }
+
+    /** Locks the row's slot, matched on its number and its holder; a row with none has nothing to lock. */
+    private boolean slotLocked(final Map<String, Object> keys, final Integer slot) {
+        return slot == null || !jdbcClient.sql("""
+                        SELECT token_id FROM bulk_inflight
+                        WHERE token_id = :slot AND hearing_id = :hearingId AND bulk_id = :bulkId
+                        FOR UPDATE""")
+                .params(keys).param(SLOT, slot)
+                .query(Integer.class).list().isEmpty();
+    }
+
+    /** Locks the row and checks that the slot it records is still the one read. */
+    private boolean rowLockedWithSlot(final Map<String, Object> keys, final Integer slot) {
+        final List<HeldSlot> locked = jdbcClient.sql("""
+                        SELECT inflight_slot FROM bulk_resulting_hearing
+                        WHERE bulk_id = :bulkId AND hearing_id = :hearingId
+                        FOR UPDATE""")
+                .params(keys)
+                .query((rs, rowNum) -> new HeldSlot(rs.getObject(SLOT_COLUMN, Integer.class)))
+                .list();
+        return !locked.isEmpty() && locked.getFirst().equals(new HeldSlot(slot));
+    }
+
+    private void freeSlot(final Map<String, Object> keys, final int slot) {
+        final int freed = jdbcClient.sql("""
+                        UPDATE bulk_inflight SET bulk_id = NULL, hearing_id = NULL, taken_at = NULL
+                        WHERE token_id = :slot AND hearing_id = :hearingId AND bulk_id = :bulkId""")
+                .params(keys).param(SLOT, slot)
+                .update();
+        if (freed != ONE_SLOT) {
+            throw new IllegalStateException("A slot release changed " + freed + " rows");
+        }
+    }
+
+    /** The slot a row records, or none. */
+    private record HeldSlot(Integer slot) {
     }
 
     private static UUID uuid(final ResultSet rs, final String column) throws SQLException {
