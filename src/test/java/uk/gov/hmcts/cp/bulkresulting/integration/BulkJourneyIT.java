@@ -92,6 +92,7 @@ class BulkJourneyIT {
     private static final UUID OFFENCE_C = UUID.fromString("66666666-6666-4666-8666-000000000021");
     private static final String QUERY = "/hearing-query-api/query/api/rest/hearing/hearings/";
     private static final String COMMANDS = "/hearing-command-api/command/api/rest/hearing/hearings";
+    private static final String ATTENDANCE_TYPE = "application/vnd.hearing.update-defendant-attendance-on-hearing-day+json";
     private static final String SEARCH_PATH = "/hearings?ouCode=B99ZZ99&hearingDate=" + DAY;
     private static final Duration PATIENCE = Duration.ofSeconds(15);
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
@@ -261,13 +262,20 @@ class BulkJourneyIT {
     }
 
     /** Each result line's case, defendant, master defendant (or "-") and offence, as one string. */
+    /** Each line as "resultLineId|caseId|defendantId|master or -|offenceId", so a line id stays paired with its offence. */
     private static List<String> targets(final Iterable<JsonNode> lines) {
         final List<String> targets = new ArrayList<>();
-        lines.forEach(line -> targets.add(String.join("|", line.get("caseId").asString(),
+        lines.forEach(line -> targets.add(String.join("|", line.get("resultLineId").asString(),
+                line.get("caseId").asString(),
                 line.get("defendantId").asString(),
                 line.has("masterDefendantId") ? line.get("masterDefendantId").asString() : "-",
                 line.get("offenceId").asString())));
         return targets;
+    }
+
+    /** The line id the batch builds for the hearing's offence, from the template's one line. */
+    private static String lineId(final UUID bulkId, final UUID offence) {
+        return ResultLineIds.lineId(bulkId, HEARING, offence, 0).toString();
     }
 
     // ---------------------------------------------------------------- the journey
@@ -428,6 +436,14 @@ class BulkJourneyIT {
                         bulkId + ":" + HEARING + ":" + DAY + ":1:att:" + DEFENDANT_B,
                         bulkId + ":" + HEARING + ":" + DAY + ":1:att:" + DEFENDANT_C,
                         bulkId + ":" + HEARING + ":" + DAY + ":1:share");
+        final String dayPath = COMMANDS + "/" + HEARING + "/" + DAY;
+        assertThat(sent).extracting(request -> request.getMethod().getName() + " " + URI.create(request.getUrl()).getPath()
+                        + " " + request.getHeader("Content-Type")).as("each command's path and vendor media type")
+                .containsExactly("POST " + dayPath + " application/vnd.hearing.save-draft-result-v2+json",
+                        "POST " + COMMANDS + " " + ATTENDANCE_TYPE,
+                        "POST " + COMMANDS + " " + ATTENDANCE_TYPE,
+                        "POST " + COMMANDS + " " + ATTENDANCE_TYPE,
+                        "POST " + dayPath + " application/vnd.hearing.shared-results+json");
         final List<UUID> attended = List.of(DEFENDANT_A, DEFENDANT_B, DEFENDANT_C);
         for (int i = 0; i < attended.size(); i++) {
             assertThat(body(sent.get(i + 1))).as("the attendance for defendant %d, in full", i + 1)
@@ -437,13 +453,13 @@ class BulkJourneyIT {
                             .formatted(HEARING, attended.get(i), DAY)));
         }
         final List<String> everyOffence = List.of(
-                CASE + "|" + DEFENDANT_A + "|-|" + OFFENCE_A,
-                CASE + "|" + DEFENDANT_A + "|-|" + OFFENCE_A2,
-                CASE + "|" + DEFENDANT_B + "|" + MASTER_BC + "|" + OFFENCE_B,
-                CASE_2 + "|" + DEFENDANT_A + "|-|" + OFFENCE_A3,
-                CASE_2 + "|" + DEFENDANT_C + "|" + MASTER_BC + "|" + OFFENCE_C);
+                lineId(bulkId, OFFENCE_A) + "|" + CASE + "|" + DEFENDANT_A + "|-|" + OFFENCE_A,
+                lineId(bulkId, OFFENCE_A2) + "|" + CASE + "|" + DEFENDANT_A + "|-|" + OFFENCE_A2,
+                lineId(bulkId, OFFENCE_B) + "|" + CASE + "|" + DEFENDANT_B + "|" + MASTER_BC + "|" + OFFENCE_B,
+                lineId(bulkId, OFFENCE_A3) + "|" + CASE_2 + "|" + DEFENDANT_A + "|-|" + OFFENCE_A3,
+                lineId(bulkId, OFFENCE_C) + "|" + CASE_2 + "|" + DEFENDANT_C + "|" + MASTER_BC + "|" + OFFENCE_C);
         final List<String> lineIds = List.of(OFFENCE_A, OFFENCE_A2, OFFENCE_B, OFFENCE_A3, OFFENCE_C).stream()
-                .map(offence -> ResultLineIds.lineId(bulkId, HEARING, offence, 0).toString()).toList();
+                .map(offence -> lineId(bulkId, offence)).toList();
         final JsonNode saveLines = body(sent.getFirst()).get("resultLines");
         assertThat(saveLines.propertyNames()).as("the save's lines, keyed by the batch's line ids")
                 .containsExactlyInAnyOrderElementsOf(lineIds);
@@ -453,13 +469,14 @@ class BulkJourneyIT {
                     .isEqualTo(entry.getKey());
             saved.add(entry.getValue());
         });
-        assertThat(targets(saved)).as("the save: a line for every offence of every defendant of every case")
+        assertThat(targets(saved)).as("the save: a line for every offence of every defendant of every case, each "
+                        + "under its own offence's line id")
                 .containsExactlyInAnyOrderElementsOf(everyOffence);
         final List<JsonNode> shared = new ArrayList<>();
         body(sent.getLast()).get("resultLines").forEach(shared::add);
         assertThat(shared).extracting(line -> line.get("resultLineId").asString()).as("the share: the save's line ids")
                 .containsExactlyInAnyOrderElementsOf(lineIds);
-        assertThat(targets(shared)).as("the share: the same lines").containsExactlyInAnyOrderElementsOf(everyOffence);
+        assertThat(targets(shared)).as("the share: the same lines under the same ids").containsExactlyInAnyOrderElementsOf(everyOffence);
         assertThat(WIREMOCK.getAllServeEvents()).as("every CP call of the journey").isNotEmpty()
                 .allSatisfy(served -> assertThat(served.getRequest().getHeader("CJSCPPUID"))
                         .as("as the submitter: %s", served.getRequest().getUrl()).isEqualTo(USER));
