@@ -77,7 +77,7 @@ shared date of every line), each start of day Europe/London (Sachin, technical d
 | `taken_at` | TIMESTAMPTZ null | When taken |
 
 `token_id` (SMALLINT) is the slot number; `hearing_id` null means free. `owner` and `lease_until`
-unused. Slots 1..N are inserted at start-up (`ON CONFLICT DO NOTHING`), never deleted; the cap is
+unused. Slots 1..N, up to the cap, are inserted at start-up (`ON CONFLICT DO NOTHING`), never deleted; the cap is
 refused above 32767 so every slot number fits the type. Constraints added:
 
 - `bulk_inflight_taken_check`: `bulk_id`, `hearing_id` and `taken_at` are all null or all set.

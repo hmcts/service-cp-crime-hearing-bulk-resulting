@@ -152,8 +152,9 @@ move made from inside `decide`. 006 does not delete 004's defaults; they step as
 ## Lock order
 
 batch row → slot → hearing row → `bulk_draft_owner`, for every transaction that waits; 005 and 006
-follow it. 004's claim takes row, batch (`FOR SHARE`) and slot locks with `SKIP LOCKED` only, so it
-never waits for them (007's first-start write at the `claimed` call upgrades the batch lock with
+follow it. 004's claim takes row, batch (`FOR SHARE`) and slot locks with `SKIP LOCKED` only, in this
+order: due rows already holding a slot, then free slots at or below the instance's cap, then only as
+many waiting rows as slots it locked (plan.md, Claim transaction), so it never waits for them (007's first-start write at the `claimed` call upgrades the batch lock with
 `NOWAIT`, last, and is skipped if the lock is busy); the one lock it may wait for is the draft-ownership record of a resumed
 attempt, which is last in the order. The permission sweep locks its batch `FOR UPDATE` first, so no
 claim of that batch commits a slot while it runs, and validates the initiating worker's claim, row
