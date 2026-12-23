@@ -14,9 +14,14 @@ source and 006's expired-wait beans, for this local run only; once 005 and 006 a
 with the listener enabled (005's quickstart). No deployed environment sets `unguarded`.
 
 WireMock mappings this feature adds under `docker/wiremock/` (synthetic): the save, attendance and
-share commands answering 202; `get-draft-result-v2` answering the no-draft targets shape and
-`get-share-result-v2` answering no shared line, for the two synthetic hearings 003's stubs hold
-(their `get.hearing` stubs are 003's, with the day not shared).
+share commands answering 202 (`hearing-command-*.json`, each matched on its media type with
+`CJSCPPUID` and `CPPCLIENTCORRELATIONID` present) and `get-share-result-v2` answering no shared line
+(`hearing-share-result-none.json`), for the two synthetic hearings 003's stubs hold. The other reads
+are the stubs already there: `get.hearing` is 003's (the day not shared), with an offence added to
+each defendant so the read step has targets; `get-draft-result-v2` is the search's no-draft answer
+(`hearing-draft-none.json`, the targets shape, so L = 0); reference data's notepad parse of `WDN` on
+the day is 003's (`referencedata-notepad-wdn.json`). `PipelineQuickstartIT` runs this quickstart
+against those stubs alone.
 
 Submit a batch as in [003's quickstart](../003-batch-submit/quickstart.md) (`POST
 /bulkresulting/batches`, two hearings, `IN_PERSON`), keeping its `bulkId` in `B`. Outcomes are
