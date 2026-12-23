@@ -136,11 +136,11 @@ class OutageIT {
         startReferenceData();
         PipelineRows.clear(jdbc);
         PipelineRows.batch(jdbc, "NOT_PRESENT");
-        final String confirmed = "recheck_passed_at = now(), confirmed_defendant_ids = ARRAY['" + PipelineRows.D1
+        final String confirmed = "confirmed_defendant_ids = ARRAY['" + PipelineRows.D1
                 + "', '" + PipelineRows.D2 + "']::uuid[]";
         PipelineRows.row(jdbc, SHARES, "IN_PROGRESS", "ATTENDANCE_SENT", confirmed);
-        PipelineRows.row(jdbc, ATTENDS, "IN_PROGRESS", "DRAFT_SAVED", "recheck_passed_at = now()");
-        PipelineRows.row(jdbc, SAVES, "IN_PROGRESS", "READ", "recheck_passed_at = now()");
+        PipelineRows.row(jdbc, ATTENDS, "IN_PROGRESS", "DRAFT_SAVED", "");
+        PipelineRows.row(jdbc, SAVES, "IN_PROGRESS", "READ", "");
         PipelineRows.row(jdbc, SHARES_LATER, "IN_PROGRESS", "ATTENDANCE_SENT", confirmed
                 + ", next_attempt_at = now() + interval '" + LATER.toSeconds() + " seconds'");
     }

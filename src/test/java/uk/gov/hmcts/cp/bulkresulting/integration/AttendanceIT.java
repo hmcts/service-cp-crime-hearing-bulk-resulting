@@ -421,7 +421,7 @@ class AttendanceIT {
             PipelineRows.row(jdbc, hearingId, "IN_PROGRESS", step, "");
             jdbc.sql("""
                             UPDATE bulk_resulting_hearing
-                               SET attempt = 2, version_read = :v, recheck_passed_at = now(),
+                               SET attempt = 2, version_read = :v,
                                    confirmed_defendant_ids = :confirmed
                              WHERE hearing_id = :h""")
                     .param("v", VERSION_READ).param("confirmed", confirmed).param("h", hearingId).update();

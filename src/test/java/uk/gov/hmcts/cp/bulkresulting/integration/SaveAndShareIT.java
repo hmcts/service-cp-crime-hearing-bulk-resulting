@@ -72,10 +72,6 @@ class SaveAndShareIT {
     private static final String SHARE_TYPE = "application/vnd.hearing.shared-results+json";
     private static final String SAVE_TYPE = "application/vnd.hearing.save-draft-result-v2+json";
     private static final String QUERY = "/hearing-query-api/query/api/rest/hearing/hearings/";
-    private static final String PERMISSIONS =
-            "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions";
-    private static final String BULK_PERMISSION = """
-            {"groups": [], "permissions": [{"object": "Bulk resulting for Enforcement", "action": "Home page link"}]}""";
     private static final String PARENT_DEFINITION = "20000000-0000-4000-8000-000000000001";
     private static final String CHILD_DEFINITION = "20000000-0000-4000-8000-000000000002";
     /** Reference data's notepad answer for the parent's short code on the hearing date: the child optional. */
@@ -193,12 +189,12 @@ class SaveAndShareIT {
                 .withQueryParam("originalText", equalTo(shortCode))).size();
     }
 
-    /** A row the read step has recorded at READ, at version read L, its re-check passed. */
+    /** A row the read step has recorded at READ, at version read L. */
     private void read(final UUID hearingId, final int versionRead) {
         jdbc.sql("""
                         INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, step, attempt, read_targets,
-                                                            version_read, recheck_passed_at, next_attempt_at)
-                        VALUES (:b, :h, 'IN_PROGRESS', 'READ', 1, CAST(:t AS jsonb), :v, now(),
+                                                            version_read, next_attempt_at)
+                        VALUES (:b, :h, 'IN_PROGRESS', 'READ', 1, CAST(:t AS jsonb), :v,
                                 now() - interval '1 second')""")
                 .param("b", BULK).param("h", hearingId).param("t", TARGETS).param("v", versionRead).update();
     }
@@ -228,9 +224,9 @@ class SaveAndShareIT {
                           final String extra) {
         jdbc.sql("""
                         INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, step, attempt, read_targets,
-                                                            version_read, recheck_passed_at, confirmed_defendant_ids,
+                                                            version_read, confirmed_defendant_ids,
                                                             command_correlation_id, next_attempt_at)
-                        VALUES (:b, :h, 'IN_PROGRESS', 'ATTENDANCE_SENT', 1, CAST(:t AS jsonb), :v, now(), :confirmed,
+                        VALUES (:b, :h, 'IN_PROGRESS', 'ATTENDANCE_SENT', 1, CAST(:t AS jsonb), :v, :confirmed,
                                 :id, now() - interval '1 second')""")
                 .param("b", BULK).param("h", hearingId).param("t", TARGETS).param("v", versionRead)
                 .param("confirmed", new UUID[] {D1, D2})
@@ -464,7 +460,6 @@ class SaveAndShareIT {
     class Journey {
 
         private void eligibleHearing(final String draft) {
-            WIREMOCK.stubFor(get(urlPathEqualTo(PERMISSIONS)).willReturn(okJson(BULK_PERMISSION)));
             WIREMOCK.stubFor(get(urlPathMatching(QUERY + "[0-9a-f-]{36}")).willReturn(okJson("""
                     {"hearing": {"id": "%s", "courtCentre": {"id": "11111111-1111-4111-8111-111111111111"},
                       "hasSharedResults": false,

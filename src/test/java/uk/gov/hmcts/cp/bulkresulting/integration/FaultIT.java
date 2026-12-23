@@ -88,7 +88,6 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.AttendanceCommand;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CallResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.FinalOutcome;
-import uk.gov.hmcts.cp.bulkresulting.pipeline.PermissionSweep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadStep;
@@ -134,7 +133,6 @@ class FaultIT {
 
     static final WireMockServer WIREMOCK = new WireMockServer(Loopback.wireMockOptions());
 
-    private static final String WITHDRAWN_DETAIL = "step=read;dependency=usersgroups;failure=permission-withdrawn";
     private static final String COMMANDS_PATH = "/hearing-command-api/command/api/rest/hearing/hearings";
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
     private static final Duration CONNECT = Duration.ofMillis(500);
@@ -276,7 +274,7 @@ class FaultIT {
                                   final Duration sendWindow, final Backoff backoff) {
         return new PipelineWorker(rows, commands, new JdbcBatches(jdbc), new NotepadDefinitionsClient(
                 Loopback.baseUrl(WIREMOCK), CONNECT, READ, new NoOpCallObserver(), backoff.budget(),
-                Ticker.systemTicker(), 10), readStep, new PermissionSweep(rows), rule,
+                Ticker.systemTicker(), 10), readStep, rule,
                 new UnreachableUnconfirmedMove(), new PipelineWorker.Settings(EVENT_WAIT, sendWindow,
                         CONNECT.plus(READ), RESERVE, IDLE, backoff), new NoOpPipelineObserver(), Clock.systemUTC());
     }
@@ -310,12 +308,12 @@ class FaultIT {
         return commandsSent().stream().map(request -> request.getHeader("CPPCLIENTCORRELATIONID")).toList();
     }
 
-    /** Re-seeds the suite's hearing at the step its next command starts from, its re-check passed. */
+    /** Re-seeds the suite's hearing at the step its next command starts from. */
     private void seed(final String step, final String extra) {
         PipelineRows.clear(jdbc);
         PipelineRows.batch(jdbc, "NOT_PRESENT");
         PipelineRows.row(jdbc, hearing, "IN_PROGRESS", step,
-                "recheck_passed_at = now()" + (extra.isEmpty() ? "" : ", " + extra));
+                extra);
     }
 
     /** Seeds the suite's hearing for the command. */
@@ -415,7 +413,7 @@ class FaultIT {
                 .param("h", hearing).query(Boolean.class).single());
     }
 
-    /** A final move or the permission sweep, with the status it moves the row to. */
+    /** A final move, with the status it moves the row to. */
     private record FinalMove(BiFunction<JdbcHearingRows, PipelineRow, Object> move, Object made, String toStatus) {
     }
 
@@ -426,9 +424,7 @@ class FaultIT {
                 Arguments.of(Named.of("finishShared", new FinalMove((rows, row) -> rows.finishShared(row,
                         row.rowVersion(), USER, LocalDate.of(2026, 12, 1)), true, "SHARED_ELSEWHERE"))),
                 Arguments.of(Named.of("finishSuccess", new FinalMove((rows, row) -> rows.finishSuccess(row,
-                        row.rowVersion(), LocalDate.of(2026, 12, 1)), true, "SUCCESS"))),
-                Arguments.of(Named.of("withdrawPermission", new FinalMove((rows, row) -> rows.withdrawPermission(row,
-                        WITHDRAWN_DETAIL), 1, "NOT_ELIGIBLE"))));
+                        row.rowVersion(), LocalDate.of(2026, 12, 1)), true, "SUCCESS"))));
     }
 
     /** An instance stopping at the point the test chose: thrown out of its run, so nothing after it happens. */
@@ -716,10 +712,9 @@ class FaultIT {
                             null), false),
                     lost("finishShared", (rows, row) -> rows.finishShared(row, row.rowVersion(), USER, day), false),
                     lost("finishSuccess", (rows, row) -> rows.finishSuccess(row, row.rowVersion(), day), false),
-                    lost("withdrawPermission", (rows, row) -> rows.withdrawPermission(row, WITHDRAWN_DETAIL), 0),
                     lost("recordRead", (rows, row) -> rows.recordRead(row, 1, new ReadTargets(List.of())), false),
                     lost("backOff", (rows, row) -> rows.backOff(row, Duration.ofSeconds(5), Duration.ofMinutes(15),
-                            "failure=timeout", true), false));
+                            "failure=timeout"), false));
         }
 
         private static Arguments lost(final String name, final BiFunction<JdbcHearingRows, PipelineRow, Object> write,
@@ -769,7 +764,7 @@ class FaultIT {
             WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).willReturn(aResponse().withStatus(503)));
             jdbc.sql("""
                             UPDATE bulk_resulting_hearing
-                               SET status = 'IN_PROGRESS', step = 'READ', version_read = 0, recheck_passed_at = now(),
+                               SET status = 'IN_PROGRESS', step = 'READ', version_read = 0,
                                    step_started_at = NULL, attempts = 0
                              WHERE hearing_id = :h""")
                     .param("h", hearing).update();
@@ -798,7 +793,7 @@ class FaultIT {
                     .withFixedDelay(1500)));
             jdbc.sql("""
                             UPDATE bulk_resulting_hearing
-                               SET status = 'IN_PROGRESS', step = 'READ', version_read = 0, recheck_passed_at = now(),
+                               SET status = 'IN_PROGRESS', step = 'READ', version_read = 0,
                                    step_started_at = NULL, attempts = 0
                              WHERE hearing_id = :h""")
                     .param("h", hearing).update();
@@ -1283,8 +1278,7 @@ class FaultIT {
             final UUID done = UUID.randomUUID();
             seed(Command.SHARE);
             for (final UUID other : hearings.subList(1, 3)) {
-                PipelineRows.row(jdbc, other, "IN_PROGRESS", "ATTENDANCE_SENT", "recheck_passed_at = now(), "
-                        + Command.SHARE.extra(other));
+                PipelineRows.row(jdbc, other, "IN_PROGRESS", "ATTENDANCE_SENT", Command.SHARE.extra(other));
             }
             PipelineRows.row(jdbc, unconfirmed, "UNCONFIRMED", "SHARE_SENT", "");
             PipelineRows.row(jdbc, done, "SUCCESS", "SHARE_SENT", "");
@@ -1333,7 +1327,7 @@ class FaultIT {
             final List<UUID> hearings = List.of(hearing, UUID.randomUUID(), UUID.randomUUID());
             seed(Command.SAVE);
             for (final UUID other : hearings.subList(1, 3)) {
-                PipelineRows.row(jdbc, other, "IN_PROGRESS", "READ", "recheck_passed_at = now()");
+                PipelineRows.row(jdbc, other, "IN_PROGRESS", "READ", "");
             }
             final Duration claim = Duration.ofSeconds(3);
             final FaultyRows stopping = store(claim, Duration.ofSeconds(2), Duration.ofMillis(500), Duration.ofMillis(200));
@@ -1533,7 +1527,7 @@ class FaultIT {
             final PipelineRow other = new PipelineRow(row.ref(), row.rowVersion(), UUID.randomUUID(), row.step(),
                     row.attempt(), row.attempts(), row.pendingDefendantId(), row.confirmedDefendantIds(),
                     row.commandCorrelationId(), row.repeatUsedCorrelationId(), row.readTargets(), row.inflightSlot(),
-                    row.budgetSpent(), row.recheckPassed(), row.batch(), row.claimDeadlineAt(), row.deadlineNanos(),
+                    row.budgetSpent(), row.batch(), row.claimDeadlineAt(), row.deadlineNanos(),
                     row.stepAge(), row.versionRead());
 
             assertThat(rows.recordRepeatSent(other, Duration.ofSeconds(30))).isEmpty();

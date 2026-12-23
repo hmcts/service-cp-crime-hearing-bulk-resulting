@@ -15,7 +15,6 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -60,12 +59,7 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
  * a waiting row it has no slot for, so no other claim skips it for a later one (FR-008, US4 scenario 1). Every later write is a compare-and-set on
  * {@code row_version}, fenced by the claim token and {@code claim_deadline_at > clock_timestamp()}.
  * A final move locks batch, then slot, then makes the fenced compare-and-set its first write, frees
- * the slot and rolls the batch up (FR-012, FR-014), in one transaction. The permission sweep (FR-018b)
- * locks the batch {@code FOR UPDATE} (claims of its rows then skip it), then the slots of the rows
- * not yet past their re-check in slot order, then those rows; validates the initiating claim under
- * the locks before any write; then moves the initiating row by its fenced compare-and-set first and
- * every other row still not past its re-check on the version read under the lock, each slot freed and
- * the batch rolled up, in one transaction. A PENDING row is claimed only when the template pass has
+ * the slot and rolls the batch up (FR-012, FR-014), in one transaction. A PENDING row is claimed only when the template pass has
  * admitted its batch; the pass's move (FR-026a) locks the batch {@code FOR UPDATE}, then its due
  * PENDING rows with no live claim and no slot ({@code SKIP LOCKED}), moves each by compare-and-set to
  * TECHNICAL_FAILURE (TEMPLATE_LINK) with no claim, slot or call, and rolls the batch up, in one
@@ -426,7 +420,7 @@ public class JdbcHearingRows implements HearingRows {
                                   AS read_targets, h.inflight_slot,
                                   (h.step_started_at IS NOT NULL
                                    AND now() >= h.step_started_at + :budgetMillis * interval '1 millisecond')
-                                  AS budget_spent, h.recheck_passed_at IS NOT NULL AS recheck_passed,
+                                  AS budget_spent,
                                   b.created_by, b.hearing_date, b.attendance_type, COALESCE(b.batch_ref, b.bulk_id)
                                   AS log_ref, b.court_centre_id, jsonb_array_length(b.template) AS template_lines,
                                   h.claim_deadline_at, CEIL(EXTRACT(EPOCH FROM clock_timestamp() - h.step_started_at)
@@ -499,7 +493,7 @@ public class JdbcHearingRows implements HearingRows {
                 rs.getObject("pending_defendant_id", UUID.class), uuids(rs.getArray("confirmed_defendant_ids")),
                 rs.getString("command_correlation_id"), rs.getString("repeat_used_correlation_id"),
                 step == null ? new ReadTargets(List.of()) : readTargets(rs.getString("read_targets")),
-                rs.getInt("inflight_slot"), rs.getBoolean("budget_spent"), rs.getBoolean("recheck_passed"),
+                rs.getInt("inflight_slot"), rs.getBoolean("budget_spent"),
                 new BatchFacts(rs.getObject("created_by", UUID.class), rs.getObject("hearing_date", LocalDate.class),
                         AttendanceType.fromValue(rs.getString("attendance_type")),
                         rs.getObject(LOG_REF, UUID.class), rs.getObject("court_centre_id", UUID.class),
@@ -547,7 +541,7 @@ public class JdbcHearingRows implements HearingRows {
 
     /**
      * The save's (b): step DRAFT_SENT, its id current. A new id starts the save's budget unless a back-off
-     * of the step (its reference data read or the re-check) already started it: FR-035's 15 minutes run
+     * of the step (its reference data read) already started it: FR-035's 15 minutes run
      * from the start of the step (row contract).
      */
     @Override
@@ -747,112 +741,8 @@ public class JdbcHearingRows implements HearingRows {
         });
     }
 
-    @Override
-    public int withdrawPermission(final PipelineRow row, final String detail) {
-        return underClaim(row, 0, bounds -> {
-            final UUID bulkId = row.ref().bulkId();
-            final UUID initiating = row.ref().hearingId();
-            jdbcClient.sql("SELECT bulk_id FROM bulk_resulting WHERE bulk_id = :bulkId FOR UPDATE")
-                    .param(BULK_ID, bulkId).query(UUID.class).single();
-            bounds.next();
-            final List<UUID> candidates = new ArrayList<>(jdbcClient.sql("""
-                            SELECT hearing_id FROM bulk_resulting_hearing
-                            WHERE bulk_id = :bulkId AND hearing_id <> :hearingId
-                              AND status IN ('PENDING', 'IN_PROGRESS') AND recheck_passed_at IS NULL""")
-                    .param(BULK_ID, bulkId).param(HEARING_ID, initiating).query(UUID.class).list());
-            candidates.add(initiating);
-            bounds.next();
-            final List<UUID> slotHolders = jdbcClient.sql("""
-                            SELECT hearing_id FROM bulk_inflight
-                            WHERE bulk_id = :bulkId AND hearing_id IN (:ids) ORDER BY token_id FOR UPDATE""")
-                    .param(BULK_ID, bulkId).param("ids", candidates).query(UUID.class).list();
-            bounds.next();
-            final List<LockedRow> locked = jdbcClient.sql("""
-                            SELECT hearing_id, row_version, status, step, recheck_passed_at IS NULL AS unpassed,
-                                   claim_token, claim_deadline_at > clock_timestamp() AS live, attempt
-                            FROM bulk_resulting_hearing
-                            WHERE bulk_id = :bulkId AND hearing_id IN (:ids) ORDER BY hearing_id FOR UPDATE""")
-                    .param(BULK_ID, bulkId).param("ids", candidates)
-                    .query((rs, rowNum) -> new LockedRow(rs.getObject(HEARING_ID_COLUMN, UUID.class),
-                            rs.getInt(ROW_VERSION), rs.getString("status"), rs.getString(STEP),
-                            rs.getBoolean("unpassed"), rs.getObject("claim_token", UUID.class),
-                            rs.getBoolean("live"), rs.getInt(ATTEMPT)))
-                    .list();
-            int moved = 0;
-            if (locked.stream().anyMatch(candidate -> candidate.isStillClaimedAsJudged(row))
-                    && withdraw(bounds, bulkId, initiating, row.rowVersion(), detail, row.claimToken()) == 1) {
-                bounds.casMade();
-                observer.finalMove(withdrawn(row, initiating, IN_PROGRESS, row.step(), row.attempt(), detail));
-                BatchRollup.freeSlot(jdbcClient, bulkId, initiating, slotHolders.contains(initiating), bounds::next);
-                moved = 1;
-                for (final LockedRow other : locked) {
-                    if (!other.hearingId().equals(initiating) && other.notYetPastRecheck()) {
-                        BatchRollup.exactlyOne(withdraw(bounds, bulkId, other.hearingId(), other.rowVersion(), detail,
-                                null), "permission sweep");
-                        observer.finalMove(withdrawn(row, other.hearingId(), other.status(),
-                                other.step() == null ? null : Step.valueOf(other.step()), other.attempt(), detail));
-                        BatchRollup.freeSlot(jdbcClient, bulkId, other.hearingId(),
-                                slotHolders.contains(other.hearingId()), bounds::next);
-                        moved++;
-                    }
-                }
-                BatchRollup.rollUp(jdbcClient, bulkId, bounds::next, observer);
-            }
-            return moved;
-        });
-    }
-
-    /**
-     * One row to NOT_ELIGIBLE (PERMISSION_WITHDRAWN) by compare-and-set: the initiating row fenced by
-     * the worker's claim and deadline; any other on the version read under the sweep's lock, its claim
-     * cleared, so its worker's later write is lost.
-     */
-    private int withdraw(final Bounds bounds, final UUID bulkId, final UUID hearingId, final int version,
-                         final String detail, final UUID token) {
-        bounds.next();
-        final String where = token == null
-                ? "\n WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version"
-                : FENCE;
-        JdbcClient.StatementSpec update = jdbcClient.sql("""
-                        UPDATE bulk_resulting_hearing
-                           SET status = 'NOT_ELIGIBLE', failure_code = 'PERMISSION_WITHDRAWN', failure_detail = :detail,
-                               next_attempt_at = NULL, inflight_slot = NULL, updated_at = now(),
-                        """ + RELEASE_CLAIM + where)
-                .param(DETAIL, detail)
-                .param(BULK_ID, bulkId)
-                .param(HEARING_ID, hearingId)
-                .param(VERSION, version);
-        if (token != null) {
-            update = update.param(TOKEN, token);
-        }
-        return update.update();
-    }
-
-    private static StatusChange withdrawn(final PipelineRow initiating, final UUID hearingId, final String fromStatus,
-                                          final Step step, final int attempt, final String detail) {
-        return new StatusChange(StatusChange.WORKER, bulkRef(initiating), hearingId, fromStatus, "NOT_ELIGIBLE", step,
-                attempt, null, FinalOutcome.PERMISSION_WITHDRAWN.failureCode(), detail);
-    }
-
     private static BulkRef bulkRef(final PipelineRow row) {
         return new BulkRef(row.ref().bulkId(), row.batch().logRef());
-    }
-
-    /** A row of the batch as read under the sweep's lock. */
-    private record LockedRow(UUID hearingId, int rowVersion, String status, String step, boolean unpassed,
-                             UUID claimToken, boolean live, int attempt) {
-
-        /** The initiating row: still this worker's claim, at the version read at claim, as judged, before its deadline. */
-        private boolean isStillClaimedAsJudged(final PipelineRow row) {
-            return hearingId.equals(row.ref().hearingId()) && row.claimToken().equals(claimToken)
-                    && rowVersion == row.rowVersion() && IN_PROGRESS.equals(status)
-                    && Objects.equals(step, row.step() == null ? null : row.step().name()) && live;
-        }
-
-        /** Re-filtered under the lock: a row parked or moved meanwhile is left. */
-        private boolean notYetPastRecheck() {
-            return unpassed && ("PENDING".equals(status) || IN_PROGRESS.equals(status));
-        }
     }
 
     /** Two parameters that may be null, which {@link Map#of} does not hold. */
@@ -869,7 +759,6 @@ public class JdbcHearingRows implements HearingRows {
         return underClaim(row, false, bounds -> jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET step = 'READ', version_read = :versionRead, read_targets = CAST(:targets AS jsonb),
-                               recheck_passed_at = COALESCE(recheck_passed_at, now()),
                                attempts = 0, step_started_at = NULL, failure_detail = NULL,
                                next_attempt_at = now(), updated_at = now(),
                         """ + RELEASE_CLAIM + FENCE)
@@ -880,20 +769,16 @@ public class JdbcHearingRows implements HearingRows {
     }
 
     @Override
-    public boolean backOff(final PipelineRow row, final Duration delay, final Duration budget, final String detail,
-                           final boolean recheckPassed) {
+    public boolean backOff(final PipelineRow row, final Duration delay, final Duration budget, final String detail) {
         return underClaim(row, false, bounds -> jdbcClient.sql("""
                         UPDATE bulk_resulting_hearing
                            SET attempts = attempts + 1, failure_detail = :detail,
                                step_started_at = COALESCE(step_started_at, now()),
-                               recheck_passed_at = CASE WHEN :passed THEN COALESCE(recheck_passed_at, now())
-                                                        ELSE recheck_passed_at END,
                                next_attempt_at = LEAST(now() + :delayMillis * interval '1 millisecond',
                                                        COALESCE(step_started_at, now())
                                                            + :budgetMillis * interval '1 millisecond'),
                         """ + RELEASE_CLAIM + FENCE)
                 .param(DETAIL, detail)
-                .param("passed", recheckPassed)
                 .param("delayMillis", delay.toMillis())
                 .param(BUDGET, budget.toMillis())
                 .params(fenceParams(row, row.rowVersion()))

@@ -70,6 +70,7 @@ class PipelinePermissionReadsIT {
     private static final String SAVE_TYPE = "application/vnd.hearing.save-draft-result-v2+json";
     private static final String GET_HEARING_TYPE = "application/vnd.hearing.get.hearing+json";
     private static final String STATUS = "status";
+    private static final String READ_STEP = "read";
     private static final HttpClient HTTP = HttpClient.newHttpClient();
 
     @Container
@@ -138,7 +139,7 @@ class PipelinePermissionReadsIT {
             throws Exception {
         final UUID bulkId = UUID.randomUUID();
         submitAccepted(bulkId);
-        if ("read".equals(step)) {
+        if (READ_STEP.equals(step)) {
             WIREMOCK.stubFor(get(urlPathMatching(QUERY + "[0-9a-f-]+")).withHeader("Accept", equalTo(GET_HEARING_TYPE))
                     .atPriority(1).willReturn(aResponse().withStatus(status)));
             poller.poll();

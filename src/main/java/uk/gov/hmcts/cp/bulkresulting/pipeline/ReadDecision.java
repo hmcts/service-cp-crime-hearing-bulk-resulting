@@ -5,7 +5,7 @@ import java.util.UUID;
 
 /** What a read step decided, for the worker to record (row-contract.md). Nothing is written to hearing. */
 public sealed interface ReadDecision permits ReadDecision.Recorded, ReadDecision.Settled,
-        ReadDecision.Succeeded, ReadDecision.SharedElsewhere, ReadDecision.BackOff, ReadDecision.PermissionWithdrawn {
+        ReadDecision.Succeeded, ReadDecision.SharedElsewhere, ReadDecision.BackOff {
 
     /**
      * READ recorded: due at once for the save (FR-022).
@@ -62,19 +62,8 @@ public sealed interface ReadDecision permits ReadDecision.Recorded, ReadDecision
     /**
      * A read that may pass later: back off (FR-035).
      *
-     * @param detail        the bounded cause
-     * @param recheckPassed whether the access re-check has passed, in this run or before, so the
-     *                      back-off records the pass (row-contract.md, "Back-off")
+     * @param detail the bounded cause
      */
-    record BackOff(String detail, boolean recheckPassed) implements ReadDecision {
-    }
-
-    /**
-     * The access re-check found the submitter's permission gone (FR-018b): the row, and every row of
-     * the batch not yet past its re-check, become NOT_ELIGIBLE (PERMISSION_WITHDRAWN).
-     *
-     * @param detail the bounded detail
-     */
-    record PermissionWithdrawn(String detail) implements ReadDecision {
+    record BackOff(String detail) implements ReadDecision {
     }
 }
