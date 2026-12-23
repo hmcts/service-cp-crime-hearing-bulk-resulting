@@ -53,6 +53,44 @@ The hearing date may be any date, past or future: there is no date-range restric
 | `BULK_LISTING_MAX_RESULTS` | `4000` | Listing result count that is refused as too broad |
 | `CP_CONNECT_TIMEOUT`, `CP_READ_TIMEOUT`, `CP_MAX_ATTEMPTS`, `CP_PARALLELISM` | `2s`, `30s`, `3`, `10` | Common Platform client settings |
 
+### Pipeline and outcome event settings
+
+The per-hearing pipeline (004) and the outcome events (005), all in `application.yaml`. Start-up
+refuses an unsafe combination, naming the setting (004 `data-model.md`, Settings; 005
+`data-model.md`, Configuration). None is returned by `GET /config`.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `BULK_INFLIGHT_MAX_HEARINGS` | `10` | The instance's cap on hearings in flight: start-up inserts slots 1 to the cap (never deleting one) and the instance takes only slots at or below it; at most 32767 |
+| `BULK_PIPELINE_DISPATCH` | `off` | `off` (the default in every environment: no row is claimed, nothing is sent), `on` (refused at start-up unless 005's outcome source and 006's expired-wait beans are in place) or `unguarded` (local runs and tests only; logs a WARN at start-up). The local compose stack leaves it unset; 004's quickstart sets it `unguarded` for `bootRun` |
+| `BULK_PIPELINE_POLL_INTERVAL` | `2s` | Between polls for due rows; the first poll comes one interval after start |
+| `BULK_PIPELINE_WORKERS` | `10` | Rows the instance claims and runs at once, one step each, per poll |
+| `BULK_PIPELINE_CLAIM` | `2m` | How long a claim lasts; a row whose claim expires unreleased is claimed again |
+| `BULK_PIPELINE_PROCESSING_DEADLINE` | `90s` | A run's deadline from its claim, the fence for its writes; less than the claim |
+| `BULK_PIPELINE_SEND_WINDOW` | `5s` | Longest time between recording a command as sent and starting its send; a worker past it does not send, and the command is rolled back |
+| `BULK_PIPELINE_WRITE_RESERVE` | `5s` | Time kept before the deadline to record a run's result |
+| `BULK_PIPELINE_IDLE_LIMIT` | `1s` | `idle_in_transaction_session_timeout` of each transaction run under a claim; below the write reserve |
+| `BULK_PIPELINE_EVENT_WAIT` | `60s` | How long a sent command waits for its outcome before the expired-wait rule decides |
+| `BULK_PIPELINE_BACKOFF_STEPS` | `5s,10s,20s,40s` | The first delays after a failure that may pass (an unavailable dependency, an uncertain answer) |
+| `BULK_PIPELINE_BACKOFF_REPEAT` | `2m` | The delay after those steps, repeated |
+| `BULK_PIPELINE_BACKOFF_BUDGET` | `15m` | A step's retry budget; when spent the row ends TECHNICAL_FAILURE. Also how long a usable notepad answer is held for its batch |
+| `BULK_PIPELINE_CONNECT_TIMEOUT`, `BULK_PIPELINE_READ_TIMEOUT` | `2s`, `15s` | The pipeline's Common Platform connect and read timeouts; a command's request timeout is also cut to the time its run has left. 3 × (connect + read) + write reserve + idle limit must stay below the processing deadline |
+| `BULK_EVENTS_ENABLED` | `false` | Starts the listener on hearing's public events (the durable subscription); with `false` no broker connection is attempted. With `true`, `ARTEMIS_BROKER_URL` (and `ARTEMIS_USER`, `ARTEMIS_PASSWORD`) must be set |
+| `BULK_EVENTS_SWEEP_INTERVAL` | `1m` | Between sweeps that apply kept events not yet applied, and how far a waiting event moves on |
+| `BULK_EVENTS_SWEEP_BATCH_SIZE` | `100` | Kept events per sweep |
+| `BULK_EVENTS_MAX_FAILED_APPLICATIONS` | `5` | Failed applications that make a kept event ERROR |
+| `BULK_EVENTS_REDELIVERY_PAUSE_CAP` | `30s` | Longest pause before a message is thrown back for redelivery |
+| `BULK_EVENTS_APPLIER_PARALLELISM` | `4` | The applier's worker threads per instance, each applying one kept event (the sweep applies on its own thread besides) |
+| `BULK_EVENTS_APPLIER_QUEUE_CAPACITY` | `1000` | Kept events waiting for an applier worker; one handed over when the queue is full is left to the sweep |
+| `BULK_EVENTS_READ_CLAIM` | `1m` | How long an event waiting on hearing's shared-results read is held for it; greater than the pipeline's connect plus read timeout |
+| `BULK_EVENTS_LOCK_TIMEOUT` | `2s` | `lock_timeout` of each of 005's transactions (at least 1ms) |
+| `BULK_EVENTS_IDLE_IN_TRANSACTION_TIMEOUT` | `10s` | `idle_in_transaction_session_timeout` of each of 005's transactions (at least 1ms) |
+
+`CP_PARALLELISM` also bounds the save's reads of reference data's notepad parse: the short codes of a
+template not yet held are read in parallel, at most `CP_PARALLELISM` (10) at once across the instance
+(one limit shared by every worker), and a run waits for them only until its answer-by time, after
+which the save backs off and the read's usable answer is held for the next run.
+
 Every environment runs the template checks in `enforce` unless it says otherwise. An environment that
 must accept templates the checks would refuse (for example while a false refusal is investigated) sets
 `BULK_TEMPLATE_VALIDATION_MODE=log-only` (Spring property `bulkresulting.template-validation.mode`) in

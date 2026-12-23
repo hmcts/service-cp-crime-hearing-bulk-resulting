@@ -27,7 +27,8 @@ Not built yet, each a separate feature specified and planned before any of its c
 order: the rest of `002-search-alignment` (phases 7a and 7b, the draft-ownership reader after
 004's V3), the rest of `003-batch-submit` (`POST /batches`, the batch reads, the
 REFUSED batch status and the template check mode setting are built on its branch), `004-hearing-pipeline` (save draft, attendance and share through the existing
-hearing commands, as the submitter), `005-outcome-events` (outcomes from the shared durable event
+hearing commands, as the submitter; built on its branches, dispatch `off` until 005 and 006 are in
+place), `005-outcome-events` (outcomes from the shared durable event
 subscription, behind one outcome source port), `006-reconcile` (waits, give-ups and unconfirmed
 hearings) and `007-observability` (readiness, privacy-safe telemetry, alerts that page only when an
 engineer must act at once, and a runbook). Batch reads also admit the existing usersgroups group
@@ -79,7 +80,8 @@ compliance after implementation.
 
 ## Scope Rule
 Constitution Principle X. Built: `001-hearing-search`; `002-search-alignment` phases 1 to 7 on its
-branch; `003-batch-submit` T001 to T087 on its branch, except T057 (open). Next, in order, each a separate feature with
+branch; `003-batch-submit` T001 to T087 on its branch, except T057 (open); `004-hearing-pipeline`
+T001 to T047 on its branches (dispatch `off` until 005 and 006). Next, in order, each a separate feature with
 its own `specs/<NNN>-<slug>/` folder: `002-search-alignment`, `003-batch-submit`,
 `004-hearing-pipeline`, `005-outcome-events`, `006-reconcile`, `007-observability`,
 `008-aec-slot-booking`. None of their
@@ -158,7 +160,23 @@ Features, in order (constitution 1.2.0, Increments):
    false. Built against api 0.4.0 (T058, FR-035 and SC-006 closed). Open: T057 (the informational
    p95 run on STE-42, once #37 is deployed there).
 4. `004-hearing-pipeline` — per-hearing pipeline: save draft, attendance, share, as the submitter.
-   Specified and planned; next: `/speckit-tasks`.
+   Tasked; T001 to T047 built on its branches (`dev/CRA-477`, PR #32, then `dev/004-remaining`,
+   PR #40), on Flyway V3. Every 2 s an instance's poller claims due rows from the batch store
+   (`FOR UPDATE SKIP LOCKED`, up to 10 workers, at most `BULK_INFLIGHT_MAX_HEARINGS` hearings in
+   flight through numbered slots, rows already holding a slot first) and each run does one step,
+   as the submitter: the read (the permission re-check, `get.hearing`, the shared day through
+   `get-share-result-v2`, eligibility, `get-draft-result-v2`), the save
+   (`save-draft-result-v2` at the day's last version + 1, the lines built from the stored template
+   and reference data's notepad parse), one attendance per defendant, then the share. A command is
+   committed on the row as sent before it is sent, fenced by compare-and-set and a processing
+   deadline, and its outcome comes from 005; failures that may pass back off (5, 10, 20, 40 s,
+   then 2 min, within 15 min), the rest end the row in a final status with its slot released and
+   the batch rolled up. A template pass fails batches with broken links before they take a slot.
+   Dispatch is `off` in every deployed environment until 005's outcome source and 006's
+   expired-wait beans are in place (`on` is refused at start-up without them); `unguarded` is for
+   local runs and tests only. Settings: README, "Pipeline and outcome event settings"; local run:
+   `specs/004-hearing-pipeline/quickstart.md` against the `docker/wiremock` stubs
+   (`PipelineQuickstartIT`).
 5. `005-outcome-events` — learn each step's outcome from hearing's public events. Tasked; T001 to
    T025 built on its branch (`dev/005-outcomes`, PR #35). Open: US2 sc 6 (waits on 002's T038) and
    `BulkJourneyIT` to dispatch `on` once 006 supplies its pair.
