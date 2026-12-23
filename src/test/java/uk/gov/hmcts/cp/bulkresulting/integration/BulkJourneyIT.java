@@ -261,7 +261,6 @@ class BulkJourneyIT {
         return MAPPER.readTree(command.getBodyAsString());
     }
 
-    /** Each result line's case, defendant, master defendant (or "-") and offence, as one string. */
     /** Each line as "resultLineId|caseId|defendantId|master or -|offenceId", so a line id stays paired with its offence. */
     private static List<String> targets(final Iterable<JsonNode> lines) {
         final List<String> targets = new ArrayList<>();
