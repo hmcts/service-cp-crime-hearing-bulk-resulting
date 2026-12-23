@@ -42,7 +42,7 @@ class ReconcileDefaultsAutoConfigurationTest {
     @Test
     void the_auto_configuration_should_be_registered_after_005s() {
         final List<String> registered = ImportCandidates.load(AutoConfiguration.class,
-                ReconcileDefaultsAutoConfigurationTest.class.getClassLoader()).getCandidates();
+                Thread.currentThread().getContextClassLoader()).getCandidates();
 
         assertThat(registered).as("006's defaults registered").contains(ReconcileDefaultsAutoConfiguration.class.getName());
         assertThat(registered.indexOf(ReconcileDefaultsAutoConfiguration.class.getName())).as("after 005's")

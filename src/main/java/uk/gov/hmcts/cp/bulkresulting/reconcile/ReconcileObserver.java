@@ -1,7 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.reconcile;
 
 /**
- * Reconcile's telemetry hook (006 plan.md, Logging; 007 hook-calls.md). Every method has a no-op
+ * Reconcile's observation hook (006 plan.md, Logging; 007 hook-calls.md). Every method has a no-op
  * default; 006's bean is {@link NoOpReconcileObserver} and 007 supplies its own. A call made inside a
  * change's transaction may still be rolled back; the bean acts on it only once committed. Arguments
  * are identifiers, bounded values and counts only.
