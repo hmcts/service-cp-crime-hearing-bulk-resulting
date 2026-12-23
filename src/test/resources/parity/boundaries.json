@@ -1,0 +1,1397 @@
+{
+  "cases": [
+    {
+      "name": "TIME 0:00 accepted",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000001",
+          "shortCode": "BTIM",
+          "resultLabel": "Boundary time",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000001",
+              "promptRef": "timeOfHearing",
+              "label": "Time of hearing",
+              "value": "0:00"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000001",
+            "shortCode": "BTIM",
+            "label": "Boundary time",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BTIM": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000001",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000001",
+              "promptRef": "timeOfHearing",
+              "label": "Time of hearing",
+              "type": "TIME",
+              "required": true
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 202
+    },
+    {
+      "name": "TIME 9:30 accepted",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000001",
+          "shortCode": "BTIM",
+          "resultLabel": "Boundary time",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000001",
+              "promptRef": "timeOfHearing",
+              "label": "Time of hearing",
+              "value": "9:30"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000001",
+            "shortCode": "BTIM",
+            "label": "Boundary time",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BTIM": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000001",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000001",
+              "promptRef": "timeOfHearing",
+              "label": "Time of hearing",
+              "type": "TIME",
+              "required": true
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 202
+    },
+    {
+      "name": "TIME 23:59 accepted",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000001",
+          "shortCode": "BTIM",
+          "resultLabel": "Boundary time",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000001",
+              "promptRef": "timeOfHearing",
+              "label": "Time of hearing",
+              "value": "23:59"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000001",
+            "shortCode": "BTIM",
+            "label": "Boundary time",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BTIM": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000001",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000001",
+              "promptRef": "timeOfHearing",
+              "label": "Time of hearing",
+              "type": "TIME",
+              "required": true
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 202
+    },
+    {
+      "name": "TIME 24:00 refused",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000001",
+          "shortCode": "BTIM",
+          "resultLabel": "Boundary time",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000001",
+              "promptRef": "timeOfHearing",
+              "label": "Time of hearing",
+              "value": "24:00"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000001",
+            "shortCode": "BTIM",
+            "label": "Boundary time",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BTIM": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000001",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000001",
+              "promptRef": "timeOfHearing",
+              "label": "Time of hearing",
+              "type": "TIME",
+              "required": true
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 400,
+      "code": "TEMPLATE_INVALID",
+      "problems": [
+        "0 PROMPT_VALUE prompts[0].value"
+      ]
+    },
+    {
+      "name": "TIME 9:5 refused",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000001",
+          "shortCode": "BTIM",
+          "resultLabel": "Boundary time",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000001",
+              "promptRef": "timeOfHearing",
+              "label": "Time of hearing",
+              "value": "9:5"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000001",
+            "shortCode": "BTIM",
+            "label": "Boundary time",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BTIM": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000001",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000001",
+              "promptRef": "timeOfHearing",
+              "label": "Time of hearing",
+              "type": "TIME",
+              "required": true
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 400,
+      "code": "TEMPLATE_INVALID",
+      "problems": [
+        "0 PROMPT_VALUE prompts[0].value"
+      ]
+    },
+    {
+      "name": "TIME 09:60 refused",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000001",
+          "shortCode": "BTIM",
+          "resultLabel": "Boundary time",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000001",
+              "promptRef": "timeOfHearing",
+              "label": "Time of hearing",
+              "value": "09:60"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000001",
+            "shortCode": "BTIM",
+            "label": "Boundary time",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BTIM": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000001",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000001",
+              "promptRef": "timeOfHearing",
+              "label": "Time of hearing",
+              "type": "TIME",
+              "required": true
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 400,
+      "code": "TEMPLATE_INVALID",
+      "problems": [
+        "0 PROMPT_VALUE prompts[0].value"
+      ]
+    },
+    {
+      "name": "DURATION two pairs refused without multipleAllowed",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "shortCode": "BDUR",
+          "resultLabel": "Boundary duration",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "value": "3 Weeks 2 Days"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000002",
+            "shortCode": "BDUR",
+            "label": "Boundary duration",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BDUR": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "type": "DURATION",
+              "required": true,
+              "children": [
+                {
+                  "label": "Weeks"
+                },
+                {
+                  "label": "Days"
+                }
+              ]
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 400,
+      "code": "TEMPLATE_INVALID",
+      "problems": [
+        "0 PROMPT_VALUE prompts[0].value"
+      ]
+    },
+    {
+      "name": "DURATION two pairs accepted with multipleAllowed",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "shortCode": "BDUR",
+          "resultLabel": "Boundary duration",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "value": "3 Weeks 2 Days"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000002",
+            "shortCode": "BDUR",
+            "label": "Boundary duration",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BDUR": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "type": "DURATION",
+              "required": true,
+              "children": [
+                {
+                  "label": "Weeks"
+                },
+                {
+                  "label": "Days"
+                }
+              ],
+              "multipleAllowed": true
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 202
+    },
+    {
+      "name": "DURATION sequence 2 and 999 accepted",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "shortCode": "BDUR",
+          "resultLabel": "Boundary duration",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "value": "999 Days"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000002",
+            "shortCode": "BDUR",
+            "label": "Boundary duration",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BDUR": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "type": "DURATION",
+              "required": true,
+              "children": [
+                {
+                  "label": "Weeks"
+                },
+                {
+                  "label": "Days"
+                }
+              ],
+              "durationSequence": 2
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 202
+    },
+    {
+      "name": "DURATION sequence 2 and 1000 refused",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "shortCode": "BDUR",
+          "resultLabel": "Boundary duration",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "value": "1000 Days"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000002",
+            "shortCode": "BDUR",
+            "label": "Boundary duration",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BDUR": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "type": "DURATION",
+              "required": true,
+              "children": [
+                {
+                  "label": "Weeks"
+                },
+                {
+                  "label": "Days"
+                }
+              ],
+              "durationSequence": 2
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 400,
+      "code": "TEMPLATE_INVALID",
+      "problems": [
+        "0 PROMPT_VALUE prompts[0].value"
+      ]
+    },
+    {
+      "name": "DURATION no sequence, 1 Months accepted",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "shortCode": "BDUR",
+          "resultLabel": "Boundary duration",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "value": "1 Months"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000002",
+            "shortCode": "BDUR",
+            "label": "Boundary duration",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BDUR": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "type": "DURATION",
+              "required": true,
+              "children": [
+                {
+                  "label": "Months",
+                  "minValue": "1",
+                  "maxValue": "12"
+                },
+                {
+                  "label": "Days"
+                }
+              ]
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 202
+    },
+    {
+      "name": "DURATION no sequence, 12 Months accepted",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "shortCode": "BDUR",
+          "resultLabel": "Boundary duration",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "value": "12 Months"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000002",
+            "shortCode": "BDUR",
+            "label": "Boundary duration",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BDUR": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "type": "DURATION",
+              "required": true,
+              "children": [
+                {
+                  "label": "Months",
+                  "minValue": "1",
+                  "maxValue": "12"
+                },
+                {
+                  "label": "Days"
+                }
+              ]
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 202
+    },
+    {
+      "name": "DURATION no sequence, 0 Months refused",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "shortCode": "BDUR",
+          "resultLabel": "Boundary duration",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "value": "0 Months"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000002",
+            "shortCode": "BDUR",
+            "label": "Boundary duration",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BDUR": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "type": "DURATION",
+              "required": true,
+              "children": [
+                {
+                  "label": "Months",
+                  "minValue": "1",
+                  "maxValue": "12"
+                },
+                {
+                  "label": "Days"
+                }
+              ]
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 400,
+      "code": "TEMPLATE_INVALID",
+      "problems": [
+        "0 PROMPT_VALUE prompts[0].value"
+      ]
+    },
+    {
+      "name": "DURATION no sequence, 13 Months refused",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "shortCode": "BDUR",
+          "resultLabel": "Boundary duration",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "value": "13 Months"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000002",
+            "shortCode": "BDUR",
+            "label": "Boundary duration",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BDUR": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "type": "DURATION",
+              "required": true,
+              "children": [
+                {
+                  "label": "Months",
+                  "minValue": "1",
+                  "maxValue": "12"
+                },
+                {
+                  "label": "Days"
+                }
+              ]
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 400,
+      "code": "TEMPLATE_INVALID",
+      "problems": [
+        "0 PROMPT_VALUE prompts[0].value"
+      ]
+    },
+    {
+      "name": "DURATION no sequence, 5000 Days accepted",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "shortCode": "BDUR",
+          "resultLabel": "Boundary duration",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "value": "5000 Days"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000002",
+            "shortCode": "BDUR",
+            "label": "Boundary duration",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BDUR": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000002",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000002",
+              "promptRef": "period",
+              "label": "Period",
+              "type": "DURATION",
+              "required": true,
+              "children": [
+                {
+                  "label": "Months",
+                  "minValue": "1",
+                  "maxValue": "12"
+                },
+                {
+                  "label": "Days"
+                }
+              ]
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 202
+    },
+    {
+      "name": "mandatory child present elsewhere in the template accepted",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000003",
+          "shortCode": "BMAN",
+          "resultLabel": "Boundary mandatory parent",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": []
+        },
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000002",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000004",
+          "shortCode": "BCHD",
+          "resultLabel": "Boundary child",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": []
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000003",
+            "shortCode": "BMAN",
+            "label": "Boundary mandatory parent",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          },
+          {
+            "id": "f0000000-0000-4000-8000-000000000004",
+            "shortCode": "BCHD",
+            "label": "Boundary child",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BMAN": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000003",
+          "promptChoices": [],
+          "childResultDefinitions": [
+            {
+              "code": "f0000000-0000-4000-8000-000000000004",
+              "shortCode": "BCHD",
+              "ruleType": "mandatory"
+            }
+          ]
+        },
+        "BCHD": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000004",
+          "promptChoices": [],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 202
+    },
+    {
+      "name": "mandatory child absent from the template refused",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000003",
+          "shortCode": "BMAN",
+          "resultLabel": "Boundary mandatory parent",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": []
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000003",
+            "shortCode": "BMAN",
+            "label": "Boundary mandatory parent",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          },
+          {
+            "id": "f0000000-0000-4000-8000-000000000004",
+            "shortCode": "BCHD",
+            "label": "Boundary child",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BMAN": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000003",
+          "promptChoices": [],
+          "childResultDefinitions": [
+            {
+              "code": "f0000000-0000-4000-8000-000000000004",
+              "shortCode": "BCHD",
+              "ruleType": "mandatory"
+            }
+          ]
+        },
+        "BCHD": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000004",
+          "promptChoices": [],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 400,
+      "code": "TEMPLATE_INVALID",
+      "problems": [
+        "0 STRUCTURE childLineIds"
+      ]
+    },
+    {
+      "name": "nested optional branch accepted",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [
+            "f2000000-0000-4000-8000-000000000002"
+          ],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000005",
+          "shortCode": "BPAR",
+          "resultLabel": "Boundary parent",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": []
+        },
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000002",
+          "childLineIds": [
+            "f2000000-0000-4000-8000-000000000003"
+          ],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000006",
+          "shortCode": "BOPT",
+          "resultLabel": "Boundary optional",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": []
+        },
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000003",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000007",
+          "shortCode": "BINR",
+          "resultLabel": "Boundary inner",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": []
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000005",
+            "shortCode": "BPAR",
+            "label": "Boundary parent",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          },
+          {
+            "id": "f0000000-0000-4000-8000-000000000006",
+            "shortCode": "BOPT",
+            "label": "Boundary optional",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          },
+          {
+            "id": "f0000000-0000-4000-8000-000000000007",
+            "shortCode": "BINR",
+            "label": "Boundary inner",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          },
+          {
+            "id": "f0000000-0000-4000-8000-000000000008",
+            "shortCode": "BABS",
+            "label": "Boundary absent",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BPAR": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000005",
+          "promptChoices": [],
+          "childResultDefinitions": [
+            {
+              "code": "f0000000-0000-4000-8000-000000000006",
+              "shortCode": "BOPT",
+              "ruleType": "optional"
+            }
+          ]
+        },
+        "BOPT": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000006",
+          "promptChoices": [],
+          "childResultDefinitions": [
+            {
+              "code": "f0000000-0000-4000-8000-000000000007",
+              "shortCode": "BINR",
+              "ruleType": "mandatory"
+            }
+          ]
+        },
+        "BINR": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000007",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000003",
+              "promptRef": "note",
+              "label": "Note",
+              "type": "TXT"
+            }
+          ],
+          "childResultDefinitions": [
+            {
+              "code": "f0000000-0000-4000-8000-000000000008",
+              "shortCode": "BABS",
+              "ruleType": "mandatory"
+            }
+          ]
+        }
+      },
+      "status": 202
+    },
+    {
+      "name": "nested optional branch refused once its inner child carries a prompt",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000001",
+          "childLineIds": [
+            "f2000000-0000-4000-8000-000000000002"
+          ],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000005",
+          "shortCode": "BPAR",
+          "resultLabel": "Boundary parent",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": []
+        },
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000002",
+          "childLineIds": [
+            "f2000000-0000-4000-8000-000000000003"
+          ],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000006",
+          "shortCode": "BOPT",
+          "resultLabel": "Boundary optional",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": []
+        },
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000003",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000007",
+          "shortCode": "BINR",
+          "resultLabel": "Boundary inner",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000003",
+              "promptRef": "note",
+              "label": "Note",
+              "value": "Synthetic note"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000005",
+            "shortCode": "BPAR",
+            "label": "Boundary parent",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          },
+          {
+            "id": "f0000000-0000-4000-8000-000000000006",
+            "shortCode": "BOPT",
+            "label": "Boundary optional",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          },
+          {
+            "id": "f0000000-0000-4000-8000-000000000007",
+            "shortCode": "BINR",
+            "label": "Boundary inner",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          },
+          {
+            "id": "f0000000-0000-4000-8000-000000000008",
+            "shortCode": "BABS",
+            "label": "Boundary absent",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BPAR": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000005",
+          "promptChoices": [],
+          "childResultDefinitions": [
+            {
+              "code": "f0000000-0000-4000-8000-000000000006",
+              "shortCode": "BOPT",
+              "ruleType": "optional"
+            }
+          ]
+        },
+        "BOPT": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000006",
+          "promptChoices": [],
+          "childResultDefinitions": [
+            {
+              "code": "f0000000-0000-4000-8000-000000000007",
+              "shortCode": "BINR",
+              "ruleType": "mandatory"
+            }
+          ]
+        },
+        "BINR": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000007",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000003",
+              "promptRef": "note",
+              "label": "Note",
+              "type": "TXT"
+            }
+          ],
+          "childResultDefinitions": [
+            {
+              "code": "f0000000-0000-4000-8000-000000000008",
+              "shortCode": "BABS",
+              "ruleType": "mandatory"
+            }
+          ]
+        }
+      },
+      "status": 400,
+      "code": "TEMPLATE_INVALID",
+      "problems": [
+        "2 STRUCTURE childLineIds"
+      ]
+    },
+    {
+      "name": "ONEOF children sharing a promptRef, second child under its index name accepted",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000010",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000010",
+          "shortCode": "BONE",
+          "resultLabel": "Boundary one-of",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000012",
+              "promptRef": "reason2",
+              "label": "Reason as text",
+              "value": "Synthetic reason"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000010",
+            "shortCode": "BONE",
+            "label": "Boundary one-of",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BONE": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000010",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000010",
+              "promptRef": "reason",
+              "label": "Reason",
+              "type": "ONEOF",
+              "required": true,
+              "children": [
+                {
+                  "code": "f1000000-0000-4000-8000-000000000011",
+                  "promptRef": "reason",
+                  "label": "Reason from list",
+                  "type": "TXT"
+                },
+                {
+                  "code": "f1000000-0000-4000-8000-000000000012",
+                  "promptRef": "reason",
+                  "label": "Reason as text",
+                  "type": "TXT"
+                }
+              ]
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 202
+    },
+    {
+      "name": "ONEOF children sharing a promptRef, child under the shared promptRef refused",
+      "template": [
+        {
+          "lineId": "f2000000-0000-4000-8000-000000000010",
+          "childLineIds": [],
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000010",
+          "shortCode": "BONE",
+          "resultLabel": "Boundary one-of",
+          "level": "OFFENCE",
+          "category": "F",
+          "prompts": [
+            {
+              "id": "f1000000-0000-4000-8000-000000000012",
+              "promptRef": "reason",
+              "label": "Reason as text",
+              "value": "Synthetic reason"
+            }
+          ]
+        }
+      ],
+      "resultDefinitions": {
+        "resultDefinitions": [
+          {
+            "id": "f0000000-0000-4000-8000-000000000010",
+            "shortCode": "BONE",
+            "label": "Boundary one-of",
+            "level": "O",
+            "category": "F",
+            "financial": "N",
+            "resultDefinitionGroup": "Enforcement,BulkResulting"
+          }
+        ]
+      },
+      "notepad": {
+        "BONE": {
+          "resultDefinitionId": "f0000000-0000-4000-8000-000000000010",
+          "promptChoices": [
+            {
+              "code": "f1000000-0000-4000-8000-000000000010",
+              "promptRef": "reason",
+              "label": "Reason",
+              "type": "ONEOF",
+              "required": true,
+              "children": [
+                {
+                  "code": "f1000000-0000-4000-8000-000000000011",
+                  "promptRef": "reason",
+                  "label": "Reason from list",
+                  "type": "TXT"
+                },
+                {
+                  "code": "f1000000-0000-4000-8000-000000000012",
+                  "promptRef": "reason",
+                  "label": "Reason as text",
+                  "type": "TXT"
+                }
+              ]
+            }
+          ],
+          "childResultDefinitions": []
+        }
+      },
+      "status": 400,
+      "code": "TEMPLATE_INVALID",
+      "problems": [
+        "0 PROMPT prompts[0].promptRef"
+      ]
+    }
+  ]
+}

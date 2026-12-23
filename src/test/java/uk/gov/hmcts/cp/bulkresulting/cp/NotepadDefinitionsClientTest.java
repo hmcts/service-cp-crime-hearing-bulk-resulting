@@ -17,6 +17,7 @@ import com.github.benmanes.caffeine.cache.Ticker;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.http.Fault;
+import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.time.Duration;
@@ -37,6 +38,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -51,13 +54,17 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.QueryResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ResultDefinition;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallAttempt;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
+import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
+import uk.gov.hmcts.cp.bulkresulting.template.NotepadDefinition;
 
 /**
  * Reference data's notepad parse for a short code on the hearing date, read for the save as the
  * submitter (004 contracts/consumed-apis.md, Reference data), classified by FR-034's query column and
- * held per batch. The answers have reference data's real shape (STE-42 captures), trimmed; values are
- * synthetic.
+ * held per batch; and the same call for the submit's template checks (003 consumed read 7), through the
+ * Common Platform HTTP client with its retries and the caller's correlation id ({@code SubmitRead}). The
+ * answers have reference data's real shape (STE-42 captures), trimmed; values are synthetic.
  */
 class NotepadDefinitionsClientTest {
 
@@ -822,6 +829,392 @@ class NotepadDefinitionsClientTest {
                         .isEqualTo(new QueryResult.Ok<>(Map.of()));
             });
             assertThat(called("BWTD")).isEqualTo(1);
+        }
+    }
+
+    @Nested
+    class SubmitRead {
+
+        private static final int ATTEMPTS = 3;
+        private static final String CORRELATION = "correlation-1";
+        private static final CallerContext CALLER = new CallerContext(SUBMITTER.toString(), Optional.of(CORRELATION));
+        private static final UUID AUTO = UUID.fromString("20000000-0000-4000-8000-000000000009");
+        private static final String DURATION_PROMPT = "40000000-0000-4000-8000-000000000004";
+        private static final String LIST_PROMPT = "40000000-0000-4000-8000-000000000005";
+        /** A notepad answer carrying every field the submit's checks read; values are synthetic. */
+        private static final String FULL = """
+                {"resultDefinitionId": "%s", "shortCode": "bwtd", "nonStandaloneAncillaryResult": true,
+                 "autoPopulateBooleanResult": "%s", "conditionalMandatory": true, "excludedFromResults": false,
+                 "promptChoices": [
+                   {"code": "%s", "promptRef": "HDATE", "label": "Date of hearing", "type": "DATE", "required": true,
+                    "hidden": false, "futureDate": true, "fixedList": [], "nameAddressList": []},
+                   {"code": "%s", "promptRef": "HCROOM", "label": "Courtroom", "type": "INT", "minValue": "1",
+                    "maxValue": 99, "minLength": "", "maxLength": "3"},
+                   {"code": "%s", "promptRef": "PERIOD", "label": "Period", "type": "DURATION", "multipleAllowed": true,
+                    "durationSequence": 2,
+                    "children": [{"label": "Months", "minValue": "1", "maxValue": "12"},
+                                 {"label": "Weeks", "minValue": 0, "maxValue": 52}, {"label": "Days"}]},
+                   {"code": "%s", "promptRef": "REASON", "label": "Reason", "type": "FIXLM", "hidden": true,
+                    "fixedList": ["First synthetic reason", "Second synthetic reason"]},
+                   {"code": "%s", "promptRef": "hCHOUSE", "label": "Courthouse", "type": "NAMEADDRESS",
+                    "children": [{"label": "Courthouse organisation name", "type": "TXT", "minLength": "",
+                                  "maxLength": "", "promptRef": "hCHOUSEOrganisationName",
+                                  "partName": "OrganisationName", "code": "%s", "required": true}]}],
+                 "childResultDefinitions": [
+                   {"code": "%s", "shortCode": "nhmc", "ruleType": "mandatory", "childResultCodes": ["%s"],
+                    "excludedFromResults": true},
+                   {"code": "%s", "ruleType": "atleastOneOf"}]}""".formatted(PARENT, AUTO, DATE_PROMPT, ROOM_PROMPT,
+                DURATION_PROMPT, LIST_PROMPT, ADDRESS_PROMPT, ADDRESS_PROMPT, CHILD, AUTO, AUTO);
+
+        private NotepadDefinitionsClient submitClient;
+
+        @BeforeEach
+        void createSubmitClient() {
+            submitClient = new NotepadDefinitionsClient(new CpHttpClient(Loopback.baseUrl(WIREMOCK), Duration.ofSeconds(1),
+                    Duration.ofSeconds(2), ATTEMPTS, Duration.ofMillis(1), Duration.ofMillis(1), wait -> {
+                    }));
+        }
+
+        private NotepadDefinition submitRead() {
+            return submitClient.definition("BWTD", ON, CALLER);
+        }
+
+        private void assertFailure(final CpDependencyException.Kind kind) {
+            assertThatThrownBy(this::submitRead).isInstanceOfSatisfying(CpDependencyException.class, failure -> {
+                assertThat(failure.getKind()).isEqualTo(kind);
+                assertThat(failure.getDependency()).isEqualTo("referencedata");
+            });
+        }
+
+        @Test
+        void the_short_code_should_be_read_as_the_submitter_with_the_correlation_id_and_the_exact_media_type() {
+            answer(okJson(FULL));
+
+            submitRead();
+
+            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(PATH))
+                    .withQueryParam("originalText", equalTo("BWTD"))
+                    .withQueryParam("orderedDate", equalTo("2026-12-01"))
+                    .withQueryParam("hearingJurisdiction", equalTo("MAGISTRATES"))
+                    .withHeader("Accept", equalTo(TYPE))
+                    .withHeader("CJSCPPUID", equalTo(SUBMITTER.toString()))
+                    .withHeader("CPPCLIENTCORRELATIONID", equalTo(CORRELATION)));
+        }
+
+        @Test
+        void a_caller_without_a_correlation_id_should_send_none() {
+            answer(okJson(FULL));
+
+            submitClient.definition("BWTD", ON, new CallerContext(SUBMITTER.toString(), Optional.empty()));
+
+            WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(PATH)).withHeader("CPPCLIENTCORRELATIONID", absent()));
+        }
+
+        @Test
+        void every_field_the_checks_read_should_be_mapped() {
+            answer(okJson(FULL));
+
+            assertThat(submitRead()).isEqualTo(new NotepadDefinition(PARENT, true, AUTO, true, false, List.of(
+                    new NotepadDefinition.PromptChoice(DATE_PROMPT.toString(), "HDATE", "Date of hearing", "DATE", false,
+                            true, false, List.of(), null, null, null, null, true, null, List.of()),
+                    new NotepadDefinition.PromptChoice(ROOM_PROMPT.toString(), "HCROOM", "Courtroom", "INT", false, false,
+                            false, List.of(), "", "3", "1", "99", false, null, List.of()),
+                    new NotepadDefinition.PromptChoice(DURATION_PROMPT, "PERIOD", "Period", "DURATION", false, false, true,
+                            List.of(), null, null, null, null, false, 2, List.of(
+                                    new NotepadDefinition.PromptPart(null, null, "Months", null, null, false, null, null,
+                                            "1", "12"),
+                                    new NotepadDefinition.PromptPart(null, null, "Weeks", null, null, false, null, null,
+                                            "0", "52"),
+                                    new NotepadDefinition.PromptPart(null, null, "Days", null, null, false, null, null,
+                                            null, null))),
+                    new NotepadDefinition.PromptChoice(LIST_PROMPT, "REASON", "Reason", "FIXLM", true, false, false,
+                            List.of("First synthetic reason", "Second synthetic reason"), null, null, null, null, false,
+                            null, List.of()),
+                    new NotepadDefinition.PromptChoice(ADDRESS_PROMPT.toString(), "hCHOUSE", "Courthouse", "NAMEADDRESS",
+                            false, false, false, List.of(), null, null, null, null, false, null, List.of(
+                                    new NotepadDefinition.PromptPart(ADDRESS_PROMPT.toString(), "hCHOUSEOrganisationName",
+                                            "Courthouse organisation name", "TXT", "OrganisationName", true, "", "",
+                                            null, null)))),
+                    List.of(new NotepadDefinition.ChildDefinition(CHILD.toString(), "nhmc",
+                                    NotepadDefinition.RuleType.MANDATORY, true),
+                            new NotepadDefinition.ChildDefinition(AUTO.toString(), null,
+                                    NotepadDefinition.RuleType.ATLEAST_ONE_OF, false))));
+        }
+
+        @ParameterizedTest
+        @CsvSource({"INT, HCROOM, HCROOM", "TXT, ONEOF, ONEOF", "INT, , INT", "INT, '', INT"})
+        void a_prompt_choice_should_take_its_component_type_as_its_type_as_the_hearing_user_interface_does(
+                final String type, final String componentType, final String read) {
+            final String component = componentType == null ? "" : ", \"componentType\": \"" + componentType + "\"";
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
+                    + ROOM_PROMPT + "\", \"promptRef\": \"HCROOM\", \"type\": \"" + type + "\"" + component + "}]}"));
+
+            assertThat(submitRead().promptChoices()).extracting(NotepadDefinition.PromptChoice::type).containsExactly(read);
+        }
+
+        /**
+         * The hearing user interface's patch of a one-of (cpp-ui-hearing, results core patch): when its
+         * first two children share a promptRef, every child is renamed with its 1-based index, and the
+         * line carries those names. A hidden choice is typed HIDDEN first, so it is never renamed.
+         */
+        @ParameterizedTest
+        @CsvSource(delimiter = '|', value = {
+            "ONEOF |      | false | refA,refA      | refA1,refA2",
+            "ONEOF |      | false | refA,refA,refB | refA1,refA2,refB3",
+            "ONEOF |      | false | refA,refB      | refA,refB",
+            "ONEOF |      | false | refA           | refA",
+            "TXT   | ONEOF| false | refA,refA      | refA1,refA2",
+            "ONEOF |      | true  | refA,refA      | refA,refA",
+            "NAMEADDRESS | | false | refA,refA     | refA,refA"})
+        void a_one_ofs_children_sharing_a_prompt_ref_should_be_renamed_by_index_as_the_hearing_user_interface_does(
+                final String type, final String componentType, final boolean hidden, final String refs,
+                final String read) {
+            final String component = componentType == null ? "" : ", \"componentType\": \"" + componentType + "\"";
+            final String[] each = refs.split(",");
+            final String children = IntStream.range(0, each.length)
+                    .mapToObj(index -> "{\"code\": \"4000000" + index + "-0000-4000-8000-000000000009\", \"promptRef\": \""
+                            + each[index] + "\", \"label\": \"Choice " + index + "\", \"type\": \"TXT\"}")
+                    .collect(Collectors.joining(", "));
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
+                    + ROOM_PROMPT + "\", \"promptRef\": \"reason\", \"type\": \"" + type + "\"" + component
+                    + ", \"hidden\": " + hidden + ", \"children\": [" + children + "]}]}"));
+
+            assertThat(submitRead().promptChoices().getFirst().children())
+                    .extracting(NotepadDefinition.PromptPart::promptRef).containsExactly(read.split(","));
+        }
+
+        @Test
+        void a_reference_data_shaped_answer_whose_prompt_choices_carry_no_rule_type_should_be_accepted() {
+            answer(okJson(BODY));
+
+            final NotepadDefinition definition = submitRead();
+
+            assertThat(definition.resultDefinitionId()).isEqualTo(PARENT);
+            assertThat(definition.promptChoices()).extracting(NotepadDefinition.PromptChoice::promptRef)
+                    .containsExactly("HDATE", "HCROOM", "hCHOUSE");
+            assertThat(definition.childResultDefinitions()).extracting(NotepadDefinition.ChildDefinition::ruleType)
+                    .containsExactly(NotepadDefinition.RuleType.MANDATORY);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"\"optional\"", "\"oneOf\""})
+        void each_rule_type_should_be_read(final String ruleType) {
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"childResultDefinitions\": [{\"code\": \""
+                    + CHILD + "\", \"ruleType\": " + ruleType + "}]}"));
+
+            assertThat(submitRead().childResultDefinitions()).extracting(child -> child.ruleType().value())
+                    .containsExactly(ruleType.replace("\"", ""));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"", ", \"ruleType\": null", ", \"ruleType\": \"\"", ", \"ruleType\": \"required\"",
+            ", \"ruleType\": \"Mandatory\"", ", \"ruleType\": 1"})
+        void a_child_definition_without_a_valid_rule_type_should_fail(final String ruleType) {
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"childResultDefinitions\": [{\"code\": \""
+                    + CHILD + "\"" + ruleType + "}]}"));
+
+            assertFailure(CpDependencyException.Kind.BAD_RESPONSE);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"{\"originalText\": \"zzzz\", \"promptChoices\": []}", "{\"resultDefinitionId\": null}",
+            "{}"})
+        void an_answer_with_no_result_definition_id_should_be_a_definition_that_names_none(final String body) {
+            answer(okJson(body));
+
+            assertThat(submitRead()).isEqualTo(NotepadDefinition.none());
+        }
+
+        @Test
+        void the_unresolved_answer_reference_data_gives_should_be_a_definition_that_names_none() {
+            answer(okJson(UNRESOLVED));
+
+            assertThat(submitRead().resultDefinitionId()).isNull();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"[]", "\"text\"", "{\"resultDefinitionId\": \"not-a-uuid\"}",
+            "{\"resultDefinitionId\": 7}", "{\"nonStandaloneAncillaryResult\": \"true\"}",
+            "{\"excludedFromResults\": 1}", "{\"conditionalMandatory\": \"false\"}",
+            "{\"autoPopulateBooleanResult\": true}", "{\"autoPopulateBooleanResult\": \"not-a-uuid\"}",
+            "{\"promptChoices\": {}}", "{\"promptChoices\": [1]}", "{\"promptChoices\": [{}]}",
+            "{\"promptChoices\": [{\"code\": \" \"}]}", "{\"promptChoices\": [{\"code\": 5}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"children\": {}}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"children\": [\"Months\"]}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"children\": [{\"label\": \"Months\", \"minValue\": \"one\"}]}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"children\": [{\"label\": \"Months\", \"maxValue\": true}]}]}",
+            "{\"childResultDefinitions\": {}}", "{\"childResultDefinitions\": [\"x\"]}",
+            "{\"childResultDefinitions\": [{\"ruleType\": \"optional\"}]}",
+            "{\"childResultDefinitions\": [{\"code\": \" \", \"ruleType\": \"optional\"}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"fixedList\": {}}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"fixedList\": [1]}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"type\": \"ONEOF\", \"children\": [{\"code\": \"C\", \"fixedList\": {}}]}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"type\": \"ONEOF\", \"children\": [{\"code\": \"C\", \"fixedList\": [1]}]}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"type\": \"ONEOF\", \"children\": [{\"code\": \"C\", \"durationSequence\": \"two\"}]}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"type\": \"ONEOF\", \"children\": [{\"code\": \"C\", \"children\": {}}]}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"type\": \"ONEOF\", \"children\": [{\"code\": \"C\", \"children\": [{\"label\": \"Weeks\", \"minValue\": \"one\"}]}]}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"durationSequence\": \"two\"}]}",
+            "{\"promptChoices\": [{\"code\": \"P\", \"durationSequence\": 1.5}]}"})
+        void an_answer_failing_the_response_checks_should_fail(final String body) {
+            answer(okJson(body.startsWith("{") && !body.contains("resultDefinitionId")
+                    ? "{\"resultDefinitionId\": \"" + PARENT + "\", " + body.substring(1) : body));
+
+            assertFailure(CpDependencyException.Kind.BAD_RESPONSE);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"\"x\"", "[2]", "[\"40000000-0000-4000-8000-000000000001\"]"})
+        void a_child_definitions_child_result_codes_should_not_be_read(final String codes) {
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"childResultDefinitions\": [{\"code\": \""
+                    + CHILD + "\", \"ruleType\": \"oneOf\", \"childResultCodes\": " + codes + "}]}"));
+
+            assertThat(submitRead().childResultDefinitions()).extracting(NotepadDefinition.ChildDefinition::code)
+                    .containsExactly(CHILD.toString());
+        }
+
+        @Test
+        void a_one_ofs_children_should_carry_their_component_type_fixed_list_units_future_date_and_multiple_allowed() {
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
+                    + ROOM_PROMPT + "\", \"promptRef\": \"reason\", \"type\": \"ONEOF\", \"children\": ["
+                    + "{\"code\": \"C1\", \"promptRef\": \"refList\", \"label\": \"List\", \"type\": \"TXT\","
+                    + " \"componentType\": \"FIXL\", \"fixedList\": [\"First\", \"Second\"]},"
+                    + " {\"code\": \"C2\", \"promptRef\": \"refPeriod\", \"label\": \"Period\", \"type\": \"DURATION\","
+                    + " \"multipleAllowed\": true, \"durationSequence\": \"2\", \"children\": [{\"label\": \"Weeks\","
+                    + " \"minValue\": \"1\", \"maxValue\": \"12\"}]},"
+                    + " {\"code\": \"C3\", \"promptRef\": \"refDate\", \"label\": \"Date\", \"type\": \"DATE\","
+                    + " \"futureDate\": true}]}]}"));
+
+            assertThat(submitRead().promptChoices().getFirst().children()).containsExactly(
+                    new NotepadDefinition.PromptPart("C1", "refList", "List", "FIXL", null, false, null, null, null, null,
+                            List.of("First", "Second"), false, false, null, List.of()),
+                    new NotepadDefinition.PromptPart("C2", "refPeriod", "Period", "DURATION", null, false, null, null,
+                            null, null, List.of(), true, false, 2, List.of(new NotepadDefinition.PromptPart(null, null,
+                                    "Weeks", null, null, false, null, null, "1", "12"))),
+                    new NotepadDefinition.PromptPart("C3", "refDate", "Date", "DATE", null, false, null, null, null, null,
+                            List.of(), false, true, null, List.of()));
+        }
+
+        @Test
+        void a_one_ofs_childs_value_bounds_should_be_read_as_sent_like_a_prompt_choices() {
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
+                    + ROOM_PROMPT + "\", \"promptRef\": \"reason\", \"type\": \"ONEOF\", \"minValue\": \"today\","
+                    + " \"children\": [{\"code\": \"C1\", \"promptRef\": \"refDate\", \"label\": \"Date\","
+                    + " \"type\": \"DATE\", \"minValue\": \"today\", \"maxValue\": 20991231}]}]}"));
+
+            final NotepadDefinition.PromptChoice choice = submitRead().promptChoices().getFirst();
+
+            assertThat(choice.minValue()).isEqualTo("today");
+            assertThat(choice.children()).singleElement().satisfies(child -> {
+                assertThat(child.minValue()).isEqualTo("today");
+                assertThat(child.maxValue()).isEqualTo("20991231");
+            });
+        }
+
+        @Test
+        void the_parts_of_a_name_and_address_should_carry_no_one_of_fields() {
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
+                    + ADDRESS_PROMPT + "\", \"promptRef\": \"addr\", \"type\": \"NAMEADDRESS\", \"children\": ["
+                    + "{\"code\": \"" + ADDRESS_PROMPT + "\", \"promptRef\": \"addrLine1\", \"type\": \"TXT\","
+                    + " \"componentType\": \"FIXL\", \"fixedList\": {}, \"futureDate\": true}]}]}"));
+
+            assertThat(submitRead().promptChoices().getFirst().children()).singleElement().satisfies(part -> {
+                assertThat(part.type()).isEqualTo("TXT");
+                assertThat(part.fixedList()).isEmpty();
+                assertThat(part.futureDate()).isFalse();
+            });
+        }
+
+        @Test
+        void bounds_a_duration_sequence_and_lists_sent_as_json_null_should_be_read_as_none() {
+            answer(okJson("{\"resultDefinitionId\": \"" + PARENT + "\", \"promptChoices\": [{\"code\": \""
+                    + ROOM_PROMPT + "\", \"promptRef\": \"HCROOM\", \"type\": \"INT\", \"minLength\": null,"
+                    + " \"maxLength\": null, \"minValue\": null, \"maxValue\": null, \"durationSequence\": null,"
+                    + " \"fixedList\": null}], \"childResultDefinitions\": [{\"code\": \"" + CHILD
+                    + "\", \"ruleType\": \"optional\", \"childResultCodes\": null}]}"));
+
+            final NotepadDefinition definition = submitRead();
+
+            assertThat(definition.promptChoices()).singleElement().satisfies(choice -> {
+                assertThat(choice.minLength()).isNull();
+                assertThat(choice.maxLength()).isNull();
+                assertThat(choice.minValue()).isNull();
+                assertThat(choice.maxValue()).isNull();
+                assertThat(choice.durationSequence()).isNull();
+                assertThat(choice.fixedList()).isEmpty();
+            });
+            assertThat(definition.childResultDefinitions()).extracting(NotepadDefinition.ChildDefinition::code)
+                    .containsExactly(CHILD.toString());
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = {401, 403})
+        void a_refusal_should_be_access_denied(final int status) {
+            answer(aResponse().withStatus(status));
+
+            assertFailure(CpDependencyException.Kind.ACCESS_DENIED);
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = {408, 429, 503, 504})
+        void no_answer_after_the_retries_should_be_unavailable(final int status) {
+            answer(aResponse().withStatus(status));
+
+            assertFailure(CpDependencyException.Kind.UNAVAILABLE);
+            assertThat(reads("BWTD")).isEqualTo(ATTEMPTS);
+        }
+
+        @Test
+        void a_reset_after_the_retries_should_be_unavailable() {
+            answer(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER));
+
+            assertFailure(CpDependencyException.Kind.UNAVAILABLE);
+            assertThat(reads("BWTD")).isEqualTo(ATTEMPTS);
+        }
+
+        @Test
+        void an_answer_after_a_retry_should_be_read() {
+            WIREMOCK.stubFor(get(urlPathEqualTo(PATH)).inScenario("retry").whenScenarioStateIs(Scenario.STARTED)
+                    .willReturn(aResponse().withStatus(503)).willSetStateTo("answered"));
+            WIREMOCK.stubFor(get(urlPathEqualTo(PATH)).inScenario("retry").whenScenarioStateIs("answered")
+                    .willReturn(okJson(BODY)));
+
+            assertThat(submitRead().resultDefinitionId()).isEqualTo(PARENT);
+            assertThat(reads("BWTD")).isEqualTo(2);
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = {400, 404, 500})
+        void any_other_error_should_fail(final int status) {
+            answer(aResponse().withStatus(status));
+
+            assertFailure(CpDependencyException.Kind.BAD_RESPONSE);
+        }
+
+        @Test
+        void an_answer_with_no_body_should_fail() {
+            answer(aResponse().withStatus(200));
+
+            assertFailure(CpDependencyException.Kind.BAD_RESPONSE);
+        }
+
+        @Test
+        void the_pipelines_client_should_refuse_the_submit_read() {
+            assertThatThrownBy(() -> notepad.definition("BWTD", ON, CALLER)).isInstanceOf(IllegalStateException.class);
+            assertThat(reads("BWTD")).isZero();
+        }
+
+        @Test
+        void the_submit_client_should_refuse_the_pipelines_single_read() {
+            assertThatThrownBy(() -> submitClient.definition("BWTD", ON, SUBMITTER))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(reads("BWTD")).isZero();
+        }
+
+        @Test
+        void the_submit_client_should_refuse_the_pipelines_held_reads() {
+            assertThatThrownBy(() -> submitClient.definitions(BULK, List.of("BWTD"), ON, SUBMITTER, Long.MAX_VALUE))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(reads("BWTD")).isZero();
         }
     }
 }

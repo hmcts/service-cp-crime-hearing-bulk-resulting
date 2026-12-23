@@ -2,10 +2,12 @@ package uk.gov.hmcts.cp.bulkresulting.filters;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static uk.gov.hmcts.cp.bulkresulting.filters.PermissionRuleConstants.bulkResultingForEnforcementAccessPermission;
+import static uk.gov.hmcts.cp.bulkresulting.filters.PermissionRuleConstants.secondLineSupportGroup;
 
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -55,13 +57,18 @@ class BulkResultingRulesTest {
         assertThat(permission.get("action").asString()).isEqualTo("Home page link");
     }
 
+    @Test
+    void the_support_group_should_be_second_line_support() {
+        assertThat(secondLineSupportGroup()).isEqualTo("Second Line Support");
+    }
+
     @Nested
-    @DisplayName("Search, config and batch submission need the Bulk resulting for Enforcement permission")
+    @DisplayName("Every action but the root needs the Bulk resulting for Enforcement permission")
     class Permission {
 
         @ParameterizedTest
         @ValueSource(strings = {"bulkresulting.search-hearings", "bulkresulting.get-config",
-            "bulkresulting.submit-batch"})
+            "bulkresulting.submit-batch", "bulkresulting.get-batch", "bulkresulting.list-batches"})
         void evaluate_withThePermission_should_allow(final String name) {
             final Action action = action(name);
             when(userAndGroupProvider.hasPermission(action, bulkResultingForEnforcementAccessPermission()))
@@ -73,11 +80,53 @@ class BulkResultingRulesTest {
 
         @ParameterizedTest
         @ValueSource(strings = {"bulkresulting.search-hearings", "bulkresulting.get-config",
-            "bulkresulting.submit-batch"})
+            "bulkresulting.submit-batch", "bulkresulting.get-batch", "bulkresulting.list-batches"})
         void evaluate_withoutThePermission_should_refuse(final String name) {
             final Action action = action(name);
             when(userAndGroupProvider.hasPermission(action, bulkResultingForEnforcementAccessPermission()))
                     .thenReturn(false);
+
+            assertThat(ENGINE.evaluate(userAndGroupProvider, action)).isFalse();
+            verify(userAndGroupProvider).hasPermission(action, bulkResultingForEnforcementAccessPermission());
+        }
+    }
+
+    @Nested
+    @DisplayName("Second Line Support is admitted to the two batch reads and to nothing else (003 FR-036)")
+    class SecondLineSupport {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"bulkresulting.get-batch", "bulkresulting.list-batches"})
+        void evaluate_aBatchReadByAMemberWithoutThePermission_should_allow(final String name) {
+            final Action action = action(name);
+            lenient().when(userAndGroupProvider.hasPermission(action, bulkResultingForEnforcementAccessPermission()))
+                    .thenReturn(false);
+            when(userAndGroupProvider.isMemberOfAnyOfTheSuppliedGroups(action, secondLineSupportGroup()))
+                    .thenReturn(true);
+
+            assertThat(ENGINE.evaluate(userAndGroupProvider, action)).isTrue();
+            verify(userAndGroupProvider).isMemberOfAnyOfTheSuppliedGroups(action, secondLineSupportGroup());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"bulkresulting.get-batch", "bulkresulting.list-batches"})
+        void evaluate_aBatchReadByANonMemberWithoutThePermission_should_refuse(final String name) {
+            final Action action = action(name);
+            lenient().when(userAndGroupProvider.hasPermission(action, bulkResultingForEnforcementAccessPermission()))
+                    .thenReturn(false);
+            lenient().when(userAndGroupProvider.isMemberOfAnyOfTheSuppliedGroups(action, secondLineSupportGroup()))
+                    .thenReturn(false);
+
+            assertThat(ENGINE.evaluate(userAndGroupProvider, action)).isFalse();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"bulkresulting.search-hearings", "bulkresulting.get-config",
+            "bulkresulting.submit-batch", "POST /batches/x", "DELETE /batches"})
+        void evaluate_anyOtherActionByAMemberWithoutThePermission_should_refuse(final String name) {
+            final Action action = action(name);
+            lenient().when(userAndGroupProvider.hasPermission(any(), any())).thenReturn(false);
+            lenient().when(userAndGroupProvider.isMemberOfAnyOfTheSuppliedGroups(any(), any())).thenReturn(true);
 
             assertThat(ENGINE.evaluate(userAndGroupProvider, action)).isFalse();
         }
