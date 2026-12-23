@@ -199,7 +199,8 @@ class MigrationV4IT {
         final Map<String, List<String>> before = V3_TABLES.stream()
                 .collect(Collectors.toMap(table -> table, table -> rows(upgrade, table)));
 
-        flyway(UPGRADE, "latest").migrate();
+        // V4 named, not the latest: V5 (006) follows it.
+        flyway(UPGRADE, "4").migrate();
 
         assertThat(applied(upgrade)).containsExactly("1:true", "2:true", "3:true", "4:true");
         for (final String table : V3_TABLES) {
@@ -228,8 +229,9 @@ class MigrationV4IT {
     @Test
     @DisplayName("V1 to V4 from empty, then a VALIDATION_FAILED outcome and a confirmed save's ownership record")
     void v1_to_v4_from_empty_should_take_a_validation_failed_outcome_and_an_ownership_write() {
+        // The context migrates to the latest version; V5 (006) adds nothing these statements touch.
         assertThat(applied(jdbc)).as("the context migrated public from empty")
-                .containsExactly("1:true", "2:true", "3:true", "4:true");
+                .startsWith("1:true", "2:true", "3:true", "4:true");
         assertChecksMatchTheEnums(jdbc);
         final UUID validated = UUID.randomUUID();
         final UUID saved = UUID.randomUUID();
