@@ -15,7 +15,7 @@
  * sweep's included) and each roll-up that changes the batch, inside the transaction that made it.
  * A resumed attempt's claim checks the draft-ownership record through {@code DraftOwners}, in the claim
  * transaction, and a row the record does not show as the batch's moves to DRAFT_IN_PROGRESS there
- * (004 FR-028, default branch).
+ * (004 FR-028; the ownership rule decided 19 Dec 2026, confirmed 22 Dec 2026).
  * {@code OutcomeRollup} is the public entry through which 005's outcome events lock the batch and the
  * row's slot, free the slot and roll the batch up in their own applying transaction, by
  * {@code BatchRollup}'s rule and with 004's lock order ({@code BatchLocks}, shared with 004's final move).

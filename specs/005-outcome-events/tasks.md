@@ -38,10 +38,10 @@ sweep after deployment with no manual step (T006's backlog case).
   assertion changes.
 - Decision names follow plan.md where it names them (`Park`, `Settle`, `LateSuccess`,
   `NeedsSharedRead`); the save confirmation is `ConfirmSave`, beside the built `ConfirmAttendance`.
-- **US2 sc 6 waits on 002's merge**: 002's T035 to T038 bind `JdbcBulkDraftVersions` in production
-  and delete `NoBulkDraftVersions`, on 002's branch (`dev/002-draft-ownership`, PR #39). Until that
-  merges, `main`'s search hides a hearing carrying bulk's draft, so this branch's label checks use
-  hearings with no draft (draft read stubbed empty). US2 sc 6 is asserted by 002's
+- **US2 sc 6** is covered on `main`: 002's T035 to T038 bind `JdbcBulkDraftVersions` in production
+  and delete `NoBulkDraftVersions` (PR #39, merged as `c361563`). This feature's earlier label checks
+  use hearings with no draft (draft read stubbed empty), written while that was unmerged. US2 sc 6 is
+  asserted by 002's
   `OwnershipSearchJourneyIT` (002 T045): this feature's listener writes the ownership record from
   hearing's correlated draft-saved (T006) and the production search reads it.
 - Joint suites write rows as 004 and 006 write them, per 004's row contract (plan.md, Test approach);
@@ -1228,6 +1228,6 @@ recorded; STE-42's waiting events carry on after deployment.
 ## Implementation strategy
 
 One sole committer in the worktree, task by task in this order, each phase closed by
-`.claude/workflows/phase-gate.js` (code-reviewer, qa, spec-validator) until every verdict passes.
+the repository's phase review (code review, QA and spec compliance) until every verdict passes.
 MVP: Phases 2 and 3 (the save confirmation and the ownership record), which unblock the six STE-42
 rows and 002's ownership reader.

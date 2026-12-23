@@ -71,7 +71,8 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
  * TECHNICAL_FAILURE (TEMPLATE_LINK) with no claim, slot or call, and rolls the batch up, in one
  * transaction.</p>
  *
- * <p>Resumed attempt ownership (004 FR-028, plan.md, default branch). A row 006 resumed past the save
+ * <p>Resumed attempt ownership (004 FR-028, plan.md; the ownership rule decided 19 Dec 2026, confirmed
+ * 22 Dec 2026: only hearing's correlated draft-saved, applied by 005, records ownership). A row 006 resumed past the save
  * ({@code attempt} &gt; 1, no command id, at DRAFT_SAVED or at ATTENDANCE_SENT with no defendant
  * awaited) has the draft-ownership record checked in the claim transaction, before its first command:
  * read {@code FOR SHARE}, last in the lock order, the one lock the claim may wait for. When it names

@@ -399,7 +399,7 @@ class AttendanceIT {
     }
 
     @Nested
-    @DisplayName("A resumed attempt's ownership (scenario 5; FR-028, default branch)")
+    @DisplayName("A resumed attempt's ownership (scenario 5; FR-028, the decided ownership rule)")
     class ResumedAttempt {
 
         private static final UUID OTHER_BATCH = UUID.fromString("b0000000-0000-4000-8000-000000000099");

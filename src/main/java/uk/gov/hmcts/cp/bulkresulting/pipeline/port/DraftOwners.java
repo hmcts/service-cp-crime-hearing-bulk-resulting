@@ -18,7 +18,8 @@ public interface DraftOwners {
 
     /**
      * Whether the record names this batch at the version given: the check of a resumed attempt's
-     * first claim (004 FR-028, default branch). Read {@code FOR SHARE} in the caller's transaction,
+     * first claim (004 FR-028; the ownership rule decided 19 Dec 2026, confirmed 22 Dec 2026). Read
+     * {@code FOR SHARE} in the caller's transaction,
      * the last lock in the order, so it may wait for a writer of the record; it writes nothing.
      *
      * @param hearingId the hearing
