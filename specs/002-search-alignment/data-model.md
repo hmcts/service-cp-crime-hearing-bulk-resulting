@@ -81,7 +81,7 @@ SELECT hearing_id, version_written FROM bulk_draft_owner
 
 A draft is bulk's own when its `version` equals `version_written` for its hearing. The search
 trusts the record as written: 005 alone writes it, on hearing's correlated draft-saved for a save
-bulk sent (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026 with the activation condition; plan.md, Ownership record and its writers). The query is bound in
+bulk sent (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026; plan.md, Ownership record and its writers). The query is bound in
 production since phase 7b (Activation of the ownership reader); before that a stand-in found no
 record and every draft hid its hearing. Records are never deleted for this; if any are ever found
 written on weaker evidence, an additive provenance value filters them out.

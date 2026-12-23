@@ -153,7 +153,7 @@ NOT_TAKEN excluded. Once no row is PENDING, IN_PROGRESS or UNCONFIRMED, with tak
 
 ## `bulk_draft_owner`: checked for a resumed attempt (FR-028)
 
-On the decided ownership evidence (plan.md, FR-028; user decision: decided 19 Dec 2026, confirmed 22 Dec 2026 with the activation condition), stated identically in 002 and 006: in
+On the decided ownership evidence (plan.md, FR-028; user decision: decided 19 Dec 2026, confirmed 22 Dec 2026), stated identically in 002 and 006: in
 the claim transaction of a resumed attempt's first
 command (at DRAFT_SAVED, or at ATTENDANCE_SENT with no defendant awaited; never a save resend at
 READ, which has no ownership yet) the record is read `FOR SHARE`; it must name this `bulk_id` with `version_written` = L + 1

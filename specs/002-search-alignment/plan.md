@@ -207,7 +207,7 @@ index) is unchanged.
 version recorded in `bulk_draft_owner` is bulk's, the same rule 004's and 006's draft reads apply.
 The rule is only as sound as the evidence behind each write.
 
-Decided (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026 with the activation condition; FR-028, shared with 004 and 006, stated identically in their plans): the
+Decided (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026; FR-028, shared with 004 and 006, stated identically in their plans): the
 evidence a resumed attempt's ownership and 006's give-up and give-up-check need before recording a
 version, and before resuming from that draft, is evidence of the specific save bulk sent, that is
 hearing's correlated draft-saved applied by 005. Without it no ownership is recorded and nothing is
@@ -233,7 +233,7 @@ of `bulk_draft_owner` is on the decided evidence, and 005 is the only writer. Th
 out: the only INSERT into `bulk_draft_owner` is 005's `JdbcOutcomeTransactions.upsertOwnership`,
 called from `confirmSave` and `recordOwnership`, and 004's `JdbcDraftOwners` only reads it. 004 reaching `main` and 006's writer tests are therefore not
 merge gates of 002; they stay gates of PR #40 and of 006. The narrower acceptance condition, on the
-decided evidence, is met (23 Dec 2026): V3 is on `main`; 005's
+decided evidence, is met as of 23 Dec 2026: V3 is on `main`; 005's
 draft-saved writer, the only writer of `bulk_draft_owner`, is on `main`; and 004 is built on the
 decided evidence, its resumed-attempt check being on branch `dev/004-remaining` (PR #40). 006 is not
 yet built; its own spec and plan hold it to the decided evidence (it writes no record), and its
@@ -460,5 +460,5 @@ and `batch`.
 | Deviation | Why | Simpler alternative rejected |
 |---|---|---|
 | This feature ships no migration; its ownership adapter and two acceptance scenarios land in phase 7a, after 004's V3, as spec FR-023 states | One owner for `bulk_draft_owner` and the VALIDATION_FAILED widening, created before their first writer; the pre-assigned Flyway versions stand | A V2 here: renumbers 003 to 006 and splits one table's definition across features |
-| `NoBulkDraftVersions` bound until phase 7b (Principle X) | The table does not exist yet, and once it does, the evidence 004's resume and 006's give-up writes need was open until decided (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026 with the activation condition); finding no record errs towards hiding. Retired at 7b | Waiting for V3 to ship any of 002: blocks the date, label and order changes on an unrelated slice. Binding the reader at V3: lists hearings whose draft a clerk saved |
+| `NoBulkDraftVersions` bound until phase 7b (Principle X) | The table does not exist yet, and once it does, the evidence 004's resume and 006's give-up writes need was open until decided (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026); finding no record errs towards hiding. Retired at 7b | Waiting for V3 to ship any of 002: blocks the date, label and order changes on an unrelated slice. Binding the reader at V3: lists hearings whose draft a clerk saved |
 | `FixedBulkBusinessTypes` bound until User Story 5 (Principle X) | Reference data's flag is not yet in any environment; the fixed set is `main`'s behaviour | Building User Story 5 first: blocks the slice on another team's change |

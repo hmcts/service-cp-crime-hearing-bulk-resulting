@@ -393,7 +393,7 @@ defendant 2 leaves the row unchanged. The same run with 006's own job is 006's j
 Decisions taken while building, and where the build differs from the wording above. Each is in
 tasks.md against the task that made it.
 
-- **Draft ownership** (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026 with the activation condition). Recorded only once hearing's draft-saved confirms bulk's
+- **Draft ownership** (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026). Recorded only once hearing's draft-saved confirms bulk's
   own save (rule 9). This feature is the only writer of `bulk_draft_owner`; 004's resume claim and
   006 read it. A save applied whose draft-saved never arrives records nothing: the row goes
   UNCONFIRMED (006) and stays hidden from bulk search while its draft is unrecorded (fail closed). No

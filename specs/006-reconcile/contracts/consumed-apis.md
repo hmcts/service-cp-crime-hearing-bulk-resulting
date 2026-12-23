@@ -55,7 +55,7 @@ rules below and writes the one line for a failed or refused read.
 | Path | `/hearing-query-api/query/api/rest/hearing/hearings/{hearingId}/{hearingDay}/draft-result` |
 | `hearingDay` | the batch's `hearing_date`, ISO `yyyy-MM-dd` |
 | Accept | `application/vnd.hearing.get-draft-result-v2+json` |
-| Read | top-level `version`; the keys (line ids) of `resultLines` |
+| Read | top-level `version` |
 | Used for | a resume candidate, a save-resend candidate (step DRAFT_SENT) included (data-model.md, "When each read is made") |
 
 Hearing answers the stored payload of the last `save-draft-result-v2` for that day as saved, or,

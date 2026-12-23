@@ -251,7 +251,7 @@ parser:
 | Draft read | Result |
 |---|---|
 | The day's version (004's draft rule: a draft or an empty draft at that version, or `L = 0` for the `targets` answer) equals `version_read`: bulk's save never landed | save resend, below |
-| A draft at `version_read + 1` with no confirmation | not resumed: bulk cannot prove it wrote it; given up at `D` (Give-up), with no ownership write (fail closed; the draft-ownership decision, user decision: decided 19 Dec 2026, confirmed 22 Dec 2026 with the activation condition) |
+| A draft at `version_read + 1` with no confirmation | not resumed: bulk cannot prove it wrote it; given up at `D` (Give-up), with no ownership write (fail closed; the draft-ownership decision, user decision: decided 19 Dec 2026, confirmed 22 Dec 2026) |
 | Another writer's draft (the compressed form), any other version | not resumed |
 | A failed read | the row unchanged, or given up unverified at `D` |
 

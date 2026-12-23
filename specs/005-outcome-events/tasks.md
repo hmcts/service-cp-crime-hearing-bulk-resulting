@@ -25,7 +25,7 @@ sweep. This feature replaces that wait with the rules below, so those events are
 sweep after deployment with no manual step (T006's backlog case).
 
 **Decisions taken for this task list** (recorded in plan.md by T024):
-- Draft ownership (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026 with the activation condition): recorded only once hearing's draft-saved confirms bulk's own
+- Draft ownership (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026): recorded only once hearing's draft-saved confirms bulk's own
   save. This feature is the only writer of `bulk_draft_owner`; 004's resume claim and 006 read it.
   A save hearing applied whose draft-saved never arrives records no ownership: the row goes
   UNCONFIRMED (006) and stays hidden from bulk search while its draft is unrecorded (fail closed).
@@ -877,7 +877,7 @@ recorded; STE-42's waiting events carry on after deployment.
   As written: `events/package-info.java` describes the whole rule order as built, the logging and the
   observer, with `RULE_NOT_BUILT` historic; `OutcomeRules`' class javadoc says every rule and table row
   is built; `events/persistence/package-info.java` names `OutcomeLogLine`. plan.md gains "As built":
-  the ownership decision (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026 with the activation condition); an earlier attempt's late draft-saved recording no ownership
+  the ownership decision (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026); an earlier attempt's late draft-saved recording no ownership
   (fail closed, 21 Dec 2026); a late success clearing `shared_by` and `shared_at` (21 Dec 2026);
   `OutcomeRollup`; the observer default and `OTHER_EVENT`; the read claim in its own short transaction
   after judging (a deviation from the plan's wording); the receipt in its own transaction; the
