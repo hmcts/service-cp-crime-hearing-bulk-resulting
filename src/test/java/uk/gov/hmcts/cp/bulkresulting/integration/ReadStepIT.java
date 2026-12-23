@@ -156,7 +156,7 @@ class ReadStepIT {
                                read_targets::text AS read_targets, inflight_slot, claim_token IS NULL AS unclaimed,
                                next_attempt_at <= now() AS due, next_attempt_at IS NULL AS not_due,
                                step_started_at IS NOT NULL AS started, shared_by,
-                               recheck_passed_at IS NOT NULL AS unused_column_written,
+                               recheck_passed_at IS NOT NULL AS recheck_passed_written,
                                shared_at = timestamp '2026-12-01 00:00' AT TIME ZONE 'Europe/London' AS shared_at_day
                         FROM bulk_resulting_hearing WHERE hearing_id = :h""")
                 .param("h", hearing).query().singleRow();
@@ -587,7 +587,8 @@ class ReadStepIT {
 
             poller.poll();
 
-            assertThat(row(hearing)).containsEntry("step", "READ").containsEntry("unused_column_written", false);
+            // Written, never read, so the previous release's permission sweep leaves the row alone (FR-045).
+            assertThat(row(hearing)).containsEntry("step", "READ").containsEntry("recheck_passed_written", true);
             WIREMOCK.verify(getRequestedFor(urlPathMatching(ANY_HEARING))
                     .withHeader("CJSCPPUID", equalTo(USER.toString())));
             WIREMOCK.verify(0, getRequestedFor(urlPathMatching(USERSGROUPS)));
@@ -605,6 +606,7 @@ class ReadStepIT {
             assertThat(backedOff).containsEntry("status", "IN_PROGRESS").containsEntry("attempts", 1)
                     .containsEntry("failure_detail", "step=read;dependency=hearing;status=503");
             assertThat(backedOff.get("inflight_slot")).as("slot kept through the back-off").isNotNull();
+            assertThat(backedOff).as("written by the back-off too (FR-045)").containsEntry("recheck_passed_written", true);
 
             jdbc.sql("UPDATE bulk_resulting_hearing SET next_attempt_at = now() - interval '1 second' "
                     + "WHERE hearing_id = :h").param("h", hearing).update();

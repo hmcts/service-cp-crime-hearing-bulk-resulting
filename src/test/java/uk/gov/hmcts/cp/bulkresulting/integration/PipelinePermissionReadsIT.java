@@ -5,6 +5,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -128,6 +129,10 @@ class PipelinePermissionReadsIT {
 
         assertThat(WIREMOCK.findAll(getRequestedFor(urlPathMatching(QUERY + ".*"))))
                 .as("each hearing read as the submitter").isNotEmpty()
+                .allSatisfy(request -> assertThat(request.getHeader("CJSCPPUID")).isEqualTo(USER));
+        assertThat(WIREMOCK.findAll(postRequestedFor(urlPathMatching(COMMANDS + "/.*"))
+                        .withHeader("Content-Type", equalTo(SAVE_TYPE))))
+                .as("one save per hearing, each sent as the submitter").hasSize(2)
                 .allSatisfy(request -> assertThat(request.getHeader("CJSCPPUID")).isEqualTo(USER));
         assertThat(permissionReads()).as("no permissions read by the pipeline").hasSize(1);
     }
