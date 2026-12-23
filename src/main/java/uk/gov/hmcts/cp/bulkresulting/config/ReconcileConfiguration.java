@@ -80,16 +80,17 @@ public class ReconcileConfiguration {
     /**
      * Reconcile's store over the batch tables.
      *
-     * @param jdbcClient the JDBC client
-     * @param reconcile  006's settings
-     * @param pipeline   004's settings, for the event wait
+     * @param jdbcClient         the JDBC client
+     * @param transactionManager the transaction manager
+     * @param reconcile          006's settings
+     * @param pipeline           004's settings, for the event wait
      * @return the store
      */
     @Bean
-    public ReconcileStore reconcileStore(final JdbcClient jdbcClient, final ReconcileProperties reconcile,
-                                         final PipelineProperties pipeline) {
-        return new JdbcReconcileStore(jdbcClient, reconcile.giveUpBudget(), pipeline.eventWait(),
-                reconcile.verificationPeriod());
+    public ReconcileStore reconcileStore(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager,
+                                         final ReconcileProperties reconcile, final PipelineProperties pipeline) {
+        return new JdbcReconcileStore(jdbcClient, new TransactionTemplate(transactionManager), reconcile.giveUpBudget(),
+                pipeline.eventWait(), reconcile.verificationPeriod());
     }
 
     /**

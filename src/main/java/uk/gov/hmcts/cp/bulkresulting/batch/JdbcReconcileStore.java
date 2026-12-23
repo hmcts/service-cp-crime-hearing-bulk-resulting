@@ -13,7 +13,10 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRowRef;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpCheckRow;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.Park;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileStore;
@@ -38,7 +41,7 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
  * <p>In package {@code batch} so that later writes reach 004's package-private {@code BatchLocks} and
  * {@code BatchRollup}.</p>
  */
-public class JdbcReconcileStore implements ReconcileStore {
+public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
 
     private static final String BUDGET = "budgetMillis";
     private static final String WAIT = "waitMillis";
@@ -46,6 +49,7 @@ public class JdbcReconcileStore implements ReconcileStore {
             h.status = 'NOT_SHARED' AND h.give_up_check = 'UNVERIFIED'""";
 
     private final JdbcClient jdbcClient;
+    private final TransactionTemplate transactions;
     private final Duration giveUpBudget;
     private final Duration eventWait;
     private final Duration verificationPeriod;
@@ -54,13 +58,15 @@ public class JdbcReconcileStore implements ReconcileStore {
      * Creates the store.
      *
      * @param jdbcClient         the JDBC client
+     * @param transactions       the transactions the store's own writes open
      * @param giveUpBudget       reconcile's give-up budget
      * @param eventWait          004's event wait: the settle delay
      * @param verificationPeriod how long an unverified give-up is checked
      */
-    public JdbcReconcileStore(final JdbcClient jdbcClient, final Duration giveUpBudget, final Duration eventWait,
-                              final Duration verificationPeriod) {
+    public JdbcReconcileStore(final JdbcClient jdbcClient, final TransactionTemplate transactions,
+                              final Duration giveUpBudget, final Duration eventWait, final Duration verificationPeriod) {
         this.jdbcClient = jdbcClient;
+        this.transactions = transactions;
         this.giveUpBudget = giveUpBudget;
         this.eventWait = eventWait;
         this.verificationPeriod = verificationPeriod;
@@ -154,6 +160,11 @@ public class JdbcReconcileStore implements ReconcileStore {
 
     @Override
     public boolean freeOrphan(final RunLease lease, final TakenSlot slot) {
+        return false;
+    }
+
+    @Override
+    public boolean moveToUnconfirmed(final HearingRowRef row, final int rowVersion, final UUID claimToken) {
         return false;
     }
 

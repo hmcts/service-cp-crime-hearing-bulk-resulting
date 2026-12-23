@@ -1,0 +1,698 @@
+package uk.gov.hmcts.cp.bulkresulting.integration;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.BULK;
+import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D1;
+import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D2;
+
+import com.github.benmanes.caffeine.cache.Ticker;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBatches;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcDraftOwners;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcReconcileStore;
+import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
+import uk.gov.hmcts.cp.bulkresulting.cp.NotepadDefinitionsClient;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRowRef;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.PermissionSweep;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadStep;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.TemplatePass;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpCallObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.StatusChange;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileExpiredWaitRule;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileObserver;
+import uk.gov.hmcts.cp.bulkresulting.scheduling.PipelinePoller;
+import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
+import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
+
+/**
+ * 006 User Story 1 (scenarios 1 to 3; SC-001; FR-001 to FR-003): 004's poller and worker, with dispatch
+ * {@code unguarded}, applying 006's expired-wait rule ({@link ReconcileExpiredWaitRule}) and move
+ * ({@link JdbcReconcileStore}) against a real PostgreSQL. Hearing accepts every command (WireMock) and
+ * no event is published, so a sent command's wait of 3 s always runs out: a save or a share is moved
+ * to UNCONFIRMED, an attendance is repeated once with the same id and value and then moved. With
+ * {@code ReconcileWiringIT}, it covers 004 plan.md's {@code ExpiredWaitWiringIT} cases. Polls are
+ * made by the test, every 100 ms. Every fixture is synthetic.
+ */
+@Testcontainers
+@SpringBootTest(properties = {"bulkresulting.pipeline.dispatch=unguarded", "bulkresulting.pipeline.poll-interval=1h"})
+class ExpiredWaitIT {
+
+    @Container
+    @ServiceConnection
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
+
+    static final WireMockServer WIREMOCK = new WireMockServer(Loopback.wireMockOptions());
+
+    private static final String COMMANDS_PATH = "/hearing-command-api/command/api/rest/hearing/hearings";
+    private static final String CORRELATION = "CPPCLIENTCORRELATIONID";
+    private static final String UNCONFIRMED = "UNCONFIRMED";
+    private static final String IN_PROGRESS = "IN_PROGRESS";
+    private static final Duration CONNECT = Duration.ofMillis(500);
+    private static final Duration READ = Duration.ofSeconds(1);
+    /** Past the read timeout: the command reaches hearing and its answer never arrives in time. */
+    private static final int SLOW_ANSWER_MILLIS = 1500;
+    private static final Duration RESERVE = Duration.ofSeconds(1);
+    private static final Duration IDLE = Duration.ofMillis(500);
+    private static final Duration DEADLINE = Duration.ofSeconds(60);
+    private static final Duration SHORT_DEADLINE = Duration.ofSeconds(2);
+    private static final Duration CLAIM = Duration.ofMinutes(2);
+    private static final Duration SEND_WINDOW = Duration.ofSeconds(5);
+    /** 004's event wait, scaled from the starting 60 s to 3 s (a factor of 20). */
+    private static final Duration EVENT_WAIT = Duration.ofSeconds(3);
+    /** SC-001's 70 s from a save's or a share's send, at the same scale. */
+    private static final Duration SAVE_OR_SHARE_BOUND = Duration.ofMillis(3500);
+    /** SC-001's 130 s from an attendance's first send, at the same scale. */
+    private static final Duration ATTENDANCE_BOUND = Duration.ofMillis(6500);
+    private static final Duration POLL = Duration.ofMillis(100);
+    private static final Duration AT_MOST = Duration.ofSeconds(20);
+    private static final Backoff BACKOFF = new Backoff(List.of(Duration.ofSeconds(5), Duration.ofSeconds(10),
+            Duration.ofSeconds(20), Duration.ofSeconds(40)), Duration.ofMinutes(2), Duration.ofMinutes(15));
+
+    @Autowired
+    private JdbcClient jdbc;
+
+    @Autowired
+    private DataSource dataSource;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private ReadStep readStep;
+
+    private final UUID hearing = UUID.randomUUID();
+    private final RecordingObserver observer = new RecordingObserver();
+    private final List<MoveCall> moves = new CopyOnWriteArrayList<>();
+    private final ExecutorService runs = Executors.newSingleThreadExecutor();
+    private List<Map<String, Object>> leaseRows;
+
+    @BeforeAll
+    static void startWireMock() {
+        WIREMOCK.start();
+    }
+
+    @AfterAll
+    static void stopWireMock() {
+        WIREMOCK.stop();
+    }
+
+    @DynamicPropertySource
+    static void cpBaseUrl(final DynamicPropertyRegistry registry) {
+        registry.add(Loopback.SERVER_ADDRESS_PROPERTY, () -> Loopback.ADDRESS);
+        registry.add("bulkresulting.cp.base-url", () -> Loopback.baseUrl(WIREMOCK));
+    }
+
+    @BeforeEach
+    void reset() {
+        WIREMOCK.resetAll();
+        WIREMOCK.stubFor(post(urlPathMatching(COMMANDS_PATH + "(/.*)?")).willReturn(aResponse().withStatus(202)));
+        WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).willReturn(okJson(PipelineRows.DEFINITIONS)));
+        PipelineRows.clear(jdbc);
+        PipelineRows.batch(jdbc, "NOT_PRESENT");
+        jdbc.sql("DELETE FROM bulk_job_lock").update();
+        jdbc.sql("""
+                        INSERT INTO bulk_job_lock (name, lock_until, locked_at, locked_by)
+                        VALUES ('expired-wait-it', TIMESTAMPTZ '2026-12-01 10:00:00Z', TIMESTAMPTZ '2026-12-01 09:59:00Z',
+                                'expired-wait-it')""").update();
+        leaseRows = jdbc.sql("SELECT * FROM bulk_job_lock ORDER BY name").query().listOfRows();
+        jdbc.sql("CREATE TABLE IF NOT EXISTS expired_wait_it_cutoff (seen TEXT)").update();
+        jdbc.sql("DELETE FROM expired_wait_it_cutoff").update();
+        jdbc.sql("""
+                        CREATE OR REPLACE FUNCTION expired_wait_it_note_cutoff() RETURNS trigger AS $$
+                        BEGIN
+                            INSERT INTO expired_wait_it_cutoff (seen)
+                            VALUES (COALESCE(current_setting('bulkresulting.run_cutoff', true), ''));
+                            RETURN NEW;
+                        END $$ LANGUAGE plpgsql""").update();
+        jdbc.sql("""
+                        CREATE TRIGGER expired_wait_it_row_cutoff BEFORE UPDATE ON bulk_resulting_hearing
+                        FOR EACH ROW EXECUTE FUNCTION expired_wait_it_note_cutoff()""").update();
+        jdbc.sql("""
+                        CREATE TRIGGER expired_wait_it_slot_cutoff BEFORE UPDATE ON bulk_inflight
+                        FOR EACH ROW EXECUTE FUNCTION expired_wait_it_note_cutoff()""").update();
+    }
+
+    @AfterEach
+    void tearDown() throws InterruptedException {
+        runs.shutdownNow();
+        assertThat(runs.awaitTermination(30, TimeUnit.SECONDS)).as("worker stopped").isTrue();
+        jdbc.sql("DROP TRIGGER IF EXISTS expired_wait_it_row_cutoff ON bulk_resulting_hearing").update();
+        jdbc.sql("DROP TRIGGER IF EXISTS expired_wait_it_slot_cutoff ON bulk_inflight").update();
+        jdbc.sql("DROP FUNCTION IF EXISTS expired_wait_it_note_cutoff()").update();
+        jdbc.sql("DELETE FROM bulk_job_lock").update();
+    }
+
+    // ---- set-up ----
+
+    private JdbcReconcileStore store() {
+        return new JdbcReconcileStore(jdbc, new TransactionTemplate(transactionManager), Duration.ofMinutes(30),
+                EVENT_WAIT, Duration.ofHours(24));
+    }
+
+    private JdbcHearingRows rows(final Duration deadline) {
+        return new JdbcHearingRows(jdbc, new TransactionTemplate(transactionManager), new JdbcHearingRows.Settings(CLAIM,
+                deadline, BACKOFF.budget(), RESERVE, IDLE, 10), observer, new JdbcDraftOwners(jdbc));
+    }
+
+    /** One instance: 004's row store, worker and poller, with 006's rule and move. */
+    private PipelinePoller instance(final Duration deadline, final ExpiredWaitRule rule) {
+        final JdbcHearingRows rows = rows(deadline);
+        final PipelineWorker worker = new PipelineWorker(rows, new HearingCommandClient(Loopback.baseUrl(WIREMOCK),
+                CONNECT, READ), new JdbcBatches(jdbc), new NotepadDefinitionsClient(Loopback.baseUrl(WIREMOCK), CONNECT,
+                READ, new NoOpCallObserver(), BACKOFF.budget(), Ticker.systemTicker(), 10), readStep,
+                new PermissionSweep(rows), rule, new WatchedMove(store()), new PipelineWorker.Settings(EVENT_WAIT,
+                SEND_WINDOW, CONNECT.plus(READ), RESERVE, IDLE, BACKOFF), observer, Clock.systemUTC());
+        return new PipelinePoller(() -> true, () -> true, rows, new TemplatePass(rows), worker, runs, 1, observer);
+    }
+
+    private PipelinePoller instance() {
+        return instance(DEADLINE, new ReconcileExpiredWaitRule());
+    }
+
+    /** Re-seeds the suite's hearing at the step its next command starts from, its re-check passed. */
+    private void seed(final String step, final String extra) {
+        PipelineRows.row(jdbc, hearing, IN_PROGRESS, step,
+                "recheck_passed_at = now()" + (extra.isEmpty() ? "" : ", " + extra));
+    }
+
+    private void seedForSave(final String extra) {
+        seed("READ", extra);
+    }
+
+    private void seedForAttendance() {
+        seed("DRAFT_SAVED", "");
+    }
+
+    private void seedForShare() {
+        seed("ATTENDANCE_SENT", "confirmed_defendant_ids = ARRAY['" + D1 + "', '" + D2 + "']::uuid[],"
+                + " command_correlation_id = '" + PipelineRows.attendanceId(hearing, D2) + "'");
+    }
+
+    private static void slowAnswers() {
+        WIREMOCK.stubFor(post(urlPathMatching(COMMANDS_PATH + "(/.*)?"))
+                .willReturn(aResponse().withStatus(202).withFixedDelay(SLOW_ANSWER_MILLIS)));
+    }
+
+    /** Polls every 100 ms until the condition holds. */
+    private static void pollUntil(final PipelinePoller poller, final BooleanSupplier condition) {
+        await().atMost(AT_MOST).pollDelay(Duration.ZERO).pollInterval(POLL).until(() -> {
+            poller.poll();
+            return condition.getAsBoolean();
+        });
+    }
+
+    /** Polls until 004 has called the move once; the move's answer is then asserted. */
+    private void pollUntilMoveCalled(final PipelinePoller poller) {
+        pollUntil(poller, () -> !moves.isEmpty());
+    }
+
+    // ---- reads ----
+
+    private String status() {
+        return jdbc.sql("SELECT status FROM bulk_resulting_hearing WHERE hearing_id = :h").param("h", hearing)
+                .query(String.class).single();
+    }
+
+    private Map<String, Object> moved() {
+        return jdbc.sql("""
+                        SELECT status, step, row_version, inflight_slot, claim_owner, claim_token, claim_expires_at,
+                               claim_deadline_at, next_attempt_at, first_unconfirmed_at, last_unconfirmed_at, updated_at,
+                               command_correlation_id
+                        FROM bulk_resulting_hearing WHERE hearing_id = :h""")
+                .param("h", hearing).query().singleRow();
+    }
+
+    private boolean holdsSlot() {
+        return jdbc.sql("SELECT count(*) FROM bulk_inflight WHERE hearing_id = :h").param("h", hearing)
+                .query(Integer.class).single() == 1;
+    }
+
+    private static List<LoggedRequest> commandsSent() {
+        final List<LoggedRequest> sent = new ArrayList<>(
+                WIREMOCK.findAll(postRequestedFor(urlPathMatching(COMMANDS_PATH + "(/.*)?"))));
+        sent.sort(Comparator.comparing(LoggedRequest::getLoggedDate));
+        return sent;
+    }
+
+    private static List<String> idsSent() {
+        return commandsSent().stream().map(request -> request.getHeader(CORRELATION)).toList();
+    }
+
+    private static Instant firstSent(final String correlationId) {
+        return commandsSent().stream().filter(request -> correlationId.equals(request.getHeader(CORRELATION)))
+                .findFirst().orElseThrow().getLoggedDate().toInstant();
+    }
+
+    // ---- assertions ----
+
+    /** The move's whole write (FR-003): UNCONFIRMED, slot free, claim and due time cleared, both times t. */
+    private void assertMovedOnce(final String step) {
+        final Map<String, Object> row = moved();
+        assertThat(row.get("status")).as("expected UNCONFIRMED").isEqualTo(UNCONFIRMED);
+        assertThat(moves).as("one move made").hasSize(1);
+        final MoveCall move = moves.getFirst();
+        assertThat(move.moved()).as("the move committed").isTrue();
+        assertThat(row.get("step")).as("the step kept").isEqualTo(step);
+        assertThat(row.get("row_version")).as("row_version + 1").isEqualTo(move.rowVersion() + 1);
+        assertThat(row.get("inflight_slot")).as("inflight_slot NULL").isNull();
+        assertThat(holdsSlot()).as("the slot free").isFalse();
+        assertThat(Arrays.asList(row.get("claim_owner"), row.get("claim_token"), row.get("claim_expires_at"),
+                row.get("claim_deadline_at"), row.get("next_attempt_at"))).as("claim and next_attempt_at cleared")
+                .containsOnlyNulls();
+        assertThat(row.get("first_unconfirmed_at")).as("first_unconfirmed_at = last_unconfirmed_at = t").isNotNull()
+                .isEqualTo(row.get("last_unconfirmed_at"));
+        assertThat(((OffsetDateTime) row.get("updated_at")).toInstant()).as("updated_at changed")
+                .isAfter(move.updatedBefore());
+        assertThat(observer.unconfirmed).as("movedToUnconfirmed once per committed move").hasSize(1);
+        assertThat(observer.unconfirmed.getFirst().change().hearingId()).isEqualTo(hearing);
+    }
+
+    private void assertNoFurtherCommand(final PipelinePoller poller) throws InterruptedException {
+        final int sent = commandsSent().size();
+        for (int poll = 0; poll < 10; poll++) {
+            poller.poll();
+            TimeUnit.MILLISECONDS.sleep(POLL.toMillis());
+        }
+        assertThat(commandsSent()).as("no further command").hasSize(sent);
+        assertThat(status()).as("still UNCONFIRMED").isEqualTo(UNCONFIRMED);
+    }
+
+    private void assertNoRunCutoffNorLease() {
+        assertThat(jdbc.sql("SELECT seen FROM expired_wait_it_cutoff").query(String.class).list())
+                .as("no write of the pipeline or the move set bulkresulting.run_cutoff").isNotEmpty().containsOnly("");
+        assertThat(jdbc.sql("SELECT * FROM bulk_job_lock ORDER BY name").query().listOfRows())
+                .as("bulk_job_lock untouched").isEqualTo(leaseRows);
+    }
+
+    // ---- scenarios ----
+
+    @Nested
+    @DisplayName("A save or a share with no outcome (scenario 1)")
+    class SaveAndShare {
+
+        @Test
+        void an_expired_save_should_be_moved_to_unconfirmed_with_its_slot_freed() throws InterruptedException {
+            seedForSave("");
+            final PipelinePoller poller = instance();
+
+            pollUntilMoveCalled(poller);
+
+            assertMovedOnce("DRAFT_SENT");
+            assertThat(idsSent()).as("the save sent once").containsExactly(PipelineRows.saveId(hearing));
+            assertThat(Duration.between(firstSent(PipelineRows.saveId(hearing)), observer.unconfirmed.getFirst().at()))
+                    .as("within SC-001's 70 s, scaled").isLessThan(SAVE_OR_SHARE_BOUND);
+            assertNoFurtherCommand(poller);
+            assertNoRunCutoffNorLease();
+        }
+
+        @Test
+        void an_expired_share_should_be_moved_to_unconfirmed_with_its_slot_freed() throws InterruptedException {
+            seedForShare();
+            final PipelinePoller poller = instance();
+
+            pollUntilMoveCalled(poller);
+
+            assertMovedOnce("SHARE_SENT");
+            assertThat(idsSent()).as("the share sent once").containsExactly(PipelineRows.shareId(hearing));
+            assertThat(Duration.between(firstSent(PipelineRows.shareId(hearing)), observer.unconfirmed.getFirst().at()))
+                    .as("within SC-001's 70 s, scaled").isLessThan(SAVE_OR_SHARE_BOUND);
+            assertNoFurtherCommand(poller);
+            assertNoRunCutoffNorLease();
+        }
+
+        @Test
+        void a_row_unconfirmed_before_should_keep_its_first_unconfirmed_time_on_a_second_move() {
+            final OffsetDateTime first = OffsetDateTime.parse("2026-12-01T09:00:00Z");
+            final OffsetDateTime last = OffsetDateTime.parse("2026-12-01T09:10:00Z");
+            seedForSave("first_unconfirmed_at = TIMESTAMPTZ '" + first + "', last_unconfirmed_at = TIMESTAMPTZ '"
+                    + last + "'");
+            final PipelinePoller poller = instance();
+
+            pollUntilMoveCalled(poller);
+
+            final Map<String, Object> row = moved();
+            assertThat(row.get("status")).as("expected UNCONFIRMED").isEqualTo(UNCONFIRMED);
+            assertThat(((OffsetDateTime) row.get("first_unconfirmed_at")).toInstant()).as("first_unconfirmed_at kept")
+                    .isEqualTo(first.toInstant());
+            assertThat(((OffsetDateTime) row.get("last_unconfirmed_at")).toInstant()).as("last_unconfirmed_at = t")
+                    .isAfter(last.toInstant());
+            assertThat(holdsSlot()).as("the slot free").isFalse();
+        }
+    }
+
+    @Nested
+    @DisplayName("An attendance with no outcome (scenario 2)")
+    class Attendance {
+
+        @Test
+        void an_expired_attendance_should_be_repeated_once_with_its_id_and_value_then_moved() throws InterruptedException {
+            seedForAttendance();
+            final PipelinePoller poller = instance();
+
+            pollUntilMoveCalled(poller);
+
+            assertMovedOnce("ATTENDANCE_SENT");
+            final String id = PipelineRows.attendanceId(hearing, D1);
+            final List<LoggedRequest> sent = commandsSent();
+            assertThat(idsSent()).as("sent, then repeated once with the same id").containsExactly(id, id);
+            assertThat(sent.get(1).getBodyAsString()).as("the same value").isEqualTo(sent.get(0).getBodyAsString());
+            assertThat(sent.get(1).getUrl()).isEqualTo(sent.get(0).getUrl());
+            assertThat(observer.repeats).as("one repeat").hasValue(1);
+            assertThat(Duration.between(firstSent(id), observer.unconfirmed.getFirst().at()))
+                    .as("within SC-001's 130 s from the first send, scaled").isLessThan(ATTENDANCE_BOUND);
+            assertNoFurtherCommand(poller);
+            assertNoRunCutoffNorLease();
+        }
+    }
+
+    @Nested
+    @DisplayName("A command timed out after sending (scenario 3)")
+    class TimedOutAfterSending {
+
+        @Test
+        void a_save_timed_out_after_sending_should_be_moved_to_unconfirmed() throws InterruptedException {
+            slowAnswers();
+            seedForSave("");
+            final PipelinePoller poller = instance();
+
+            pollUntilMoveCalled(poller);
+
+            assertMovedOnce("DRAFT_SENT");
+            assertThat(observer.uncertain).as("the send was uncertain").hasValue(1);
+            assertThat(idsSent()).containsExactly(PipelineRows.saveId(hearing));
+            assertNoFurtherCommand(poller);
+        }
+
+        @Test
+        void a_share_timed_out_after_sending_should_be_moved_to_unconfirmed() throws InterruptedException {
+            slowAnswers();
+            seedForShare();
+            final PipelinePoller poller = instance();
+
+            pollUntilMoveCalled(poller);
+
+            assertMovedOnce("SHARE_SENT");
+            assertThat(observer.uncertain).as("the send was uncertain").hasValue(1);
+            assertThat(idsSent()).containsExactly(PipelineRows.shareId(hearing));
+            assertNoFurtherCommand(poller);
+        }
+
+        @Test
+        void an_attendance_timed_out_after_sending_should_be_repeated_first_then_moved() throws InterruptedException {
+            slowAnswers();
+            seedForAttendance();
+            final PipelinePoller poller = instance();
+
+            pollUntilMoveCalled(poller);
+
+            assertMovedOnce("ATTENDANCE_SENT");
+            final String id = PipelineRows.attendanceId(hearing, D1);
+            assertThat(idsSent()).as("counted as sent: repeated once first").containsExactly(id, id);
+            assertThat(observer.uncertain).as("both sends uncertain").hasValue(2);
+            assertNoFurtherCommand(poller);
+        }
+    }
+
+    @Test
+    @DisplayName("An outcome recorded before the wait passes moves the row on as normal")
+    void an_outcome_before_the_wait_passes_should_move_the_row_on() {
+        seedForSave("");
+        final PipelinePoller poller = instance();
+        pollUntil(poller, () -> "DRAFT_SENT".equals(moved().get("step")) && moved().get("claim_token") == null);
+
+        PipelineRows.saved(jdbc, hearing);
+        pollUntil(poller, () -> "ATTENDANCE_SENT".equals(moved().get("step")));
+
+        assertThat(status()).isEqualTo(IN_PROGRESS);
+        assertThat(moves).as("no move to UNCONFIRMED").isEmpty();
+        assertThat(observer.unconfirmed).isEmpty();
+        assertThat(idsSent()).as("the save, then the first attendance")
+                .containsExactly(PipelineRows.saveId(hearing), PipelineRows.attendanceId(hearing, D1));
+        assertThat(holdsSlot()).as("the slot still held").isTrue();
+    }
+
+    @Test
+    @DisplayName("A move whose processing deadline passes while it waits on the row lock is lost")
+    void a_move_past_its_deadline_while_waiting_on_the_row_lock_should_be_lost() throws Exception {
+        seed("DRAFT_SENT", "command_correlation_id = '" + PipelineRows.saveId(hearing) + "', step_started_at = now()");
+        final RowLockHolder holder = new RowLockHolder();
+        final ExpiredWaitRule rule = (step, id, marker) -> {
+            holder.lock();
+            return new ReconcileExpiredWaitRule().decide(step, id, marker);
+        };
+        final PipelinePoller poller = instance(SHORT_DEADLINE, rule);
+        try {
+            poller.poll();
+            await().atMost(AT_MOST).until(() -> !moves.isEmpty());
+        } finally {
+            holder.releaseOncePastTheDeadline();
+        }
+
+        final MoveCall move = moves.getFirst();
+        assertThat(move.moved()).as("lost").isFalse();
+        final Map<String, Object> row = moved();
+        assertThat(row.get("status")).as("nothing written").isEqualTo(IN_PROGRESS);
+        assertThat(row.get("step")).isEqualTo("DRAFT_SENT");
+        assertThat(row.get("row_version")).as("the version the worker held").isEqualTo(move.rowVersion());
+        assertThat(row.get("first_unconfirmed_at")).isNull();
+        assertThat(row.get("last_unconfirmed_at")).isNull();
+        assertThat(row.get("inflight_slot")).as("slot recorded").isNotNull();
+        assertThat(holdsSlot()).as("slot held").isTrue();
+        assertThat(row.get("claim_token")).as("004's own claim, left to expire").isNotNull();
+        assertThat(holder.claimLiveAtRelease).as("the claim was still live after the deadline").isTrue();
+        assertThat(observer.lost).as("004 ended its run on a lost write").hasValue(1);
+        assertThat(observer.unconfirmed).as("no movedToUnconfirmed").isEmpty();
+        assertThat(idsSent()).as("nothing sent").isEmpty();
+    }
+
+    @Nested
+    @DisplayName("The move's compare-and-set, called directly")
+    class CompareAndSet {
+
+        private PipelineRow claimed() {
+            seed("DRAFT_SENT", "command_correlation_id = '" + PipelineRows.saveId(hearing) + "'");
+            final List<PipelineRow> claimed = rows(DEADLINE).claim("expired-wait-it", 1, Set.of(BULK));
+            assertThat(claimed).hasSize(1);
+            return claimed.getFirst();
+        }
+
+        @Test
+        void a_stale_version_or_another_claim_should_be_lost_with_nothing_written() {
+            final PipelineRow row = claimed();
+            final Map<String, Object> before = moved();
+
+            assertThat(store().moveToUnconfirmed(row.ref(), row.rowVersion() - 1, row.claimToken())).as("stale")
+                    .isFalse();
+            assertThat(store().moveToUnconfirmed(row.ref(), row.rowVersion(), UUID.randomUUID())).as("another claim")
+                    .isFalse();
+            assertThat(store().moveToUnconfirmed(new HearingRowRef(BULK, UUID.randomUUID()), row.rowVersion(),
+                    row.claimToken())).as("no such row").isFalse();
+
+            assertThat(moved()).as("nothing written").isEqualTo(before);
+            assertThat(holdsSlot()).isTrue();
+        }
+
+        @Test
+        void a_processing_deadline_already_passed_with_the_claim_live_should_be_lost() {
+            final PipelineRow row = claimed();
+            jdbc.sql("UPDATE bulk_resulting_hearing SET claim_deadline_at = clock_timestamp() - interval '1 second'"
+                    + " WHERE hearing_id = :h").param("h", hearing).update();
+            final Map<String, Object> before = moved();
+
+            assertThat(store().moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken())).isFalse();
+
+            assertThat(moved()).as("nothing written").isEqualTo(before);
+            assertThat(holdsSlot()).isTrue();
+        }
+
+        @Test
+        void a_row_whose_slot_changed_should_be_lost() {
+            final PipelineRow row = claimed();
+            jdbc.sql("UPDATE bulk_inflight SET bulk_id = NULL, hearing_id = NULL, taken_at = NULL WHERE hearing_id = :h")
+                    .param("h", hearing).update();
+            final Map<String, Object> before = moved();
+
+            assertThat(store().moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken())).isFalse();
+
+            assertThat(moved()).as("nothing written").isEqualTo(before);
+        }
+
+        @Test
+        void a_row_with_no_slot_should_be_moved_with_no_slot_freed() {
+            final PipelineRow row = claimed();
+            jdbc.sql("UPDATE bulk_inflight SET bulk_id = NULL, hearing_id = NULL, taken_at = NULL WHERE hearing_id = :h")
+                    .param("h", hearing).update();
+            jdbc.sql("UPDATE bulk_resulting_hearing SET inflight_slot = NULL WHERE hearing_id = :h").param("h", hearing)
+                    .update();
+            final int taken = jdbc.sql("SELECT count(*) FROM bulk_inflight WHERE hearing_id IS NOT NULL")
+                    .query(Integer.class).single();
+
+            final boolean moved = store().moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken());
+
+            assertThat(status()).as("expected UNCONFIRMED").isEqualTo(UNCONFIRMED);
+            assertThat(moved).as("the move committed").isTrue();
+            assertThat(jdbc.sql("SELECT count(*) FROM bulk_inflight WHERE hearing_id IS NOT NULL").query(Integer.class)
+                    .single()).as("no slot touched").isEqualTo(taken);
+        }
+    }
+
+    @Test
+    @DisplayName("The move makes no reconcile observer call: the store is given none")
+    void the_move_should_have_no_reconcile_observer() {
+        for (final Constructor<?> constructor : JdbcReconcileStore.class.getConstructors()) {
+            assertThat(constructor.getParameterTypes()).as("no ReconcileObserver given")
+                    .doesNotContain(ReconcileObserver.class);
+        }
+        assertThat(Arrays.stream(JdbcReconcileStore.class.getDeclaredFields()).map(Field::getType))
+                .as("no ReconcileObserver held").doesNotContain(ReconcileObserver.class);
+    }
+
+    // ---- doubles ----
+
+    /** A committed move to UNCONFIRMED, as 004's hook was told of it, and when. */
+    private record Unconfirmed(StatusChange change, Instant at) {
+    }
+
+    /** One call of the move: the version the worker held, the row's updated_at just before, and the answer. */
+    private record MoveCall(int rowVersion, Instant updatedBefore, boolean moved) {
+    }
+
+    /** 004's hook, recording the moves, repeats, uncertain sends and lost writes. */
+    private static final class RecordingObserver implements PipelineObserver {
+
+        private final List<Unconfirmed> unconfirmed = new CopyOnWriteArrayList<>();
+        private final AtomicInteger repeats = new AtomicInteger();
+        private final AtomicInteger uncertain = new AtomicInteger();
+        private final AtomicInteger lost = new AtomicInteger();
+
+        @Override
+        public void movedToUnconfirmed(final StatusChange change) {
+            unconfirmed.add(new Unconfirmed(change, Instant.now()));
+        }
+
+        @Override
+        public void attendanceRepeated() {
+            repeats.incrementAndGet();
+        }
+
+        @Override
+        public void commandUncertain(final String step) {
+            uncertain.incrementAndGet();
+        }
+
+        @Override
+        public void writeLost() {
+            lost.incrementAndGet();
+        }
+    }
+
+    /** 006's move, noting each call. */
+    private final class WatchedMove implements UnconfirmedMove {
+
+        private final JdbcReconcileStore store;
+
+        WatchedMove(final JdbcReconcileStore store) {
+            this.store = store;
+        }
+
+        @Override
+        public boolean moveToUnconfirmed(final HearingRowRef row, final int rowVersion, final UUID claimToken) {
+            final Instant before = jdbc.sql("SELECT updated_at FROM bulk_resulting_hearing WHERE hearing_id = :h")
+                    .param("h", row.hearingId()).query(OffsetDateTime.class).single().toInstant();
+            final boolean moved = store.moveToUnconfirmed(row, rowVersion, claimToken);
+            moves.add(new MoveCall(rowVersion, before, moved));
+            return moved;
+        }
+    }
+
+    /** Holds the hearing row's lock in a session of its own, from the rule's decision until past the deadline. */
+    private final class RowLockHolder {
+
+        private Connection connection;
+        private boolean claimLiveAtRelease;
+
+        void lock() {
+            try {
+                connection = dataSource.getConnection();
+                connection.setAutoCommit(false);
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "SELECT 1 FROM bulk_resulting_hearing WHERE hearing_id = ? FOR UPDATE")) {
+                    statement.setObject(1, hearing);
+                    statement.executeQuery().close();
+                }
+            } catch (final SQLException failed) {
+                throw new IllegalStateException("The test could not lock the row", failed);
+            }
+        }
+
+        void releaseOncePastTheDeadline() throws SQLException {
+            if (connection != null) {
+                await().atMost(AT_MOST).until(() -> jdbc.sql("""
+                                SELECT clock_timestamp() > claim_deadline_at FROM bulk_resulting_hearing
+                                WHERE hearing_id = :h""").param("h", hearing).query(Boolean.class).single());
+                claimLiveAtRelease = jdbc.sql("""
+                                SELECT claim_expires_at > clock_timestamp() FROM bulk_resulting_hearing
+                                WHERE hearing_id = :h""").param("h", hearing).query(Boolean.class).single();
+                connection.rollback();
+                connection.close();
+            }
+        }
+    }
+}
