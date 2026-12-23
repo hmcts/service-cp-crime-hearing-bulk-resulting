@@ -393,7 +393,7 @@ defendant 2 leaves the row unchanged. The same run with 006's own job is 006's j
 Decisions taken while building, and where the build differs from the wording above. Each is in
 tasks.md against the task that made it.
 
-- **Draft ownership** (decided 19 Dec 2026). Recorded only once hearing's draft-saved confirms bulk's
+- **Draft ownership** (user decision: decided 19 Dec 2026, confirmed 22 Dec 2026 with the activation condition). Recorded only once hearing's draft-saved confirms bulk's
   own save (rule 9). This feature is the only writer of `bulk_draft_owner`; 004's resume claim and
   006 read it. A save applied whose draft-saved never arrives records nothing: the row goes
   UNCONFIRMED (006) and stays hidden from bulk search while its draft is unrecorded (fail closed). No
@@ -546,8 +546,12 @@ tasks.md against the task that made it.
   006 lands, switch it to `on`.
 - **US2 sc 6 waits on 002's merge**. 002's T038 binds `JdbcBulkDraftVersions` in production and
   deletes `NoBulkDraftVersions`, on 002's branch (`dev/002-draft-ownership`, PR #39); until that
-  merges, `main`'s search hides every draft. This branch's label checks use hearings with no draft,
-  and 002's `SearchDraftIT` asserts the scenario, reading the ownership record written here.
+  merges, `main`'s search hides every draft. This branch's label checks use hearings with no draft.
+  The scenario is asserted end to end by 002's `OwnershipSearchJourneyIT` (002 T045): this feature's
+  listener applies hearing's correlated draft-saved for the save bulk sent and writes
+  `bulk_draft_owner`, then the production search lists the hearing labelled for users A and B once
+  its share failed, hides it after a clerk's newer draft, and keeps it hidden when the draft-saved is
+  not correlated to bulk's save.
 - **quickstart.md checked against the built behaviour** (T024): the local compose stack has no broker
   (run one of your own), the event body is given inline (there is no fixture file), the tests wait for
   the subscription to be active (there is no probe barrier), and the expected log line is named.
