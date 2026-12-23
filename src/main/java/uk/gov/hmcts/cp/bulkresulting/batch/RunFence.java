@@ -84,7 +84,7 @@ public class RunFence {
                     result = transactions.execute(status -> attempt(lease, work, status));
                 } catch (final DataAccessException | TransactionException failure) {
                     final String sqlState = sqlState(failure);
-                    if (RETRIED.contains(sqlState) && retries < RETRIES) {
+                    if (sqlState != null && RETRIED.contains(sqlState) && retries < RETRIES) {
                         retries++;
                         LOGGER.info("Reconcile change retried: sqlState={}, retry={}", sqlState, retries);
                     } else {
@@ -160,7 +160,7 @@ public class RunFence {
         final Fenced<T> result;
         if (COMMIT_REFUSED.equals(sqlState)) {
             result = new Fenced.CutOff<>(Fenced.Reason.COMMIT_REFUSED);
-        } else if (TIMEOUTS.contains(sqlState)) {
+        } else if (sqlState != null && TIMEOUTS.contains(sqlState)) {
             result = new Fenced.CutOff<>(Fenced.Reason.TIMED_OUT);
         } else {
             LOGGER.warn("Reconcile change failed: sqlState={}", sqlState);
