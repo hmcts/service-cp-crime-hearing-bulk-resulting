@@ -20,9 +20,9 @@ class ReconcileSettingsRulesTest {
     private static final String EVENT_WAIT = "bulkresulting.pipeline.event-wait";
 
     /**
-     * The starting values: user decision, 23 Dec 2026 (interval 5 min, read timeout 10 s, 10 reads in flight, 10
+     * The starting values: dev team decision, 23 Dec 2026 (interval 5 min, read timeout 10 s, 10 reads in flight, 10
      * give-up checks per run, verification period 24 h, event wait 60 s), and plan.md's other defaults, the lease
-     * 4 min 15 s as decided in review, 24 Dec 2026.
+     * 4 min 15 s (dev team decision, 24 Dec 2026).
      */
     private static final ReconcileSettings DEFAULTS = new ReconcileSettings(Duration.ofMinutes(5),
             Duration.ofMinutes(30), Duration.ofSeconds(255), Duration.ofSeconds(30), Duration.ofSeconds(30),
@@ -271,6 +271,17 @@ class ReconcileSettingsRulesTest {
             assertThatCode(() -> violations(settings)).as("no unnamed exception").doesNotThrowAnyException();
             assertThat(violations(settings)).as("expected a violation naming lock-at-most-for")
                     .containsExactly(WORST_CASE);
+        }
+
+        @Test
+        void a_lease_too_short_for_one_read_should_report_the_worst_case_rule_first() {
+            // A lease that holds the worst-case run and the margin always holds one read and the margin, so the
+            // read rule is never the only one broken: start-up reports only the first, which must be the figure
+            // that, once met, is not refused again.
+            final ReconcileSettings settings = changed(change -> change.set("lock-at-most-for", Duration.ofSeconds(30))
+                    .set("lock-at-least-for", Duration.ofSeconds(5)).set("run-margin", Duration.ofSeconds(18)));
+            assertThat(violations(settings)).as("the worst-case rule reported before the read rule").containsExactly(
+                    WORST_CASE, PREFIX + "lock-at-most-for must exceed connect-timeout + read-timeout + run-margin");
         }
 
         @Test
