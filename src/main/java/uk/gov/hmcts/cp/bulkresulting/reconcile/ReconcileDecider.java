@@ -60,6 +60,18 @@ public class ReconcileDecider {
         return decision;
     }
 
+    /**
+     * The result of a check of an unverified NOT_SHARED give-up (data-model.md, Give-up check states;
+     * FR-021a). Not built yet (006 tasks.md, T034): answers {@link RowDecision.Unchanged}.
+     *
+     * @param row   the give-up
+     * @param share the share read
+     * @return the decision
+     */
+    public RowDecision check(final GiveUpCheckRow row, final ReadOutcome share) {
+        return new RowDecision.Unchanged();
+    }
+
     private static RowDecision judged(final UnconfirmedRow row, final List<ShareLine> lines) {
         final int templateLines = row.templateLineCount();
         final Predicate<ShareLine> thisBatchs = line -> ResultLineIds.isThisBatchs(line.resultLineId(), row.bulkId(),
