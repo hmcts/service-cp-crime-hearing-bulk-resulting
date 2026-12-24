@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
@@ -999,6 +1000,98 @@ class ReconcileGiveUpIT {
         assertUnchanged(overdue, null);
         assertGiveUpUnchanged(givenUp, checkedAt);
         assertNothingToldOrLogged(events);
+    }
+
+    /** One of the store's writes, called under the lease. */
+    @FunctionalInterface
+    private interface FencedWrite {
+        boolean write(JdbcReconcileStore store, RunLease lease);
+    }
+
+    /** A named write. */
+    private record NamedWrite(String name, FencedWrite write) {
+    }
+
+    /**
+     * A fence whose commit starts past the lease's cutoff: after the change's last statement it waits in a
+     * statement until half a second before the cutoff, then idles until 800 ms after it. Most of the wait is
+     * spent in a statement so that the idle wait stays inside the idle-in-transaction timeout and the commit,
+     * refused with BR001, is what ends the change.
+     */
+    private static final class LateCommitFence extends RunFence {
+
+        private final long cutoffNanos;
+
+        private LateCommitFence(final long cutoffNanos) {
+            super(client, ReconcileConfiguration.fenceTransactions(transactionManager), System::nanoTime);
+            this.cutoffNanos = cutoffNanos;
+        }
+
+        @Override
+        protected void pauseAt(final PausePoint point) {
+            final long inStatementMillis = Math.max(0L, (cutoffNanos - System.nanoTime()) / 1_000_000L - 500L);
+            client.sql("SELECT pg_sleep(:seconds)").param("seconds", inStatementMillis / 1000.0).query().listOfRows();
+            final long idle = cutoffNanos + Duration.ofMillis(800).toNanos() - System.nanoTime();
+            if (idle > 0) {
+                try {
+                    TimeUnit.NANOSECONDS.sleep(idle);
+                } catch (final InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                }
+            }
+        }
+    }
+
+    /** Runs the write under a fresh short lease over a store whose fence commits past the cutoff; the events. */
+    private static List<ILoggingEvent> refusedAtCommit(final NamedWrite named) {
+        final JdbcRunLock lock = new JdbcRunLock(client, Duration.ofSeconds(6), Duration.ofMillis(1),
+                Duration.ofSeconds(2), "give-up-it", System::nanoTime);
+        final RunLease lease = lock.acquire().orElseThrow();
+        final JdbcReconcileStore store = new JdbcReconcileStore(client, new TransactionTemplate(transactionManager),
+                SETTINGS.giveUpBudget(), SETTINGS.eventWait(), SETTINGS.verificationPeriod(),
+                new LateCommitFence(lease.cutoffNanos()), new NoOpPipelineObserver());
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+            assertThatThrownBy(() -> named.write().write(store, lease)).as(named.name())
+                    .isExactlyInstanceOf(RunCutOffException.class)
+                    .hasMessage("Reconcile change cut off: COMMIT_REFUSED");
+            return capture.quietEvents();
+        } finally {
+            client.sql("DELETE FROM bulk_job_lock").update();
+        }
+    }
+
+    @Test
+    @DisplayName("A give-up, check, correction or expiry whose commit is refused after the change has run (BR001, "
+            + "past the cutoff): cut off (COMMIT_REFUSED), nothing written and no line")
+    void writes_whose_commit_is_refused_should_be_cut_off_and_write_no_line() {
+        batch(BULK);
+        final UUID overdue = overdue(BULK, null);
+        final UUID givenUp = givenUp(BULK, null, "interval '25 hours'", "interval '1 hour'");
+        final Instant checkedAt = instant(givenUp, CHECKED_AT);
+        final UnconfirmedRow unconfirmed = rig().store().unconfirmed().getFirst();
+        final GiveUpCheckRow check = rig().store().expiredGiveUps().getFirst();
+        final List<NamedWrite> writes = List.of(
+                new NamedWrite("give-up", (store, lease) -> store.giveUp(lease, unconfirmed, new RowDecision.GiveUp(
+                        ReconcileStatus.NOT_SHARED, ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, GiveUpCheck.VERIFIED),
+                        new Recording())),
+                new NamedWrite("check", (store, lease) -> store.recordCheck(lease, check,
+                        new RowDecision.CheckOutcome(GiveUpCheck.VERIFIED, null, null), new Recording())),
+                new NamedWrite("correction", (store, lease) -> store.correct(lease, check,
+                        new RowDecision.CheckOutcome(GiveUpCheck.CORRECTED, SUBMITTER, DAY_START), new Recording())),
+                new NamedWrite("expiry", (store, lease) -> store.expire(lease, check, new Recording())));
+
+        for (final NamedWrite named : writes) {
+            final List<ILoggingEvent> events = refusedAtCommit(named);
+
+            assertNoGiveUpLine(events);
+            assertUnchanged(overdue, null);
+            assertGiveUpUnchanged(givenUp, checkedAt);
+            assertThat(batchRow(BULK)).as("batch not rolled up").containsEntry(STATUS, "IN_PROGRESS")
+                    .containsEntry("done_count", 0).containsEntry("failed_count", 0);
+        }
+        // The hooks are told inside the transaction whose commit is refused; the hook bean defers what it is
+        // told until the commit (007), so a recording hook's calls are not asserted here.
     }
 
     /** The saturated rig, and the give-ups it starts with. */
