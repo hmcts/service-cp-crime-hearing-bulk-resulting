@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.reconcile;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -8,9 +9,12 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ResultLineIds;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareLine;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
+import uk.gov.hmcts.cp.bulkresulting.search.HearingDraft;
 
 /**
  * Reconcile's decisions for one row from its reads (006 data-model.md, Settling; FR-012, FR-013), as
@@ -36,5 +40,214 @@ class ReconcileDeciderTest {
                 SUBMITTER)));
 
         assertThat(new ReconcileDecider().decide(row, shared)).isEqualTo(new RowDecision.Unchanged());
+    }
+
+    /**
+     * Settling an UNCONFIRMED row from its share read (data-model.md, Settling (a) to (c) and "otherwise";
+     * FR-012, FR-013), over two target offences and a one-line template, before its give-up deadline.
+     */
+    @Nested
+    @DisplayName("Settle (FR-012, FR-013)")
+    class Settle {
+
+        private static final UUID O1 = UUID.fromString("f0000000-0000-4000-8000-000000000c01");
+        private static final UUID O2 = UUID.fromString("f0000000-0000-4000-8000-000000000c02");
+        private static final UUID OUTSIDE = UUID.fromString("f0000000-0000-4000-8000-000000000c03");
+        private static final UUID CLERK = UUID.fromString("bbbbbbbb-bbbb-4bbb-8bbb-000000000c01");
+        private static final UUID CLERK_LINE_1 = UUID.fromString("aaaaaaaa-aaaa-4aaa-8aaa-000000000c01");
+        private static final UUID CLERK_LINE_2 = UUID.fromString("aaaaaaaa-aaaa-4aaa-8aaa-000000000c02");
+        private static final LocalDate WINTER = LocalDate.parse("2026-12-01");
+        private static final LocalDate WINTER_LATER = LocalDate.parse("2026-12-02");
+        private static final LocalDate SUMMER = LocalDate.parse("2026-07-15");
+        private static final Instant WINTER_START = Instant.parse("2026-12-01T00:00:00Z");
+        private static final Instant SUMMER_START = Instant.parse("2026-07-14T23:00:00Z");
+        private static final ReconcileDecider DECIDER = new ReconcileDecider();
+        private static final RowDecision UNCHANGED = new RowDecision.Unchanged();
+
+        /** A row with two target offences and a one-line template, before its deadline. */
+        private static UnconfirmedRow row(final Park park, final boolean settleDelayPassed) {
+            return new UnconfirmedRow(BULK, null, HEARING, 4, Step.SHARE_SENT, 1, 2, Set.of(O1, O2), List.of(), true,
+                    null, park, null, null, THEN, THEN, SUBMITTER, WINTER, 1, false, settleDelayPassed, false, false);
+        }
+
+        /** This batch's line for the offence, for the template line given. */
+        private static ShareLine own(final UUID offenceId, final int templateLine, final LocalDate sharedDate) {
+            return new ShareLine(ResultLineIds.lineId(BULK, HEARING, offenceId, templateLine), offenceId, sharedDate,
+                    SUBMITTER);
+        }
+
+        private static ShareLine other(final UUID lineId, final UUID offenceId, final LocalDate sharedDate,
+                                       final UUID sharer) {
+            return new ShareLine(lineId, offenceId, sharedDate, sharer);
+        }
+
+        private static ReadOutcome lines(final ShareLine... lines) {
+            return new ReadOutcome.ShareLines(List.of(lines));
+        }
+
+        /** Some target offence shared, one not. */
+        private static ReadOutcome partlyShared() {
+            return lines(own(O1, 0, WINTER), other(CLERK_LINE_2, O2, null, null));
+        }
+
+        private static ReadOutcome notShared() {
+            return lines();
+        }
+
+        @Test
+        @DisplayName("(a) Shared on every offence with one of this batch's lines: SUCCESS, the submitter, the start "
+                + "of its shared day in Europe/London")
+        void shared_with_this_batchs_line_should_settle_success_with_the_submitter_and_its_day() {
+            final RowDecision decision = DECIDER.decide(row(Park.NONE, true),
+                    lines(own(O1, 0, SUMMER), other(CLERK_LINE_2, O2, SUMMER, CLERK)));
+
+            assertThat(decision).isEqualTo(new RowDecision.Settle(ReconcileStatus.SUCCESS, SUBMITTER, SUMMER_START));
+        }
+
+        @Test
+        @DisplayName("(a) SUCCESS records this batch's latest shared day, not another sharer's later one")
+        void success_should_record_this_batchs_own_shared_day() {
+            final RowDecision decision = DECIDER.decide(row(Park.NONE, true),
+                    lines(own(O1, 0, WINTER), other(CLERK_LINE_2, O2, WINTER_LATER, CLERK)));
+
+            assertThat(decision).isEqualTo(new RowDecision.Settle(ReconcileStatus.SUCCESS, SUBMITTER, WINTER_START));
+        }
+
+        @Test
+        @DisplayName("(a) SUCCESS is decided before the settle delay too")
+        void success_should_be_decided_before_the_settle_delay() {
+            final RowDecision decision = DECIDER.decide(row(Park.NONE, false),
+                    lines(own(O1, 0, WINTER), own(O2, 0, WINTER)));
+
+            assertThat(decision).isEqualTo(new RowDecision.Settle(ReconcileStatus.SUCCESS, SUBMITTER, WINTER_START));
+        }
+
+        @Test
+        @DisplayName("(a) SUCCESS from either park")
+        void success_should_settle_either_park() {
+            final ReadOutcome shared = lines(own(O1, 0, WINTER), own(O2, 0, WINTER));
+            final RowDecision success = new RowDecision.Settle(ReconcileStatus.SUCCESS, SUBMITTER, WINTER_START);
+
+            assertThat(DECIDER.decide(row(Park.CONFLICT_PENDING, false), shared)).isEqualTo(success);
+            assertThat(DECIDER.decide(row(Park.ALL_TARGETS_SHARED_PENDING, false), shared)).isEqualTo(success);
+        }
+
+        @Test
+        @DisplayName("(b) Shared on every offence, none of the lines this batch's: SHARED_ELSEWHERE, the first "
+                + "shared line's sharer and the start of the latest shared day")
+        void shared_by_others_should_settle_shared_elsewhere_with_the_sharer_and_day() {
+            final RowDecision decision = DECIDER.decide(row(Park.NONE, true),
+                    lines(other(CLERK_LINE_1, O1, WINTER, CLERK), other(CLERK_LINE_2, O2, WINTER_LATER, null)));
+
+            assertThat(decision).isEqualTo(new RowDecision.Settle(ReconcileStatus.SHARED_ELSEWHERE, CLERK,
+                    Instant.parse("2026-12-02T00:00:00Z")));
+        }
+
+        @Test
+        @DisplayName("(b) SHARED_ELSEWHERE with no sharer given records none, before the settle delay too")
+        void shared_elsewhere_without_a_sharer_should_record_none() {
+            final RowDecision decision = DECIDER.decide(row(Park.ALL_TARGETS_SHARED_PENDING, false),
+                    lines(other(CLERK_LINE_1, O1, SUMMER, null), other(CLERK_LINE_2, O2, SUMMER, CLERK)));
+
+            assertThat(decision).isEqualTo(new RowDecision.Settle(ReconcileStatus.SHARED_ELSEWHERE, null,
+                    SUMMER_START));
+        }
+
+        @Test
+        @DisplayName("A line id of this batch's form for a template line beyond the template's count is not this "
+                + "batch's")
+        void a_line_beyond_the_template_should_not_be_this_batchs() {
+            final RowDecision decision = DECIDER.decide(row(Park.NONE, true),
+                    lines(other(CLERK_LINE_2, O2, WINTER, CLERK), own(O1, 1, WINTER)));
+
+            assertThat(decision).isEqualTo(new RowDecision.Settle(ReconcileStatus.SHARED_ELSEWHERE, CLERK,
+                    WINTER_START));
+        }
+
+        @Test
+        @DisplayName("A shared line for an offence outside the targets counts for neither side")
+        void a_shared_line_outside_the_targets_should_be_ignored() {
+            final ReadOutcome outsideOwn = lines(other(CLERK_LINE_1, O1, WINTER, CLERK),
+                    other(CLERK_LINE_2, O2, WINTER, CLERK), own(OUTSIDE, 0, WINTER_LATER));
+
+            assertThat(DECIDER.decide(row(Park.NONE, true), outsideOwn)).as("not this batch's, not its day")
+                    .isEqualTo(new RowDecision.Settle(ReconcileStatus.SHARED_ELSEWHERE, CLERK, WINTER_START));
+            assertThat(DECIDER.decide(row(Park.CONFLICT_PENDING, false), lines(own(OUTSIDE, 0, WINTER))))
+                    .as("no target shared: not settled before the delay").isEqualTo(UNCHANGED);
+        }
+
+        @Test
+        @DisplayName("(c) CONFLICT_PENDING, the day not shared or partly shared: CONFLICT once the settle delay "
+                + "has passed")
+        void conflict_pending_not_shared_should_settle_conflict_after_the_delay() {
+            assertThat(DECIDER.decide(row(Park.CONFLICT_PENDING, true), notShared())).as("empty line list")
+                    .isEqualTo(new RowDecision.Conflict());
+            assertThat(DECIDER.decide(row(Park.CONFLICT_PENDING, true),
+                    lines(other(CLERK_LINE_1, O1, null, CLERK), other(CLERK_LINE_2, O2, null, CLERK))))
+                    .as("lines, none shared").isEqualTo(new RowDecision.Conflict());
+            assertThat(DECIDER.decide(row(Park.CONFLICT_PENDING, true), partlyShared())).as("partly shared")
+                    .isEqualTo(new RowDecision.Conflict());
+        }
+
+        @Test
+        @DisplayName("(c) CONFLICT_PENDING before the settle delay: unchanged")
+        void conflict_pending_before_the_delay_should_be_unchanged() {
+            assertThat(DECIDER.decide(row(Park.CONFLICT_PENDING, false), notShared())).isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(row(Park.CONFLICT_PENDING, false), partlyShared())).isEqualTo(UNCHANGED);
+        }
+
+        @Test
+        @DisplayName("ALL_TARGETS_SHARED_PENDING, the day partly or not shared: unchanged, never CONFLICT")
+        void all_targets_shared_pending_not_shared_should_be_unchanged() {
+            assertThat(DECIDER.decide(row(Park.ALL_TARGETS_SHARED_PENDING, true), partlyShared())).isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(row(Park.ALL_TARGETS_SHARED_PENDING, true), notShared())).isEqualTo(UNCHANGED);
+        }
+
+        @Test
+        @DisplayName("Not parked, the day partly or not shared, before its deadline: unchanged")
+        void unparked_not_shared_should_be_unchanged_before_the_deadline() {
+            assertThat(DECIDER.decide(row(Park.NONE, true), partlyShared())).isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(row(Park.NONE, true), notShared())).isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(row(Park.NONE, false), partlyShared())).isEqualTo(UNCHANGED);
+        }
+
+        @Test
+        @DisplayName("A refused read: NOT_ELIGIBLE (NOT_PERMITTED), not parked or parked CONFLICT_PENDING, before "
+                + "the settle delay too")
+        void a_refused_read_should_make_the_row_not_eligible() {
+            final RowDecision notEligible = new RowDecision.NotEligible(ReconcileFailureCode.NOT_PERMITTED);
+
+            assertThat(DECIDER.decide(row(Park.NONE, true), new ReadOutcome.Refused(403))).isEqualTo(notEligible);
+            assertThat(DECIDER.decide(row(Park.NONE, false), new ReadOutcome.Refused(401))).isEqualTo(notEligible);
+            assertThat(DECIDER.decide(row(Park.CONFLICT_PENDING, true), new ReadOutcome.Refused(403)))
+                    .isEqualTo(notEligible);
+        }
+
+        @Test
+        @DisplayName("A refused read on ALL_TARGETS_SHARED_PENDING is a failed read: unchanged")
+        void a_refused_read_on_all_targets_shared_pending_should_be_unchanged() {
+            assertThat(DECIDER.decide(row(Park.ALL_TARGETS_SHARED_PENDING, true), new ReadOutcome.Refused(403)))
+                    .isEqualTo(UNCHANGED);
+        }
+
+        @Test
+        @DisplayName("A failed read is never \"not shared\": unchanged before the deadline, whatever the park")
+        void a_failed_read_should_leave_the_row_unchanged() {
+            final ReadOutcome failed = new ReadOutcome.Failed("status=503");
+
+            assertThat(DECIDER.decide(row(Park.NONE, true), failed)).isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(row(Park.CONFLICT_PENDING, true), failed)).isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(row(Park.ALL_TARGETS_SHARED_PENDING, true), failed)).isEqualTo(UNCHANGED);
+        }
+
+        @Test
+        @DisplayName("A draft answer is no share read: refused")
+        void a_draft_answer_should_be_refused_as_a_share_read() {
+            final ReadOutcome draft = new ReadOutcome.DraftAnswer(new HearingDraft.Versioned(3));
+
+            assertThatThrownBy(() -> DECIDER.decide(row(Park.NONE, true), draft))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("A draft answer is not a share read");
+        }
     }
 }
