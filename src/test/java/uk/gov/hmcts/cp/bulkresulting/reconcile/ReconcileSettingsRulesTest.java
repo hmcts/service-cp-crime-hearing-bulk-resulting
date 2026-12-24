@@ -176,6 +176,25 @@ class ReconcileSettingsRulesTest {
                 + "worst-case run (start + slot changes + one read round per reads-in-flight of the most give-up checks "
                 + "and 100 overdue rows, each round connect-timeout + read-timeout + 1 s)";
 
+        /** The defaults' rounds: ceil((50 most checks + 100 overdue rows) / 10 reads in flight). */
+        private static final long ROUNDS = 15;
+        /** The first round, in seconds, refused before multiplying: (Long.MAX_VALUE - 30 s - 1 s) / rounds. */
+        private static final long OVERFLOW_BOUND = (Long.MAX_VALUE - 31) / ROUNDS;
+        private static final String UNDER_INTERVAL = PREFIX + "lock-at-most-for must be less than interval";
+        private static final String VERIFICATION = PREFIX
+                + "verification-period must be at least interval + lock-at-most-for";
+
+        /**
+         * The longest lease and interval, a 1 s margin, and a round of {@code OVERFLOW_BOUND + offset} seconds
+         * (2 s connect + read + 1 s change).
+         */
+        private static ReconcileSettings atTheOverflowBound(final long offset) {
+            return changed(change -> change.set("interval", Duration.ofSeconds(Long.MAX_VALUE))
+                    .set("lock-at-most-for", Duration.ofSeconds(Long.MAX_VALUE))
+                    .set("run-margin", Duration.ofSeconds(1))
+                    .set("read-timeout", Duration.ofSeconds(OVERFLOW_BOUND + offset - 3)));
+        }
+
         @Test
         void the_old_four_minute_lease_should_be_refused_naming_lock_at_most_for() {
             // A round can take its connect and its read time: 225 s of worst case against 4 min - 30 s = 210 s.
@@ -264,12 +283,38 @@ class ReconcileSettingsRulesTest {
         }
 
         @Test
-        void every_read_at_once_with_the_most_checks_at_the_largest_int_should_still_be_refused() {
-            // One round, but the round count's sum (reads + reads-in-flight - 1) passes the largest int.
+        void every_read_at_once_with_the_most_checks_at_the_largest_int_should_count_two_rounds_and_pass() {
+            // Two rounds (2147483747 reads, 2147483647 in flight): the round count's sum (reads + reads-in-flight
+            // - 1) passes the largest int, so it is counted in long.
             final ReconcileSettings settings = changed(change -> change.set("reads-in-flight", Integer.MAX_VALUE)
                     .set("give-up-checks-max-per-run", Integer.MAX_VALUE));
             assertThatCode(() -> violations(settings)).as("no unnamed exception").doesNotThrowAnyException();
             assertThat(violations(settings)).as("two rounds of 13 s and 30 s fit").isEmpty();
+        }
+
+        @Test
+        void a_round_that_fits_but_overflows_once_multiplied_should_be_refused_naming_lock_at_most_for() {
+            // 2 s + Long.MAX_VALUE / 10 s + 1 s fits in a Duration; 15 rounds of it do not.
+            final ReconcileSettings settings = with("read-timeout", Duration.ofSeconds(Long.MAX_VALUE / 10));
+            assertThatCode(() -> violations(settings)).as("no unnamed exception").doesNotThrowAnyException();
+            assertThat(violations(settings)).as("expected violations naming lock-at-most-for").containsExactly(
+                    PREFIX + "lock-at-most-for must exceed connect-timeout + read-timeout + run-margin", WORST_CASE);
+        }
+
+        @Test
+        void a_round_one_second_under_the_overflow_bound_should_be_costed() {
+            // The longest lease, so the worst case alone decides: 30 s + 15 x (bound - 1) s fits before
+            // Long.MAX_VALUE - 1 s. The lease and interval break their own rules, named apart.
+            assertThat(violations(atTheOverflowBound(-1))).as("the round costed, the worst case fits")
+                    .containsExactly(UNDER_INTERVAL, VERIFICATION);
+        }
+
+        @Test
+        void a_round_at_the_overflow_bound_should_be_refused_naming_lock_at_most_for() {
+            final ReconcileSettings settings = atTheOverflowBound(0);
+            assertThatCode(() -> violations(settings)).as("no unnamed exception").doesNotThrowAnyException();
+            assertThat(violations(settings)).as("the round count times the round cost refused before multiplying")
+                    .containsExactly(UNDER_INTERVAL, VERIFICATION, WORST_CASE);
         }
     }
 

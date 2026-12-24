@@ -267,6 +267,23 @@ never the process or tool that produced it.
   "Connection refused" warnings from cached contexts whose Postgres container had already stopped; no
   test failed.
 
+- [x] T068 Pin: `{test}/reconcile/ReconcileSettingsRulesTest.java` drives the guard that stops the round
+  count times the round cost from overflowing on its refusing side (T059(c): a duration near
+  `Duration`'s limit that fits as a round but overflows once multiplied), with a boundary pair on either
+  side of it, and the misnamed every-read-at-once case is renamed to what it asserts.
+  As built: `a_round_that_fits_but_overflows_once_multiplied_should_be_refused_naming_lock_at_most_for`
+  (read timeout `Long.MAX_VALUE / 10` s: no exception, then the "must exceed" and worst-case
+  violations); a boundary pair at the defaults' 15 rounds with the longest lease and interval and a 1 s
+  margin, so the worst case alone decides, a round of `(Long.MAX_VALUE - 31) / 15 - 1` s costed and
+  fitting (only the lease-under-interval and verification-period violations) and one of
+  `(Long.MAX_VALUE - 31) / 15` s refused before multiplying (those two and the worst case);
+  `every_read_at_once_with_the_most_checks_at_the_largest_int_should_count_two_rounds_and_pass`, its
+  comment saying two rounds. Pin: first run (`./gradlew test --tests '*ReconcileSettingsRulesTest'
+  -Dtest.noFailFast=true`) 43 tests, 0 failed. Mutations in `ReconcileSettingsRules.worstCaseRun` (not
+  committed, reverted with `git checkout`): the guard's `<` as `<=`, 43 tests, 1 failed, the case at the
+  bound, `AssertionFailedError`; the guard removed, 43 tests, 2 failed, the overflowing round ("no
+  unnamed exception", `AssertionError`) and the case at the bound.
+
 ## Dependencies and execution order
 
 - Phase 1 first (T001 before any code). T002 and T003 in parallel.
