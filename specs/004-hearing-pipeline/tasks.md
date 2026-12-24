@@ -241,6 +241,19 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   against the `Boolean` comparison: 11 tests, 3 failed (`yes`, `on`, `1` started); green: 11 tests, 0
   failed. `ActionHeaderFilter`'s Javadoc and 007's plan.md and
   consumed-apis.md no longer describe a switched-off filter.
+- [x] T059 [US3] A stored template that is not a JSON array is unreadable (FR-026a; user decision, 24 Dec
+  2026, raised by 006's review): the template pass read any JSON value as lines, so an object, string or
+  number template was judged intact and its rows claimed, and the claim then failed counting its lines
+  (`jsonb_array_length`), failing every row of that claim on every poll. `JdbcHearingRows.storedTemplate`
+  now answers empty for a template that is not an array, so the batch is logged once, never admitted and
+  never moved, as an unreadable line id or link already was. Red (`003289c`):
+  `{test}/integration/TemplatePassIT.java`'s unreadable-template case gains an object of lines, a string
+  and a number (`./gradlew test --tests '*TemplatePassIT' -Dtest.noFailFast=true`): 17 tests, 3 failed,
+  each "Expecting code not to raise a throwable" with PostgreSQL's "cannot get array length of a
+  non-array" from the claim. Green (`4d302ac`; same command with `--tests '*TemplatePassTest' --tests
+  '*TemplateChecksIT' --tests '*SlotsIT' checkstyleMain pmdMain`): 0 failed; Checkstyle and PMD clean.
+  The claim's count and 005's row read (`JdbcOutcomeTransactions`) are unchanged: neither can now meet
+  such a template, since its rows are never claimed and so never sent a command.
 
 ## Dependencies and execution order
 
