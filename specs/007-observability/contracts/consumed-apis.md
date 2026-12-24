@@ -26,8 +26,9 @@ file on its own with the library's Drools (`KieHelper.addResource(…, ResourceT
 `verify()`), then every file together with a session created and disposed (the engine's own build),
 then primes `evaluate` while capturing the engine's `Drools verification errors` and `Drools
 evaluation failed` lines on the warm-up thread. `DroolsAuthzEngine` is a `final` class and keeps no
-compiled rule base, so the per-request build cannot be removed from the service side. When
-`authz.http.enabled` is false the auto-configuration, and so the engine bean, is absent.
+compiled rule base, so the per-request build cannot be removed from the service side. The
+engine bean is always present: `authz.http.enabled` cannot be false (004 FR-018, the service refuses to
+start).
 
 ## Common Platform calls timed and counted (FR-010, FR-018)
 

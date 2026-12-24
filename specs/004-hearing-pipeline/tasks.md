@@ -227,6 +227,20 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   2026): the six calls refused for an existing STE test user without the permissions hearing requires;
   the disabled-account case dropped, as a batch runs for minutes after the submit's check. spec.md and
   plan.md updated; T053 and T056 left as recorded.
+- [x] T058 [US3] The authorisation filter cannot be switched off (FR-018; dev team decision, 24 Dec 2026),
+  as it is now the only bulk permission check: `application.yaml` sets `authz.http.enabled: true` with
+  no `AUTHZ_ENABLED` switch, and `{main}/config/AuthorisationRequired.java` stops start-up unless the
+  property is `true` (also catching an `AUTHZ_HTTP_ENABLED` environment variable or a missing setting).
+  `{test}/config/AuthorisationRequiredTest.java` pins: `application.yaml` switches it on;
+  `AUTHZ_ENABLED=false` no longer turns it off; `false`, `FALSE`, `no`, a non-boolean value or a missing
+  setting stop start-up naming the property. Red against a guard that checks nothing and the old
+  `${AUTHZ_ENABLED:true}` (`./gradlew test --tests '*AuthorisationRequiredTest' -Dtest.noFailFast=true`):
+  7 tests, 6 failed; green: 7 tests, 0 failed. Review round 1 (security): the guard compared the value as a
+  Spring `Boolean`, which reads `yes`, `on` and `1` as true while the library registers the filter only
+  for `true`; it now accepts `true` (any case) only, and the test adds `yes`, `on`, `1` and blank. Red
+  against the `Boolean` comparison: 11 tests, 3 failed (`yes`, `on`, `1` started); green: 11 tests, 0
+  failed. `ActionHeaderFilter`'s Javadoc and 007's plan.md and
+  consumed-apis.md no longer describe a switched-off filter.
 
 ## Dependencies and execution order
 
