@@ -1,0 +1,570 @@
+package uk.gov.hmcts.cp.bulkresulting.integration;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.stubbing.ServeEvent;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.sql.DataSource;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcReconcileStore;
+import uk.gov.hmcts.cp.bulkresulting.batch.RunFence;
+import uk.gov.hmcts.cp.bulkresulting.config.ReconcileConfiguration;
+import uk.gov.hmcts.cp.bulkresulting.cp.ReconcileHearingReader;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ResultLineIds;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpCallObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpPipelineObserver;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileDecider;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileObserver;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileRunner;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileSettings;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunCounts;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunOutcome;
+import uk.gov.hmcts.cp.bulkresulting.scheduling.JdbcRunLock;
+import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
+
+/**
+ * 006 User Story 2: UNCONFIRMED rows settled from hearing's own record (FR-011 to FR-015; data-model.md,
+ * Settling; quickstart.md, the rows with {@code age=5}). Each run is the real runner, called directly with a
+ * lease from {@link JdbcRunLock}, over the real store, fence, decider and reader; hearing's share result
+ * is stubbed in WireMock for the submitter stored on the batch only. Rows read two target offences and
+ * the batch template has one line. No Spring context: one schema migrated by Flyway from V1. Every
+ * fixture is synthetic.
+ */
+@Testcontainers
+@DisplayName("Settling UNCONFIRMED rows from hearing's record (US2; FR-011 to FR-015)")
+class ReconcileSettleIT {
+
+    private static final String SCHEMA = "reconcile_settle";
+    private static final Duration EVENT_WAIT = Duration.ofSeconds(60);
+    private static final Duration BUDGET = Duration.ofMinutes(30);
+    private static final ReconcileSettings SETTINGS = new ReconcileSettings(Duration.ofMinutes(5), BUDGET,
+            Duration.ofSeconds(255), Duration.ofSeconds(30), Duration.ofSeconds(30), Duration.ofSeconds(2),
+            Duration.ofSeconds(10), 10, 10, 50, Duration.ofHours(24), EVENT_WAIT);
+    private static final UUID SUBMITTER = UUID.fromString("77777777-7777-4777-8777-777777777c01");
+    private static final UUID OTHER_SUBMITTER = UUID.fromString("77777777-7777-4777-8777-777777777c02");
+    private static final UUID CLERK = UUID.fromString("bbbbbbbb-bbbb-4bbb-8bbb-000000000c01");
+    private static final UUID COURT = UUID.fromString("11111111-1111-4111-8111-111111111c01");
+    private static final UUID BULK = UUID.fromString("b0000000-0000-4000-8000-000000000c01");
+    private static final UUID BULK_2 = UUID.fromString("b0000000-0000-4000-8000-000000000c02");
+    private static final UUID BULK_3 = UUID.fromString("b0000000-0000-4000-8000-000000000c03");
+    private static final UUID BULK_4 = UUID.fromString("b0000000-0000-4000-8000-000000000c04");
+    private static final UUID CASE = UUID.fromString("ca000000-0000-4000-8000-000000000c01");
+    private static final UUID DEFENDANT = UUID.fromString("d0000000-0000-4000-8000-000000000c01");
+    private static final UUID O1 = UUID.fromString("f0000000-0000-4000-8000-000000000c01");
+    private static final UUID O2 = UUID.fromString("f0000000-0000-4000-8000-000000000c02");
+    private static final String DAY = "2026-12-01";
+    private static final Instant DAY_START = Instant.parse("2026-12-01T00:00:00Z");
+    private static final String TARGETS = """
+            [{"caseId": "%s", "defendants": [{"defendantId": "%s", "offenceIds": ["%s", "%s"]}]}]"""
+            .formatted(CASE, DEFENDANT, O1, O2);
+    private static final String SHARE_TYPE = "application/vnd.hearing.get-share-result-v2+json";
+    private static final String PARK_DETAIL = "synthetic park detail";
+    private static final String CONFLICT_PENDING = "CONFLICT_PENDING";
+    private static final String ALL_TARGETS_SHARED_PENDING = "ALL_TARGETS_SHARED_PENDING";
+    private static final String STILL_UNCONFIRMED = "UNCONFIRMED";
+    private static final String SETTLED = "interval '5 minutes'";
+    private static final String JUST_NOW = "interval '0 seconds'";
+    private static final String STATUS = "status";
+    private static final String FAILURE_CODE = "failure_code";
+    private static final String FAILURE_DETAIL = "failure_detail";
+    private static final String SHARED_BY = "shared_by";
+    private static final String SHARED_AT = "shared_at";
+    private static final String ROW_VERSION = "row_version";
+    private static final String UPDATED = "updated_recently";
+    private static final String DONE = "done_count";
+    private static final String FAILED = "failed_count";
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
+
+    private static final WireMockServer WIREMOCK = new WireMockServer(Loopback.wireMockOptions());
+    private static final AtomicReference<Runnable> BETWEEN_READ_AND_WRITE = new AtomicReference<>();
+    private static final AtomicReference<RunCounts> FINISHED = new AtomicReference<>();
+
+    private static JdbcClient client;
+    private static JdbcRunLock lock;
+    private static ReconcileRunner runner;
+
+    /** The reader with its test-only pause point: runs the suite's change once, between a read and its write. */
+    private static final class PausingReader extends ReconcileHearingReader {
+
+        private PausingReader(final String baseUrl) {
+            super(baseUrl, SETTINGS.connectTimeout(), SETTINGS.readTimeout(), new NoOpCallObserver());
+        }
+
+        @Override
+        protected void pauseAt(final PausePoint point) {
+            final Runnable change = BETWEEN_READ_AND_WRITE.getAndSet(null);
+            if (change != null) {
+                change.run();
+            }
+        }
+    }
+
+    @BeforeAll
+    static void start() {
+        WIREMOCK.start();
+        Flyway.configure().dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .schemas(SCHEMA).locations("classpath:db/migration").load().migrate();
+        final String url = POSTGRES.getJdbcUrl() + (POSTGRES.getJdbcUrl().contains("?") ? "&" : "?")
+                + "currentSchema=" + SCHEMA;
+        final DataSource dataSource = new DriverManagerDataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword());
+        client = JdbcClient.create(dataSource);
+        final DataSourceTransactionManager transactionManager = new DataSourceTransactionManager(dataSource);
+        final RunFence fence = new RunFence(client, ReconcileConfiguration.fenceTransactions(transactionManager),
+                System::nanoTime);
+        final JdbcReconcileStore store = new JdbcReconcileStore(client, new TransactionTemplate(transactionManager),
+                BUDGET, EVENT_WAIT, SETTINGS.verificationPeriod(), fence, new NoOpPipelineObserver());
+        lock = new JdbcRunLock(client, SETTINGS.lockAtMostFor(), SETTINGS.lockAtLeastFor(), SETTINGS.runMargin(),
+                "settle-it", System::nanoTime);
+        final ReconcileObserver observer = new ReconcileObserver() {
+            @Override
+            public void runFinished(final UUID runId, final RunOutcome outcome, final Instant start, final Instant end,
+                                    final RunCounts counts) {
+                FINISHED.set(counts);
+            }
+        };
+        runner = new ReconcileRunner(store, new PausingReader(Loopback.baseUrl(WIREMOCK)), new ReconcileDecider(),
+                observer, SETTINGS, System::nanoTime);
+    }
+
+    @AfterAll
+    static void stop() {
+        WIREMOCK.stop();
+    }
+
+    @BeforeEach
+    void empty() {
+        WIREMOCK.resetAll();
+        BETWEEN_READ_AND_WRITE.set(null);
+        FINISHED.set(null);
+        client.sql("DELETE FROM bulk_job_lock").update();
+        client.sql("UPDATE bulk_resulting_hearing SET inflight_slot = NULL").update();
+        client.sql("UPDATE bulk_inflight SET hearing_id = NULL, bulk_id = NULL, taken_at = NULL").update();
+        for (final String table : List.of("bulk_draft_owner", "bulk_resulting_hearing", "bulk_resulting")) {
+            client.sql("DELETE FROM " + table).update();
+        }
+    }
+
+    // ---------------------------------------------------------------- seeding
+
+    private static void batch(final UUID bulkId, final UUID submitter) {
+        client.sql("""
+                        INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
+                                                    hearing_date, template, attendance_type, court_clerk, status,
+                                                    hearing_count, template_validation_mode)
+                        VALUES (:b, :u, 'hash', :c, CAST(:d AS date), CAST(:d AS date), CAST('[{}]' AS jsonb),
+                                'NOT_PRESENT', CAST('{"firstName": "Synthetic"}' AS jsonb), 'IN_PROGRESS', 1,
+                                'enforce')""")
+                .param("b", bulkId).param("u", submitter).param("c", COURT).param("d", DAY).update();
+    }
+
+    private static void batch(final UUID bulkId) {
+        batch(bulkId, SUBMITTER);
+    }
+
+    /**
+     * An UNCONFIRMED row at SHARE_SENT reading two offences, its park (or none), first and last UNCONFIRMED
+     * the given interval ago, last updated ten minutes ago, at row version 3.
+     */
+    private static UUID unconfirmed(final UUID bulkId, final String park, final String age) {
+        final UUID hearing = UUID.randomUUID();
+        client.sql("""
+                        INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, step, attempt, version_read,
+                                                            read_targets, failure_code, failure_detail,
+                                                            first_unconfirmed_at, last_unconfirmed_at, updated_at,
+                                                            row_version)
+                        VALUES (:b, :h, 'UNCONFIRMED', 'SHARE_SENT', 1, 3, CAST(:targets AS jsonb),
+                                CAST(:park AS text), CAST(:detail AS text), now() - %1$s, now() - %1$s,
+                                now() - interval '10 minutes', 3)""".formatted(age))
+                .param("b", bulkId).param("h", hearing).param("targets", TARGETS).param("park", park)
+                .param("detail", park == null ? null : PARK_DETAIL).update();
+        return hearing;
+    }
+
+    private static UUID finalRow(final UUID bulkId, final String status) {
+        final UUID hearing = UUID.randomUUID();
+        client.sql("""
+                        INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, step, attempt, version_read,
+                                                            read_targets, updated_at, row_version)
+                        VALUES (:b, :h, :s, 'SHARE_SENT', 1, 3, CAST(:targets AS jsonb), now() - interval '10 minutes',
+                                5)""")
+                .param("b", bulkId).param("h", hearing).param("s", status).param("targets", TARGETS).update();
+        return hearing;
+    }
+
+    /** This batch's line for the offence (template line 0), shared on the day. */
+    private static String ours(final UUID bulkId, final UUID hearing, final UUID offence) {
+        return """
+                {"resultLineId": "%s", "offenceId": "%s", "sharedDate": "%s"}"""
+                .formatted(ResultLineIds.lineId(bulkId, hearing, offence, 0), offence, DAY);
+    }
+
+    /** Another sharer's line for the offence, shared on the day. */
+    private static String clerks(final UUID offence) {
+        return """
+                {"resultLineId": "%s", "offenceId": "%s", "sharedDate": "%s", "delegatedPowers": {"userId": "%s"}}"""
+                .formatted(UUID.randomUUID(), offence, DAY, CLERK);
+    }
+
+    private static String resultLines(final String... lines) {
+        return "{\"resultLines\": [" + String.join(", ", lines) + "]}";
+    }
+
+    private static String sharePath(final UUID hearing) {
+        return "/hearing-query-api/query/api/rest/hearing/hearings/" + hearing + "/" + DAY + "/share-results";
+    }
+
+    /** Hearing's share result for the hearing, answered only to the submitter given. */
+    private static void share(final UUID hearing, final UUID submitter, final int status, final String body) {
+        WIREMOCK.stubFor(get(urlPathEqualTo(sharePath(hearing)))
+                .withHeader("Accept", equalTo(SHARE_TYPE))
+                .withHeader("CJSCPPUID", equalTo(submitter.toString()))
+                .willReturn(aResponse().withStatus(status).withHeader("Content-Type", "application/json")
+                        .withBody(body)));
+    }
+
+    private static void share(final UUID hearing, final String body) {
+        share(hearing, SUBMITTER, 200, body);
+    }
+
+    // ---------------------------------------------------------------- running and reading
+
+    /** One run under a fresh lease, completed, sending no command; its counts. */
+    private static RunCounts run() {
+        final RunLease lease = lock.acquire().orElseThrow();
+        try {
+            assertThat(runner.run(lease)).as("the run completes").isEqualTo(RunOutcome.COMPLETED);
+        } finally {
+            lock.release(lease);
+            client.sql("DELETE FROM bulk_job_lock").update();
+        }
+        assertThat(WIREMOCK.findAll(postRequestedFor(anyUrl()))).as("no POST reached any stub").isEmpty();
+        return FINISHED.get();
+    }
+
+    private static Map<String, Object> row(final UUID hearing) {
+        return client.sql("""
+                        SELECT status, failure_code, failure_detail, shared_by, shared_at, row_version,
+                               updated_at > now() - interval '1 minute' AS updated_recently, inflight_slot
+                        FROM bulk_resulting_hearing WHERE hearing_id = :h""")
+                .param("h", hearing).query().singleRow();
+    }
+
+    private static Instant sharedAt(final UUID hearing) {
+        return client.sql("SELECT shared_at FROM bulk_resulting_hearing WHERE hearing_id = :h")
+                .param("h", hearing).query(OffsetDateTime.class).single().toInstant();
+    }
+
+    private static Map<String, Object> batchRow(final UUID bulkId) {
+        return client.sql("SELECT status, done_count, failed_count FROM bulk_resulting WHERE bulk_id = :b")
+                .param("b", bulkId).query().singleRow();
+    }
+
+    /** Asserts the row is as seeded: UNCONFIRMED, its park kept, version 3, not updated. */
+    private static void assertUnchanged(final UUID hearing, final String park) {
+        final Map<String, Object> row = row(hearing);
+        assertThat(row.get(STATUS)).as("still UNCONFIRMED").isEqualTo(STILL_UNCONFIRMED);
+        assertThat(row.get(FAILURE_CODE)).as("park kept").isEqualTo(park);
+        assertThat(row.get(ROW_VERSION)).as("row version kept").isEqualTo(3);
+        assertThat(row.get(UPDATED)).as("updated_at kept").isEqualTo(false);
+    }
+
+    /** Asserts a settled row: the status, code and sharer, a new version and updated_at now, no slot. */
+    private static void assertSettled(final UUID hearing, final String status, final String failureCode,
+                                      final UUID sharedBy) {
+        final Map<String, Object> row = row(hearing);
+        assertThat(row.get(STATUS)).as("status").isEqualTo(status);
+        assertThat(row.get(FAILURE_CODE)).as("failure code").isEqualTo(failureCode);
+        assertThat(row.get(SHARED_BY)).as("shared by").isEqualTo(sharedBy);
+        assertThat(row.get(ROW_VERSION)).as("row version + 1").isEqualTo(4);
+        assertThat(row.get(UPDATED)).as("updated_at = now()").isEqualTo(true);
+        assertThat(row.get("inflight_slot")).as("no slot").isNull();
+    }
+
+    private static int slotsTaken() {
+        return client.sql("SELECT count(*) FROM bulk_inflight WHERE hearing_id IS NOT NULL").query(Integer.class)
+                .single();
+    }
+
+    // ---------------------------------------------------------------- scenarios
+
+    @Test
+    @DisplayName("US2 sc 1: shared on both offences with one of this batch's lines: SUCCESS, the submitter, the start "
+            + "of the day; before the settle delay too; batch COMPLETED")
+    void shared_with_this_batchs_line_should_settle_success() {
+        batch(BULK);
+        final UUID settled = unconfirmed(BULK, null, SETTLED);
+        final UUID recent = unconfirmed(BULK, null, JUST_NOW);
+        share(settled, resultLines(ours(BULK, settled, O1), clerks(O2)));
+        share(recent, resultLines(ours(BULK, recent, O1), ours(BULK, recent, O2)));
+
+        final RunCounts counts = run();
+
+        for (final UUID hearing : List.of(settled, recent)) {
+            assertSettled(hearing, "SUCCESS", null, SUBMITTER);
+            assertThat(sharedAt(hearing)).as("the start of the day, Europe/London").isEqualTo(DAY_START);
+            assertThat(row(hearing).get(FAILURE_DETAIL)).as("no failure detail").isNull();
+        }
+        assertThat(batchRow(BULK)).containsEntry(STATUS, "COMPLETED").containsEntry(DONE, 2).containsEntry(FAILED, 0);
+        assertThat(slotsTaken()).as("no slot held").isZero();
+        assertThat(counts.settledByStatus()).containsExactly(Map.entry("SUCCESS", 2));
+        assertThat(counts.carriedForward()).isZero();
+    }
+
+    @Test
+    @DisplayName("US2 sc 2: shared on both offences, none of the lines this batch's: SHARED_ELSEWHERE, the sharer "
+            + "and the day")
+    void shared_by_another_should_settle_shared_elsewhere() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+        share(hearing, resultLines(clerks(O1), clerks(O2)));
+
+        final RunCounts counts = run();
+
+        assertSettled(hearing, "SHARED_ELSEWHERE", null, CLERK);
+        assertThat(sharedAt(hearing)).isEqualTo(DAY_START);
+        assertThat(batchRow(BULK)).containsEntry(STATUS, "COMPLETED").containsEntry(DONE, 1);
+        assertThat(counts.settledByStatus()).containsExactly(Map.entry("SHARED_ELSEWHERE", 1));
+    }
+
+    @Test
+    @DisplayName("US2 sc 3: CONFLICT_PENDING, the day partly or not shared: CONFLICT after the settle delay, its "
+            + "detail kept; unchanged before it")
+    void conflict_pending_should_settle_conflict_after_the_delay() {
+        batch(BULK);
+        final UUID partly = unconfirmed(BULK, CONFLICT_PENDING, SETTLED);
+        final UUID none = unconfirmed(BULK, CONFLICT_PENDING, SETTLED);
+        final UUID early = unconfirmed(BULK, CONFLICT_PENDING, JUST_NOW);
+        share(partly, resultLines(ours(BULK, partly, O1)));
+        share(none, resultLines());
+        share(early, resultLines(ours(BULK, early, O1)));
+
+        final RunCounts counts = run();
+
+        for (final UUID hearing : List.of(partly, none)) {
+            assertSettled(hearing, "CONFLICT", null, null);
+            assertThat(row(hearing).get(FAILURE_DETAIL)).as("005's detail kept").isEqualTo(PARK_DETAIL);
+            assertThat(row(hearing).get(SHARED_AT)).isNull();
+        }
+        assertUnchanged(early, CONFLICT_PENDING);
+        assertThat(batchRow(BULK)).as("one row still open").containsEntry(STATUS, "IN_PROGRESS")
+                .containsEntry(FAILED, 2);
+        assertThat(counts.settledByStatus()).containsExactly(Map.entry("CONFLICT", 2));
+    }
+
+    @Test
+    @DisplayName("US2 sc 4: ALL_TARGETS_SHARED_PENDING waits out a partly or not shared day and a refused read; "
+            + "settled once both offences show shared")
+    void all_targets_shared_pending_should_wait_until_shown_shared() {
+        batch(BULK);
+        final UUID partly = unconfirmed(BULK, ALL_TARGETS_SHARED_PENDING, SETTLED);
+        final UUID none = unconfirmed(BULK, ALL_TARGETS_SHARED_PENDING, SETTLED);
+        final UUID refused = unconfirmed(BULK, ALL_TARGETS_SHARED_PENDING, SETTLED);
+        final UUID shared = unconfirmed(BULK, ALL_TARGETS_SHARED_PENDING, JUST_NOW);
+        share(partly, resultLines(ours(BULK, partly, O1)));
+        share(none, resultLines());
+        share(refused, SUBMITTER, 403, "{}");
+        share(shared, resultLines(ours(BULK, shared, O1), ours(BULK, shared, O2)));
+
+        final RunCounts counts = run();
+
+        assertUnchanged(partly, ALL_TARGETS_SHARED_PENDING);
+        assertUnchanged(none, ALL_TARGETS_SHARED_PENDING);
+        assertUnchanged(refused, ALL_TARGETS_SHARED_PENDING);
+        assertSettled(shared, "SUCCESS", null, SUBMITTER);
+        assertThat(counts.settledByStatus()).containsExactly(Map.entry("SUCCESS", 1));
+        assertThat(counts.readsRefused()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("US2 sc 5: settling a batch's last waiting row rolls it up COMPLETED, PARTIAL or FAILED")
+    void settling_the_last_row_should_roll_the_batch_up() {
+        batch(BULK);
+        batch(BULK_2);
+        batch(BULK_3);
+        batch(BULK_4);
+        final UUID partialShared = unconfirmed(BULK, null, SETTLED);
+        final UUID partialConflict = unconfirmed(BULK, CONFLICT_PENDING, SETTLED);
+        final UUID failedRefused = unconfirmed(BULK_2, null, SETTLED);
+        final UUID failedConflict = unconfirmed(BULK_2, CONFLICT_PENDING, SETTLED);
+        finalRow(BULK_3, "SUCCESS");
+        final UUID completedShared = unconfirmed(BULK_3, null, SETTLED);
+        final UUID waiting = unconfirmed(BULK_4, null, SETTLED);
+        share(partialShared, resultLines(ours(BULK, partialShared, O1), ours(BULK, partialShared, O2)));
+        share(partialConflict, resultLines());
+        share(failedRefused, SUBMITTER, 401, "{}");
+        share(failedConflict, resultLines(ours(BULK_2, failedConflict, O2)));
+        share(completedShared, resultLines(clerks(O1), clerks(O2)));
+        share(waiting, resultLines(ours(BULK_4, waiting, O1)));
+
+        run();
+
+        assertThat(batchRow(BULK)).containsEntry(STATUS, "PARTIAL").containsEntry(DONE, 1).containsEntry(FAILED, 1);
+        assertThat(batchRow(BULK_2)).containsEntry(STATUS, "FAILED").containsEntry(DONE, 0).containsEntry(FAILED, 2);
+        assertThat(batchRow(BULK_3)).containsEntry(STATUS, "COMPLETED").containsEntry(DONE, 2)
+                .containsEntry(FAILED, 0);
+        assertThat(batchRow(BULK_4)).as("its row still waits").containsEntry(STATUS, "IN_PROGRESS");
+        assertUnchanged(waiting, null);
+    }
+
+    @Test
+    @DisplayName("US2 sc 6: a failed or unreadable read leaves the row unchanged and is counted; a refused one makes "
+            + "it NOT_ELIGIBLE (NOT_PERMITTED)")
+    void failed_and_refused_reads_should_be_judged_as_fr_012_says() {
+        batch(BULK);
+        final UUID unavailable = unconfirmed(BULK, null, SETTLED);
+        final UUID unreadable = unconfirmed(BULK, CONFLICT_PENDING, SETTLED);
+        final UUID refused = unconfirmed(BULK, null, SETTLED);
+        final UUID refusedConflict = unconfirmed(BULK, CONFLICT_PENDING, SETTLED);
+        share(unavailable, SUBMITTER, 503, "{}");
+        share(unreadable, SUBMITTER, 200, "{\"resultLines\": \"not a list\"}");
+        share(refused, SUBMITTER, 403, "{}");
+        share(refusedConflict, SUBMITTER, 401, "{}");
+
+        final RunCounts counts = run();
+
+        assertUnchanged(unavailable, null);
+        assertUnchanged(unreadable, CONFLICT_PENDING);
+        assertSettled(refused, "NOT_ELIGIBLE", "NOT_PERMITTED", null);
+        assertSettled(refusedConflict, "NOT_ELIGIBLE", "NOT_PERMITTED", null);
+        assertThat(counts.readsFailed()).isEqualTo(2);
+        assertThat(counts.readsRefused()).isEqualTo(2);
+        assertThat(counts.settledByStatus()).containsExactly(Map.entry("NOT_ELIGIBLE", 2));
+    }
+
+    @Test
+    @DisplayName("US2 sc 6: every read is made as the submitter stored on the row's own batch")
+    void every_read_should_carry_the_batchs_submitter() {
+        batch(BULK, SUBMITTER);
+        batch(BULK_2, OTHER_SUBMITTER);
+        final UUID first = unconfirmed(BULK, null, SETTLED);
+        final UUID second = unconfirmed(BULK_2, null, SETTLED);
+        share(first, SUBMITTER, 200, resultLines(ours(BULK, first, O1), ours(BULK, first, O2)));
+        share(second, OTHER_SUBMITTER, 200, resultLines(ours(BULK_2, second, O1), ours(BULK_2, second, O2)));
+
+        run();
+
+        assertSettled(first, "SUCCESS", null, SUBMITTER);
+        assertSettled(second, "SUCCESS", null, OTHER_SUBMITTER);
+        final List<ServeEvent> reads = WIREMOCK.getAllServeEvents();
+        assertThat(reads).as("one read a row").hasSize(2);
+        assertThat(reads.stream().map(read -> read.getRequest().getUrl() + " as "
+                + read.getRequest().getHeader("CJSCPPUID")).toList())
+                .containsExactlyInAnyOrder(sharePath(first) + " as " + SUBMITTER,
+                        sharePath(second) + " as " + OTHER_SUBMITTER);
+    }
+
+    @Test
+    @DisplayName("A row changed by another writer between read and write is left as that writer left it, and judged "
+            + "again on the next run")
+    void a_row_changed_between_read_and_write_should_be_left_and_judged_again() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, CONFLICT_PENDING, SETTLED);
+        share(hearing, resultLines());
+        BETWEEN_READ_AND_WRITE.set(() -> client.sql("""
+                        UPDATE bulk_resulting_hearing SET failure_detail = 'changed by another writer',
+                               row_version = row_version + 1
+                        WHERE hearing_id = :h""").param("h", hearing).update());
+
+        final RunCounts first = run();
+
+        final Map<String, Object> left = row(hearing);
+        assertThat(left.get(STATUS)).isEqualTo(STILL_UNCONFIRMED);
+        assertThat(left.get(FAILURE_DETAIL)).isEqualTo("changed by another writer");
+        assertThat(left.get(ROW_VERSION)).as("as the other writer left it").isEqualTo(4);
+        assertThat(first.settledByStatus()).isEmpty();
+        assertThat(first.carriedForward()).as("the lost write carried forward").isEqualTo(1);
+
+        final RunCounts second = run();
+
+        assertThat(row(hearing).get(STATUS)).as("judged again").isEqualTo("CONFLICT");
+        assertThat(row(hearing).get(ROW_VERSION)).isEqualTo(5);
+        assertThat(second.settledByStatus()).containsExactly(Map.entry("CONFLICT", 1));
+    }
+
+    @Test
+    @DisplayName("A CONFLICT write re-checks the settle delay on the database clock: a park made again since the "
+            + "read wins")
+    void a_conflict_write_should_recheck_the_settle_delay() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, CONFLICT_PENDING, SETTLED);
+        share(hearing, resultLines());
+        BETWEEN_READ_AND_WRITE.set(() -> client.sql("""
+                        UPDATE bulk_resulting_hearing SET last_unconfirmed_at = now() WHERE hearing_id = :h""")
+                .param("h", hearing).update());
+
+        final RunCounts counts = run();
+
+        assertThat(row(hearing).get(STATUS)).isEqualTo(STILL_UNCONFIRMED);
+        assertThat(row(hearing).get(ROW_VERSION)).isEqualTo(3);
+        assertThat(counts.carriedForward()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("A NOT_ELIGIBLE write re-checks the park: a row parked ALL_TARGETS_SHARED_PENDING since the read "
+            + "is left")
+    void a_not_eligible_write_should_recheck_the_park() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+        share(hearing, SUBMITTER, 403, "{}");
+        BETWEEN_READ_AND_WRITE.set(() -> client.sql("""
+                        UPDATE bulk_resulting_hearing SET failure_code = 'ALL_TARGETS_SHARED_PENDING'
+                        WHERE hearing_id = :h""").param("h", hearing).update());
+
+        run();
+
+        assertThat(row(hearing).get(STATUS)).isEqualTo(STILL_UNCONFIRMED);
+        assertThat(row(hearing).get(FAILURE_CODE)).isEqualTo(ALL_TARGETS_SHARED_PENDING);
+        assertThat(row(hearing).get(ROW_VERSION)).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("FR-015: a final row is never changed, whether final when the run starts or made final between "
+            + "read and write")
+    void a_final_row_should_never_be_changed() {
+        batch(BULK);
+        final UUID alreadyFinal = finalRow(BULK, "NOT_SHARED");
+        final UUID madeFinal = unconfirmed(BULK, CONFLICT_PENDING, SETTLED);
+        share(alreadyFinal, resultLines(ours(BULK, alreadyFinal, O1), ours(BULK, alreadyFinal, O2)));
+        share(madeFinal, resultLines());
+        BETWEEN_READ_AND_WRITE.set(() -> client.sql("""
+                        UPDATE bulk_resulting_hearing SET status = 'SUCCESS', failure_code = NULL, failure_detail = NULL,
+                               shared_by = :u, shared_at = now(), row_version = row_version + 1
+                        WHERE hearing_id = :h""").param("u", SUBMITTER).param("h", madeFinal).update());
+
+        run();
+
+        assertThat(row(alreadyFinal)).containsEntry(STATUS, "NOT_SHARED").containsEntry(ROW_VERSION, 5)
+                .containsEntry(UPDATED, false);
+        assertThat(row(madeFinal)).containsEntry(STATUS, "SUCCESS").containsEntry(ROW_VERSION, 4)
+                .containsEntry(SHARED_BY, SUBMITTER);
+        assertThat(WIREMOCK.getAllServeEvents()).as("only the UNCONFIRMED row read").hasSize(1);
+    }
+}

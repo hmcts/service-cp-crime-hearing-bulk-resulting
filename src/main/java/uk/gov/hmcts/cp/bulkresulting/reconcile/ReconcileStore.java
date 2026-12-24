@@ -52,4 +52,21 @@ public interface ReconcileStore {
      * @throws RunFailedException when the change failed
      */
     boolean freeOrphan(RunLease lease, TakenSlot slot);
+
+    /**
+     * Writes a settling decision for an UNCONFIRMED row (SUCCESS or SHARED_ELSEWHERE, CONFLICT or
+     * NOT_ELIGIBLE) in one fenced change: the batch locked, then any slot the row holds, then the row's
+     * compare-and-set, which re-checks the decision on the database clock, then the slot freed and the batch
+     * rolled up (data-model.md, Statuses and codes written, Writes; FR-013, FR-014, FR-015).
+     *
+     * @param lease    the run's lease
+     * @param row      the row as read
+     * @param decision a {@link RowDecision.Settle}, {@link RowDecision.Conflict} or
+     *                 {@link RowDecision.NotEligible}
+     * @return true when written; false when the compare-and-set was lost (the row changed since it was read),
+     *         nothing written
+     * @throws RunCutOffException when the fence cut the change off
+     * @throws RunFailedException when the change failed
+     */
+    boolean settle(RunLease lease, UnconfirmedRow row, RowDecision decision);
 }

@@ -13,6 +13,7 @@ import uk.gov.hmcts.cp.bulkresulting.batch.JdbcReconcileStore;
 import uk.gov.hmcts.cp.bulkresulting.batch.RunFence;
 import uk.gov.hmcts.cp.bulkresulting.cp.ReconcileHearingReader;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PollGate;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.HearingRecordReader;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileDecider;
@@ -118,13 +119,16 @@ public class ReconcileConfiguration {
      * @param transactionManager the transaction manager
      * @param reconcile          006's settings
      * @param pipeline           004's settings, for the event wait
+     * @param fence              the fence around each of the run's changes
+     * @param pipelineObserver   004's hook, told of a batch roll-up
      * @return the store
      */
     @Bean
     public JdbcReconcileStore reconcileStore(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager,
-                                         final ReconcileProperties reconcile, final PipelineProperties pipeline) {
+                                         final ReconcileProperties reconcile, final PipelineProperties pipeline,
+                                         final RunFence fence, final PipelineObserver pipelineObserver) {
         return new JdbcReconcileStore(jdbcClient, new TransactionTemplate(transactionManager), reconcile.giveUpBudget(),
-                pipeline.eventWait(), reconcile.verificationPeriod());
+                pipeline.eventWait(), reconcile.verificationPeriod(), fence, pipelineObserver);
     }
 
     /**

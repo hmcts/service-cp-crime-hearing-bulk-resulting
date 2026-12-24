@@ -21,10 +21,12 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRowRef;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpCheckRow;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.Park;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileStore;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RowDecision;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.TakenSlot;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
@@ -73,6 +75,8 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     private final Duration giveUpBudget;
     private final Duration eventWait;
     private final Duration verificationPeriod;
+    private final RunFence fence;
+    private final PipelineObserver pipelineObserver;
 
     /**
      * Creates the store.
@@ -82,14 +86,19 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
      * @param giveUpBudget       reconcile's give-up budget
      * @param eventWait          004's event wait: the settle delay
      * @param verificationPeriod how long an unverified give-up is checked
+     * @param fence              the fence around each change of a run
+     * @param pipelineObserver   004's hook, told of a batch roll-up that changed the batch
      */
     public JdbcReconcileStore(final JdbcClient jdbcClient, final TransactionTemplate transactions,
-                              final Duration giveUpBudget, final Duration eventWait, final Duration verificationPeriod) {
+                              final Duration giveUpBudget, final Duration eventWait, final Duration verificationPeriod,
+                              final RunFence fence, final PipelineObserver pipelineObserver) {
         this.jdbcClient = jdbcClient;
         this.transactions = transactions;
         this.giveUpBudget = giveUpBudget;
         this.eventWait = eventWait;
         this.verificationPeriod = verificationPeriod;
+        this.fence = fence;
+        this.pipelineObserver = pipelineObserver;
     }
 
     @Override
@@ -182,6 +191,11 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
 
     @Override
     public boolean freeOrphan(final RunLease lease, final TakenSlot slot) {
+        return false;
+    }
+
+    @Override
+    public boolean settle(final RunLease lease, final UnconfirmedRow row, final RowDecision decision) {
         return false;
     }
 
