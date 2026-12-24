@@ -385,7 +385,9 @@ configuration) and the 15-minute notification bound are 007's.
 A failed or refused read is logged once by 004's shared `cp.PipelineQueryHttp` (its WARN
 `Dependency hearing query failed` line, kept as it is, as 005 plan.md accepts for its 207 read), and
 `ReconcileHearingReader` adds 006's own `hearing read failed` line with the reconcile fields; the
-run line counts it. No 004 class changes. The call hook (`CallObserver`) tags reconcile's reads
+run line counts it. No 004 class changes, but one: T013b's `HearingReadClient.shareLines` reads a
+missing or null `resultLines` as unreadable, so 004's read step ends such a row TECHNICAL_FAILURE
+(UNREADABLE_RESPONSE) with no back-off. The call hook (`CallObserver`) tags reconcile's reads
 with 004's step `read` (`HearingReadClient.STEP`); the tag stays `read` (user decision, 23 Dec 2026: no 004 change; 007 may tell reconcile's reads apart by operation).
 
 ### Testing
