@@ -249,4 +249,19 @@ class JdbcRunLockIT {
                 .isBefore(ahead.instant().minus(Duration.ofMinutes(9)));
         assertThat(lease.lockUntil()).isEqualTo(lease.lockedAt().plus(MOST));
     }
+
+    @Test
+    @DisplayName("The monotonic time a lease carries is read before the acquiring statement, so its cutoff errs early")
+    void the_monotonic_time_should_be_read_before_the_acquiring_statement() {
+        final long before = 1_000L;
+        final long after = 2_000_000_000L;
+        // Answers "after" once the acquiring statement has committed its lease (autocommit), "before" until then.
+        final JdbcRunLock lock = new JdbcRunLock(JdbcClient.create(dataSource), MOST, LEAST, MARGIN, "pod-a",
+                () -> client.sql("SELECT count(*) FROM bulk_job_lock WHERE name = :n AND lock_until > clock_timestamp()")
+                        .param("n", NAME).query(Long.class).single() == 0L ? before : after);
+
+        final RunLease lease = lock.acquire().orElseThrow(() -> new AssertionError("expected a lease"));
+
+        assertThat(lease.acquiredNanos()).as("the monotonic time read before the statement").isEqualTo(before);
+    }
 }
