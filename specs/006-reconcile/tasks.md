@@ -224,9 +224,15 @@ never the process or tool that produced it.
   (Logging) and slice-seams.md name the same fields. Green (`./gradlew test --tests '*RunCountsTest'
   --tests '*Reconcile*Test' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 71
   tests, 0 failed; Checkstyle and PMD (main and test) clean.
-- [ ] T064 Pin: a `@SpringBootTest` context (an existing Spring IT that already starts the service, for
+- [x] T064 Pin: a `@SpringBootTest` context (an existing Spring IT that already starts the service, for
   example `{test}/integration/ServiceStartupIT.java`) asserts exactly one `ReconcileSettingsValidator` bean,
   so a later condition or package move cannot drop the start-up refusal unnoticed.
+  As built: `ServiceStartupIT` gains
+  `the_service_should_hold_exactly_one_reconcile_settings_validator` (`getBeansOfType`, size 1). Pin:
+  first run (`./gradlew test --tests '*ServiceStartupIT' -Dtest.noFailFast=true`) 9 tests, 0 failed.
+  Mutation: `@Bean` removed from `ReconcileConfiguration.reconcileSettingsValidator` (not committed,
+  reverted with `git checkout`): 9 tests, 1 failed, the new case, `AssertionError` "Expected size: 1 but
+  was: 0"; the other eight passed.
 - [ ] T065 Tidy tests named in the review: drop the index check in
   `ReconcileDefaultsAutoConfigurationTest` (lines 48 and 49; the imports file's line order does not decide
   auto-configuration order); drop `ConfigIT` lines 83 and 84 and `ReconcileSettingsRulesTest` lines 158 to
