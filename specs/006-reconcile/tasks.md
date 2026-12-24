@@ -309,6 +309,84 @@ never the process or tool that produced it.
   branches. Hikari again logged "Connection refused" warnings from cached contexts whose Postgres
   container had already stopped; no test failed.
 
+## Phase 11: Review of PR #44 (24 Dec 2026)
+
+Each red task lands before its green one; a refactor keeps every existing test green and changes no
+assertion.
+
+- [ ] T068 Red-or-pin: `{test}/reconcile/ReconcileRunnerTest.java`: `runFinished` gets the run id that
+  `RunLease.runId()` reads from the lease's `locked_by` (`<host>/<runId>`), `start` = the lease's
+  `lockedAt` (the database clock) and `end` = `start` plus the run's monotonic elapsed time (the injected
+  `LongSupplier`, moved during the run), asserted as values on COMPLETED, CUT_OFF and FAILED. No instance
+  clock is read (FR-010), so T018's "runner's clock" wording becomes this rule (decided in review, 24 Dec
+  2026). The runner already does this since the merge of PR #43's fixes; a first-run pass is recorded as
+  a pin with a mutation (end = start), reverted.
+- [ ] T069 Red: `{test}/reconcile/ReconcileRunnerTest.java`: (a) a reader that never returns: the run
+  ends CUT_OFF once the cutoff passes, waiting on no read past it (`Future.get` with the time left), the
+  abandoned reads counted as carried forward, `runFinished` once; (b) reads that come back only after the
+  cutoff: the run ends CUT_OFF, not COMPLETED; (c) a read admitted before the cutoff whose worker starts
+  after it never calls the reader (admission re-checked inside the worker, just before the call).
+- [ ] T070 Green: `ReconcileRunner`: `await` takes the time left to the cutoff, stops the loop once the
+  cutoff passes, counts abandoned reads as carried forward and ends CUT_OFF; the worker re-checks
+  admission before calling the reader.
+- [ ] T071 Red: `{test}/integration/RunFenceIT.java`: a real idle-in-transaction kill (the session's
+  `idle_in_transaction_session_timeout` passes inside a fenced change, then a statement runs) is reported
+  `CutOff`, not `Failed` (the server's 25P03, which Spring's failed rollback on the dead connection hides
+  behind 08003).
+- [ ] T072 Green: `RunFence` classifies by the first failure's SQLSTATE (`TransactionSystemException
+  .getApplicationException()` first, or the SQLSTATE recorded inside `attempt`).
+- [ ] T073 Red: `{test}/integration/RunFenceIT.java`: a fenced change called inside an open outer
+  transaction does not join it: `Done` means committed (a reader outside sees the write at once) and the
+  cutoff is checked at its own commit.
+- [ ] T074 Green: `ReconcileConfiguration` builds the fence's `TransactionTemplate` with
+  `PROPAGATION_REQUIRES_NEW`.
+- [ ] T075 Red: `{test}/scheduling/ReconcileSchedulerTest.java` and `{test}/integration/ReconcileShutdownIT.java`
+  (or a case in an existing Spring IT): reconcile fires on its own one-thread scheduler (not the pipeline
+  poller's), which stops with the context; closing the context mid-run stops the runner between rows
+  (no new read or change starts), waits for it, and releases the lease before the pool closes; a
+  `release` failure in `finally` is logged once and never hides the runner's own exception; only the
+  scheduler's own context's closed event counts.
+- [ ] T076 Green: a reconcile scheduler bean of its own (one thread, shut down with the context, as 005's
+  `outcomeEventSweepScheduler`), the runner checking a stop flag between rows, `ReconcileScheduler`
+  comparing the event's context with its own and logging a failed release.
+- [ ] T077 Red: `{test}/integration/JdbcReconcileStoreIT.java`: a batch whose `template` is not a JSON
+  array (003 FR-028 tolerates it) leaves `unconfirmed` working for every other row: that row's line count
+  is null, never 0, and the run leaves it unchanged and counts it (a SHARED day is never settled as
+  SHARED_ELSEWHERE for want of a count).
+- [ ] T078 Green: `JdbcReconcileStore` counts with `CASE WHEN jsonb_typeof(b.template) = 'array' THEN
+  jsonb_array_length(b.template) END`; the decider leaves a null count unchanged and counted.
+- [ ] T079 Tests that cannot fail or can hang (red where the code is wrong, else pins with a mutation):
+  `RunFenceIT` gains a `SingleConnectionDataSource` case showing the cutoff and the three timeouts end
+  with the fenced transaction (fails if `set_config(..., false)`), `@Timeout` on the case at lines 376 to
+  399, and scaled slack at lines 219 to 232 (lease 6 s, margin 2 s, `pg_sleep(2)`); `JdbcRunLockIT` lines
+  210 to 229 renamed to what it shows (a skewed monotonic time) without the FR-010 claim, or pinned
+  another way; `ReconcileSchedulerTest` passes its `DispatchGate` to the scheduler so "dispatch off"
+  really turns dispatch off and its `never()` checks can fail; `RunFenceIT` and `JdbcRunLockIT` gain a
+  same-owner, changed-`lock_until` case; `RunFenceIT` line 326 polls `pg_locks` instead of sleeping;
+  `ReconcileRunnerTest` line 246 uses a latch, line 221's thread claim is asserted, and a case fails if
+  `shutdownNow()` becomes `shutdown()`.
+- [ ] T080 Red: `{test}/cp/ReconcileHearingReaderTest.java`: a read interrupted at run end logs no
+  `hearing read failed` line (as 005's `stopping()`), while a real failure still logs once.
+- [ ] T081 Green: `ReconcileHearingReader` skips the failure line when the thread is interrupted.
+- [ ] T082 Refactor (no assertion changes; every existing test green): `HearingRecordReader` takes a small
+  read key both `UnconfirmedRow` and `GiveUpCheckRow` provide (so T036 need not change the port);
+  `RowDecision`'s status and failure code become enums; `UnconfirmedRow.status` is dropped;
+  `JdbcReconcileStore.unconfirmed` loses its unused `runStart`; `JdbcRunLock` reads `nanoTime` before the
+  acquire statement (the local cutoff errs early); the read pool gets a named `ThreadFactory`
+  (`reconcile-read-`); `ReconcileRunner`'s Javadoc says no remote call runs inside a fenced change;
+  `RunFence`'s Javadoc says the timeouts apply per statement and BR001 is checked on an UPDATE of the two
+  tables only; `carriedForward` documented as "of the work loaded" (or the later passes' candidates
+  loaded first, if simpler).
+- [ ] T083 Docs: `tasks.md` names no process ("gate round 1" in T010 to T021's records and the open points
+  becomes "added after review, 23 Dec 2026"); T018/T019's "expire unverified give-ups past their period"
+  clause moves to T035/T036 (not built here); T013b corrected in place (a missing or null `resultLines`
+  makes 004's read step end TECHNICAL_FAILURE (UNREADABLE_RESPONSE), no back-off), with 004's
+  `contracts/consumed-apis.md` line 15 and 006's `plan.md` line 377 ("No 004 class changes") naming this
+  one exception; the green SHAs recorded (T011 `77bf89f`, T013 `f78177c`, T013b `d3e5145`, T015 `5aa66ab`,
+  T017 `d3b8b7d`, T019 `fc8568c`, T021 `157ec46`) and T020's red `0126774`.
+- [ ] T084 Full build: `./gradlew build -Dtest.noFailFast=true` green, recorded with the commit, the test
+  count and the JaCoCo figures from a report regenerated on that commit.
+
 ## Dependencies and execution order
 
 - Phase 1 first (T001 before any code). T002 and T003 in parallel.
