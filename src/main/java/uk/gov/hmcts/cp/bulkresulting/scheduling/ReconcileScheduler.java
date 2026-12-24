@@ -3,6 +3,8 @@ package uk.gov.hmcts.cp.bulkresulting.scheduling;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.ApplicationContextAware;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -19,7 +21,7 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLock;
  * so it keeps settling, giving up and freeing slots while dispatch is off. A firing that cannot take
  * the lease is skipped; a lease taken is released in {@code finally}.
  */
-public class ReconcileScheduler implements ApplicationListener<ContextClosedEvent> {
+public class ReconcileScheduler implements ApplicationListener<ContextClosedEvent>, ApplicationContextAware {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ReconcileScheduler.class);
 
@@ -57,6 +59,11 @@ public class ReconcileScheduler implements ApplicationListener<ContextClosedEven
                 LOGGER.debug("Reconcile run skipped: the lease is held");
             }
         }
+    }
+
+    @Override
+    public void setApplicationContext(final ApplicationContext applicationContext) {
+        // Not used yet.
     }
 
     @Override

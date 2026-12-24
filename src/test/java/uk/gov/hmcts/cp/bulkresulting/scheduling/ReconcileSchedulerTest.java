@@ -2,7 +2,9 @@ package uk.gov.hmcts.cp.bulkresulting.scheduling;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -30,6 +32,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.scheduling.annotation.Scheduled;
+import uk.gov.hmcts.cp.bulkresulting.config.ReconcileConfiguration;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DispatchGate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PollGate;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileRunner;
@@ -109,7 +112,9 @@ class ReconcileSchedulerTest {
     @DisplayName("Context closing: no lease is sought and no run made, even with the poll gate open")
     void fire_once_the_context_is_closing_should_do_nothing() {
         final ReconcileScheduler scheduler = scheduler();
-        scheduler.onApplicationEvent(new ContextClosedEvent(mock(ApplicationContext.class)));
+        final ApplicationContext own = mock(ApplicationContext.class);
+        scheduler.setApplicationContext(own);
+        scheduler.onApplicationEvent(new ContextClosedEvent(own));
 
         scheduler.fire();
 
@@ -152,6 +157,98 @@ class ReconcileSchedulerTest {
         assertThatThrownBy(() -> scheduler().fire()).as("runner not called").isInstanceOf(IllegalStateException.class);
 
         verify(lock).release(LEASE);
+    }
+
+    @Test
+    @DisplayName("Its own context closing stops a run under way between rows")
+    void its_own_context_closing_should_stop_a_run_under_way() {
+        final ReconcileScheduler scheduler = scheduler();
+        final ApplicationContext own = mock(ApplicationContext.class);
+        scheduler.setApplicationContext(own);
+
+        scheduler.onApplicationEvent(new ContextClosedEvent(own));
+
+        verify(runner).stop();
+    }
+
+    @Test
+    @DisplayName("Another context closing (a child's, a parent's) changes nothing: no stop, and firing goes on")
+    void another_contexts_closing_should_change_nothing() {
+        when(pollGate.open()).thenReturn(true);
+        when(lock.acquire()).thenReturn(Optional.of(LEASE));
+        final ReconcileScheduler scheduler = scheduler();
+        scheduler.setApplicationContext(mock(ApplicationContext.class));
+
+        scheduler.onApplicationEvent(new ContextClosedEvent(mock(ApplicationContext.class)));
+        scheduler.fire();
+
+        verify(runner, never()).stop();
+        verify(runner).run(LEASE);
+        verify(lock).release(LEASE);
+    }
+
+    @Test
+    @DisplayName("Runner and release both throw: the runner's own failure is thrown, the release's logged once")
+    void a_failed_release_should_never_hide_the_runners_own_failure() {
+        when(pollGate.open()).thenReturn(true);
+        when(lock.acquire()).thenReturn(Optional.of(LEASE));
+        when(runner.run(LEASE)).thenThrow(new IllegalStateException("synthetic run"));
+        doThrow(new IllegalStateException("synthetic release")).when(lock).release(LEASE);
+        final ListAppender<ILoggingEvent> logs = schedulerLogs();
+        final Throwable thrown;
+        try {
+            thrown = catchThrowable(() -> scheduler().fire());
+        } finally {
+            detach(logs);
+        }
+
+        assertThat(thrown).as("the runner's own failure").isInstanceOf(IllegalStateException.class)
+                .hasMessage("synthetic run");
+        assertThat(releaseFailedLines(logs)).as("the failed release, logged once").hasSize(1);
+    }
+
+    @Test
+    @DisplayName("Release throws after a run that ended: logged once, the firing ends normally")
+    void a_failed_release_after_a_run_should_be_logged_once() {
+        when(pollGate.open()).thenReturn(true);
+        when(lock.acquire()).thenReturn(Optional.of(LEASE));
+        when(runner.run(LEASE)).thenReturn(RunOutcome.COMPLETED);
+        doThrow(new IllegalStateException("synthetic release")).when(lock).release(LEASE);
+        final ListAppender<ILoggingEvent> logs = schedulerLogs();
+        final Throwable thrown;
+        try {
+            thrown = catchThrowable(() -> scheduler().fire());
+        } finally {
+            detach(logs);
+        }
+
+        assertThat(thrown).as("the firing ends normally").isNull();
+        assertThat(releaseFailedLines(logs)).as("the failed release, logged once").singleElement()
+                .satisfies(event -> assertThat(event.getLevel()).isEqualTo(Level.WARN));
+    }
+
+    @Test
+    @DisplayName("fire runs on reconcile's own scheduler, not the one the pipeline poller uses")
+    void fire_should_run_on_reconciles_own_scheduler() throws NoSuchMethodException {
+        final Scheduled schedule = ReconcileScheduler.class.getMethod("fire").getAnnotation(Scheduled.class);
+
+        assertThat(schedule.scheduler()).as("the scheduler fire names").isEqualTo(ReconcileConfiguration.RECONCILE_SCHEDULER);
+    }
+
+    private static ListAppender<ILoggingEvent> schedulerLogs() {
+        final ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        ((Logger) LoggerFactory.getLogger(ReconcileScheduler.class)).addAppender(logs);
+        return logs;
+    }
+
+    private static void detach(final ListAppender<ILoggingEvent> logs) {
+        ((Logger) LoggerFactory.getLogger(ReconcileScheduler.class)).detachAppender(logs);
+    }
+
+    private static List<ILoggingEvent> releaseFailedLines(final ListAppender<ILoggingEvent> logs) {
+        return logs.list.stream().filter(event -> event.getFormattedMessage().startsWith("Reconcile lease release failed"))
+                .toList();
     }
 
     @Test

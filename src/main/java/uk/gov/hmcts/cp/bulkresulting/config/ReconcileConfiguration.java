@@ -5,6 +5,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -29,8 +30,11 @@ import uk.gov.hmcts.cp.bulkresulting.scheduling.ReconcileScheduler;
  * settings check is its own nested configuration, so that it can be started alone.
  */
 @Configuration(proxyBeanMethods = false)
-@Import(ReconcileConfiguration.Settings.class)
+@Import({ReconcileConfiguration.Settings.class, ReconcileConfiguration.Scheduling.class})
 public class ReconcileConfiguration {
+
+    /** The name of reconcile's own task scheduler, which {@code ReconcileScheduler.fire} names. */
+    public static final String RECONCILE_SCHEDULER = "reconcileTaskScheduler";
 
     /** The host part of a lease's {@code locked_by} when the platform names none. */
     private static final String DEFAULT_HOST = "bulkresulting";
@@ -146,6 +150,21 @@ public class ReconcileConfiguration {
     public ReconcileScheduler reconcileScheduler(final RunLock lock, final ReconcileRunner runner,
                                                  final PollGate pollGate) {
         return new ReconcileScheduler(lock, runner, pollGate);
+    }
+
+    /** Reconcile's own task scheduler, on its own. */
+    @Configuration(proxyBeanMethods = false)
+    public static class Scheduling {
+
+        /**
+         * Reconcile's task scheduler.
+         *
+         * @return the scheduler
+         */
+        @Bean(name = RECONCILE_SCHEDULER, defaultCandidate = false)
+        public ThreadPoolTaskScheduler reconcileTaskScheduler() {
+            return new ThreadPoolTaskScheduler();
+        }
     }
 
     /** The start-up check of reconcile's settings, on its own. */

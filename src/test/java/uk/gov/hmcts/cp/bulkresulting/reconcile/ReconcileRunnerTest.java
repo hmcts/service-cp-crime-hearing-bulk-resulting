@@ -27,6 +27,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -538,6 +539,44 @@ class ReconcileRunnerTest {
         assertThat(interrupted).as("the interrupt kept").isTrue();
         verify(decider, never()).decide(any(), any());
         assertThat(finished(RunOutcome.FAILED)).as("both open reads carried forward").isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("Stopped during an orphan's change: no later change starts; CUT_OFF, the rest carried forward")
+    void a_run_stopped_during_an_orphans_change_should_start_no_later_change() {
+        final TakenSlot first = slot(3, false);
+        final TakenSlot second = slot(4, false);
+        when(store.takenSlots()).thenReturn(List.of(first, second));
+        final ReconcileRunner runner = runner(reader, 1);
+        when(store.freeOrphan(lease, first)).thenAnswer(call -> {
+            runner.stop();
+            return true;
+        });
+
+        assertThat(runner.run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        verify(store, never()).freeOrphan(lease, second);
+        verify(store, never()).unconfirmed(any());
+        assertThat(finished(RunOutcome.CUT_OFF)).as("the second slot carried forward").isEqualTo(counts(1, 1, 0, 0));
+    }
+
+    @Test
+    @DisplayName("Stopped during a read: no new read and no change start; CUT_OFF, the rows carried forward")
+    void a_run_stopped_during_a_read_should_start_no_new_read_or_change() {
+        final List<UnconfirmedRow> rows = rows(3);
+        when(store.unconfirmed(LOCKED_AT)).thenReturn(rows);
+        final AtomicReference<ReconcileRunner> runner = new AtomicReference<>();
+        final CountingReader counting = new CountingReader(row -> {
+            runner.get().stop();
+            return NO_LINES;
+        });
+        runner.set(runner(counting, 1));
+
+        assertThat(runner.get().run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        assertThat(counting.read).as("rows read").containsExactly(rows.get(0).hearingId());
+        verify(decider, never()).decide(any(), any());
+        assertThat(finished(RunOutcome.CUT_OFF)).as("every row carried forward").isEqualTo(counts(3, 0, 0, 0));
     }
 
     @Test

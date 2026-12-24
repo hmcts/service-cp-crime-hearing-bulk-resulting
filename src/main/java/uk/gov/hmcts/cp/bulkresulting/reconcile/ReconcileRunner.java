@@ -82,6 +82,11 @@ public class ReconcileRunner {
         this.nanoTime = nanoTime;
     }
 
+    /** Asks a run under way to stop between rows: no new read or change starts after it. */
+    public void stop() {
+        // Not built yet.
+    }
+
     /**
      * Runs once under the lease.
      *
