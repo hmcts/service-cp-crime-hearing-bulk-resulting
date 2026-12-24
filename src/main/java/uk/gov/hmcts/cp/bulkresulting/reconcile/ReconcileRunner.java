@@ -195,7 +195,7 @@ public class ReconcileRunner {
                 stopIfAsked();
                 final GiveUpCheckRow row = rows.get(index);
                 seen.add(Key.from(row));
-                if (store.expire(lease, row)) {
+                if (store.expire(lease, row, observer)) {
                     tally.expired++;
                 } else {
                     tally.carriedForward++;
@@ -277,7 +277,7 @@ public class ReconcileRunner {
             throw new IllegalStateException("A give-up check decided no check outcome");
         }
         final boolean written = result.check() == GiveUpCheck.CORRECTED
-                ? store.correct(lease, row, result) : store.recordCheck(lease, row, result);
+                ? store.correct(lease, row, result, observer) : store.recordCheck(lease, row, result, observer);
         if (written && result.check() == GiveUpCheck.CORRECTED) {
             tally.corrected++;
         } else if (written && result.check() == GiveUpCheck.VERIFIED) {
@@ -319,7 +319,7 @@ public class ReconcileRunner {
     /** Writes a give-up: counted verified or not, or carried forward when another writer won. */
     private void giveUp(final RunLease lease, final Tally tally, final UnconfirmedRow row,
                         final RowDecision.GiveUp giveUp) {
-        final boolean written = store.giveUp(lease, row, giveUp);
+        final boolean written = store.giveUp(lease, row, giveUp, observer);
         if (written && giveUp.check() == GiveUpCheck.VERIFIED) {
             tally.givenUpVerified++;
         } else if (written) {

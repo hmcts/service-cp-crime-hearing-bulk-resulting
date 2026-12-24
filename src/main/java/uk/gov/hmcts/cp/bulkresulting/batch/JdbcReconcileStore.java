@@ -26,6 +26,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpCheckRow;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.Park;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileObserver;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileStore;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RowDecision;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunCutOffException;
@@ -182,22 +183,25 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     }
 
     @Override
-    public boolean giveUp(final RunLease lease, final UnconfirmedRow row, final RowDecision.GiveUp decision) {
+    public boolean giveUp(final RunLease lease, final UnconfirmedRow row, final RowDecision.GiveUp decision,
+                          final ReconcileObserver observer) {
         return false;
     }
 
     @Override
-    public boolean recordCheck(final RunLease lease, final GiveUpCheckRow row, final RowDecision.CheckOutcome decision) {
+    public boolean recordCheck(final RunLease lease, final GiveUpCheckRow row, final RowDecision.CheckOutcome decision,
+                               final ReconcileObserver observer) {
         return false;
     }
 
     @Override
-    public boolean correct(final RunLease lease, final GiveUpCheckRow row, final RowDecision.CheckOutcome decision) {
+    public boolean correct(final RunLease lease, final GiveUpCheckRow row, final RowDecision.CheckOutcome decision,
+                           final ReconcileObserver observer) {
         return false;
     }
 
     @Override
-    public boolean expire(final RunLease lease, final GiveUpCheckRow row) {
+    public boolean expire(final RunLease lease, final GiveUpCheckRow row, final ReconcileObserver observer) {
         return false;
     }
 

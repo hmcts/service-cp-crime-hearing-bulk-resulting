@@ -6,7 +6,8 @@ import java.util.List;
 /**
  * Reconcile's store (006 plan.md, One run; data-model.md). The candidate reads are read-only and made
  * outside the fence; every decision made from them is re-checked by the compare-and-set of the write
- * that acts on it. Writes are added story by story.
+ * that acts on it. Writes are added story by story. A write the observation hook is told of takes the
+ * hook as an argument, so the store holds none and 004's move through it can make no hook call.
  */
 public interface ReconcileStore {
 
@@ -86,11 +87,12 @@ public interface ReconcileStore {
      * @param lease    the run's lease
      * @param row      the row as read
      * @param decision the give-up
+     * @param observer the hook, told of the give-up inside its transaction, after the compare-and-set
      * @return true when written; false when the compare-and-set was lost, nothing written
      * @throws RunCutOffException when the fence cut the change off
      * @throws RunFailedException when the change failed
      */
-    boolean giveUp(RunLease lease, UnconfirmedRow row, RowDecision.GiveUp decision);
+    boolean giveUp(RunLease lease, UnconfirmedRow row, RowDecision.GiveUp decision, ReconcileObserver observer);
 
     /**
      * Records a give-up check that changes no status: {@code give_up_checked_at}, and VERIFIED when the
@@ -100,11 +102,12 @@ public interface ReconcileStore {
      * @param lease    the run's lease
      * @param row      the give-up as read
      * @param decision the check's result: VERIFIED, or no state
+     * @param observer the hook (no call: a check that changes no status is told to no one)
      * @return true when written; false when the compare-and-set was lost
      * @throws RunCutOffException when the fence cut the change off
      * @throws RunFailedException when the change failed
      */
-    boolean recordCheck(RunLease lease, GiveUpCheckRow row, RowDecision.CheckOutcome decision);
+    boolean recordCheck(RunLease lease, GiveUpCheckRow row, RowDecision.CheckOutcome decision, ReconcileObserver observer);
 
     /**
      * Corrects an unverified give-up a check found shared with this batch's lines to SUCCESS, in one fenced
@@ -114,22 +117,24 @@ public interface ReconcileStore {
      * @param lease    the run's lease
      * @param row      the give-up as read
      * @param decision the check's result: CORRECTED, with the sharer and shared time
+     * @param observer the hook, told of the correction inside its transaction, after the compare-and-set
      * @return true when written; false when the compare-and-set was lost
      * @throws RunCutOffException when the fence cut the change off
      * @throws RunFailedException when the change failed
      */
-    boolean correct(RunLease lease, GiveUpCheckRow row, RowDecision.CheckOutcome decision);
+    boolean correct(RunLease lease, GiveUpCheckRow row, RowDecision.CheckOutcome decision, ReconcileObserver observer);
 
     /**
      * Ends an unverified give-up whose verification period has ended, unread, as EXPIRED, in one fenced
      * change whose compare-and-set is on {@code row_version} and {@code status = 'NOT_SHARED'} (FR-021a;
      * US3 scenario 9).
      *
-     * @param lease the run's lease
-     * @param row   the give-up as read
+     * @param lease    the run's lease
+     * @param row      the give-up as read
+     * @param observer the hook, told of the expiry inside its transaction, after the compare-and-set
      * @return true when written; false when the compare-and-set was lost
      * @throws RunCutOffException when the fence cut the change off
      * @throws RunFailedException when the change failed
      */
-    boolean expire(RunLease lease, GiveUpCheckRow row);
+    boolean expire(RunLease lease, GiveUpCheckRow row, ReconcileObserver observer);
 }

@@ -224,7 +224,7 @@ class ReconcileRunnerTest {
         when(store.unconfirmed()).thenReturn(List.of(only));
         when(store.giveUpChecks(LOCKED_AT, MAX_PER_RUN)).thenReturn(List.of(check(1), check(2)));
         when(reader.readShare(any())).thenReturn(NO_LINES);
-        when(store.recordCheck(any(), any(), any())).thenReturn(true);
+        when(store.recordCheck(any(), any(), any(), any())).thenReturn(true);
 
         final RunOutcome outcome = runner(reader, 3).run(lease);
 
@@ -868,15 +868,15 @@ class ReconcileRunnerTest {
             final RowDecision.CheckOutcome verified = new RowDecision.CheckOutcome(GiveUpCheck.VERIFIED, null, null);
             when(decider.check(checks.get(0), NO_LINES)).thenReturn(corrected);
             when(decider.check(checks.get(1), NO_LINES)).thenReturn(verified);
-            when(store.correct(lease, checks.get(0), corrected)).thenReturn(true);
-            when(store.recordCheck(any(), any(), any())).thenReturn(true);
+            when(store.correct(lease, checks.get(0), corrected, observer)).thenReturn(true);
+            when(store.recordCheck(any(), any(), any(), any())).thenReturn(true);
 
             assertThat(runner(reader, 2).run(lease)).isEqualTo(RunOutcome.COMPLETED);
 
             final InOrder order = inOrder(store);
-            order.verify(store).correct(lease, checks.get(0), corrected);
-            order.verify(store).recordCheck(lease, checks.get(1), verified);
-            order.verify(store).recordCheck(lease, checks.get(2), CHECKED_ONLY);
+            order.verify(store).correct(lease, checks.get(0), corrected, observer);
+            order.verify(store).recordCheck(lease, checks.get(1), verified, observer);
+            order.verify(store).recordCheck(lease, checks.get(2), CHECKED_ONLY, observer);
             assertThat(finished(RunOutcome.COMPLETED)).as("three checks made: one verified, one corrected")
                     .isEqualTo(new RunCounts(Map.of(), 0, 0, 0, 0, 3, 1, 1, 0, 0, 0, 0, 0));
         }
@@ -890,17 +890,17 @@ class ReconcileRunnerTest {
             when(store.expiredGiveUps()).thenReturn(List.of(expired));
             when(store.giveUpChecks(LOCKED_AT, PER_RUN)).thenReturn(List.of(expiredSince, check(1)));
             when(store.unconfirmed()).thenReturn(List.of(only));
-            when(store.expire(any(), any())).thenReturn(true);
-            when(store.recordCheck(any(), any(), any())).thenReturn(true);
+            when(store.expire(any(), any(), any())).thenReturn(true);
+            when(store.recordCheck(any(), any(), any(), any())).thenReturn(true);
             when(reader.readShare(any())).thenReturn(NO_LINES);
 
             assertThat(runner(reader, 2).run(lease)).isEqualTo(RunOutcome.COMPLETED);
 
             final InOrder order = inOrder(store, reader);
-            order.verify(store).expire(lease, expired);
+            order.verify(store).expire(lease, expired, observer);
             order.verify(reader).readShare(check(1));
             order.verify(reader).readShare(only);
-            verify(store).expire(lease, expiredSince);
+            verify(store).expire(lease, expiredSince, observer);
             verify(reader, never()).readShare(expired);
             verify(reader, never()).readShare(expiredSince);
             verify(decider, never()).check(eq(expired), any());
@@ -922,8 +922,8 @@ class ReconcileRunnerTest {
                     check(3)));
             when(reader.readShare(any())).thenReturn(NO_LINES);
             when(decider.decide(overdue, NO_LINES)).thenReturn(giveUp);
-            when(store.giveUp(lease, overdue, giveUp)).thenReturn(true);
-            when(store.recordCheck(any(), any(), any())).thenReturn(true);
+            when(store.giveUp(lease, overdue, giveUp, observer)).thenReturn(true);
+            when(store.recordCheck(any(), any(), any(), any())).thenReturn(true);
 
             assertThat(runner(reader, 2).run(lease)).isEqualTo(RunOutcome.COMPLETED);
 
@@ -967,14 +967,14 @@ class ReconcileRunnerTest {
                             GiveUpCheck.VERIFIED));
             for (int index = 0; index < rows.size(); index++) {
                 when(decider.decide(rows.get(index), NO_LINES)).thenReturn(giveUps.get(index));
-                when(store.giveUp(lease, rows.get(index), giveUps.get(index))).thenReturn(index < 3);
+                when(store.giveUp(lease, rows.get(index), giveUps.get(index), observer)).thenReturn(index < 3);
             }
 
             assertThat(runner(reader, 2).run(lease)).isEqualTo(RunOutcome.COMPLETED);
 
             final InOrder order = inOrder(store);
             for (int index = 0; index < rows.size(); index++) {
-                order.verify(store).giveUp(lease, rows.get(index), giveUps.get(index));
+                order.verify(store).giveUp(lease, rows.get(index), giveUps.get(index), observer);
             }
             verify(store, never()).settle(any(), any(), any());
             assertThat(finished(RunOutcome.COMPLETED)).as("one verified, two unverified, the lost one carried forward")
@@ -989,8 +989,8 @@ class ReconcileRunnerTest {
             when(reader.readShare(check(2))).thenReturn(NO_LINES);
             final RowDecision.CheckOutcome verified = new RowDecision.CheckOutcome(GiveUpCheck.VERIFIED, null, null);
             when(decider.check(check(2), NO_LINES)).thenReturn(verified);
-            when(store.recordCheck(lease, check(1), CHECKED_ONLY)).thenReturn(true);
-            when(store.recordCheck(lease, check(2), verified)).thenReturn(false);
+            when(store.recordCheck(lease, check(1), CHECKED_ONLY, observer)).thenReturn(true);
+            when(store.recordCheck(lease, check(2), verified, observer)).thenReturn(false);
 
             assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.COMPLETED);
 
@@ -1003,11 +1003,11 @@ class ReconcileRunnerTest {
         @DisplayName("A give-up, check or expiry cut off stops the run as CUT_OFF; one failed, as FAILED")
         void a_give_up_check_or_expiry_cut_off_or_failed_should_stop_the_run() {
             when(store.expiredGiveUps()).thenReturn(List.of(expiredCheck(1), expiredCheck(2)));
-            when(store.expire(lease, expiredCheck(1))).thenThrow(new RunCutOffException("LEASE_LOST"));
+            when(store.expire(lease, expiredCheck(1), observer)).thenThrow(new RunCutOffException("LEASE_LOST"));
 
             assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.CUT_OFF);
 
-            verify(store, never()).expire(lease, expiredCheck(2));
+            verify(store, never()).expire(lease, expiredCheck(2), observer);
             verify(store, never()).unconfirmed();
             assertThat(finished(RunOutcome.CUT_OFF)).as("both expiries carried forward").isEqualTo(counts(2, 0, 0, 0));
 
@@ -1015,7 +1015,7 @@ class ReconcileRunnerTest {
             when(store.expiredGiveUps()).thenReturn(List.of());
             when(store.giveUpChecks(LOCKED_AT, PER_RUN)).thenReturn(List.of(check(1)));
             when(reader.readShare(any())).thenReturn(NO_LINES);
-            when(store.recordCheck(lease, check(1), CHECKED_ONLY)).thenThrow(new RunFailedException("23514"));
+            when(store.recordCheck(lease, check(1), CHECKED_ONLY, observer)).thenThrow(new RunFailedException("23514"));
 
             assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.FAILED);
 
