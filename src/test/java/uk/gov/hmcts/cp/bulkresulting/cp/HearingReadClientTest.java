@@ -240,7 +240,7 @@ class HearingReadClientTest {
             assertThat(client.shareResult(HEARING, DAY, SUBMITTER)).isEqualTo(new QueryResult.Ok<>(List.of()));
         }
 
-        /** Missing or null {@code resultLines} is a failed read, never "not shared" (user decision, 23 Dec 2026). */
+        /** Missing or null {@code resultLines} is a failed read, never "not shared" (dev team decision, 23 Dec 2026). */
         @ParameterizedTest
         @ValueSource(strings = {"{}", "{\"resultLines\": null}"})
         void share_result_with_missing_or_null_lines_should_be_unreadable(final String body) {

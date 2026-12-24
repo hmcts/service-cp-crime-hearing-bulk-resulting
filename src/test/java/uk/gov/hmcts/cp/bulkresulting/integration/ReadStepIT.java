@@ -412,7 +412,7 @@ class ReadStepIT {
             WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(QUERY + hearing)));
         }
 
-        // 006 T013a/T013b (user decision, 23 Dec 2026, F1): a share answer with a missing or null resultLines
+        // 006 T013a/T013b (dev team decision, 23 Dec 2026, F1): a share answer with a missing or null resultLines
         // is unreadable, never "not shared"; by FR-034's query column and 004's edge case for a 2xx that
         // lacks what the step needs, the read step settles it TECHNICAL_FAILURE (UNREADABLE_RESPONSE).
         @ParameterizedTest(name = "{0}")

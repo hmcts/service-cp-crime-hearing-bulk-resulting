@@ -374,7 +374,7 @@ class SharedReadIT {
                 .containsEntry("failure_detail", DETAIL + ";dependency=hearing;kind=unreadable");
     }
 
-    // 006 T013a/T013b (user decision, 23 Dec 2026, F1): a missing or null resultLines is an unreadable
+    // 006 T013a/T013b (dev team decision, 23 Dec 2026, F1): a missing or null resultLines is an unreadable
     // answer, never "not shared"; the applier parks the row as it parks any unreadable 2xx.
     @ParameterizedTest(name = "{0}")
     @ValueSource(strings = {"{}", "{\"resultLines\": null}"})
