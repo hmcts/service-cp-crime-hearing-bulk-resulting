@@ -240,7 +240,8 @@ public class JdbcHearingRows implements HearingRows {
 
     /**
      * The stored template's links: each line's {@code lineId} and {@code childLineIds}, as 003 wrote
-     * them; a line id or link that is not a UUID string is a store fault, answered empty.
+     * them; a template that is not a JSON array, or a line id or link that is not a UUID string, is a
+     * store fault, answered empty, so the claim never counts the lines of a template that has none.
      */
     @Override
     @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
@@ -248,9 +249,10 @@ public class JdbcHearingRows implements HearingRows {
         final String json = inTransaction(() -> jdbcClient.sql(
                         "SELECT template::text FROM bulk_resulting WHERE bulk_id = :bulkId")
                 .param(BULK_ID, bulkId).query(String.class).single());
+        final JsonNode template = MAPPER.readTree(json);
         final List<TemplateLine> lines = new ArrayList<>();
-        final Iterator<JsonNode> each = MAPPER.readTree(json).iterator();
-        boolean readable = true;
+        final Iterator<JsonNode> each = template.iterator();
+        boolean readable = template.isArray();
         while (readable && each.hasNext()) {
             final JsonNode line = each.next();
             final List<JsonNode> links = new ArrayList<>();
