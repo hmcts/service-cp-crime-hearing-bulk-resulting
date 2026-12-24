@@ -447,12 +447,32 @@ assertion.
   '*ReconcileRunnerTest' --tests '*ServiceStartupIT' --tests '*PipelineConfigurationTest' --tests
   '*OutcomeEvent*' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 1 + 12 + 23
   + 11 + 3 tests and 005's outcome event suites (91), 0 failed; Checkstyle and PMD (main and test) clean.
-- [ ] T077 Red: `{test}/integration/JdbcReconcileStoreIT.java`: a batch whose `template` is not a JSON
+- [x] T077 Red: `{test}/integration/JdbcReconcileStoreIT.java`: a batch whose `template` is not a JSON
   array (003 FR-028 tolerates it) leaves `unconfirmed` working for every other row: that row's line count
   is null, never 0, and the run leaves it unchanged and counts it (a SHARED day is never settled as
   SHARED_ELSEWHERE for want of a count).
-- [ ] T078 Green: `JdbcReconcileStore` counts with `CASE WHEN jsonb_typeof(b.template) = 'array' THEN
+  As built: seams `UnconfirmedRow.templateLineCount` and `GiveUpCheckRow.templateLineCount` became
+  `Integer` (null when the template is not an array). `JdbcReconcileStoreIT`:
+  `unconfirmed_should_read_a_non_array_template_as_no_line_count` and
+  `give_up_checks_should_read_a_non_array_template_as_no_line_count` (a batch whose template is the
+  object `{"lines": []}` beside the usual ones: the read does not throw, that row's count is null and the
+  others' are 1 and 2). `ReconcileRunnerTest`:
+  `a_row_with_no_template_line_count_should_be_left_unchanged_and_counted` (read, not decided, carried
+  forward). `ReconcileDeciderTest` (new): such a row with its targets shared is `Unchanged`; it passes on
+  its first run and cannot fail until settling lands (T029), as every decision is `Unchanged` today. Red
+  (`./gradlew test --tests '*JdbcReconcileStoreIT' --tests '*ReconcileRunnerTest' --tests
+  '*ReconcileDeciderTest' --tests '*ReconcileHearingReaderTest' --tests '*CandidateBulkRefTest'
+  -Dtest.noFailFast=true`): 79 tests, 3 failed, every one an assertion failure: "[unconfirmed still
+  reads every row] expected: null but was: DataIntegrityViolationException …" and the same for
+  `giveUpChecks` (PostgreSQL's "cannot get array length of a non-array"), and Mockito's "Never wanted
+  here: decider.decide(UnconfirmedRow[… templateLineCount=null …])" (`cdf6f81`).
+- [x] T078 Green: `JdbcReconcileStore` counts with `CASE WHEN jsonb_typeof(b.template) = 'array' THEN
   jsonb_array_length(b.template) END`; the decider leaves a null count unchanged and counted.
+  As built: both reads count with that `CASE` and read the column as a nullable `Integer`; the runner
+  hands a row with no count to no decision and counts it as carried forward (its read still made and
+  counted); the decider's Javadoc states the rule, and its stub answers `Unchanged` for every row until
+  T029. data-model.md (Columns used) says the same. Green (same command, with `checkstyleMain
+  checkstyleTest pmdMain pmdTest`): 79 tests, 0 failed; Checkstyle and PMD (main and test) clean.
 - [ ] T079 Tests that cannot fail or can hang (red where the code is wrong, else pins with a mutation):
   `RunFenceIT` gains a `SingleConnectionDataSource` case showing the cutoff and the three timeouts end
   with the fenced transaction (fails if `set_config(..., false)`), `@Timeout` on the case at lines 376 to

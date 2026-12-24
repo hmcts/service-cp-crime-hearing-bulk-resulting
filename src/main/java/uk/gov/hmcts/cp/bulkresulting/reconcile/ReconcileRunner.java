@@ -206,7 +206,8 @@ public class ReconcileRunner {
         if (nanoTime.getAsLong() - lease.cutoffNanos() >= 0) {
             throw new RunCutOffException(NO_TIME_LEFT);
         }
-        if (!(decider.decide(row, outcome) instanceof RowDecision.Unchanged)) {
+        // A row whose batch template gives no line count is left unchanged, undecided, and counted.
+        if (row.templateLineCount() == null || !(decider.decide(row, outcome) instanceof RowDecision.Unchanged)) {
             tally.carriedForward++;
         }
     }
