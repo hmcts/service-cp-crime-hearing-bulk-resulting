@@ -272,8 +272,8 @@ ATTENDANCE_SENT with a defendant, or SHARE_SENT, past its deadline with no outco
 
 It makes no observer call. Once it returns `true` (committed), 004 calls
 `PipelineObserver.movedToUnconfirmed`. On `false` 004 handles it as any lost write (004 plan,
-Compare-and-set): it releases only its own claim and ends the run; the row is judged afresh on its
-next claim.
+Compare-and-set): it ends the run without releasing its claim, which expires; the row is judged
+afresh on its next claim.
 
 004 ships `WaitAgainExpiredWaitRule` (always WAIT) and `UnreachableUnconfirmedMove` (throws if
 called), both `@ConditionalOnMissingBean`. 006's two beans make both defaults step aside; they stay
