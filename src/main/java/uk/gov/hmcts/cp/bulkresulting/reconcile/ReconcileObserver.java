@@ -39,19 +39,10 @@ public interface ReconcileObserver {
     }
 
     /**
-     * Once at the end of each run, outside any transaction.
+     * Once at the end of each run, outside any transaction, with the fields 007's hook-calls.md names
+     * (run id, {@code runResult}, start, end, counts by action).
      *
-     * @param outcome how the run ended
-     * @param counts  what it did
-     */
-    default void runFinished(final RunOutcome outcome, final RunCounts counts) {
-        // No-op by default.
-    }
-
-    /**
-     * Once at the end of each run, outside any transaction.
-     *
-     * @param runId   the run's id
+     * @param runId   the run's id (a new UUID per run, as in its {@code locked_by})
      * @param outcome how the run ended
      * @param start   when the run started
      * @param end     when the run ended

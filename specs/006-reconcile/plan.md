@@ -352,13 +352,15 @@ contract names them (bulkId, or `batchRef` where 003 FR-033a withholds it, heari
 type (the seam model of 004's and 007's plans). It owns one hook port, `ReconcileObserver`, with a
 no-op default (`@ConditionalOnMissingBean`), called inside the change's transaction for a give-up,
 a give-up correction and an unverified give-up's period end, and once at the end of each run with
-its `runResult` and counts. A call inside the transaction may still be rolled back (the `BR001`
+its run id, `runResult`, start, end and counts (`runFinished(UUID runId, RunOutcome, Instant start,
+Instant end, RunCounts)`; the settled counts iterate in status order and cannot be changed). A call inside the transaction may still be rolled back (the `BR001`
 check, the roll-up); 007's bean records under a savepoint and writes its lines after commit, and
 buffers hook calls to act only in `afterCommit` (007 plan.md, Decisions items 10 and 13). 006's own WARN and INFO lines for a change are written
 only after it commits (a `TransactionSynchronization.afterCommit`, or once the fenced transaction
 has returned `Done`), so no line names a change that did not land. `hearingGivenUp` carries the resulting status and failure code
 (NOT_SHARED with OUTCOME_NOT_CONFIRMED, or SHARED_ELSEWHERE with UNATTRIBUTED) and the last command
-reference only when the step shows that command sent. 007's bean records from those calls the
+reference only when the step shows that command sent, and whether the give-up's draft read was made
+(`draftRead`), as 007's hook-calls.md names them. 007's bean records from those calls the
 `hearing_not_shared` (NOT_SHARED only), `late_success` and `give_up_unverified_expired` operational
 events, the job status and the job measurements; 006 writes neither and 007 changes no 006 class.
 007's tables are created by 007's `V6__operational_telemetry.sql`, after V5.

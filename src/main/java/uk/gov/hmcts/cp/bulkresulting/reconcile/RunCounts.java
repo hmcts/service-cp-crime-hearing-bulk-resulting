@@ -1,10 +1,13 @@
 package uk.gov.hmcts.cp.bulkresulting.reconcile;
 
+import java.util.Collections;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * What one reconcile run did (006 plan.md, Logging; FR-027), as its {@code job run finished} line and
- * {@code ReconcileObserver.runFinished} carry it. Counts only.
+ * {@code ReconcileObserver.runFinished} carry it. Counts only. The settled counts iterate in status
+ * order and cannot be changed.
  *
  * @param settledByStatus    rows settled, by the status written
  * @param resumed            rows resumed at the step where they stopped
@@ -25,7 +28,7 @@ public record RunCounts(Map<String, Integer> settledByStatus, int resumed, int s
                         int carriedForward, int slotsFreed, int readsFailed, int readsRefused) {
 
     /**
-     * Copies the map.
+     * Copies the map into an unmodifiable one sorted by status, so its order is stable.
      *
      * @param settledByStatus    rows settled, by the status written
      * @param resumed            rows resumed
@@ -42,6 +45,6 @@ public record RunCounts(Map<String, Integer> settledByStatus, int resumed, int s
      * @param readsRefused       reads refused
      */
     public RunCounts {
-        settledByStatus = Map.copyOf(settledByStatus);
+        settledByStatus = Collections.unmodifiableMap(new TreeMap<>(settledByStatus));
     }
 }
