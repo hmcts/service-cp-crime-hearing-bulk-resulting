@@ -218,14 +218,13 @@ public class ReconcileRunner {
                 ? Optional.of(reader.readShare(row)) : Optional.<ReadOutcome>empty()));
     }
 
+    /** Acts on a read returned in time; one returned at or after the cutoff is counted only as carried forward. */
     private void act(final RunLease lease, final Tally tally, final UnconfirmedRow row, final ReadOutcome outcome) {
+        cutOffIfPassed(lease);
         if (outcome instanceof ReadOutcome.Failed) {
             tally.readsFailed++;
         } else if (outcome instanceof ReadOutcome.Refused) {
             tally.readsRefused++;
-        }
-        if (nanoTime.getAsLong() - lease.cutoffNanos() >= 0) {
-            throw new RunCutOffException(NO_TIME_LEFT);
         }
         if (row.templateLineCount() == null) {
             // Left unchanged, undecided and counted, and named once a run so the row stuck on it is seen.

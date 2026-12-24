@@ -742,7 +742,7 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   and only then throws the read's failure on (`./gradlew test --tests '*ReconcileRunnerTest' checkstyleMain
   checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 34 tests, 0 failed; Checkstyle and PMD (main and
   test) clean.
-- [ ] T092e Red then green: `act()` checks the cutoff before counting `readsFailed` or `readsRefused`, so a late
+- [x] T092e Red then green: `act()` checks the cutoff before counting `readsFailed` or `readsRefused`, so a late
   read is counted only as carried forward.
   As built: two `ReconcileRunnerTest` cases, a read answering `Failed("status=503")` or `Refused(403)` while
   the run's thread waits on it, having first moved the clock past the cutoff: CUT_OFF, no decision, counts
@@ -750,7 +750,10 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   '*ReconcileRunnerTest' -Dtest.noFailFast=true`): 36 tests, 2 failed, both `AssertionFailedError` "[the
   late read counted only as carried forward] expected: RunCounts[… carriedForward=1, … readsFailed=0,
   readsRefused=0] but was: RunCounts[… carriedForward=1, … readsFailed=1, readsRefused=0]" (and
-  `readsRefused=1` for the refused read).
+  `readsRefused=1` for the refused read) (`e6f71ac`). Green: `act()` looks for the cutoff passed first, then
+  counts the failed or refused read (`./gradlew test --tests '*ReconcileRunnerTest' checkstyleMain
+  checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 36 tests, 0 failed; Checkstyle and PMD (main and
+  test) clean.
 - [ ] T092f Red then green, or Docs: a run whose worker found no time, or whose store query returned after the
   cutoff, ends CUT_OFF; or, if that changes an outcome another task pins, `RunOutcome.COMPLETED`'s Javadoc
   says so instead.
