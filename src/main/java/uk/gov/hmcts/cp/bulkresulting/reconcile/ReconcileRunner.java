@@ -17,6 +17,8 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.LongSupplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * One reconcile run under its lease (006 plan.md, One run and Run, lock and fence; FR-007, FR-011,
@@ -45,7 +47,10 @@ import java.util.function.LongSupplier;
  * the run as {@link RunOutcome#CUT_OFF}, a failed one as {@link RunOutcome#FAILED}; any other failure,
  * a read's included, also ends the run as failed and is thrown on. Asked to {@link #stop()} as the service
  * closes, the run stops between rows as {@link RunOutcome#CUT_OFF}: no new read or change starts, and a
- * read already returned is not acted on. {@link ReconcileObserver#runFinished} is called exactly once.</p>
+ * read already returned is not acted on. A row whose batch template is not a JSON array (no line count)
+ * is read but never decided: it is left unchanged, counted as carried forward, and named in one ERROR
+ * line a run by its batch reference and the column, as 003 FR-028 names a corrupted batch.
+ * {@link ReconcileObserver#runFinished} is called exactly once.</p>
  *
  * <p>Built so far (006 tasks.md, T019): the passes, admission and outcome. Not built yet: pass 2's
  * first half, expiring the unverified give-ups past their verification period before any read (plan.md,
@@ -56,6 +61,7 @@ import java.util.function.LongSupplier;
  */
 public class ReconcileRunner {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(ReconcileRunner.class);
     private static final String NO_TIME_LEFT = "NO_TIME_LEFT";
     private static final String STOPPED = "STOPPED";
     private static final ThreadFactory READ_THREADS = Thread.ofPlatform().name("reconcile-read-", 0).factory();
@@ -209,8 +215,12 @@ public class ReconcileRunner {
         if (nanoTime.getAsLong() - lease.cutoffNanos() >= 0) {
             throw new RunCutOffException(NO_TIME_LEFT);
         }
-        // A row whose batch template gives no line count is left unchanged, undecided, and counted.
-        if (row.templateLineCount() == null || !(decider.decide(row, outcome) instanceof RowDecision.Unchanged)) {
+        if (row.templateLineCount() == null) {
+            // Left unchanged, undecided and counted, and named once a run so the row stuck on it is seen.
+            LOGGER.error("Reconcile row left unchanged: the stored batch template is not a JSON array: batch={}, "
+                    + "column=bulk_resulting.template", row.bulkRef().logRef());
+            tally.carriedForward++;
+        } else if (!(decider.decide(row, outcome) instanceof RowDecision.Unchanged)) {
             tally.carriedForward++;
         }
     }

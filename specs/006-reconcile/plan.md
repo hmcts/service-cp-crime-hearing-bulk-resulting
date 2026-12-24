@@ -381,6 +381,13 @@ configuration) and the 15-minute notification bound are 007's.
 | `give-up corrected` | INFO | bulkId, hearing id, previous status, new status | `giveUpCorrected` (`late_success`) |
 | `give-up unverified at period end` | WARN | bulkId, hearing id, last step, park (if any) | `giveUpExpired` (`give_up_unverified_expired`) |
 | `hearing read failed` | WARN | bulkId, hearing id, operation, HTTP status or failure kind, elapsed | none (004's `CallObserver` on the client) |
+| `Reconcile row left unchanged: the stored batch template is not a JSON array` | ERROR | `batch` (bulkId, or `batchRef` where 003 FR-033a withholds it), `column` (`bulk_resulting.template`); no stored value | none |
+
+A row whose batch template is not a JSON array (003 FR-028 lets one through; it gives no line count,
+data-model.md, Columns used) is read but never decided, so it is never settled, given up or marked
+NOT_ELIGIBLE and stays UNCONFIRMED: each run that reads it writes the ERROR line above, as 003 FR-028
+names a corrupted batch, so the stuck row is seen and support can repair the batch (decided in review,
+24 Dec 2026, as the option that changes no decision).
 
 A failed or refused read is logged once by 004's shared `cp.PipelineQueryHttp` (its WARN
 `Dependency hearing query failed` line, kept as it is, as 005 plan.md accepts for its 207 read), and
