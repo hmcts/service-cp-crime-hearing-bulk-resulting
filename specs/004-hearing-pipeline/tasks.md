@@ -241,7 +241,7 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   against the `Boolean` comparison: 11 tests, 3 failed (`yes`, `on`, `1` started); green: 11 tests, 0
   failed. `ActionHeaderFilter`'s Javadoc and 007's plan.md and
   consumed-apis.md no longer describe a switched-off filter.
-- [x] T059 [US1] A stored template that is not a JSON array is unreadable (FR-026a; user decision, 24 Dec
+- [x] T059 [US3] A stored template that is not a JSON array is unreadable (FR-026a; user decision, 24 Dec
   2026, raised by 006's review): the template pass read any JSON value as lines, so an object, string or
   number template was judged intact and its rows claimed, and the claim then failed counting its lines
   (`jsonb_array_length`), failing every row of that claim on every poll. `JdbcHearingRows.storedTemplate`
