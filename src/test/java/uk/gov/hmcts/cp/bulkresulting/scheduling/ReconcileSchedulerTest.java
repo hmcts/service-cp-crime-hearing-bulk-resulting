@@ -10,6 +10,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
@@ -118,7 +119,9 @@ class ReconcileSchedulerTest {
 
         scheduler.fire();
 
-        verifyNoInteractions(lock, runner);
+        verifyNoInteractions(lock);
+        verify(runner).stop();
+        verifyNoMoreInteractions(runner);
     }
 
     @Test

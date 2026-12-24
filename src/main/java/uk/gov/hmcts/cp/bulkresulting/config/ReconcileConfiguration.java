@@ -26,15 +26,16 @@ import uk.gov.hmcts.cp.bulkresulting.scheduling.ReconcileScheduler;
 /**
  * 006's beans (006 tasks.md, T021): the start-up check of reconcile's settings, hearing's record read
  * as the submitter, the lease, the fence, the store, the decisions, one run and its firing. The firing
- * runs on the scheduling {@code PipelineConfiguration} enables. No setting turns reconcile off. The
- * settings check is its own nested configuration, so that it can be started alone.
+ * runs on reconcile's own one-thread task scheduler, through the scheduling {@code PipelineConfiguration}
+ * enables. No setting turns reconcile off. The settings check and the task scheduler are nested
+ * configurations of their own, so that each can be started alone.
  */
 @Configuration(proxyBeanMethods = false)
 @Import({ReconcileConfiguration.Settings.class, ReconcileConfiguration.Scheduling.class})
 public class ReconcileConfiguration {
 
     /** The name of reconcile's own task scheduler, which {@code ReconcileScheduler.fire} names. */
-    public static final String RECONCILE_SCHEDULER = "reconcileTaskScheduler";
+    public static final String RECONCILE_SCHEDULER = ReconcileScheduler.TASK_SCHEDULER;
 
     /** The host part of a lease's {@code locked_by} when the platform names none. */
     private static final String DEFAULT_HOST = "bulkresulting";
@@ -157,13 +158,20 @@ public class ReconcileConfiguration {
     public static class Scheduling {
 
         /**
-         * Reconcile's task scheduler.
+         * Reconcile's task scheduler: one platform thread of its own, as 005's sweep scheduler. Not a
+         * default candidate, so Spring Boot's scheduler stays in place for every other scheduled task (the
+         * pipeline poller among them) and only reconcile's firing, naming it, runs here. Stopped with the
+         * context: its closed event stops a run under way between rows, and the scheduler's stop waits for
+         * that run, whose lease is released before the connection pool closes.
          *
          * @return the scheduler
          */
         @Bean(name = RECONCILE_SCHEDULER, defaultCandidate = false)
         public ThreadPoolTaskScheduler reconcileTaskScheduler() {
-            return new ThreadPoolTaskScheduler();
+            final ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+            scheduler.setPoolSize(1);
+            scheduler.setThreadNamePrefix("reconcile-");
+            return scheduler;
         }
     }
 

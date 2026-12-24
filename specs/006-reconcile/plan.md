@@ -129,10 +129,13 @@ decided evidence; 006's land with 006. Records are never deleted to repair an ea
 
 ### Run, lock and fence (FR-005, FR-006, FR-010)
 
-- `ReconcileScheduler` fires at a fixed rate (`interval`), first after one interval, on Spring Boot's
-  own task scheduler (the one `@EnableScheduling` on `config.PipelineConfiguration` gives 004's
-  `PipelinePoller`, whose `@Scheduled` names no scheduler), not on 005's `outcomeEventSweepScheduler`,
-  and only while 004's `PollGate` port is open (the
+- `ReconcileScheduler` fires at a fixed rate (`interval`), first after one interval, on reconcile's
+  own one-thread task scheduler (`reconcileTaskScheduler`, not a default candidate, as 005's
+  `outcomeEventSweepScheduler`; neither Spring Boot's scheduler, which 004's `PipelinePoller` uses, nor
+  005's), stopped with the context (decided in review, 24 Dec 2026): the context's own closed event
+  stops a run under way between rows, the scheduler's stop waits for it, and its lease is released
+  before the connection pool closes; a failed release is logged once and never hides the run's own
+  failure. It fires only while 004's `PollGate` port is open (the
   gate 004's poller uses; 007 supplies a replacement bean) and the context is not closing. It does
   **not** consult 004's `DispatchGate`: reconcile sends no command, so it keeps settling, giving up
   and freeing slots while dispatch is off. A firing that cannot acquire the lease is skipped.

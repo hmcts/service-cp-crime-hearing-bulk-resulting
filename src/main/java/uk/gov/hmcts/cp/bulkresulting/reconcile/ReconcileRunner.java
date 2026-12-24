@@ -41,7 +41,9 @@ import java.util.function.LongSupplier;
  * abandoned and carried forward. Each row is read at most once in a run. Work not reached is left
  * unchanged and counted as carried forward, however the run stops. A change cut off by its fence stops
  * the run as {@link RunOutcome#CUT_OFF}, a failed one as {@link RunOutcome#FAILED}; any other failure,
- * a read's included, also ends the run as failed and is thrown on. {@link ReconcileObserver#runFinished} is called exactly once.</p>
+ * a read's included, also ends the run as failed and is thrown on. Asked to {@link #stop()} as the service
+ * closes, the run stops between rows as {@link RunOutcome#CUT_OFF}: no new read or change starts, and a
+ * read already returned is not acted on. {@link ReconcileObserver#runFinished} is called exactly once.</p>
  *
  * <p>Built so far (006 tasks.md, T019): the passes, admission and outcome. Not built yet: pass 2's
  * first half, expiring the unverified give-ups past their verification period before any read (plan.md,
@@ -53,6 +55,7 @@ import java.util.function.LongSupplier;
 public class ReconcileRunner {
 
     private static final String NO_TIME_LEFT = "NO_TIME_LEFT";
+    private static final String STOPPED = "STOPPED";
 
     private final ReconcileStore store;
     private final HearingRecordReader reader;
@@ -60,6 +63,7 @@ public class ReconcileRunner {
     private final ReconcileObserver observer;
     private final ReconcileSettings settings;
     private final LongSupplier nanoTime;
+    private volatile boolean stopping;
 
     /**
      * Creates the runner.
@@ -82,9 +86,20 @@ public class ReconcileRunner {
         this.nanoTime = nanoTime;
     }
 
-    /** Asks a run under way to stop between rows: no new read or change starts after it. */
+    /**
+     * Asks a run under way to stop between rows, as the service closes: no new read or change starts after
+     * it, the run ends as {@link RunOutcome#CUT_OFF} and its work not reached is carried forward. A runner
+     * stopped stays stopped.
+     */
     public void stop() {
-        // Not built yet.
+        stopping = true;
+    }
+
+    /** Ends the run between rows once {@link #stop()} has been asked. */
+    private void stopIfAsked() {
+        if (stopping) {
+            throw new RunCutOffException(STOPPED);
+        }
     }
 
     /**
@@ -125,6 +140,7 @@ public class ReconcileRunner {
         int index = 0;
         try {
             while (index < orphans.size()) {
+                stopIfAsked();
                 if (store.freeOrphan(lease, orphans.get(index))) {
                     tally.slotsFreed++;
                 }
@@ -150,6 +166,7 @@ public class ReconcileRunner {
         int next = 0;
         try {
             while (next < rows.size() || !window.isEmpty()) {
+                stopIfAsked();
                 if (next < rows.size() && window.size() < settings.readsInFlight() && timeForRead(lease)) {
                     window.add(read(reads, lease, rows.get(next)));
                     next++;
@@ -159,6 +176,7 @@ public class ReconcileRunner {
                 } else {
                     final Pending head = window.peek();
                     final Optional<ReadOutcome> outcome = await(lease, head.outcome());
+                    stopIfAsked();
                     if (outcome.isPresent()) {
                         act(lease, tally, head.row(), outcome.get());
                     } else {

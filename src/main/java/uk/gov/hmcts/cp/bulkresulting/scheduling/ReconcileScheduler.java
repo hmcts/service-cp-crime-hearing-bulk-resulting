@@ -15,13 +15,17 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLock;
 
 /**
  * Fires reconcile's runs (006 plan.md, Run, lock and fence; FR-005): at a fixed rate of
- * {@code bulkresulting.reconcile.interval}, first after one interval, on Spring Boot's own task
- * scheduler (enabled on {@code PipelineConfiguration}). A firing runs only while 004's poll gate is
- * open and the context is not closing. It never asks 004's dispatch gate: reconcile sends no command,
- * so it keeps settling, giving up and freeing slots while dispatch is off. A firing that cannot take
- * the lease is skipped; a lease taken is released in {@code finally}.
+ * {@code bulkresulting.reconcile.interval}, first after one interval, on reconcile's own one-thread task
+ * scheduler ({@link #TASK_SCHEDULER}). A firing runs only while 004's poll
+ * gate is open and its own context is not closing; that context's closed event stops a run under way
+ * between rows. It never asks 004's dispatch gate: reconcile sends no command, so it keeps settling,
+ * giving up and freeing slots while dispatch is off. A firing that cannot take the lease is skipped; a
+ * lease taken is released in {@code finally}, a failed release logged once.
  */
 public class ReconcileScheduler implements ApplicationListener<ContextClosedEvent>, ApplicationContextAware {
+
+    /** The name of reconcile's own task scheduler, which {@link #fire()} names. */
+    public static final String TASK_SCHEDULER = "reconcileTaskScheduler";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ReconcileScheduler.class);
 
@@ -29,6 +33,7 @@ public class ReconcileScheduler implements ApplicationListener<ContextClosedEven
     private final ReconcileRunner runner;
     private final PollGate pollGate;
     private volatile boolean closing;
+    private ApplicationContext context;
 
     /**
      * Creates the scheduler.
@@ -45,7 +50,7 @@ public class ReconcileScheduler implements ApplicationListener<ContextClosedEven
 
     /** One firing: a run under the lease, when the gate is open and the lease free. */
     @Scheduled(initialDelayString = "${bulkresulting.reconcile.interval}",
-            fixedRateString = "${bulkresulting.reconcile.interval}")
+            fixedRateString = "${bulkresulting.reconcile.interval}", scheduler = TASK_SCHEDULER)
     public void fire() {
         if (!closing && pollGate.open()) {
             final Optional<RunLease> lease = lock.acquire();
@@ -53,7 +58,7 @@ public class ReconcileScheduler implements ApplicationListener<ContextClosedEven
                 try {
                     runner.run(lease.get());
                 } finally {
-                    lock.release(lease.get());
+                    release(lease.get());
                 }
             } else {
                 LOGGER.debug("Reconcile run skipped: the lease is held");
@@ -61,13 +66,38 @@ public class ReconcileScheduler implements ApplicationListener<ContextClosedEven
         }
     }
 
-    @Override
-    public void setApplicationContext(final ApplicationContext applicationContext) {
-        // Not used yet.
+    /**
+     * Releases the lease. A failed release is logged once and not thrown: the lease lapses at its own
+     * {@code lock_until} (a release only shortens the hold to the least one), and throwing from
+     * {@code finally} would hide the runner's own failure.
+     */
+    // The lock port may fail with any unchecked failure (the JDBC lock's DataAccessException among them),
+    // and none may escape finally over the runner's own.
+    @SuppressWarnings("PMD.AvoidCatchingGenericException")
+    private void release(final RunLease lease) {
+        try {
+            lock.release(lease);
+        } catch (final RuntimeException failed) {
+            LOGGER.warn("Reconcile lease release failed: failure={}", failed.getClass().getSimpleName(), failed);
+        }
     }
 
     @Override
+    public void setApplicationContext(final ApplicationContext applicationContext) {
+        this.context = applicationContext;
+    }
+
+    /**
+     * Its own context closing: no firing starts after it, and a run under way stops between rows. Another
+     * context's closed event (a child's, a parent's) changes nothing.
+     *
+     * @param event the closed event
+     */
+    @Override
     public void onApplicationEvent(final ContextClosedEvent event) {
-        closing = true;
+        if (event.getApplicationContext().equals(context)) {
+            closing = true;
+            runner.stop();
+        }
     }
 }

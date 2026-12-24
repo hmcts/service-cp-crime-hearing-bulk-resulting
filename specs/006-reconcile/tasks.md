@@ -398,15 +398,55 @@ assertion.
   (checked by removing the line, reverted). Green (`./gradlew test --tests '*RunFenceIT' --tests
   '*ServiceStartupIT' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 29
   tests, 0 failed (18 + 11); Checkstyle and PMD (main and test) clean.
-- [ ] T075 Red: `{test}/scheduling/ReconcileSchedulerTest.java` and `{test}/integration/ReconcileShutdownIT.java`
+- [x] T075 Red: `{test}/scheduling/ReconcileSchedulerTest.java` and `{test}/integration/ReconcileShutdownIT.java`
   (or a case in an existing Spring IT): reconcile fires on its own one-thread scheduler (not the pipeline
   poller's), which stops with the context; closing the context mid-run stops the runner between rows
   (no new read or change starts), waits for it, and releases the lease before the pool closes; a
   `release` failure in `finally` is logged once and never hides the runner's own exception; only the
   scheduler's own context's closed event counts.
-- [ ] T076 Green: a reconcile scheduler bean of its own (one thread, shut down with the context, as 005's
+  As built: seams `ReconcileConfiguration.RECONCILE_SCHEDULER` and its nested `Scheduling` configuration
+  (a plain `ThreadPoolTaskScheduler` named so, not a default candidate), a no-op `ReconcileRunner.stop()`
+  and `ReconcileScheduler` made `ApplicationContextAware` (storing nothing). `ReconcileSchedulerTest`:
+  `fire` names reconcile's scheduler; its own context closing stops the runner; another context's closing
+  changes nothing (no stop, the firing still runs and releases); a release failing after the runner threw
+  leaves the runner's failure thrown and logs the release once; a release failing after a run that ended
+  is logged once at WARN and the firing ends normally. The existing closing case now gives the scheduler
+  its context before the event (only that context's event counts). `ReconcileRunnerTest`: stopped during
+  an orphan's change (no later change, CUT_OFF, the second slot carried forward) and during a read (no
+  later read, no decision, CUT_OFF, all three rows carried forward). `ReconcileShutdownIT` (no database:
+  reconcile's `Scheduling` configuration, the real scheduler and runner, a lease given once, a reader
+  whose first read waits for the close, a lifecycle bean marking that the closed event has been handled,
+  and a bean standing for the connection pool): closed mid-run, the run fired on a `reconcile-` thread,
+  stopped after its first read with no decision, finished CUT_OFF, the close returned only after the
+  lease was released, once, while the pool was still open. Red (`./gradlew test --tests
+  '*ReconcileShutdownIT' --tests '*ReconcileSchedulerTest' --tests '*ReconcileRunnerTest'
+  -Dtest.noFailFast=true`): 36 tests, 8 failed, every one an assertion failure: in the IT "[the thread
+  the run fired on] Expecting actual: "reconcileTaskScheduler-1" to start with: "reconcile-""; in the
+  scheduler test "[the scheduler fire names] expected: "reconcileTaskScheduler" but was: """, Mockito's
+  "Wanted but not invoked: runner.stop()" and "Wanted but not invoked: runner.run(…)" (another context's
+  event stopped the firing), "[the runner's own failure] Expecting message to be: "synthetic run" but
+  was: "synthetic release"" and "[the firing ends normally] expected: null but was:
+  IllegalStateException: synthetic release"; in the runner test "[the run's outcome] expected: CUT_OFF
+  but was: COMPLETED" twice (`8790161`).
+- [x] T076 Green: a reconcile scheduler bean of its own (one thread, shut down with the context, as 005's
   `outcomeEventSweepScheduler`), the runner checking a stop flag between rows, `ReconcileScheduler`
   comparing the event's context with its own and logging a failed release.
+  As built: the `reconcileTaskScheduler` bean has one thread named `reconcile-` and is not a default
+  candidate; its name is `ReconcileScheduler.TASK_SCHEDULER` (the configuration's constant refers to it,
+  so `scheduling` does not depend on `config`), and `fire` names it. The scheduler's default shutdown is
+  kept: on the context's closed event it stops taking tasks, and its lifecycle stop waits for the run
+  under way before any bean is destroyed. `ReconcileRunner.stop()` sets a flag checked before each
+  orphan's change, before each read is admitted and after each read returns, so a stop throws
+  `RunCutOffException("STOPPED")` and the run ends CUT_OFF with its work carried forward.
+  `ReconcileScheduler` compares the event's context with its own before stopping anything, and its
+  `release` logs a failure once at WARN (`Reconcile lease release failed: failure=<type>`) and does not
+  throw it (the lease lapses at its `lock_until`; `PMD.AvoidCatchingGenericException` suppressed with the
+  reason in a comment). The existing closing case asserts the runner's one `stop()` and nothing else on
+  it, in place of no interaction at all. plan.md (Run, lock and fence) states the scheduler as decided.
+  Green (`./gradlew test --tests '*ReconcileShutdownIT' --tests '*ReconcileSchedulerTest' --tests
+  '*ReconcileRunnerTest' --tests '*ServiceStartupIT' --tests '*PipelineConfigurationTest' --tests
+  '*OutcomeEvent*' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 1 + 12 + 23
+  + 11 + 3 tests and 005's outcome event suites (91), 0 failed; Checkstyle and PMD (main and test) clean.
 - [ ] T077 Red: `{test}/integration/JdbcReconcileStoreIT.java`: a batch whose `template` is not a JSON
   array (003 FR-028 tolerates it) leaves `unconfirmed` working for every other row: that row's line count
   is null, never 0, and the run leaves it unchanged and counts it (a SHARED day is never settled as
@@ -499,7 +539,8 @@ the reader's test hook point (T014); `verification-period ≥ interval + lock-at
 worst-case read count; `ReconcileProperties`; the template line count; slot taking re-implemented
 (T044); 006's own lines after commit (T038); the constitution version (1.2.0); the joint suite names
 (T024, T026, T053); 005's `now()` beside 006's `clock_timestamp()` (data-model.md, Timing); the
-scheduler (Boot's, not 005's sweep scheduler).
+scheduler (Boot's, not 005's sweep scheduler; since T076, reconcile's own, decided in review, 24 Dec
+2026).
 
 Decided after the analysis (user decisions, 23 Dec 2026):
 
