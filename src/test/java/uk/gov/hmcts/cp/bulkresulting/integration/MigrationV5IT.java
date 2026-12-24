@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
@@ -379,6 +380,12 @@ class MigrationV5IT {
                     + "(clock_timestamp() + interval '1 second')::text, true)");
             updateRow(connection, "synthetic-late", hearing);
             statement.executeUpdate("UPDATE bulk_inflight SET owner = 'synthetic-late' WHERE token_id = 2");
+            try (ResultSet ahead = statement.executeQuery("SELECT clock_timestamp() < "
+                    + "current_setting('bulkresulting.run_cutoff')::timestamptz")) {
+                assertThat(ahead.next()).isTrue();
+                assertThat(ahead.getBoolean(1)).as("the cutoff still ahead after the writes, so the commit is what"
+                        + " passes it").isTrue();
+            }
             statement.execute("SELECT pg_sleep(1.1)");
             assertThatThrownBy(connection::commit).as("the cutoff passed before the commit, on the database clock")
                     .isInstanceOfSatisfying(SQLException.class,
