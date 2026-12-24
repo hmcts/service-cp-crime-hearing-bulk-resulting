@@ -1000,6 +1000,37 @@ class ReconcileRunnerTest {
         }
 
         @Test
+        @DisplayName("An expiry whose write is lost to a late success is carried forward, not counted expired")
+        void a_lost_expiry_should_be_carried_forward() {
+            when(store.expiredGiveUps()).thenReturn(List.of(expiredCheck(1), expiredCheck(2)));
+            when(store.expire(lease, expiredCheck(1), observer)).thenReturn(true);
+            when(store.expire(lease, expiredCheck(2), observer)).thenReturn(false);
+
+            assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+            verify(reader, never()).readShare(any());
+            assertThat(finished(RunOutcome.COMPLETED)).as("one expired, the lost one carried forward")
+                    .isEqualTo(new RunCounts(Map.of(), 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0));
+        }
+
+        @Test
+        @DisplayName("A check decided as anything but a check outcome: FAILED once, thrown on, nothing written")
+        void a_check_decided_as_no_check_outcome_should_fail_the_run() {
+            when(store.giveUpChecks(LOCKED_AT, PER_RUN)).thenReturn(List.of(check(1)));
+            when(reader.readShare(check(1))).thenReturn(NO_LINES);
+            when(decider.check(check(1), NO_LINES)).thenReturn(new RowDecision.Unchanged());
+
+            assertThatThrownBy(() -> runner(reader, 1).run(lease)).isInstanceOf(IllegalStateException.class)
+                    .hasMessage("A give-up check decided no check outcome");
+
+            verify(store, never()).recordCheck(any(), any(), any(), any());
+            verify(store, never()).correct(any(), any(), any(), any());
+            verify(store, never()).unconfirmed();
+            assertThat(finished(RunOutcome.FAILED)).as("the check made, its row carried forward")
+                    .isEqualTo(new RunCounts(Map.of(), 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0));
+        }
+
+        @Test
         @DisplayName("A give-up, check or expiry cut off stops the run as CUT_OFF; one failed, as FAILED")
         void a_give_up_check_or_expiry_cut_off_or_failed_should_stop_the_run() {
             when(store.expiredGiveUps()).thenReturn(List.of(expiredCheck(1), expiredCheck(2)));
