@@ -233,11 +233,22 @@ never the process or tool that produced it.
   Mutation: `@Bean` removed from `ReconcileConfiguration.reconcileSettingsValidator` (not committed,
   reverted with `git checkout`): 9 tests, 1 failed, the new case, `AssertionError` "Expected size: 1 but
   was: 0"; the other eight passed.
-- [ ] T065 Tidy tests named in the review: drop the index check in
+- [x] T065 Tidy tests named in the review: drop the index check in
   `ReconcileDefaultsAutoConfigurationTest` (lines 48 and 49; the imports file's line order does not decide
   auto-configuration order); drop `ConfigIT` lines 83 and 84 and `ReconcileSettingsRulesTest` lines 158 to
   161 only after confirming, in the task's record, the earlier assertion that already covers each. Nothing
   else is removed or loosened.
+  As built (line numbers as reviewed, at `652d235`): `ReconcileDefaultsAutoConfigurationTest` lines 48 and
+  49 dropped, the case renamed `the_auto_configuration_should_be_registered` (it still asserts the
+  imports file lists 006's entry). `ConfigIT` lines 83 and 84 dropped with their `RECONCILE_SETTINGS`
+  list: line 82, `body.propertyNames()` `containsExactly("maxBatchSize")`, already admits no other
+  property, reconcile's included. `ReconcileSettingsRulesTest` lines 158 to 161 (since T059 the case
+  `the_starting_values_should_fit_with_225_seconds_in_a_225_second_window`, `violations(DEFAULTS)` not
+  containing the worst-case violation) dropped: `the_starting_values_should_break_no_rule` (line 47)
+  asserts `violations(DEFAULTS)` is empty, and the equality case still pins the 225 s boundary. Nothing
+  else removed or loosened. Run (`./gradlew test --tests '*ReconcileDefaultsAutoConfigurationTest'
+  --tests '*ConfigIT' --tests '*ReconcileSettingsRulesTest' checkstyleTest pmdTest
+  -Dtest.noFailFast=true`): 48 tests, 0 failed; Checkstyle and PMD (test) clean.
 - [ ] T066 Docs, PR #45's seam: `contracts/slice-seams.md` "Resumed row" row takes #45's wording (no
   permission check comes first, as there is no re-check to skip: the pipeline makes none of its own, 004
   FR-018, and a 401 or 403 makes the row NOT_ELIGIBLE (NOT_PERMITTED)); its `JdbcReconcileStore` row

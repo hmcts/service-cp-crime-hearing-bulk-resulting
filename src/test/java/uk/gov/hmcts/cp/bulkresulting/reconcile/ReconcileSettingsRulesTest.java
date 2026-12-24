@@ -177,12 +177,6 @@ class ReconcileSettingsRulesTest {
                 + "and 100 overdue rows, each round connect-timeout + read-timeout + 1 s)";
 
         @Test
-        void the_starting_values_should_fit_with_225_seconds_in_a_225_second_window() {
-            // 10 s + 20 s + ceil(150 / 10) = 15 rounds x (2 s + 10 s + 1 s) = 225 s, inside 4 min 15 s - 30 s = 225 s.
-            assertThat(violations(DEFAULTS)).doesNotContain(WORST_CASE);
-        }
-
-        @Test
         void the_old_four_minute_lease_should_be_refused_naming_lock_at_most_for() {
             // A round can take its connect and its read time: 225 s of worst case against 4 min - 30 s = 210 s.
             assertThat(violations(with("lock-at-most-for", Duration.ofMinutes(4))))
