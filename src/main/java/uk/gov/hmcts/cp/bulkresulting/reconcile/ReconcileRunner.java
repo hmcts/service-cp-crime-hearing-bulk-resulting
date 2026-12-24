@@ -27,12 +27,18 @@ import org.slf4j.LoggerFactory;
  *
  * <ol>
  *   <li>free the orphaned slots: each taken slot no PENDING or IN_PROGRESS row records;</li>
- *   <li>expire the unverified give-ups past their verification period (not built yet, see below), then
- *       the reserved give-up checks, least recently checked first;</li>
+ *   <li>expire the unverified give-ups past their verification period, with no read, then check the
+ *       reserved number of unverified give-ups, least recently checked first;</li>
  *   <li>every UNCONFIRMED row in the store's order (give-up deadline first): its share read, then its
  *       decision and change;</li>
  *   <li>with time left, further give-up checks.</li>
  * </ol>
+ *
+ * <p>The reserved number is sized from the backlog (plan.md, Reserved checks; FR-021a): with N unverified
+ * give-ups counted at the run's start and R = ⌊verificationPeriod ÷ (interval + lockAtMostFor)⌋ runs
+ * guaranteed within any period (at least 1), the run reserves min(giveUpChecksMaxPerRun,
+ * max(giveUpChecksPerRun, ⌈N ÷ R⌉)) checks, so each give-up is reached within R runs, however large the
+ * UNCONFIRMED backlog.</p>
  *
  * <p>Reads run on a bounded executor of {@code readsInFlight} threads ({@code reconcile-read-<n>}), at
  * most that many at once; the decisions and the changes are made on the run's thread in the store's
@@ -53,15 +59,16 @@ import org.slf4j.LoggerFactory;
  * line a run by its batch reference and the column, as 003 FR-028 names a corrupted batch.
  * {@link ReconcileObserver#runFinished} is called exactly once.</p>
  *
- * <p>Built so far (006 tasks.md, T019): the passes, admission and outcome. Not built yet: pass 2's
- * first half, expiring the unverified give-ups past their verification period before any read (plan.md,
- * One run step 2), lands with US3 (T035, T036 here; T038 in the store); until then no
- * {@link GiveUpCheckRow#periodEnded()} is read and no give-up is expired. The give-up checks of passes 2
- * and 4 are read from the store and carried forward until their reads land (T036). Pass 3 writes each
- * settling decision ({@link RowDecision.Settle}, {@link RowDecision.Conflict}, {@link RowDecision.NotEligible};
- * T032) through {@link ReconcileStore#settle}, counted by the status written, or carried forward when its
- * compare-and-set is lost to another writer; any other decision but {@link RowDecision.Unchanged} is carried
- * forward until its story's change lands.</p>
+ * <p>Built so far (006 tasks.md, T019, T032 and T036): the passes, admission and outcome. Pass 2 and pass 4
+ * read each check, decide it ({@link ReconcileDecider#check}) and write it through
+ * {@link ReconcileStore#correct} (CORRECTED) or {@link ReconcileStore#recordCheck}; a give-up past its
+ * verification period is expired through {@link ReconcileStore#expire}, never read. Pass 3 writes each
+ * settling decision ({@link RowDecision.Settle}, {@link RowDecision.Conflict}, {@link RowDecision.NotEligible})
+ * through {@link ReconcileStore#settle}, counted by the status written, and each {@link RowDecision.GiveUp}
+ * through {@link ReconcileStore#giveUp}, counted verified or not (an UNATTRIBUTED give-up has no verifying
+ * read); a write whose compare-and-set is lost to another writer is carried forward. A row read in a pass is
+ * not read again in the run. Any other decision but {@link RowDecision.Unchanged} is carried forward until
+ * its story's change lands.</p>
  */
 public class ReconcileRunner {
 
@@ -130,9 +137,13 @@ public class ReconcileRunner {
         try {
             final Set<Key> seen = new HashSet<>();
             freeOrphans(lease, tally);
-            reservedChecks(lease.lockedAt(), tally, seen);
-            unconfirmed(lease, tally, reads);
-            furtherChecks(lease, tally, seen);
+            final int unverified = store.unverifiedCount();
+            expire(lease, tally, store.expiredGiveUps(), seen);
+            checks(lease, tally, reads, store.giveUpChecks(lease.lockedAt(), reserved(unverified)), seen);
+            final List<UnconfirmedRow> rows = store.unconfirmed();
+            rows.forEach(row -> seen.add(Key.from(row)));
+            window(lease, tally, reads, rows, this::act);
+            furtherChecks(lease, tally, reads, seen);
             outcome = RunOutcome.COMPLETED;
         } catch (final RunCutOffException cutOff) {
             outcome = RunOutcome.CUT_OFF;
@@ -165,17 +176,53 @@ public class ReconcileRunner {
         }
     }
 
-    /** Pass 2: the reserved checks, carried forward until their reads land. */
-    private void reservedChecks(final Instant runStart, final Tally tally, final Set<Key> seen) {
-        final List<GiveUpCheckRow> checks = store.giveUpChecks(runStart, settings.giveUpChecksPerRun());
-        checks.forEach(check -> seen.add(new Key(check.bulkId(), check.hearingId())));
-        tally.carriedForward += checks.size();
+    /**
+     * The reserved checks for a run: min(max, max(perRun, ⌈N ÷ R⌉)), R = ⌊verificationPeriod ÷ (interval +
+     * lockAtMostFor)⌋, at least 1.
+     */
+    private int reserved(final int unverified) {
+        final long runs = Math.max(1L, settings.verificationPeriod().toNanos()
+                / settings.interval().plus(settings.lockAtMostFor()).toNanos());
+        final long share = (unverified + runs - 1) / runs;
+        return (int) Math.min(settings.giveUpChecksMaxPerRun(), Math.max(settings.giveUpChecksPerRun(), share));
     }
 
-    /** Pass 3. */
-    private void unconfirmed(final RunLease lease, final Tally tally, final ExecutorService reads) {
-        final List<UnconfirmedRow> rows = store.unconfirmed();
-        final Deque<Pending> window = new ArrayDeque<>();
+    /** Pass 2, first: the give-ups past their verification period, expired with no read. */
+    private void expire(final RunLease lease, final Tally tally, final List<GiveUpCheckRow> rows, final Set<Key> seen) {
+        int index = 0;
+        try {
+            while (index < rows.size()) {
+                stopIfAsked();
+                final GiveUpCheckRow row = rows.get(index);
+                seen.add(Key.from(row));
+                if (store.expire(lease, row)) {
+                    tally.expired++;
+                } else {
+                    tally.carriedForward++;
+                }
+                index++;
+            }
+        } finally {
+            // Whatever stopped the pass, the expiries not made are carried forward.
+            tally.carriedForward += rows.size() - index;
+        }
+    }
+
+    /** Pass 2, then, and pass 4: the checks not met in the run, those past their period expired, the rest read. */
+    private void checks(final RunLease lease, final Tally tally, final ExecutorService reads,
+                        final List<GiveUpCheckRow> rows, final Set<Key> seen) {
+        final List<GiveUpCheckRow> fresh = rows.stream().filter(row -> seen.add(Key.from(row))).toList();
+        expire(lease, tally, fresh.stream().filter(GiveUpCheckRow::periodEnded).toList(), seen);
+        window(lease, tally, reads, fresh.stream().filter(row -> !row.periodEnded()).toList(), this::check);
+    }
+
+    /**
+     * Reads the rows in order, at most {@code readsInFlight} at once, and acts on each as its read returns, on
+     * the run's thread.
+     */
+    private <T extends HearingReadKey> void window(final RunLease lease, final Tally tally, final ExecutorService reads,
+                                                   final List<T> rows, final Action<T> action) {
+        final Deque<Pending<T>> window = new ArrayDeque<>();
         int next = 0;
         try {
             while (next < rows.size() || !window.isEmpty()) {
@@ -187,11 +234,12 @@ public class ReconcileRunner {
                     tally.carriedForward += rows.size() - next;
                     next = rows.size();
                 } else {
-                    final Pending head = window.peek();
+                    final Pending<T> head = window.peek();
                     final Optional<ReadOutcome> outcome = await(lease, head.outcome());
                     stopIfAsked();
                     if (outcome.isPresent()) {
-                        act(lease, tally, head.row(), outcome.get());
+                        counted(lease, tally, outcome.get());
+                        action.act(lease, tally, head.row(), outcome.get());
                     } else {
                         tally.carriedForward++;
                     }
@@ -205,12 +253,13 @@ public class ReconcileRunner {
     }
 
     /** Submits the row's read; its worker checks admission again just before the call and, with no time left, makes none. */
-    private Pending read(final ExecutorService reads, final RunLease lease, final UnconfirmedRow row) {
-        return new Pending(row, reads.submit(
+    private <T extends HearingReadKey> Pending<T> read(final ExecutorService reads, final RunLease lease, final T row) {
+        return new Pending<>(row, reads.submit(
                 () -> timeForRead(lease) ? Optional.of(reader.readShare(row)) : Optional.<ReadOutcome>empty()));
     }
 
-    private void act(final RunLease lease, final Tally tally, final UnconfirmedRow row, final ReadOutcome outcome) {
+    /** Counts a read's failure or refusal; a read returned at or after the cutoff ends the run, never acted on. */
+    private void counted(final RunLease lease, final Tally tally, final ReadOutcome outcome) {
         if (outcome instanceof ReadOutcome.Failed) {
             tally.readsFailed++;
         } else if (outcome instanceof ReadOutcome.Refused) {
@@ -219,6 +268,26 @@ public class ReconcileRunner {
         if (nanoTime.getAsLong() - lease.cutoffNanos() >= 0) {
             throw new RunCutOffException(NO_TIME_LEFT);
         }
+    }
+
+    /** A give-up check read: decided, then written; CORRECTED through its correction, any other through its record. */
+    private void check(final RunLease lease, final Tally tally, final GiveUpCheckRow row, final ReadOutcome outcome) {
+        tally.checksMade++;
+        if (!(decider.check(row, outcome) instanceof RowDecision.CheckOutcome result)) {
+            throw new IllegalStateException("A give-up check decided no check outcome");
+        }
+        final boolean written = result.check() == GiveUpCheck.CORRECTED
+                ? store.correct(lease, row, result) : store.recordCheck(lease, row, result);
+        if (written && result.check() == GiveUpCheck.CORRECTED) {
+            tally.corrected++;
+        } else if (written && result.check() == GiveUpCheck.VERIFIED) {
+            tally.verified++;
+        } else if (!written) {
+            tally.carriedForward++;
+        }
+    }
+
+    private void act(final RunLease lease, final Tally tally, final UnconfirmedRow row, final ReadOutcome outcome) {
         if (row.templateLineCount() == null) {
             // Left unchanged, undecided and counted, and named once a run so the row stuck on it is seen.
             LOGGER.error("Reconcile row left unchanged: the stored batch template is not a JSON array: batch={}, "
@@ -229,6 +298,8 @@ public class ReconcileRunner {
             final String settled = settledStatus(decision);
             if (settled != null) {
                 settle(lease, tally, row, decision, settled);
+            } else if (decision instanceof RowDecision.GiveUp giveUp) {
+                giveUp(lease, tally, row, giveUp);
             } else if (!(decision instanceof RowDecision.Unchanged)) {
                 tally.carriedForward++;
             }
@@ -240,6 +311,19 @@ public class ReconcileRunner {
                         final String status) {
         if (store.settle(lease, row, decision)) {
             tally.settled.merge(status, 1, Integer::sum);
+        } else {
+            tally.carriedForward++;
+        }
+    }
+
+    /** Writes a give-up: counted verified or not, or carried forward when another writer won. */
+    private void giveUp(final RunLease lease, final Tally tally, final UnconfirmedRow row,
+                        final RowDecision.GiveUp giveUp) {
+        final boolean written = store.giveUp(lease, row, giveUp);
+        if (written && giveUp.check() == GiveUpCheck.VERIFIED) {
+            tally.givenUpVerified++;
+        } else if (written) {
+            tally.givenUpUnverified++;
         } else {
             tally.carriedForward++;
         }
@@ -260,14 +344,11 @@ public class ReconcileRunner {
         return status;
     }
 
-    /** Pass 4: with time left, further checks not already met in this run, carried forward until their reads land. */
-    private void furtherChecks(final RunLease lease, final Tally tally, final Set<Key> seen) {
+    /** Pass 4: with time left, further checks not already met in this run. */
+    private void furtherChecks(final RunLease lease, final Tally tally, final ExecutorService reads,
+                               final Set<Key> seen) {
         if (timeForRead(lease)) {
-            for (final GiveUpCheckRow check : store.giveUpChecks(lease.lockedAt(), settings.giveUpChecksMaxPerRun())) {
-                if (seen.add(new Key(check.bulkId(), check.hearingId()))) {
-                    tally.carriedForward++;
-                }
-            }
+            checks(lease, tally, reads, store.giveUpChecks(lease.lockedAt(), settings.giveUpChecksMaxPerRun()), seen);
         }
     }
 
@@ -299,26 +380,50 @@ public class ReconcileRunner {
         }
     }
 
-    /** A read under way: empty once done when its worker found no time left and made no read. */
-    private record Pending(UnconfirmedRow row, Future<Optional<ReadOutcome>> outcome) {
+    /**
+     * A read under way: empty once done when its worker found no time left and made no read.
+     *
+     * @param <T> the row read
+     */
+    private record Pending<T>(T row, Future<Optional<ReadOutcome>> outcome) {
+    }
+
+    /**
+     * What a pass does with a row once its read has returned.
+     *
+     * @param <T> the row read
+     */
+    @FunctionalInterface
+    private interface Action<T> {
+        void act(RunLease lease, Tally tally, T row, ReadOutcome outcome);
     }
 
     /** A row's identity within a run. */
     private record Key(UUID bulkId, UUID hearingId) {
+
+        private static Key from(final HearingReadKey row) {
+            return new Key(row.bulkId(), row.hearingId());
+        }
     }
 
     /** The run's counts as they grow, on the run's thread only. */
     private static final class Tally {
 
         private final Map<String, Integer> settled = new HashMap<>();
+        private int givenUpVerified;
+        private int givenUpUnverified;
+        private int checksMade;
+        private int verified;
+        private int corrected;
+        private int expired;
         private int carriedForward;
         private int slotsFreed;
         private int readsFailed;
         private int readsRefused;
 
         private RunCounts counts() {
-            return new RunCounts(settled, 0, 0, 0, 0, 0, 0, 0, 0, carriedForward, slotsFreed, readsFailed,
-                    readsRefused);
+            return new RunCounts(settled, 0, 0, givenUpVerified, givenUpUnverified, checksMade, verified, corrected,
+                    expired, carriedForward, slotsFreed, readsFailed, readsRefused);
         }
     }
 }
