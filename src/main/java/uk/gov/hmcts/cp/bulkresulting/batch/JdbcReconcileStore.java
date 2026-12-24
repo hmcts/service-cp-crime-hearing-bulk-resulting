@@ -234,6 +234,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
             case RowDecision.Settle settle -> {
                 values.put("status", settle.status().name());
                 values.put("sharedBy", settle.sharedBy());
+                // Defensive: the decider always gives a shared day, but Settle allows none, written as NULL.
                 values.put("sharedAt", settle.sharedAt() == null ? null
                         : OffsetDateTime.ofInstant(settle.sharedAt(), ZoneOffset.UTC));
                 yield new Write("""
