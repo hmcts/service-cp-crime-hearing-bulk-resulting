@@ -66,9 +66,8 @@ timing change to 001 to 006; telemetry failures contained; no CP call and no ide
    thread during (c). A health indicator `authorisationRules` joins the readiness group and is DOWN
    until all three pass. Any failure leaves it DOWN for the life of the instance with one ERROR line
    (`ruleFile` or `combined`, `reason`); the runner does not throw, so the failure is logged once
-   rather than on every restart. When authorisation is switched off (`authz.http.enabled=false`) the
-   engine bean is absent (it is injected through an `ObjectProvider`), no check runs, the indicator is
-   UP once started and the settings line shows `authzEnabled=false`. No HTTP call is made.
+   rather than on every restart. Authorisation cannot be switched off (`authz.http.enabled` must be
+   `true`, 004 FR-018), so the engine bean is always present. No HTTP call is made.
    Readiness is `readinessState` plus `authorisationRules` and nothing else: no database, broker or
    CP check, and the JMS health contributor stays off (005). Liveness is `livenessState` only.
    `ServiceReadiness.isReady()` (started, rules loaded, context not closing) backs the `PollGate` bean

@@ -74,26 +74,8 @@ public final class PipelineFixtures {
      */
     public static PipelineRow row(final Step step, final UUID pending, final List<UUID> confirmed,
                                   final String commandId, final int attempts, final boolean spent) {
-        return row(step, pending, confirmed, commandId, attempts, spent, false);
-    }
-
-    /**
-     * A claimed row, its access re-check passed or not.
-     *
-     * @param step          the step
-     * @param pending       the defendant awaited
-     * @param confirmed     the defendants confirmed
-     * @param commandId     the current id
-     * @param attempts      tries so far
-     * @param spent         whether the budget is spent
-     * @param recheckPassed whether the re-check has passed
-     * @return the row
-     */
-    public static PipelineRow row(final Step step, final UUID pending, final List<UUID> confirmed,
-                                  final String commandId, final int attempts, final boolean spent,
-                                  final boolean recheckPassed) {
         return new PipelineRow(new HearingRowRef(BULK, HEARING), 3, TOKEN, step, 1, attempts, pending, confirmed,
-                commandId, null, targets(), 1, spent, recheckPassed,
+                commandId, null, targets(), 1, spent,
                 new BatchFacts(SUBMITTER, DAY, AttendanceType.NOT_PRESENT, BULK, COURT, 2),
                 DEADLINE, DEADLINE_NANOS, STEP_AGE, VERSION_READ);
     }
@@ -122,13 +104,13 @@ public final class PipelineFixtures {
     public static PipelineRow shareRow(final Step step, final String commandId, final int attempts,
                                        final boolean spent) {
         return new PipelineRow(new HearingRowRef(BULK, HEARING), 3, TOKEN, step, 1, attempts, null, List.of(D1, D2),
-                commandId, null, targetsWithOffences(), 1, spent, true,
+                commandId, null, targetsWithOffences(), 1, spent,
                 new BatchFacts(SUBMITTER, DAY, AttendanceType.NOT_PRESENT, BULK, COURT, 2),
                 DEADLINE, DEADLINE_NANOS, STEP_AGE, VERSION_READ);
     }
 
     /**
-     * A claimed row the read step has recorded at READ (L = {@link #VERSION_READ}, re-check passed):
+     * A claimed row the read step has recorded at READ (L = {@link #VERSION_READ}):
      * the save is next.
      *
      * @param commandId the current id
@@ -138,7 +120,7 @@ public final class PipelineFixtures {
      */
     public static PipelineRow saveRow(final String commandId, final int attempts, final boolean spent) {
         return new PipelineRow(new HearingRowRef(BULK, HEARING), 3, TOKEN, Step.READ, 1, attempts, null, List.of(),
-                commandId, null, targetsWithOffences(), 1, spent, true,
+                commandId, null, targetsWithOffences(), 1, spent,
                 new BatchFacts(SUBMITTER, DAY, AttendanceType.NOT_PRESENT, BULK, COURT, 2),
                 DEADLINE, DEADLINE_NANOS, STEP_AGE, VERSION_READ);
     }

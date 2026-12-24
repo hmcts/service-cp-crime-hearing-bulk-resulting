@@ -116,7 +116,7 @@ class PipelineWorkerTest {
 
     @BeforeEach
     void setUp() {
-        worker = new PipelineWorker(rows, commands, batches, definitions, readStep, new PermissionSweep(rows), rule, move,
+        worker = new PipelineWorker(rows, commands, batches, definitions, readStep, rule, move,
                 new PipelineWorker.Settings(WAIT, WINDOW, CALL_TIME, RESERVE, IDLE, BACKOFF), observer, CLOCK);
     }
 
@@ -335,37 +335,37 @@ class PipelineWorkerTest {
         @Test
         void reference_data_not_in_by_the_answer_by_time_should_back_off_with_no_command() {
             definitionsRead(new QueryResult.Unavailable<>("failure=deadline"));
-            when(rows.backOff(any(), any(), any(), any(), anyBoolean())).thenReturn(true);
+            when(rows.backOff(any(), any(), any(), any())).thenReturn(true);
 
             worker.run(row);
 
             verifyNoInteractions(commands);
             verify(rows).backOff(row, Duration.ofSeconds(5), Duration.ofMinutes(15),
-                    "step=save;dependency=referencedata;failure=deadline", true);
+                    "step=save;dependency=referencedata;failure=deadline");
         }
 
         @Test
         void reference_data_unavailable_should_back_off_with_no_command() {
             definitionsRead(new QueryResult.Unavailable<>("status=503"));
-            when(rows.backOff(any(), any(), any(), any(), anyBoolean())).thenReturn(true);
+            when(rows.backOff(any(), any(), any(), any())).thenReturn(true);
 
             worker.run(row);
 
             verifyNoInteractions(commands);
             verify(rows, never()).recordSaveSent(any(), any(), any());
             verify(rows).backOff(row, Duration.ofSeconds(5), Duration.ofMinutes(15),
-                    "step=save;dependency=referencedata;status=503", true);
+                    "step=save;dependency=referencedata;status=503");
         }
 
         @Test
         void reference_data_unavailable_with_a_lost_back_off_should_change_nothing_more() {
             definitionsRead(new QueryResult.Unavailable<>("status=503"));
-            when(rows.backOff(any(), any(), any(), any(), anyBoolean())).thenReturn(false);
+            when(rows.backOff(any(), any(), any(), any())).thenReturn(false);
 
             worker.run(row);
 
             verify(rows).backOff(row, Duration.ofSeconds(5), Duration.ofMinutes(15),
-                    "step=save;dependency=referencedata;status=503", true);
+                    "step=save;dependency=referencedata;status=503");
             verifyNoInteractions(commands);
             verify(rows, never()).recordSaveSent(any(), any(), any());
             verify(rows, never()).finish(any(), anyInt(), any(), any());
@@ -378,7 +378,7 @@ class PipelineWorkerTest {
             final PipelineRow unversioned = new PipelineRow(row.ref(), row.rowVersion(), row.claimToken(), row.step(),
                     row.attempt(), row.attempts(), row.pendingDefendantId(), row.confirmedDefendantIds(),
                     row.commandCorrelationId(), row.repeatUsedCorrelationId(), row.readTargets(), row.inflightSlot(),
-                    row.budgetSpent(), row.recheckPassed(), row.batch(), row.claimDeadlineAt(), row.deadlineNanos(),
+                    row.budgetSpent(), row.batch(), row.claimDeadlineAt(), row.deadlineNanos(),
                     row.stepAge(), null);
 
             assertThatThrownBy(() -> worker.run(unversioned)).isInstanceOf(IllegalStateException.class);
@@ -797,55 +797,14 @@ class PipelineWorkerTest {
         void a_read_that_may_pass_later_should_back_off_by_the_tries_so_far() {
             final PipelineRow tried = row(null, null, List.of(), null, 1, false);
             when(readStep.read(tried)).thenReturn(
-                    new ReadDecision.BackOff("step=read;dependency=hearing;status=503", true));
+                    new ReadDecision.BackOff("step=read;dependency=hearing;status=503"));
             when(rows.backOff(tried, Duration.ofSeconds(10), Duration.ofMinutes(15),
-                    "step=read;dependency=hearing;status=503", true)).thenReturn(true);
+                    "step=read;dependency=hearing;status=503")).thenReturn(true);
 
             worker.run(tried);
 
             verify(rows).backOff(tried, Duration.ofSeconds(10), Duration.ofMinutes(15),
-                    "step=read;dependency=hearing;status=503", true);
-            verifyNoInteractions(commands);
-        }
-
-        @Test
-        void a_recheck_that_may_pass_later_should_back_off_without_recording_a_pass() {
-            when(readStep.read(unread)).thenReturn(
-                    new ReadDecision.BackOff("step=read;dependency=usersgroups;status=503", false));
-            when(rows.backOff(unread, Duration.ofSeconds(5), Duration.ofMinutes(15),
-                    "step=read;dependency=usersgroups;status=503", false)).thenReturn(true);
-
-            worker.run(unread);
-
-            verify(rows).backOff(unread, Duration.ofSeconds(5), Duration.ofMinutes(15),
-                    "step=read;dependency=usersgroups;status=503", false);
-            verifyNoInteractions(commands);
-        }
-
-        @Test
-        void a_permission_withdrawn_should_sweep_the_batch_through_the_store() {
-            final String detail = "step=read;dependency=usersgroups;failure=permission-withdrawn";
-            when(readStep.read(unread)).thenReturn(new ReadDecision.PermissionWithdrawn(detail));
-            when(rows.withdrawPermission(unread, detail)).thenReturn(3);
-
-            worker.run(unread);
-
-            verify(rows).withdrawPermission(unread, detail);
-            verify(rows, never()).finish(any(), anyInt(), any(), any());
-            verifyNoInteractions(commands);
-        }
-
-        @Test
-        void a_sweep_whose_initiating_row_moved_on_should_change_nothing_more() {
-            final String detail = "step=read;dependency=usersgroups;failure=permission-withdrawn";
-            when(readStep.read(unread)).thenReturn(new ReadDecision.PermissionWithdrawn(detail));
-            when(rows.withdrawPermission(unread, detail)).thenReturn(0);
-
-            worker.run(unread);
-
-            verify(rows).withdrawPermission(unread, detail);
-            verify(rows, never()).finish(any(), anyInt(), any(), any());
-            verify(rows, never()).waitAgain(any(), any());
+                    "step=read;dependency=hearing;status=503");
             verifyNoInteractions(commands);
         }
 
@@ -1031,7 +990,7 @@ class PipelineWorkerTest {
         void a_share_of_a_row_not_read_should_be_a_fault_with_nothing_written() {
             final PipelineRow unread = new PipelineRow(row.ref(), row.rowVersion(), row.claimToken(), row.step(),
                     row.attempt(), row.attempts(), null, row.confirmedDefendantIds(), row.commandCorrelationId(), null,
-                    row.readTargets(), row.inflightSlot(), false, true, row.batch(), row.claimDeadlineAt(),
+                    row.readTargets(), row.inflightSlot(), false, row.batch(), row.claimDeadlineAt(),
                     row.deadlineNanos(), row.stepAge(), null);
 
             assertThatThrownBy(() -> worker.run(unread)).isInstanceOf(IllegalStateException.class);
@@ -1211,9 +1170,9 @@ class PipelineWorkerTest {
         void a_lost_back_off_should_be_reported() {
             final PipelineRow unread = row(null, null, List.of(), null, 0, false);
             when(readStep.read(unread)).thenReturn(
-                    new ReadDecision.BackOff("step=read;dependency=hearing;status=503", true));
+                    new ReadDecision.BackOff("step=read;dependency=hearing;status=503"));
             when(rows.backOff(unread, Duration.ofSeconds(5), Duration.ofMinutes(15),
-                    "step=read;dependency=hearing;status=503", true)).thenReturn(false);
+                    "step=read;dependency=hearing;status=503")).thenReturn(false);
 
             worker.run(unread);
 

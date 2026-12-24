@@ -136,17 +136,11 @@ it started itself, and never cancels a shared read. An answer whose
 |---|---|---|---|
 | `referencedata.notepad.parse-result-definition` (003's call 7; once per distinct short code of the template per batch on each instance while held) | `GET /definition?originalText={shortCode}&orderedDate={hearingDate}&hearingJurisdiction=MAGISTRATES` | `application/vnd.referencedata.notepad.parse-result-definition+json` | `resultDefinitionId` (absent or null: no definition for the short code on the date; otherwise a canonical 8-4-4-4-12 hexadecimal UUID, either case), `resultDefinitionGroup`, `promptChoices[]` (`code`, a canonical UUID, `promptRef`, `label`, `type`, `componentType`, `hidden`, `children[].promptRef`), `childResultDefinitions[]` (`code`, a canonical UUID likewise, `ruleType`). Not an object, a `resultDefinitionId`, prompt choice `code` or child definition `code` that is blank or not a canonical 8-4-4-4-12 hexadecimal UUID, a list that is not an array of objects, a prompt choice with no `code` or `type`, a choice's child with no `promptRef`, or a child definition with no `code` or `ruleType` is an unreadable answer |
 
-## usersgroups (always: the submit is behind the permission from the start, 003 FR-036a)
-
-`GET /usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions`,
-Accept `application/vnd.usersgroups.get-logged-in-user-permissions+json`, as the submitter.
-Read: `groups[]`, `permissions[]` (`object`, `action`), given to the service's Drools rules for
-`bulkresulting.submit-batch`.
-
 ## Not called
 
-The results validator (hearing's share calls it), listing, progression,
-courtscheduler.
+usersgroups (the submit's authorisation filter reads the submitter's permissions once, 003 FR-036a;
+the pipeline makes no permission check of its own, FR-018, dev team decision, 23 Dec 2026), the results
+validator (hearing's share calls it), listing, progression, courtscheduler.
 
 ## Call results (FR-034)
 

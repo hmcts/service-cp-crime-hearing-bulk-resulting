@@ -172,7 +172,8 @@ public interface HearingRows {
     /**
      * Records the read (row-contract.md, "Read recorded"): step READ, the version read and the ids
      * read; {@code attempts} 0 and {@code step_started_at} cleared, as the save is a new step; failure
-     * detail cleared; due now; claim released; slot kept.
+     * detail cleared; due now; claim released; slot kept. {@code recheck_passed_at} is set when NULL,
+     * written and never read, so the previous release's permission sweep leaves the row alone (FR-045).
      *
      * @param row         the claimed row
      * @param versionRead the version read, L
@@ -184,18 +185,17 @@ public interface HearingRows {
     /**
      * Backs off a query that may pass later (row-contract.md, "Back-off"): {@code attempts} + 1, the
      * cause recorded, due after the delay capped at the step's budget end, claim released, slot kept;
-     * the re-check pass recorded in {@code recheck_passed_at} when it has passed. A back-off from a row
+     * {@code recheck_passed_at} set when NULL, written and never read (FR-045). A back-off from a row
      * with no budget running (the save's reference data read at READ, whose read ended the read's
      * budget) starts one: {@code step_started_at} is set when NULL.
      *
-     * @param row           the claimed row
-     * @param delay         the back-off
-     * @param budget        the step's budget
-     * @param detail        the bounded cause
-     * @param recheckPassed whether the access re-check has passed
+     * @param row    the claimed row
+     * @param delay  the back-off
+     * @param budget the step's budget
+     * @param detail the bounded cause
      * @return false when lost
      */
-    boolean backOff(PipelineRow row, Duration delay, Duration budget, String detail, boolean recheckPassed);
+    boolean backOff(PipelineRow row, Duration delay, Duration budget, String detail);
 
     /**
      * Moves the row to SHARED_ELSEWHERE with the sharer and the shared date (start of that day,
@@ -220,18 +220,4 @@ public interface HearingRows {
      * @return false when lost
      */
     boolean finishSuccess(PipelineRow row, int version, LocalDate sharedOn);
-
-    /**
-     * The permission sweep (FR-018b; plan.md, Permission withdrawn): in one transaction, the batch
-     * locked, the initiating row validated under its lock, then it and every PENDING or IN_PROGRESS row
-     * of the batch not yet past its re-check, claimed or not, moved to NOT_ELIGIBLE
-     * (PERMISSION_WITHDRAWN), their slots freed and the batch rolled up. Rows past the re-check carry
-     * on. When the initiating row's claim, version, status, step or deadline no longer holds, nothing is
-     * written.
-     *
-     * @param row    the claimed row whose re-check found the permission gone
-     * @param detail the bounded detail
-     * @return the rows moved, the initiating row included; 0 when lost
-     */
-    int withdrawPermission(PipelineRow row, String detail);
 }

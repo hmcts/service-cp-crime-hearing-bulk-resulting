@@ -28,7 +28,7 @@ public interface PipelineObserver {
     }
 
     /**
-     * In every final-move transaction (the template pass and the permission sweep included), after
+     * In every final-move transaction (the template pass included), after
      * the row's compare-and-set.
      *
      * @param change the change
