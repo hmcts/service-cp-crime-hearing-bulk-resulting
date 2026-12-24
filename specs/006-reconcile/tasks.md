@@ -754,7 +754,7 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   counts the failed or refused read (`./gradlew test --tests '*ReconcileRunnerTest' checkstyleMain
   checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 36 tests, 0 failed; Checkstyle and PMD (main and
   test) clean.
-- [ ] T092f Red then green, or Docs: a run whose worker found no time, or whose store query returned after the
+- [x] T092f Red then green, or Docs: a run whose worker found no time, or whose store query returned after the
   cutoff, ends CUT_OFF; or, if that changes an outcome another task pins, `RunOutcome.COMPLETED`'s Javadoc
   says so instead.
   As built (built, not documented instead: no other task pins COMPLETED for either case; the pinned
@@ -765,7 +765,22 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   answering after moving the clock past the cutoff: CUT_OFF, no change, read or later query, the work it
   returned carried forward. Red (`./gradlew test --tests '*ReconcileRunnerTest' -Dtest.noFailFast=true`): 40
   tests, 5 failed, every one an assertion failure: Mockito's `NeverWantedButInvoked` "store.giveUpChecks(…,
-  50)" for the worker case and "[the run's outcome] expected: CUT_OFF but was: COMPLETED" for each query.
+  50)" for the worker case and "[the run's outcome] expected: CUT_OFF but was: COMPLETED" for each query
+  (`0d977b2`). Correction: at `0d977b2` the further checks' case failed on Mockito's strict stubbing (pass 2's
+  query had no stub of its own), not on its assertion; the green commit stubs pass 2's query with no checks,
+  and the same red command, run on that test source against `0d977b2`'s production code, gives 40 tests, 5
+  failed, the four query cases each "[the run's outcome] expected: CUT_OFF but was: COMPLETED" and the
+  worker case `NeverWantedButInvoked`. Green: each pass looks for the cutoff passed once its store query has
+  returned (pass 1 and 3 inside the `try` whose `finally` counts what was loaded, pass 2 and 4 after counting
+  their checks); a read whose worker made no read ends the run CUT_OFF (NO_TIME_LEFT) in place of carrying
+  that row and going on; `RunOutcome.COMPLETED`'s Javadoc says a run whose own admission finds too little
+  time for one more read before the cutoff completes, and `CUT_OFF`'s and `ReconcileRunner`'s say the rest.
+  The fake clock of `the_cutoff_passing_before_the_wait_for_a_read_should_end_the_run_cut_off` (T090) counted
+  the run thread's readings and showed the cutoff passed from the second; pass 1 now reads the clock first,
+  so it shows the cutoff passed once the read's worker has started (same outcome, no decision and the counts
+  asserted, no assertion changed). Green (`./gradlew test --tests '*ReconcileRunnerTest' --tests
+  '*ReconcileShutdownIT' --tests '*ReconcileSchedulerTest' checkstyleMain checkstyleTest pmdMain pmdTest
+  -Dtest.noFailFast=true`): 40 + 1 + 12 tests, 0 failed; Checkstyle and PMD (main and test) clean.
 - [ ] T092g A cut-off or stopped read records no false hearing failure: no "Dependency hearing query failed …
   reset" line and no unavailable `attemptEnded` from 004's `PipelineQueryHttp` (133 to 143) for a read 006
   abandoned. No 004 class changes: if this needs one, or needs T079's `shutdownNow()` pin changed, it is an

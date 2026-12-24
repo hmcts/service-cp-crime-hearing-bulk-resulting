@@ -27,6 +27,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -423,11 +424,16 @@ class ReconcileRunnerTest {
     void the_cutoff_passing_before_the_wait_for_a_read_should_end_the_run_cut_off() {
         when(store.unconfirmed()).thenReturn(rows(1));
         final Thread runThread = Thread.currentThread();
-        final AtomicInteger runThreadReads = new AtomicInteger();
-        // The run's thread sees time left when it admits the read, and the cutoff passed from then on.
+        final AtomicBoolean workerStarted = new AtomicBoolean();
+        // The run's thread sees time left until the read's worker has started, and the cutoff passed from then on.
         final ReconcileRunner runner = new ReconcileRunner(store, new CountingReader(row -> NO_LINES), decider, observer,
-                settings(1), () -> !runThread.equals(Thread.currentThread()) || runThreadReads.getAndIncrement() == 0
-                        ? clock.get() : lease.cutoffNanos() + 1);
+                settings(1), () -> {
+                    if (!runThread.equals(Thread.currentThread())) {
+                        workerStarted.set(true);
+                    }
+                    return workerStarted.get() && runThread.equals(Thread.currentThread())
+                            ? lease.cutoffNanos() + 1 : clock.get();
+                });
 
         assertThat(runner.run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
 
@@ -573,6 +579,7 @@ class ReconcileRunnerTest {
     @Test
     @DisplayName("The further checks' query returning after the cutoff: CUT_OFF, the checks carried forward")
     void the_further_checks_query_returning_after_the_cutoff_should_end_the_run_cut_off() {
+        when(store.giveUpChecks(LOCKED_AT, PER_RUN)).thenReturn(List.of());
         when(store.giveUpChecks(LOCKED_AT, MAX_PER_RUN)).thenAnswer(call -> {
             clock.set(lease.cutoffNanos() + 1);
             return List.of(check(1), check(2));
