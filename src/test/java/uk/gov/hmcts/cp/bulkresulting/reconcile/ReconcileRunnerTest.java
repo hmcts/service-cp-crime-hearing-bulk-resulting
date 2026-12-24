@@ -431,6 +431,24 @@ class ReconcileRunnerTest {
         assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(1, 0, 0, 0));
     }
 
+    @Test
+    @DisplayName("A row whose batch template gives no line count: left unchanged, not decided, and counted")
+    void a_row_with_no_template_line_count_should_be_left_unchanged_and_counted() {
+        final UnconfirmedRow usual = row(1);
+        final UnconfirmedRow odd = new UnconfirmedRow(BULK, null, UUID.fromString("a0000000-0000-4000-8000-000000000002"),
+                3, "UNCONFIRMED", Step.SHARE_SENT, 1, 2, Set.of(), List.of(), true, null, Park.NONE, null, null,
+                LOCKED_AT, LOCKED_AT, SUBMITTER, LocalDate.parse("2026-12-01"), null, false, true, false, false);
+        when(store.unconfirmed(LOCKED_AT)).thenReturn(List.of(usual, odd));
+        when(reader.readShare(any())).thenReturn(NO_LINES);
+
+        assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+        verify(decider).decide(usual, NO_LINES);
+        verify(decider, never()).decide(eq(odd), any());
+        assertThat(finished(RunOutcome.COMPLETED)).as("the row with no line count carried forward")
+                .isEqualTo(counts(1, 0, 0, 0));
+    }
+
     // ---------------------------------------------------------------- how a run ends
 
     @Test
