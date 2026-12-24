@@ -687,7 +687,7 @@ assertion.
   99.23 % (5919 of 5965), branch 95.80 % (2598 of 2712). No flaky retry was needed. `BulkJourneyIT` still
   runs dispatch `unguarded` (T054 switches it); dispatch `on` is startable with 005's source active, as
   `ReconcileWiringIT` shows.
-- [x] T094 [US1] Pins on T025's move, decided in review, 24 Dec 2026 (`{test}/integration/ExpiredWaitIT.java`,
+- [x] T094 [US1] Pins on T025's move, dev team decision, 24 Dec 2026 (`{test}/integration/ExpiredWaitIT.java`,
   `CompareAndSet`; expected green, as each pins built behaviour; each mutation below reverted). T024's
   case of a stale version, another claim and an unknown row is split into one case each (`3f5eb59`). Added
   (`c820015`), the move started on its own thread while a session of the test's holds a lock: the row
