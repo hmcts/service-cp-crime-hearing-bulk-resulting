@@ -41,7 +41,7 @@ class ReconcileSettingsValidatorTest {
             final ReconcileProperties bound = context.getBean(ReconcileProperties.class);
             assertThat(bound.interval()).hasMinutes(5);
             assertThat(bound.giveUpBudget()).hasMinutes(30);
-            assertThat(bound.lockAtMostFor()).as("the lease, decided in review, 24 Dec 2026")
+            assertThat(bound.lockAtMostFor()).as("the lease, dev team decision, 24 Dec 2026")
                     .isEqualTo(Duration.ofSeconds(255));
             assertThat(bound.readTimeout()).hasSeconds(10);
             assertThat(bound.readsInFlight()).isEqualTo(10);

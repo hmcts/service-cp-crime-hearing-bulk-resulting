@@ -32,7 +32,8 @@ public final class ReconcileSettingsRules {
     }
 
     /**
-     * The rules the settings break, in the order they are checked. The comparisons are made only once
+     * The rules the settings break, in the order they are checked; the read rule is checked last, after
+     * the worst-case run's rule that implies it. The comparisons are made only once
      * every duration is positive and every count at least 1. A sum longer than the longest
      * {@link Duration} breaks the rule it is compared in, naming that rule's setting.
      *
@@ -46,10 +47,6 @@ public final class ReconcileSettingsRules {
                     PREFIX + LOCK_AT_LEAST_FOR + " must be less than lock-at-most-for");
             check(violations, settings.lockAtMostFor().compareTo(settings.interval()) < 0,
                     PREFIX + LOCK_AT_MOST_FOR + " must be less than interval");
-            check(violations, plus(settings.connectTimeout(), settings.readTimeout())
-                            .flatMap(read -> plus(read, settings.runMargin()))
-                            .filter(read -> read.compareTo(settings.lockAtMostFor()) < 0).isPresent(),
-                    PREFIX + LOCK_AT_MOST_FOR + " must exceed connect-timeout + read-timeout + run-margin");
             check(violations, settings.giveUpBudget().compareTo(settings.eventWait()) > 0,
                     PREFIX + "give-up-budget must exceed " + EVENT_WAIT);
             check(violations, plus(settings.interval(), settings.lockAtMostFor())
@@ -62,6 +59,12 @@ public final class ReconcileSettingsRules {
                     PREFIX + LOCK_AT_MOST_FOR + " must be at least run-margin + the worst-case run (start + slot"
                             + " changes + one read round per reads-in-flight of the most give-up checks and 100 overdue"
                             + " rows, each round connect-timeout + read-timeout + 1 s)");
+            // Last: the worst-case rule above implies it, so it is never the only one broken, and the first
+            // violation, the one start-up reports, names the lease that, once met, is not refused again.
+            check(violations, plus(settings.connectTimeout(), settings.readTimeout())
+                            .flatMap(read -> plus(read, settings.runMargin()))
+                            .filter(read -> read.compareTo(settings.lockAtMostFor()) < 0).isPresent(),
+                    PREFIX + LOCK_AT_MOST_FOR + " must exceed connect-timeout + read-timeout + run-margin");
         }
         return List.copyOf(violations);
     }
