@@ -194,8 +194,10 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
      * the row's slot, then the row, and only then reads {@code t = clock_timestamp()}, so a wait on
      * either lock is never counted as claim time. It never runs under a reconcile run's lease or
      * cutoff: it sets no {@code bulkresulting.run_cutoff} and makes no observer call (004 tells its own
-     * hook once this returns true). A bound that ends a statement is the processing deadline running
-     * out: the transaction is rolled back and the move is lost, as on a lost compare-and-set.
+     * hook once this returns true). A statement ended by a lock or statement bound (the processing
+     * deadline running out; {@code statement_timeout} is met first, as it counts from the statement's
+     * start) or by the database ending a deadlock is rolled back and the move is lost, as on a lost
+     * compare-and-set: nothing is written, so 004 ends its run as on any lost write.
      *
      * @param row        the row
      * @param rowVersion the version the worker holds
@@ -214,7 +216,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                 return applied;
             }));
         } catch (final PessimisticLockingFailureException | QueryTimeoutException outOfTime) {
-            LOGGER.info("Move to UNCONFIRMED not made: hearing={}, the processing deadline ended the wait;"
+            LOGGER.info("Move to UNCONFIRMED not made: hearing={}, a lock or statement bound ended the move;"
                     + " the transaction was rolled back", row.hearingId());
             moved = false;
         }
