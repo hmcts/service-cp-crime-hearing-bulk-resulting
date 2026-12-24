@@ -334,7 +334,10 @@ never the process or tool that produced it.
   --tests '*ServiceStartupIT' --tests '*MigrationV5IT' checkstyleMain checkstyleTest pmdMain pmdTest
   -Dtest.noFailFast=true`): 78 tests, 0 failed; Checkstyle and PMD clean.
 - [x] T067j Full builds: green on `1695b33`, the merge of main with #45 after `f2ae047`
-  (`./gradlew build -Dtest.noFailFast=true`): 2,667 tests, 0 failed. BUILDRECORD
+  (`./gradlew build -Dtest.noFailFast=true`): 2,667 tests, 0 failed. Green on `1f32b75`, after T067f to T067i (`./gradlew build jacocoTestReport
+  -Dtest.noFailFast=true`): exit 0 in 6 min 10 s; 2,668 tests, 0 failed, 0 skipped; Checkstyle, PMD
+  (main and test) and the coverage gate passed; JaCoCo report regenerated in the same run: line 5,321
+  of 5,354 (99.38%), branch 2,367 of 2,471 (95.79%).
 
 ## Dependencies and execution order
 
