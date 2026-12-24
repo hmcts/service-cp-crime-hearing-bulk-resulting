@@ -13,6 +13,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.LongSupplier;
@@ -30,9 +31,10 @@ import java.util.function.LongSupplier;
  *   <li>with time left, further give-up checks.</li>
  * </ol>
  *
- * <p>Reads run on a bounded executor of {@code readsInFlight} threads, at most that many at once; the
- * decisions and the changes are made on the run's thread in the store's order, with no read open
- * during a change of the run's own. A read starts only while its connect and read timeouts fit before
+ * <p>Reads run on a bounded executor of {@code readsInFlight} threads ({@code reconcile-read-<n>}), at
+ * most that many at once; the decisions and the changes are made on the run's thread in the store's
+ * order, with no read open during a change of the run's own. No remote call runs inside a fenced change:
+ * a change holds only database statements. A read starts only while its connect and read timeouts fit before
  * the cutoff on the monotonic clock ({@link RunLease#cutoffNanos()}), checked when it is admitted and
  * again on its worker just before the call; a read whose worker finds no time left is not made and its
  * row is carried forward. The run waits on a read only for the time left to the cutoff: once the
@@ -56,6 +58,7 @@ public class ReconcileRunner {
 
     private static final String NO_TIME_LEFT = "NO_TIME_LEFT";
     private static final String STOPPED = "STOPPED";
+    private static final ThreadFactory READ_THREADS = Thread.ofPlatform().name("reconcile-read-", 0).factory();
 
     private final ReconcileStore store;
     private final HearingRecordReader reader;
@@ -112,7 +115,7 @@ public class ReconcileRunner {
     @SuppressWarnings("PMD.CloseResource")
     public RunOutcome run(final RunLease lease) {
         final Tally tally = new Tally();
-        final ExecutorService reads = Executors.newFixedThreadPool(settings.readsInFlight());
+        final ExecutorService reads = Executors.newFixedThreadPool(settings.readsInFlight(), READ_THREADS);
         RunOutcome outcome = RunOutcome.FAILED;
         try {
             final Set<Key> seen = new HashSet<>();
@@ -161,7 +164,7 @@ public class ReconcileRunner {
 
     /** Pass 3. */
     private void unconfirmed(final RunLease lease, final Tally tally, final ExecutorService reads) {
-        final List<UnconfirmedRow> rows = store.unconfirmed(lease.lockedAt());
+        final List<UnconfirmedRow> rows = store.unconfirmed();
         final Deque<Pending> window = new ArrayDeque<>();
         int next = 0;
         try {

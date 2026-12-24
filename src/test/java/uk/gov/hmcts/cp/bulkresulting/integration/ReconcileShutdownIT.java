@@ -40,6 +40,7 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import uk.gov.hmcts.cp.bulkresulting.config.ReconcileConfiguration;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.HearingReadKey;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.HearingRecordReader;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.Park;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReadOutcome;
@@ -77,7 +78,7 @@ class ReconcileShutdownIT {
     private static UnconfirmedRow row(final int number) {
         final Instant then = Instant.parse("2026-12-23T10:00:00Z");
         return new UnconfirmedRow(BULK, null, UUID.fromString("a0000000-0000-4000-8000-%012d".formatted(number)), 3,
-                "UNCONFIRMED", Step.SHARE_SENT, 1, 2, Set.of(), List.of(), true, null, Park.NONE, null, null,
+                Step.SHARE_SENT, 1, 2, Set.of(), List.of(), true, null, Park.NONE, null, null,
                 then, then, SUBMITTER, LocalDate.parse("2026-12-01"), 1, false, true, false, false);
     }
 
@@ -88,7 +89,7 @@ class ReconcileShutdownIT {
         final Fakes fakes = new Fakes();
         FAKES.set(fakes);
         final List<UnconfirmedRow> rows = List.of(row(1), row(2), row(3));
-        when(fakes.store.unconfirmed(any())).thenReturn(rows);
+        when(fakes.store.unconfirmed()).thenReturn(rows);
         when(fakes.decider.decide(any(), any())).thenReturn(new RowDecision.Unchanged());
         // Closed on the closer's thread mid-run; the resource's own close then does nothing.
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
@@ -204,7 +205,7 @@ class ReconcileShutdownIT {
         }
 
         @Override
-        public ReadOutcome readShare(final UnconfirmedRow row) {
+        public ReadOutcome readShare(final HearingReadKey row) {
             fakes.read.add(row.hearingId());
             fakes.reading.countDown();
             try {
@@ -216,7 +217,7 @@ class ReconcileShutdownIT {
         }
 
         @Override
-        public ReadOutcome readDraft(final UnconfirmedRow row) {
+        public ReadOutcome readDraft(final HearingReadKey row) {
             throw new AssertionError("no draft read in this run");
         }
     }

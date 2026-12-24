@@ -28,7 +28,7 @@ class ReconcileDeciderTest {
     @Test
     @DisplayName("A row whose batch template gives no line count is left unchanged, however its day reads")
     void a_row_with_no_template_line_count_should_be_left_unchanged() {
-        final UnconfirmedRow row = new UnconfirmedRow(BULK, null, HEARING, 3, "UNCONFIRMED", Step.SHARE_SENT, 1, 2,
+        final UnconfirmedRow row = new UnconfirmedRow(BULK, null, HEARING, 3, Step.SHARE_SENT, 1, 2,
                 Set.of(OFFENCE), List.of(), true, null, Park.NONE, null, null, THEN, THEN, SUBMITTER,
                 LocalDate.parse("2026-12-01"), null, false, true, true, true);
         final ReadOutcome shared = new ReadOutcome.ShareLines(List.of(new ShareLine(

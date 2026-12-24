@@ -17,7 +17,6 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
  * @param batchRef              the batch's {@code batch_ref}, which replaces the bulkId in logs; or null
  * @param hearingId             the hearing
  * @param rowVersion            {@code row_version}
- * @param status                {@code status} (UNCONFIRMED when read)
  * @param step                  the step the row stopped at
  * @param attempt               the row's attempt
  * @param versionRead           {@code version_read}, or null
@@ -38,13 +37,13 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
  * @param budgetEnded           {@code clock_timestamp() >= F + giveUpBudget}
  * @param deadlinePassed        {@code clock_timestamp() >= D}, {@code D = GREATEST(F + giveUpBudget, L + eventWait)}
  */
-public record UnconfirmedRow(UUID bulkId, UUID batchRef, UUID hearingId, int rowVersion, String status, Step step,
+public record UnconfirmedRow(UUID bulkId, UUID batchRef, UUID hearingId, int rowVersion, Step step,
                              int attempt, Integer versionRead, Set<UUID> targetOffenceIds,
                              List<UUID> confirmedDefendantIds, boolean shareSent, String commandCorrelationId,
                              Park park, String failureDetail, Instant resumedAt, Instant firstUnconfirmedAt,
                              Instant lastUnconfirmedAt, UUID createdBy, LocalDate hearingDate, Integer templateLineCount,
                              boolean ownedAtNextVersion, boolean settleDelayPassed, boolean budgetEnded,
-                             boolean deadlinePassed) {
+                             boolean deadlinePassed) implements HearingReadKey {
 
     /**
      * Copies the collections.
@@ -53,7 +52,6 @@ public record UnconfirmedRow(UUID bulkId, UUID batchRef, UUID hearingId, int row
      * @param batchRef              the batch's reference, or null
      * @param hearingId             the hearing
      * @param rowVersion            the row version
-     * @param status                the status
      * @param step                  the step
      * @param attempt               the attempt
      * @param versionRead           the version read

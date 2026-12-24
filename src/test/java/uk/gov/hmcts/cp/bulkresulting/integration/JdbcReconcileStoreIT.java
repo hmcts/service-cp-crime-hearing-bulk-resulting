@@ -63,7 +63,6 @@ class JdbcReconcileStoreIT {
             [{"caseId": "%s", "defendants": [
               {"defendantId": "%s", "masterDefendantId": null, "offenceIds": ["%s"]},
               {"defendantId": "%s", "offenceIds": ["%s"]}]}]""".formatted(CASE, D1, O1, D2, O2);
-    private static final String STATUS_UNCONFIRMED = "UNCONFIRMED";
     private static final String NOT_SHARED = "NOT_SHARED";
     private static final String UNVERIFIED = "UNVERIFIED";
 
@@ -171,7 +170,7 @@ class JdbcReconcileStoreIT {
                 .param("b", BULK_3).param("h1", UUID.randomUUID()).param("h2", UUID.randomUUID())
                 .param("h3", UUID.randomUUID()).update();
 
-        final List<UnconfirmedRow> rows = store.unconfirmed(databaseNow());
+        final List<UnconfirmedRow> rows = store.unconfirmed();
 
         assertThat(rows.stream().map(UnconfirmedRow::hearingId).toList())
                 .as("expected 8 rows in deadline order")
@@ -204,10 +203,10 @@ class JdbcReconcileStoreIT {
         client.sql("INSERT INTO bulk_draft_owner (hearing_id, hearing_day, version_written, bulk_id) "
                 + "VALUES (:h, :d, 5, :b)").param("h", hearing).param("d", DAY).param("b", BULK_3).update();
 
-        final List<UnconfirmedRow> rows = store.unconfirmed(databaseNow());
+        final List<UnconfirmedRow> rows = store.unconfirmed();
 
         assertThat(rows).as("expected 1 row").hasSize(1);
-        assertThat(rows.getFirst()).isEqualTo(new UnconfirmedRow(BULK_3, BATCH_REF, hearing, 7, STATUS_UNCONFIRMED,
+        assertThat(rows.getFirst()).isEqualTo(new UnconfirmedRow(BULK_3, BATCH_REF, hearing, 7,
                 Step.ATTENDANCE_SENT, 2, 4, Set.of(O1, O2), List.of(D1), false, "synthetic-attendance",
                 Park.CONFLICT_PENDING, "step=attendance;attempt=2", column(hearing, "resumed_at"),
                 column(hearing, "first_unconfirmed_at"), column(hearing, "last_unconfirmed_at"), SUBMITTER, DAY, 2,
@@ -225,7 +224,7 @@ class JdbcReconcileStoreIT {
                         VALUES (:b, :h, 'UNCONFIRMED', NULL, 1, NULL, now(), now(), 1)""")
                 .param("b", BULK_1).param("h", hearing).update();
 
-        final List<UnconfirmedRow> rows = store.unconfirmed(databaseNow());
+        final List<UnconfirmedRow> rows = store.unconfirmed();
 
         assertThat(rows).as("expected 1 row").hasSize(1);
         assertThat(rows.getFirst().step()).as("no step").isNull();
@@ -244,7 +243,7 @@ class JdbcReconcileStoreIT {
                 + "VALUES (:h1, :d, 4, :b1), (:h2, :d, 3, :b1)")
                 .param("h1", otherVersion).param("h2", otherBatch).param("d", DAY).param("b1", BULK_1).update();
 
-        final List<UnconfirmedRow> rows = store.unconfirmed(databaseNow());
+        final List<UnconfirmedRow> rows = store.unconfirmed();
 
         assertThat(rows).as("expected 2 rows").hasSize(2);
         final UnconfirmedRow first = rows.stream().filter(row -> row.hearingId().equals(otherVersion)).findFirst()
@@ -280,7 +279,7 @@ class JdbcReconcileStoreIT {
         final UUID usual = unconfirmed(BULK_1, "now()", "now()");
         final AtomicReference<List<UnconfirmedRow>> rows = new AtomicReference<>();
 
-        final Throwable thrown = catchThrowable(() -> rows.set(store.unconfirmed(databaseNow())));
+        final Throwable thrown = catchThrowable(() -> rows.set(store.unconfirmed()));
 
         assertThat(thrown).as("unconfirmed still reads every row").isNull();
         assertThat(rows.get().stream().map(row -> Arrays.asList(row.hearingId(), row.templateLineCount()))

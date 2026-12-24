@@ -24,7 +24,7 @@ public sealed interface RowDecision permits RowDecision.Unchanged, RowDecision.S
      * @param sharedBy the sharer recorded, or null
      * @param sharedAt the shared time recorded, or null
      */
-    record Settle(String status, UUID sharedBy, Instant sharedAt) implements RowDecision {
+    record Settle(ReconcileStatus status, UUID sharedBy, Instant sharedAt) implements RowDecision {
     }
 
     /** A CONFLICT_PENDING park settled as CONFLICT (FR-013 (c)). */
@@ -36,7 +36,7 @@ public sealed interface RowDecision permits RowDecision.Unchanged, RowDecision.S
      *
      * @param failureCode the failure code written
      */
-    record NotEligible(String failureCode) implements RowDecision {
+    record NotEligible(ReconcileFailureCode failureCode) implements RowDecision {
     }
 
     /**
@@ -58,7 +58,7 @@ public sealed interface RowDecision permits RowDecision.Unchanged, RowDecision.S
      * @param failureCode the failure code written
      * @param check       the give-up check state written, or null for none
      */
-    record GiveUp(String status, String failureCode, GiveUpCheck check) implements RowDecision {
+    record GiveUp(ReconcileStatus status, ReconcileFailureCode failureCode, GiveUpCheck check) implements RowDecision {
     }
 
     /**

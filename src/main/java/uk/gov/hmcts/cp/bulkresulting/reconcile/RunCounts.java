@@ -19,7 +19,8 @@ import java.util.TreeMap;
  * @param verified           checks that verified a give-up
  * @param corrected          checks that corrected a give-up to SUCCESS
  * @param expired            unverified give-ups past their verification period
- * @param carriedForward     work not reached before the run ended
+ * @param carriedForward     of the work loaded (slots, checks and rows read from the store), what was not
+ *                           reached or acted on before the run ended
  * @param slotsFreed         orphaned slots freed
  * @param readsFailed        reads that failed
  * @param readsRefused       reads refused (401 or 403)

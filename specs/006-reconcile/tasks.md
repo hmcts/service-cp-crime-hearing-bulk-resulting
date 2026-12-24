@@ -531,7 +531,7 @@ assertion.
   for the run to see); the class Javadoc says so. Green (`./gradlew test --tests
   '*ReconcileHearingReaderTest' checkstyleMain pmdMain -Dtest.noFailFast=true`): 42 tests, 0 failed;
   Checkstyle and PMD (main) clean.
-- [ ] T082 Refactor (no assertion changes; every existing test green): `HearingRecordReader` takes a small
+- [x] T082 Refactor (no assertion changes; every existing test green): `HearingRecordReader` takes a small
   read key both `UnconfirmedRow` and `GiveUpCheckRow` provide (so T036 need not change the port);
   `RowDecision`'s status and failure code become enums; `UnconfirmedRow.status` is dropped;
   `JdbcReconcileStore.unconfirmed` loses its unused `runStart`; `JdbcRunLock` reads `nanoTime` before the
@@ -540,6 +540,20 @@ assertion.
   `RunFence`'s Javadoc says the timeouts apply per statement and BR001 is checked on an UPDATE of the two
   tables only; `carriedForward` documented as "of the work loaded" (or the later passes' candidates
   loaded first, if simpler).
+  As built: `reconcile.HearingReadKey` (bulkId, batchRef, hearingId, hearingDate, createdBy), implemented
+  by `UnconfirmedRow` and `GiveUpCheckRow`, is what `HearingRecordReader.readShare` and `readDraft` take;
+  `RowDecision.Settle` and `GiveUp` carry a `ReconcileStatus` (SUCCESS, SHARED_ELSEWHERE, NOT_SHARED) and
+  `NotEligible` and `GiveUp` a `ReconcileFailureCode` (NOT_PERMITTED, OUTCOME_NOT_CONFIRMED, UNATTRIBUTED);
+  `UnconfirmedRow.status` is gone (and the column from the query); `ReconcileStore.unconfirmed()` takes
+  nothing; `JdbcRunLock.acquire` reads the monotonic clock before its statement; the read pool's threads
+  are `reconcile-read-<n>`; the Javadocs of `ReconcileRunner`, `RunFence` and `RunCounts.carriedForward`
+  say what the task names (`BR001` is queued by an UPDATE of `bulk_resulting_hearing` or `bulk_inflight`
+  only, as V5's two triggers are `AFTER UPDATE`). plan.md's source tree names the three new types. Tests
+  changed only where the signatures did (the constructors without the status, `unconfirmed()` without an
+  argument, the fake readers taking the key); no assertion changed. Run (`./gradlew test --tests
+  '*Reconcile*' --tests '*RunFenceIT' --tests '*JdbcRunLockIT' --tests '*CandidateBulkRefTest' --tests
+  '*RunCountsTest' --tests '*ServiceStartupIT' --tests '*MigrationV5IT' checkstyleMain checkstyleTest
+  pmdMain pmdTest -Dtest.noFailFast=true`): 212 tests, 0 failed; Checkstyle and PMD (main and test) clean.
 - [ ] T083 Docs: `tasks.md` names no process ("gate round 1" in T010 to T021's records and the open points
   becomes "added after review, 23 Dec 2026"); T018/T019's "expire unverified give-ups past their period"
   clause moves to T035/T036 (not built here); T013b corrected in place (a missing or null `resultLines`

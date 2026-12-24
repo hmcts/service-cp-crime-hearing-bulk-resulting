@@ -31,7 +31,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
 public record GiveUpCheckRow(UUID bulkId, UUID batchRef, UUID hearingId, int rowVersion, Step step, int attempt,
                              Set<UUID> targetOffenceIds, String commandCorrelationId, String failureDetail,
                              Instant givenUpAt, Instant giveUpCheckedAt, UUID createdBy, LocalDate hearingDate,
-                             Integer templateLineCount, boolean periodEnded) {
+                             Integer templateLineCount, boolean periodEnded) implements HearingReadKey {
 
     /**
      * Copies the set.

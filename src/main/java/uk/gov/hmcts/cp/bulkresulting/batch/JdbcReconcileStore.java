@@ -71,9 +71,9 @@ public class JdbcReconcileStore implements ReconcileStore {
     }
 
     @Override
-    public List<UnconfirmedRow> unconfirmed(final Instant runStart) {
+    public List<UnconfirmedRow> unconfirmed() {
         return jdbcClient.sql("""
-                        SELECT h.bulk_id, b.batch_ref, h.hearing_id, h.row_version, h.status, h.step, h.attempt,
+                        SELECT h.bulk_id, b.batch_ref, h.hearing_id, h.row_version, h.step, h.attempt,
                                h.version_read, h.read_targets::text AS read_targets, h.confirmed_defendant_ids,
                                cardinality(h.share_correlation_ids) > 0 AS share_sent, h.command_correlation_id,
                                h.failure_code, h.failure_detail, h.resumed_at, x.f, x.l, b.created_by, b.hearing_date,
@@ -98,7 +98,7 @@ public class JdbcReconcileStore implements ReconcileStore {
                 .param(BUDGET, giveUpBudget.toMillis())
                 .param(WAIT, eventWait.toMillis())
                 .query((rs, rowNum) -> new UnconfirmedRow(uuid(rs, "bulk_id"), uuid(rs, "batch_ref"),
-                        uuid(rs, "hearing_id"), rs.getInt("row_version"), rs.getString("status"), step(rs),
+                        uuid(rs, "hearing_id"), rs.getInt("row_version"), step(rs),
                         rs.getInt("attempt"), rs.getObject("version_read", Integer.class), targets(rs),
                         uuids(rs.getArray("confirmed_defendant_ids")), rs.getBoolean("share_sent"),
                         rs.getString("command_correlation_id"), park(rs.getString("failure_code")),

@@ -33,6 +33,11 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
  *       ({@code BR001}).</li>
  * </ol>
  *
+ * <p>The three timeouts apply to each statement of the change (and to each idle wait between its
+ * statements), not to the transaction as a whole; the cutoff itself is enforced at commit by V5's
+ * check, which is queued only by an UPDATE of {@code bulk_resulting_hearing} or {@code bulk_inflight}, so
+ * {@code BR001} guards those two tables' updates only.</p>
+ *
  * <p>{@code BR001}, a timeout ({@code 55P03}, {@code 57014}, {@code 25P03}) and no matching lease row
  * are {@link Fenced.CutOff}; a deadlock ({@code 40P01}) or serialisation failure ({@code 40001}) is
  * retried in a new fenced transaction up to three times while the monotonic clock shows time left

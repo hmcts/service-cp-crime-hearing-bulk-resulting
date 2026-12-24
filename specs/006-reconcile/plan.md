@@ -481,6 +481,8 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 │   ├── RunCounts, RunOutcome      what a run did and how it ended
 │   ├── RunLease, ReadOutcome (sealed: ShareLines(List<ShareLine>), DraftAnswer(HearingDraft), Failed, Refused)
 │   ├── UnconfirmedRow, GiveUpCheckRow   candidate snapshots (row version, step, times, batch submitter, date)
+│   ├── HearingReadKey             what a read needs of a row; both snapshots provide it
+│   ├── RowDecision, ReconcileStatus, ReconcileFailureCode   a row's decision and the values it writes
 │   ├── ReconcileStore, HearingRecordReader, RunLock, ReconcileObserver   ports
 │   └── NoOpReconcileObserver      default for ReconcileObserver, bound by config.ReconcileDefaultsAutoConfiguration
 ├── batch/

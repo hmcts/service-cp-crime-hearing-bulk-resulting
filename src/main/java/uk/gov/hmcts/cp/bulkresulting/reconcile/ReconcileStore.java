@@ -12,12 +12,11 @@ public interface ReconcileStore {
 
     /**
      * Every UNCONFIRMED row, ordered by its give-up deadline {@code D} computed on the database clock,
-     * then {@code bulk_id}, then {@code hearing_id}.
+     * then {@code bulk_id}, then {@code hearing_id}. Every time flag is the query's own database clock.
      *
-     * @param runStart the run's start (the lease's {@code locked_at})
      * @return the rows
      */
-    List<UnconfirmedRow> unconfirmed(Instant runStart);
+    List<UnconfirmedRow> unconfirmed();
 
     /**
      * Unverified NOT_SHARED give-ups last checked before the run started, least recently checked first.

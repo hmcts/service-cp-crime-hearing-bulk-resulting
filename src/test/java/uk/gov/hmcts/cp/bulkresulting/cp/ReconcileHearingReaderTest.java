@@ -98,7 +98,7 @@ class ReconcileHearingReaderTest {
 
     private static UnconfirmedRow row(final UUID batchRef) {
         final Instant then = Instant.parse("2026-11-27T10:00:00Z");
-        return new UnconfirmedRow(BULK, batchRef, HEARING, 4, "UNCONFIRMED", Step.SHARE_SENT, 1, 2, Set.of(O1, O2),
+        return new UnconfirmedRow(BULK, batchRef, HEARING, 4, Step.SHARE_SENT, 1, 2, Set.of(O1, O2),
                 List.of(), true, "synthetic-share", Park.NONE, null, null, then, then, SUBMITTER, DAY, 1, false,
                 true, false, false);
     }

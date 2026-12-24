@@ -13,9 +13,9 @@ import org.slf4j.MDC;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.QueryResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareLine;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.HearingReadKey;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.HearingRecordReader;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReadOutcome;
-import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
 
 /**
  * Reconcile's reads of hearing's record, as the batch's submitter (006 contracts/consumed-apis.md;
@@ -53,14 +53,14 @@ public class ReconcileHearingReader implements HearingRecordReader {
     }
 
     @Override
-    public ReadOutcome readShare(final UnconfirmedRow row) {
-        return read(row, SHARE, () -> client.shareResult(row.hearingId(), row.hearingDate(), row.createdBy()),
+    public ReadOutcome readShare(final HearingReadKey key) {
+        return read(key, SHARE, () -> client.shareResult(key.hearingId(), key.hearingDate(), key.createdBy()),
                 ReconcileHearingReader::shareLines);
     }
 
     @Override
-    public ReadOutcome readDraft(final UnconfirmedRow row) {
-        return read(row, DRAFT, () -> client.draft(row.hearingId(), row.hearingDate(), row.createdBy()),
+    public ReadOutcome readDraft(final HearingReadKey key) {
+        return read(key, DRAFT, () -> client.draft(key.hearingId(), key.hearingDate(), key.createdBy()),
                 ReadOutcome.DraftAnswer::new);
     }
 
@@ -70,7 +70,7 @@ public class ReconcileHearingReader implements HearingRecordReader {
 
     // Every variant is named so a new one fails to compile; Unreadable carries nothing to use.
     @SuppressWarnings("PMD.UnusedLocalVariable")
-    private <T> ReadOutcome read(final UnconfirmedRow row, final String operation,
+    private <T> ReadOutcome read(final HearingReadKey key, final String operation,
                                  final Supplier<QueryResult<T>> query,
                                  final Function<T, ReadOutcome> onAnswer) {
         final long started = System.nanoTime();
@@ -91,26 +91,26 @@ public class ReconcileHearingReader implements HearingRecordReader {
         };
         // A read interrupted as the run ends is no failure of hearing's: no line, as 005's applier when stopping.
         if (failure != null && !Thread.currentThread().isInterrupted()) {
-            logFailure(row, operation, failure, elapsedMs);
+            logFailure(key, operation, failure, elapsedMs);
         }
         pauseAt(PausePoint.AFTER_READ);
         return outcome;
     }
 
-    private static void logFailure(final UnconfirmedRow row, final String operation, final String failure,
+    private static void logFailure(final HearingReadKey key, final String operation, final String failure,
                                    final long elapsedMs) {
         final Map<String, String> fields = new LinkedHashMap<>();
-        if (row.batchRef() == null) {
-            fields.put("bulkId", row.bulkId().toString());
+        if (key.batchRef() == null) {
+            fields.put("bulkId", key.bulkId().toString());
         } else {
-            fields.put("batchRef", row.batchRef().toString());
+            fields.put("batchRef", key.batchRef().toString());
         }
-        fields.put("hearingId", row.hearingId().toString());
+        fields.put("hearingId", key.hearingId().toString());
         fields.put("operation", operation);
         fields.put("failure", failure);
         fields.put("elapsedMs", Long.toString(elapsedMs));
         final Map<String, String> before = new LinkedHashMap<>();
-        fields.keySet().forEach(key -> before.put(key, MDC.get(key)));
+        fields.keySet().forEach(name -> before.put(name, MDC.get(name)));
         try {
             fields.forEach(MDC::put);
             LOGGER.warn("hearing read failed: operation={}, failure={}, elapsedMs={}", operation,
