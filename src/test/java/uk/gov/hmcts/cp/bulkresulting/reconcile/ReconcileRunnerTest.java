@@ -196,6 +196,14 @@ class ReconcileRunnerTest {
         }
     }
 
+    /** Returns once the run's thread is waiting on a read (or after 5 s), so a read's end meets the wait. */
+    private static void awaitWaiting(final Thread runThread) {
+        final long until = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        while (runThread.getState() != Thread.State.TIMED_WAITING && System.nanoTime() - until < 0) {
+            Thread.onSpinWait();
+        }
+    }
+
     /** A read that never answers until the run's executor interrupts it. */
     private static ReadOutcome unanswered() {
         try {
@@ -649,6 +657,44 @@ class ReconcileRunnerTest {
         assertThat(interrupted).as("the interrupt kept").isTrue();
         verify(decider, never()).decide(any(), any());
         assertThat(finished(RunOutcome.CUT_OFF)).as("both open reads carried forward").isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A read that throws after the cutoff passed: CUT_OFF, not FAILED; nothing thrown")
+    void a_read_throwing_after_the_cutoff_should_end_the_run_cut_off() {
+        when(store.unconfirmed()).thenReturn(rows(1));
+        final Thread runThread = Thread.currentThread();
+        final CountingReader counting = new CountingReader(row -> {
+            awaitWaiting(runThread);
+            clock.set(lease.cutoffNanos() + 1);
+            return thrown(new IllegalStateException("synthetic"));
+        });
+
+        final Throwable failure = catchThrowable(() -> runner(counting, 1).run(lease));
+
+        assertThat(failure).as("nothing thrown: the read ended after the cutoff").isNull();
+        verify(decider, never()).decide(any(), any());
+        assertThat(finished(RunOutcome.CUT_OFF)).as("the read's row carried forward").isEqualTo(counts(1, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A read that throws after the run was stopped: CUT_OFF, not FAILED; nothing thrown")
+    void a_read_throwing_after_the_stop_should_end_the_run_cut_off() {
+        when(store.unconfirmed()).thenReturn(rows(1));
+        final Thread runThread = Thread.currentThread();
+        final AtomicReference<ReconcileRunner> runner = new AtomicReference<>();
+        final CountingReader counting = new CountingReader(row -> {
+            awaitWaiting(runThread);
+            runner.get().stop();
+            return thrown(new IllegalStateException("synthetic"));
+        });
+        runner.set(runner(counting, 1));
+
+        final Throwable failure = catchThrowable(() -> runner.get().run(lease));
+
+        assertThat(failure).as("nothing thrown: the read ended after the stop").isNull();
+        verify(decider, never()).decide(any(), any());
+        assertThat(finished(RunOutcome.CUT_OFF)).as("the read's row carried forward").isEqualTo(counts(1, 0, 0, 0));
     }
 
     @Test

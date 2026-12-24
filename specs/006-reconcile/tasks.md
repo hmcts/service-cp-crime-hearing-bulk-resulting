@@ -732,6 +732,12 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   (main and test) clean.
 - [ ] T092d Red then green: a read that throws after the cutoff, or after `stop()`, is checked against the
   cutoff and `stopping` before the `ExecutionException` branch, and ends CUT_OFF, not FAILED.
+  As built: two `ReconcileRunnerTest` cases, a read that throws an `IllegalStateException` once the run's
+  thread is waiting on it, having first moved the clock past the cutoff, or having first stopped the
+  runner: nothing thrown, no decision, `runFinished(CUT_OFF)` with the row carried forward. Red (`./gradlew
+  test --tests '*ReconcileRunnerTest' -Dtest.noFailFast=true`): 34 tests, 2 failed, both
+  `AssertionFailedError` "[nothing thrown: the read ended after the cutoff] expected: null but was:
+  java.lang.IllegalStateException: synthetic" and the same after the stop.
 - [ ] T092e Red then green: `act()` checks the cutoff before counting `readsFailed` or `readsRefused`, so a late
   read is counted only as carried forward.
 - [ ] T092f Red then green, or Docs: a run whose worker found no time, or whose store query returned after the
