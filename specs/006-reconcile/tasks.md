@@ -374,11 +374,30 @@ assertion.
   failed rollback overrode) first, and the first `SQLException` of the thrown failure's cause chain only
   when that gives none. Green (`./gradlew test --tests '*RunFenceIT' checkstyleMain pmdMain
   -Dtest.noFailFast=true`): 16 tests, 0 failed; Checkstyle and PMD (main) clean.
-- [ ] T073 Red: `{test}/integration/RunFenceIT.java`: a fenced change called inside an open outer
+- [x] T073 Red: `{test}/integration/RunFenceIT.java`: a fenced change called inside an open outer
   transaction does not join it: `Done` means committed (a reader outside sees the write at once) and the
   cutoff is checked at its own commit.
-- [ ] T074 Green: `ReconcileConfiguration` builds the fence's `TransactionTemplate` with
+  As built: seam `ReconcileConfiguration.fenceTransactions(PlatformTransactionManager)` (public, static:
+  the template the fence bean is built with, so the suite runs the fence as the service builds it),
+  returning a plain `TransactionTemplate`; two cases, each inside an outer transaction on the same
+  manager that is rolled back: `a_change_inside_an_outer_transaction_should_commit_on_its_own` (`Done`,
+  the write read at once on a connection of its own, and still there after the outer rollback) and
+  `a_change_inside_an_outer_transaction_should_meet_the_cutoff_at_its_own_commit` (paused past the
+  cutoff before commit: `CutOff(COMMIT_REFUSED)`, the outer transaction untouched, nothing landed). Red
+  (`./gradlew test --tests '*RunFenceIT' -Dtest.noFailFast=true`): 18 tests, 2 failed, both assertion
+  failures: "[the write, seen from outside while the outer transaction is open] expected: "fenced" but
+  was: null" and "[expected CutOff] expected: CutOff[reason=COMMIT_REFUSED] but was: Done[value=1]"
+  (`99b838f`; the second case's first red run threw the outer rollback's `TransactionSystemException`,
+  so that commit catches it and asserts it after the result).
+- [x] T074 Green: `ReconcileConfiguration` builds the fence's `TransactionTemplate` with
   `PROPAGATION_REQUIRES_NEW`.
+  As built: `fenceTransactions` sets `PROPAGATION_REQUIRES_NEW`. The cutoff-at-commit case first came
+  back `CutOff(TIMED_OUT)`: its pause past a 1 s cutoff outlasted the change's own idle timeout, so it
+  now takes the scaled timings T079 gives the `BR001` case (lease 6 s, margin 2 s, `pg_sleep(2)` before
+  the write, pause to the cutoff plus 800 ms); without `REQUIRES_NEW` it still fails as recorded above
+  (checked by removing the line, reverted). Green (`./gradlew test --tests '*RunFenceIT' --tests
+  '*ServiceStartupIT' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 29
+  tests, 0 failed (18 + 11); Checkstyle and PMD (main and test) clean.
 - [ ] T075 Red: `{test}/scheduling/ReconcileSchedulerTest.java` and `{test}/integration/ReconcileShutdownIT.java`
   (or a case in an existing Spring IT): reconcile fires on its own one-thread scheduler (not the pipeline
   poller's), which stops with the context; closing the context mid-run stops the runner between rows

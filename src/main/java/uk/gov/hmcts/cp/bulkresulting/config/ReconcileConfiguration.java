@@ -6,6 +6,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcReconcileStore;
 import uk.gov.hmcts.cp.bulkresulting.batch.RunFence;
@@ -78,13 +79,17 @@ public class ReconcileConfiguration {
     }
 
     /**
-     * The transactions each fenced change runs in.
+     * The transactions each fenced change runs in: always a new one ({@code PROPAGATION_REQUIRES_NEW}),
+     * so a change never joins a transaction its caller has open; {@code Done} means committed, and the
+     * cutoff is checked at the change's own commit.
      *
      * @param transactionManager the transaction manager
      * @return the template
      */
     public static TransactionTemplate fenceTransactions(final PlatformTransactionManager transactionManager) {
-        return new TransactionTemplate(transactionManager);
+        final TransactionTemplate transactions = new TransactionTemplate(transactionManager);
+        transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return transactions;
     }
 
     /**

@@ -529,14 +529,18 @@ class RunFenceIT {
     @Test
     @DisplayName("Inside an open outer transaction the cutoff is checked at the change's own commit (BR001)")
     void a_change_inside_an_outer_transaction_should_meet_the_cutoff_at_its_own_commit() {
-        final RunLease lease = lease(Duration.ofMillis(1_500), Duration.ofMillis(500));
+        final RunLease lease = lease(Duration.ofSeconds(6), Duration.ofSeconds(2));
         final PlatformTransactionManager manager = new DataSourceTransactionManager(dataSource);
-        final RunFence fence = new PausingFence(lease.cutoffNanos() + Duration.ofMillis(200).toNanos(),
+        final RunFence fence = new PausingFence(lease.cutoffNanos() + Duration.ofMillis(800).toNanos(),
                 ReconcileConfiguration.fenceTransactions(manager));
         final AtomicReference<Fenced<Integer>> result = new AtomicReference<>();
 
+        // Half the time left spent in a statement, so the pause past the cutoff stays inside the idle timeout.
         final Throwable outerFailure = catchThrowable(() -> new TransactionTemplate(manager).executeWithoutResult(outer -> {
-            result.set(fenced(fence, lease, jdbc -> mark(jdbc, FIRST, FENCED_VALUE)));
+            result.set(fenced(fence, lease, jdbc -> {
+                jdbc.sql("SELECT pg_sleep(2)").query().listOfRows();
+                return mark(jdbc, FIRST, FENCED_VALUE);
+            }));
             outer.setRollbackOnly();
         }));
 
