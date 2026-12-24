@@ -9,6 +9,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -27,6 +28,8 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpCheckRow;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.Park;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileStore;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RowDecision;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunCutOffException;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunFailedException;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.TakenSlot;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
@@ -67,6 +70,11 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     private static final int ONE_SLOT = 1;
     private static final String BUDGET = "budgetMillis";
     private static final String WAIT = "waitMillis";
+    /** A settling write's compare-and-set: the row as read, still UNCONFIRMED; each decision adds its guard. */
+    private static final String SETTLE_WHERE = """
+             FROM t
+            WHERE h.bulk_id = :bulkId AND h.hearing_id = :hearingId AND h.row_version = :version
+              AND h.status = 'UNCONFIRMED'""";
     private static final String NOT_SHARED_UNVERIFIED = """
             h.status = 'NOT_SHARED' AND h.give_up_check = 'UNVERIFIED'""";
 
@@ -194,9 +202,86 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
         return false;
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>One fenced change, in 004's lock order after the fence's lease row: the batch {@code FOR UPDATE},
+     * then any slot held for the row (an UNCONFIRMED row records none), then the row's compare-and-set on
+     * {@code row_version} and {@code status = 'UNCONFIRMED'}, with {@code t = clock_timestamp()} read once:
+     * CONFLICT also re-checks the CONFLICT_PENDING park and the settle delay ({@code t >= L + eventWait}),
+     * NOT_ELIGIBLE that the row is not parked ALL_TARGETS_SHARED_PENDING. SUCCESS and SHARED_ELSEWHERE
+     * clear the failure and record the sharer and shared time given; CONFLICT clears the code and keeps
+     * 005's detail; NOT_ELIGIBLE records NOT_PERMITTED. Every write sets {@code updated_at = now()} and
+     * {@code row_version + 1}; then the slot is freed and the batch rolled up (004 FR-014) in the same
+     * transaction. A lost compare-and-set writes nothing.</p>
+     */
     @Override
     public boolean settle(final RunLease lease, final UnconfirmedRow row, final RowDecision decision) {
-        return false;
+        final Write write = write(decision);
+        return switch (fence.run(lease, client -> settled(client, row, write))) {
+            case Fenced.Done<Boolean> done -> done.value();
+            case Fenced.CutOff<Boolean> cutOff -> throw new RunCutOffException(cutOff.reason().name());
+            case Fenced.Failed<Boolean> failed -> throw new RunFailedException(failed.sqlState());
+        };
+    }
+
+    /** The statement's SET clause, its extra guard and its values for one settling decision. */
+    // A pattern switch names each variant; CONFLICT carries nothing the write uses.
+    @SuppressWarnings("PMD.UnusedLocalVariable")
+    private Write write(final RowDecision decision) {
+        final Map<String, Object> values = new HashMap<>();
+        return switch (decision) {
+            case RowDecision.Settle settle -> {
+                values.put("status", settle.status().name());
+                values.put("sharedBy", settle.sharedBy());
+                values.put("sharedAt", settle.sharedAt() == null ? null
+                        : OffsetDateTime.ofInstant(settle.sharedAt(), ZoneOffset.UTC));
+                yield new Write("""
+                        status = :status, failure_code = NULL, failure_detail = NULL,
+                        shared_by = CAST(:sharedBy AS uuid), shared_at = CAST(:sharedAt AS timestamptz)""",
+                        "", values);
+            }
+            case RowDecision.Conflict conflict -> {
+                values.put(WAIT, eventWait.toMillis());
+                yield new Write("status = 'CONFLICT', failure_code = NULL", """
+
+                           AND h.failure_code = 'CONFLICT_PENDING'
+                           AND t.t >= COALESCE(h.last_unconfirmed_at, h.updated_at)
+                                      + :waitMillis * interval '1 millisecond'""", values);
+            }
+            case RowDecision.NotEligible notEligible -> {
+                values.put("code", notEligible.failureCode().name());
+                yield new Write("status = 'NOT_ELIGIBLE', failure_code = :code", """
+
+                           AND h.failure_code IS DISTINCT FROM 'ALL_TARGETS_SHARED_PENDING'""", values);
+            }
+            default -> throw new IllegalArgumentException("Not a settling decision: "
+                    + decision.getClass().getSimpleName());
+        };
+    }
+
+    /** The change inside the fence: locks, the compare-and-set, then the slot and the roll-up; false when lost. */
+    private boolean settled(final JdbcClient client, final UnconfirmedRow row, final Write write) {
+        final UUID bulkId = row.bulkId();
+        final UUID hearingId = row.hearingId();
+        BatchLocks.lockBatch(client, bulkId);
+        final boolean heldSlot = BatchLocks.lockSlot(client, bulkId, hearingId);
+        JdbcClient.StatementSpec update = client.sql("WITH t AS MATERIALIZED (SELECT clock_timestamp() AS t)"
+                        + " UPDATE bulk_resulting_hearing h SET " + write.set()
+                        + ", updated_at = now(), row_version = h.row_version + 1" + SETTLE_WHERE + write.guard())
+                .param(BULK_ID, bulkId).param(HEARING_ID, hearingId).param("version", row.rowVersion());
+        for (final Map.Entry<String, Object> value : write.values().entrySet()) {
+            update = update.param(value.getKey(), value.getValue());
+        }
+        final boolean applied = update.update() == 1;
+        if (applied) {
+            BatchRollup.freeSlotAndRollUp(client, bulkId, hearingId, heldSlot, BatchRollup.UNBOUNDED, pipelineObserver);
+        }
+        return applied;
+    }
+
+    /** One settling write: its SET clause, its guard beyond the version and status, and its values. */
+    private record Write(String set, String guard, Map<String, Object> values) {
     }
 
     /**

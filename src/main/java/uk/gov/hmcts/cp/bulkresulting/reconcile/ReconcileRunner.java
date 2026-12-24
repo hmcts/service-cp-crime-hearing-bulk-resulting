@@ -3,6 +3,7 @@ package uk.gov.hmcts.cp.bulkresulting.reconcile;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -56,8 +57,11 @@ import org.slf4j.LoggerFactory;
  * first half, expiring the unverified give-ups past their verification period before any read (plan.md,
  * One run step 2), lands with US3 (T035, T036 here; T038 in the store); until then no
  * {@link GiveUpCheckRow#periodEnded()} is read and no give-up is expired. The give-up checks of passes 2
- * and 4 are read from the store and carried forward until their reads land (T036); a decision other than
- * {@link RowDecision.Unchanged} is carried forward until its story's change lands.</p>
+ * and 4 are read from the store and carried forward until their reads land (T036). Pass 3 writes each
+ * settling decision ({@link RowDecision.Settle}, {@link RowDecision.Conflict}, {@link RowDecision.NotEligible};
+ * T032) through {@link ReconcileStore#settle}, counted by the status written, or carried forward when its
+ * compare-and-set is lost to another writer; any other decision but {@link RowDecision.Unchanged} is carried
+ * forward until its story's change lands.</p>
  */
 public class ReconcileRunner {
 
@@ -220,9 +224,40 @@ public class ReconcileRunner {
             LOGGER.error("Reconcile row left unchanged: the stored batch template is not a JSON array: batch={}, "
                     + "column=bulk_resulting.template", row.bulkRef().logRef());
             tally.carriedForward++;
-        } else if (!(decider.decide(row, outcome) instanceof RowDecision.Unchanged)) {
+        } else {
+            final RowDecision decision = decider.decide(row, outcome);
+            final String settled = settledStatus(decision);
+            if (settled != null) {
+                settle(lease, tally, row, decision, settled);
+            } else if (!(decision instanceof RowDecision.Unchanged)) {
+                tally.carriedForward++;
+            }
+        }
+    }
+
+    /** Writes a settling decision: counted by the status written, or carried forward when another writer won. */
+    private void settle(final RunLease lease, final Tally tally, final UnconfirmedRow row, final RowDecision decision,
+                        final String status) {
+        if (store.settle(lease, row, decision)) {
+            tally.settled.merge(status, 1, Integer::sum);
+        } else {
             tally.carriedForward++;
         }
+    }
+
+    /** The status a settling decision writes, or null for a decision that settles nothing. */
+    private static String settledStatus(final RowDecision decision) {
+        final String status;
+        if (decision instanceof RowDecision.Settle settle) {
+            status = settle.status().name();
+        } else if (decision instanceof RowDecision.Conflict) {
+            status = "CONFLICT";
+        } else if (decision instanceof RowDecision.NotEligible) {
+            status = "NOT_ELIGIBLE";
+        } else {
+            status = null;
+        }
+        return status;
     }
 
     /** Pass 4: with time left, further checks not already met in this run, carried forward until their reads land. */
@@ -275,13 +310,14 @@ public class ReconcileRunner {
     /** The run's counts as they grow, on the run's thread only. */
     private static final class Tally {
 
+        private final Map<String, Integer> settled = new HashMap<>();
         private int carriedForward;
         private int slotsFreed;
         private int readsFailed;
         private int readsRefused;
 
         private RunCounts counts() {
-            return new RunCounts(Map.of(), 0, 0, 0, 0, 0, 0, 0, 0, carriedForward, slotsFreed, readsFailed,
+            return new RunCounts(settled, 0, 0, 0, 0, 0, 0, 0, 0, carriedForward, slotsFreed, readsFailed,
                     readsRefused);
         }
     }

@@ -567,4 +567,21 @@ class ReconcileSettleIT {
                 .containsEntry(SHARED_BY, SUBMITTER);
         assertThat(WIREMOCK.getAllServeEvents()).as("only the UNCONFIRMED row read").hasSize(1);
     }
+
+    @Test
+    @DisplayName("FR-015: the write re-checks the status itself, so a row made final with its version kept is not "
+            + "changed")
+    void a_row_made_final_with_its_version_kept_should_not_be_changed() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+        share(hearing, resultLines(clerks(O1), clerks(O2)));
+        BETWEEN_READ_AND_WRITE.set(() -> client.sql("""
+                        UPDATE bulk_resulting_hearing SET status = 'NOT_SHARED' WHERE hearing_id = :h""")
+                .param("h", hearing).update());
+
+        run();
+
+        assertThat(row(hearing)).containsEntry(STATUS, "NOT_SHARED").containsEntry(ROW_VERSION, 3)
+                .containsEntry(SHARED_BY, null);
+    }
 }
