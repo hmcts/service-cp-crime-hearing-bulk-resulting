@@ -375,6 +375,8 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                     .param(PERIOD, verificationPeriod.toMillis())
                     .update() == 1;
             if (applied) {
+                // The check state is written by a NOT_SHARED give-up only, and that give-up's one code is
+                // OUTCOME_NOT_CONFIRMED (the compare-and-set holds the row NOT_SHARED and unverified).
                 observer.giveUpExpired(new ExpiryEvent(row.bulkRef(), row.hearingId(), row.step(), row.attempt(),
                         sentCommand(row.step(), row.commandCorrelationId()),
                         ReconcileFailureCode.OUTCOME_NOT_CONFIRMED.name(), park));
