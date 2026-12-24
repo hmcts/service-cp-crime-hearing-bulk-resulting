@@ -24,6 +24,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -340,6 +342,32 @@ class ReconcileHearingReaderTest {
                 final String all = event.getFormattedMessage() + event.getMDCPropertyMap();
                 assertThat(all).doesNotContain(BODY_MARKER, SUBMITTER.toString(), SHARER.toString());
             });
+        }
+
+        @Test
+        @DisplayName("A read interrupted as the run ends writes no line; a real failure still writes one")
+        void a_read_interrupted_at_run_end_should_write_no_line() {
+            WIREMOCK.stubFor(get(urlPathEqualTo(SHARE_PATH)).willReturn(okJson("{\"resultLines\": []}")
+                    .withFixedDelay(2_000)));
+            final AtomicReference<ReadOutcome> interrupted = new AtomicReference<>();
+            final AtomicBoolean stillInterrupted = new AtomicBoolean();
+
+            final List<ILoggingEvent> quiet = readFailedLines(() -> {
+                Thread.currentThread().interrupt();
+                try {
+                    interrupted.set(reader.readShare(row(null)));
+                } finally {
+                    stillInterrupted.set(Thread.interrupted());
+                }
+            });
+            WIREMOCK.resetAll();
+            status(SHARE_PATH, 503);
+            final List<ILoggingEvent> real = readFailedLines(() -> reader.readShare(row(null)));
+
+            assertThat(interrupted.get()).as("the interrupted read").isInstanceOf(ReadOutcome.Failed.class);
+            assertThat(stillInterrupted).as("the interrupt kept").isTrue();
+            assertThat(quiet).as("no 006 line for a read interrupted at run end").isEmpty();
+            assertThat(real).as("one 006 line for a real failure").hasSize(1);
         }
 
         @Test
