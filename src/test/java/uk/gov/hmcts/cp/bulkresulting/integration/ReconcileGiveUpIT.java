@@ -8,6 +8,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -62,6 +63,8 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileSettings;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileStatus;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RowDecision;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunCounts;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunCutOffException;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunFailedException;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunOutcome;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
@@ -865,6 +868,126 @@ class ReconcileGiveUpIT {
         assertThat(row.get(ROW_VERSION)).isEqualTo(5);
         assertThat(CORRECTED).isEmpty();
         assertThat(EXPIRED).isEmpty();
+    }
+
+    // ---------------------------------------------------------------- the store's writes ended by the fence
+
+    /** Refuses every update of the table, with SQLSTATE P0001, while the writes run. */
+    private static void refusingUpdatesOf(final String table, final Runnable writes) {
+        client.sql("""
+                CREATE FUNCTION refuse_update() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    RAISE EXCEPTION 'synthetic refusal' USING ERRCODE = 'P0001';
+                END $$""").update();
+        client.sql("CREATE TRIGGER refuse_update BEFORE UPDATE ON " + table
+                + " FOR EACH ROW EXECUTE FUNCTION refuse_update()").update();
+        try {
+            writes.run();
+        } finally {
+            client.sql("DROP TRIGGER refuse_update ON " + table).update();
+            client.sql("DROP FUNCTION refuse_update()").update();
+        }
+    }
+
+    /** Asserts the seeded give-up as it was: NOT_SHARED, unverified, version 5, not updated, its check time kept. */
+    private static void assertGiveUpUnchanged(final UUID hearing, final Instant checkedAt) {
+        final Map<String, Object> row = row(hearing);
+        assertThat(row.get(STATUS)).as("still NOT_SHARED").isEqualTo(NOT_SHARED);
+        assertThat(row.get(GIVE_UP_CHECK)).as("still unverified").isEqualTo(UNVERIFIED);
+        assertThat(row.get(ROW_VERSION)).as("row version kept").isEqualTo(5);
+        assertThat(row.get(UPDATED)).as("updated_at kept").isEqualTo(false);
+        assertThat(instant(hearing, CHECKED_AT)).as("check time kept").isEqualTo(checkedAt);
+    }
+
+    /** Asserts that nothing of a write the fence ended was told or logged, and the batch was not rolled up. */
+    private static void assertNothingToldOrLogged(final List<ILoggingEvent> events) {
+        assertThat(GIVEN_UP).as("no give-up hook call").isEmpty();
+        assertThat(CORRECTED).as("no correction hook call").isEmpty();
+        assertThat(EXPIRED).as("no expiry hook call").isEmpty();
+        assertThat(events).as("no give-up, correction or expiry line").noneMatch(event ->
+                List.of(GIVEN_UP_LINE, CORRECTED_LINE, EXPIRED_LINE).contains(event.getFormattedMessage()));
+        assertThat(batchRow(BULK)).as("batch not rolled up").containsEntry(STATUS, "IN_PROGRESS")
+                .containsEntry("done_count", 0).containsEntry("failed_count", 0);
+    }
+
+    @Test
+    @DisplayName("A give-up, check, correction or expiry with its lease taken over before the change: cut off "
+            + "(LEASE_LOST), nothing written, told or logged")
+    void writes_with_their_lease_lost_should_be_cut_off_and_write_nothing() {
+        batch(BULK);
+        final UUID overdue = overdue(BULK, null);
+        final UUID givenUp = givenUp(BULK, null, "interval '25 hours'", "interval '1 hour'");
+        final Instant checkedAt = instant(givenUp, CHECKED_AT);
+        final Rig rig = rig();
+        final UnconfirmedRow unconfirmed = rig.store().unconfirmed().getFirst();
+        final GiveUpCheckRow check = rig.store().expiredGiveUps().getFirst();
+        final String cutOff = "Reconcile change cut off: LEASE_LOST";
+        final List<ILoggingEvent> events;
+        final RunLease lease = rig.lock().acquire().orElseThrow();
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+            client.sql("UPDATE bulk_job_lock SET locked_by = 'another-instance'").update();
+            assertThatThrownBy(() -> rig.store().giveUp(lease, unconfirmed, new RowDecision.GiveUp(
+                    ReconcileStatus.NOT_SHARED, ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, GiveUpCheck.VERIFIED),
+                    new Recording())).as("give-up").isExactlyInstanceOf(RunCutOffException.class).hasMessage(cutOff);
+            assertThatThrownBy(() -> rig.store().recordCheck(lease, check, new RowDecision.CheckOutcome(
+                    GiveUpCheck.VERIFIED, null, null), new Recording())).as("check")
+                    .isExactlyInstanceOf(RunCutOffException.class).hasMessage(cutOff);
+            assertThatThrownBy(() -> rig.store().correct(lease, check, new RowDecision.CheckOutcome(
+                    GiveUpCheck.CORRECTED, SUBMITTER, DAY_START), new Recording())).as("correction")
+                    .isExactlyInstanceOf(RunCutOffException.class).hasMessage(cutOff);
+            assertThatThrownBy(() -> rig.store().expire(lease, check, new Recording())).as("expiry")
+                    .isExactlyInstanceOf(RunCutOffException.class).hasMessage(cutOff);
+            events = capture.quietEvents();
+        } finally {
+            client.sql("DELETE FROM bulk_job_lock").update();
+        }
+
+        assertUnchanged(overdue, null);
+        assertGiveUpUnchanged(givenUp, checkedAt);
+        assertNothingToldOrLogged(events);
+    }
+
+    @Test
+    @DisplayName("A give-up or correction whose roll-up the database refuses, and a check or expiry whose change it "
+            + "refuses: failed with that SQLSTATE, nothing written, told or logged")
+    void writes_refused_by_the_database_should_fail_and_write_nothing() {
+        batch(BULK);
+        final UUID overdue = overdue(BULK, null);
+        final UUID givenUp = givenUp(BULK, null, "interval '25 hours'", "interval '1 hour'");
+        final Instant checkedAt = instant(givenUp, CHECKED_AT);
+        final Rig rig = rig();
+        final UnconfirmedRow unconfirmed = rig.store().unconfirmed().getFirst();
+        final GiveUpCheckRow check = rig.store().expiredGiveUps().getFirst();
+        final String failed = "Reconcile change failed: sqlState=P0001";
+        final List<ILoggingEvent> events;
+        final RunLease lease = rig.lock().acquire().orElseThrow();
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+            refusingUpdatesOf("bulk_resulting", () -> {
+                assertThatThrownBy(() -> rig.store().giveUp(lease, unconfirmed, new RowDecision.GiveUp(
+                        ReconcileStatus.NOT_SHARED, ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, GiveUpCheck.VERIFIED),
+                        new Recording())).as("give-up, its roll-up refused")
+                        .isExactlyInstanceOf(RunFailedException.class).hasMessage(failed);
+                assertThatThrownBy(() -> rig.store().correct(lease, check, new RowDecision.CheckOutcome(
+                        GiveUpCheck.CORRECTED, SUBMITTER, DAY_START), new Recording()))
+                        .as("correction, its roll-up refused")
+                        .isExactlyInstanceOf(RunFailedException.class).hasMessage(failed);
+            });
+            refusingUpdatesOf("bulk_resulting_hearing", () -> {
+                assertThatThrownBy(() -> rig.store().recordCheck(lease, check, new RowDecision.CheckOutcome(
+                        GiveUpCheck.VERIFIED, null, null), new Recording())).as("check refused")
+                        .isExactlyInstanceOf(RunFailedException.class).hasMessage(failed);
+                assertThatThrownBy(() -> rig.store().expire(lease, check, new Recording())).as("expiry refused")
+                        .isExactlyInstanceOf(RunFailedException.class).hasMessage(failed);
+            });
+            events = capture.quietEvents();
+        } finally {
+            rig.lock().release(lease);
+            client.sql("DELETE FROM bulk_job_lock").update();
+        }
+
+        assertUnchanged(overdue, null);
+        assertGiveUpUnchanged(givenUp, checkedAt);
+        assertNothingToldOrLogged(events);
     }
 
     /** The saturated rig, and the give-ups it starts with. */
