@@ -22,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.ApplicationContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -29,13 +30,14 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.json.JsonMapper;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBulkDraftVersions;
+import uk.gov.hmcts.cp.bulkresulting.config.ReconcileSettingsValidator;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 /**
  * The service starts against a real Postgres, reports ready without a user, and serves
  * {@code GET /config} and {@code GET /} through the real authorisation filter; the search reads bulk's
- * own draft versions from the ownership record.
+ * own draft versions from the ownership record, and reconcile's settings are checked at start-up.
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -57,6 +59,8 @@ class ServiceStartupIT {
     private DataSource dataSource;
     @Autowired
     private BatchState batchState;
+    @Autowired
+    private ApplicationContext context;
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -95,6 +99,12 @@ class ServiceStartupIT {
     @Test
     void the_search_should_read_bulks_own_draft_versions_from_the_ownership_record() {
         assertThat(batchState).extracting("draftVersions").isInstanceOf(JdbcBulkDraftVersions.class);
+    }
+
+    @Test
+    void the_service_should_hold_exactly_one_reconcile_settings_validator() {
+        assertThat(context.getBeansOfType(ReconcileSettingsValidator.class))
+                .as("the start-up refusal of reconcile's settings (FR-026)").hasSize(1);
     }
 
     @Test

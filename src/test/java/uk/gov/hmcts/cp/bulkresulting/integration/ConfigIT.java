@@ -28,7 +28,8 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 /**
  * {@code GET /config} through the real HTTP stack and authorisation filter, for two configured batch
- * sizes: the body is {@code maxBatchSize} and nothing else (User Story 6).
+ * sizes: the body is {@code maxBatchSize} and nothing else (User Story 6), no reconcile setting among it
+ * (006 FR-026).
  */
 class ConfigIT {
 

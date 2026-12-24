@@ -165,6 +165,20 @@ bulkresulting:
     read-claim: ${BULK_EVENTS_READ_CLAIM:1m}
     lock-timeout: ${BULK_EVENTS_LOCK_TIMEOUT:2s}
     idle-in-transaction-timeout: ${BULK_EVENTS_IDLE_IN_TRANSACTION_TIMEOUT:10s}
+  reconcile:
+    # 006: starting values, dev team decision, 23 Dec 2026, to be confirmed by performance testing. The
+    # settle delay is pipeline.event-wait. Start-up refuses an inconsistent combination, naming it.
+    interval: ${BULK_RECONCILE_INTERVAL:5m}
+    give-up-budget: ${BULK_RECONCILE_GIVE_UP_BUDGET:30m}
+    lock-at-most-for: ${BULK_RECONCILE_LOCK_AT_MOST_FOR:255s}
+    lock-at-least-for: ${BULK_RECONCILE_LOCK_AT_LEAST_FOR:30s}
+    run-margin: ${BULK_RECONCILE_RUN_MARGIN:30s}
+    connect-timeout: ${BULK_RECONCILE_CONNECT_TIMEOUT:2s}
+    read-timeout: ${BULK_RECONCILE_READ_TIMEOUT:10s}
+    reads-in-flight: ${BULK_RECONCILE_READS_IN_FLIGHT:10}
+    give-up-checks-per-run: ${BULK_RECONCILE_GIVE_UP_CHECKS_PER_RUN:10}
+    give-up-checks-max-per-run: ${BULK_RECONCILE_GIVE_UP_CHECKS_MAX_PER_RUN:50}
+    verification-period: ${BULK_RECONCILE_VERIFICATION_PERIOD:24h}
 
 logging:
   level:

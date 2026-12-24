@@ -91,6 +91,7 @@ reconcile change that keeps a row in flight persists the effective times first (
 | Table | Columns | Owner | Use here |
 |---|---|---|---|
 | `bulk_resulting` | `bulk_id`, `created_by` (the submitter), `status`, `hearing_count`, `done_count`, `failed_count`, `not_taken_count` | V1 | `CJSCPPUID` on every read; roll-up |
+| `bulk_resulting` | `template` | V1 | Read only, for the template line count (`jsonb_array_length(template)`, as 005's `JdbcOutcomeTransactions` reads it) that `ResultLineIds.isThisBatchs` needs to recognise this batch's lines |
 | `bulk_resulting` | `hearing_date`, `batch_ref` | V2 (003) | The day read; log reference when the bulkId is withheld |
 | `bulk_resulting_hearing` | `hearing_id`, `status`, `step`, `version_read`, `attempt`, `pending_defendant_id`, `row_version`, `failure_code`, `failure_detail`, `shared_by`, `shared_at`, `updated_at` | V1 | Read, compare-and-set, written as below; `updated_at` = `now()` in every statement that changes the status, step or failure code (004's row contract; 003's batch reads show it as `updatedAt`). V1's `current_correlation_id`, `lease_owner`, `lease_until` are unused |
 | `bulk_resulting_hearing` | `next_attempt_at` | V2 (003) | Cleared on UNCONFIRMED; set on a resume |
@@ -125,7 +126,9 @@ kept event's `received_at` as `shared_by` and `shared_at`.
 
 - **Lock order**: lease row (scheduled job only) → batch → in-flight slot → hearing row →
   `bulk_draft_owner`, 004's order with the lease row first. Each transaction takes only the locks
-  it needs, in that order: `UnconfirmedMove` slot → row compare-and-set only; a resume or save
+  it needs, in that order: `UnconfirmedMove` slot → row compare-and-set only (the row's
+  `inflight_slot` read unlocked first, the slot locked, then the row, and `inflight_slot` re-checked
+  unchanged under the row lock); a resume or save
   resend slot → row; a final settlement or give-up (NOT_SHARED and every other final status) batch →
   slot → row compare-and-set → batch roll-up (an UNCONFIRMED row holds no slot, so the slot lock is
   taken only when the row records one); an orphaned slot slot → rows. 005 relies on this order.
@@ -133,6 +136,13 @@ kept event's `received_at` as `shared_by` and `shared_at`.
   rolls back) frees the slot matched on `token_id`, `hearing_id` and `bulk_id`, clearing
   `hearing_id`, `bulk_id` and `taken_at`, and sets that row's `inflight_slot` NULL in the same
   transaction. A resume that takes a slot sets both sides in one transaction.
+- **Where the code is reused**: `JdbcReconcileStore` lives in package `batch`, so it may call 004's
+  package-private `BatchLocks.lockBatch` / `lockSlot` and `BatchRollup.rollUp` / `freeSlot` (which
+  match a slot on `bulk_id` and `hearing_id`; a row holds at most one slot, so this is the same
+  slot as the `token_id` match). The slot taking of a resume or save resend is not reusable: the
+  rule (lowest free slot at or below the cap, `FOR UPDATE SKIP LOCKED`) is private to
+  `JdbcHearingRows`' claim and 004's `InflightSlots` port has only `ensure`, so 006 re-implements
+  the same rule in its own store, changing no 004 class, and T043's cap-lowered case pins it.
 - **Sent commands** (004's row contract, Send boundary): `command_correlation_id` is read as a sent
   command only while `step` is that command's sent step; otherwise it is not sent, and no line or
   hook call names it as the last command. A share is possibly sent exactly when its id is in
@@ -151,6 +161,9 @@ transaction that waited on a lock past the deadline loses even while the claim i
 lock and fence).
 
 - **First / last UNCONFIRMED**: `F` = `COALESCE(first_unconfirmed_at, updated_at)`, `L` likewise.
+  005's parks write these times with `now()` (its transaction start,
+  `JdbcOutcomeTransactions.park`) and 006's move with `t = clock_timestamp()` after the locks: both
+  are the database clock (FR-010 holds); an `L` from a park is a few milliseconds early.
 - **Settle delay passed**: `t >= L + eventWait`. `L` is the latest move to UNCONFIRMED, 005's parks
   included, so a row parked CONFLICT_PENDING by its resent save's own VERSION "101" or "102" waits
   the settle delay again before (c) or (e) (FR-018a).
@@ -159,9 +172,12 @@ lock and fence).
 - **Verification period ended**: `t >= given_up_at + verificationPeriod`.
 - **Cutoff**: the lease's `lock_until − runMargin`, compared with `clock_timestamp()` (both
   `TIMESTAMPTZ`).
-  It governs the scheduled job's changes only. `UnconfirmedMove` runs in 004's worker transaction
-  under 004's claim fence and Transaction bounds, never sets `bulkresulting.run_cutoff` and never
-  touches the lease row.
+  It governs the scheduled job's changes only. `UnconfirmedMove` is called by 004's worker outside
+  `JdbcHearingRows.underClaim` (`PipelineWorker.expiredWait`), so 006's adapter opens and bounds its
+  own transaction: `lock_timeout` and `statement_timeout` computed by the server from the row's
+  `claim_deadline_at − clock_timestamp()`; the CAS on `claim_token` and `claim_deadline_at > t`
+  keeps it safe whatever the bounds. It never sets `bulkresulting.run_cutoff` and never touches the
+  lease row.
 
 **Candidate order**: the UNCONFIRMED query selects the whole UNCONFIRMED set, computes `D` in SQL
 and orders by `D`, `bulk_id`, `hearing_id`; any page limit applies after that order. A row that
@@ -179,8 +195,12 @@ At most once per row per run, as the submitter:
   query reads from the database before any call, or step DRAFT_SENT (a **save-resend candidate**,
   no record needed: the draft read decides, see "Save resend").
 
-A failed share read means no draft read on that run. The draft answer is classified by the shared
-`cp/hearing/DraftAnswerParser` and judged by 004's `DraftRule` ([contracts/consumed-apis.md](contracts/consumed-apis.md)).
+A failed share read means no draft read on that run. A row past `D` has ended its budget, so it
+is never a candidate and gets one read only; a candidate gets two, the share result then the draft.
+The draft answer is classified by the shared `cp/hearing/DraftAnswerParser` into `search.HearingDraft`
+(`Versioned`, `None`, `NotBulks`) and judged by 006's `ReconcileDecider` with the ownership flag the
+candidate query reads (re-checked through `DraftOwners.namesBatchAt` in the resume's transaction) (004's own draft rule is private to its
+`ReadStep`; [contracts/consumed-apis.md](contracts/consumed-apis.md)).
 
 ## Settling an UNCONFIRMED row (FR-013)
 
@@ -195,8 +215,9 @@ After the share-result read, the first rule that holds:
 | e | Deadline `D` passed | give-up: NOT_SHARED, or SHARED_ELSEWHERE (UNATTRIBUTED) for ALL_TARGETS_SHARED_PENDING | no |
 | – | Otherwise | unchanged | – |
 
-The answer is 004's `SharedDayRule.judge(shareLines, targetOffenceIds, thisBatchsLine)` with the
-offence ids in the row's `read_targets` (004 row contract, Shared-day rule): a line with a
+The answer is 004's `SharedDayRule.judge(shareLines, targetOffenceIds, thisBatchsLine)`, applied by
+the core `ReconcileDecider` to the raw share lines the reader returns, with the offence ids in the
+row's `read_targets` (004 row contract, Shared-day rule): a line with a
 `sharedDate` is a shared line; **SHARED** when every target offence has one (this batch's when one
 of them is, by `ResultLineIds` over the line's `offenceId`, the row and the template), **PARTLY_SHARED**
 when some shared line exists but some target offence has none, **NOT_SHARED** when none is shared.
@@ -210,13 +231,14 @@ given up unverified (NOT_SHARED) or UNATTRIBUTED (ALL_TARGETS_SHARED_PENDING).
 ## Resume (FR-016 to FR-018a)
 
 On the decided ownership evidence (plan.md, FR-028): resume a candidate (above) when the day is
-NOT_SHARED and the draft, by `DraftRule`, is bulk's own at `version_read + 1` (a draft at that
-version whose ownership record names this batch). The resume continues at the step where the row stopped and never reads the draft again for its
+NOT_SHARED and the draft is bulk's own at `version_read + 1` (`HearingDraft.Versioned` at that
+version, and `DraftOwners.namesBatchAt` true for this batch at that version). The resume continues at the step where the row stopped and never reads the draft again for its
 version or offences (TA decision, 21 Dec 2026). One fenced transaction, lock order lease row → slot →
 row (→ `bulk_draft_owner FOR SHARE`, re-checking it still names this batch at
 that version):
 
-- take the lowest free slot numbered at or below the cap, if any (004's `InflightSlots` rule), `FOR
+- take the lowest free slot numbered at or below the cap, if any (the rule of 004's
+  `JdbcHearingRows` claim, re-implemented in 006's store; see "Where the code is reused"), `FOR
   UPDATE SKIP LOCKED`; set the slot's `hearing_id`, `bulk_id` and `taken_at = t`, and the row's
   `inflight_slot` (both sides in this transaction);
 - CAS the row where `row_version` matches, `status = 'UNCONFIRMED'`, not parked, `resumed_at IS
@@ -240,7 +262,7 @@ to it is kept.
 A lost CAS rolls the whole transaction back, so the slot and `inflight_slot` are both left as they
 were. A resumed row with no slot stays due and takes one when a poller claims it (004 FR-010), once
 dispatch is on. 004's claim of the resumed attempt only checks the record (004 FR-028); if no record
-names this batch at `L + 1`, the row becomes DRAFT_IN_PROGRESS and nothing is sent.
+names this batch at `version_read + 1`, the row becomes DRAFT_IN_PROGRESS and nothing is sent.
 
 ## Save resend (FR-017a)
 
@@ -250,7 +272,7 @@ parser:
 
 | Draft read | Result |
 |---|---|
-| The day's version (004's draft rule: a draft or an empty draft at that version, or `L = 0` for the `targets` answer) equals `version_read`: bulk's save never landed | save resend, below |
+| The day's version (`HearingDraft.Versioned` or `None` at that version; `None(0)` for the `targets` answer, so `version_read` 0) equals `version_read`: bulk's save never landed | save resend, below |
 | A draft at `version_read + 1` with no confirmation | not resumed: bulk cannot prove it wrote it; given up at `D` (Give-up), with no ownership write (fail closed; the draft-ownership decision, TA decision: decided 19 Dec 2026, confirmed 22 Dec 2026) |
 | Another writer's draft (the compressed form), any other version | not resumed |
 | A failed read | the row unchanged, or given up unverified at `D` |

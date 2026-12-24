@@ -7,11 +7,15 @@ Every id below is synthetic.
 ./gradlew build                          # unit and integration tests, V5 included
 ./gradlew test --tests '*Reconcile*' --tests '*ExpiredWait*' --tests '*OrphanedSlot*'
 
-# Short run timings so a run can be watched locally (they pass the start-up rules). The waits that
-# decide outcomes keep their defaults: event wait (settle delay) 60 s, give-up budget 30 min.
-export BULK_RECONCILE_INTERVAL=30s BULK_RECONCILE_LOCK_AT_MOST_FOR=20s \
+# Short run timings so a run can be watched locally (they pass the start-up rules, pinned in
+# ReconcileSettingsRulesTest and ReconcileSettingsValidatorTest: at 10 give-up checks a run the
+# worst case is 10 s + 20 s + ceil(110 / 10) = 11 rounds x (2 s connect + 3 s read + 1 s) = 96 s,
+# inside 110 s - 5 s = 105 s).
+# The waits that decide outcomes keep their defaults: event wait (settle delay) 60 s, give-up
+# budget 30 min.
+export BULK_RECONCILE_INTERVAL=2m BULK_RECONCILE_LOCK_AT_MOST_FOR=110s \
        BULK_RECONCILE_LOCK_AT_LEAST_FOR=5s BULK_RECONCILE_RUN_MARGIN=5s \
-       BULK_RECONCILE_READ_TIMEOUT=5s
+       BULK_RECONCILE_READ_TIMEOUT=3s BULK_RECONCILE_GIVE_UP_CHECKS_MAX_PER_RUN=10
 docker compose up -d postgres wiremock
 ./gradlew bootRun                        # port 4550, migrates V1 to V5
 ```
@@ -89,7 +93,7 @@ seed 31 ''; share 200 "{\"resultLines\": [$OURS1, $CLERK2]}"   # first case belo
 ```
 
 Before each case: `curl -s -X POST $STUB_URL/__admin/mappings/reset`, then the case's
-`seed` and stubs. After the next run (at most 30 s), check with `SELECT status, step, attempt,
+`seed` and stubs. After the next run (at most 2 min), check with `SELECT status, step, attempt,
 failure_code, give_up_check, shared_by, shared_at, resumed_at FROM bulk_resulting_hearing;` and
 `SELECT status, done_count, failed_count FROM bulk_resulting;`.
 
@@ -151,7 +155,7 @@ Each run ends with one `job run finished` line giving its outcome and counts; ea
 - **Reconcile runner**: run a second instance against the same database with
   `SERVER_PORT=4551 ./gradlew bootRun` in another shell. Only one runs at a time, as `SELECT
   locked_by, lock_until FROM bulk_job_lock;` shows. Stop the instance named there mid-run (Ctrl-C);
-  the other acquires once `lock_until` has passed (at most `lock-at-most-for`, 20 s here, plus one
+  the other acquires once `lock_until` has passed (at most `lock-at-most-for`, 110 s here, plus one
   interval) and no change is half-applied.
 - **Joint journey across 003 to 006**: `./gradlew test --tests '*MixedOutcomeRestartIT'` (004's
   suite) runs three hearings through the real `POST /batches`, 005's listener
