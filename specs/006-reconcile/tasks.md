@@ -642,6 +642,9 @@ assertion.
 - [x] T091 Docs: T029's red run also records T077's decider case (a row with no line count and its
   targets shared is `Unchanged`) failing under a decider that settles regardless of the count (a mutation,
   reverted), since it could not fail before settling landed. Docs only, no red run.
+- [x] T092 Full build after T085 to T091: on `5cf5bc8`, `./gradlew build -Dtest.noFailFast=true` exit 0
+  (BUILD SUCCESSFUL in 7m 53s): 2866 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test) clean;
+  the coverage check passed. No flaky retry was needed.
 
 ## Dependencies and execution order
 
