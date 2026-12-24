@@ -2,6 +2,7 @@ package uk.gov.hmcts.cp.bulkresulting.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -40,6 +41,8 @@ class ReconcileSettingsValidatorTest {
             final ReconcileProperties bound = context.getBean(ReconcileProperties.class);
             assertThat(bound.interval()).hasMinutes(5);
             assertThat(bound.giveUpBudget()).hasMinutes(30);
+            assertThat(bound.lockAtMostFor()).as("the lease, decided in review, 24 Dec 2026")
+                    .isEqualTo(Duration.ofSeconds(255));
             assertThat(bound.readTimeout()).hasSeconds(10);
             assertThat(bound.readsInFlight()).isEqualTo(10);
             assertThat(bound.giveUpChecksPerRun()).isEqualTo(10);
@@ -50,7 +53,7 @@ class ReconcileSettingsValidatorTest {
 
     @Test
     void a_lease_shorter_than_its_least_hold_should_stop_start_up_naming_the_setting() {
-        runner.withPropertyValues("bulkresulting.reconcile.lock-at-least-for=4m").run(context -> {
+        runner.withPropertyValues("bulkresulting.reconcile.lock-at-least-for=255s").run(context -> {
             assertThat(context).as("expected the context to refuse to start").hasFailed();
             assertThat(context.getStartupFailure()).rootCause()
                     .hasMessageContaining("bulkresulting.reconcile.lock-at-least-for");
@@ -70,7 +73,7 @@ class ReconcileSettingsValidatorTest {
     void the_quickstarts_short_timings_should_start() {
         runner.withPropertyValues("bulkresulting.reconcile.interval=2m", "bulkresulting.reconcile.lock-at-most-for=110s",
                 "bulkresulting.reconcile.lock-at-least-for=5s", "bulkresulting.reconcile.run-margin=5s",
-                "bulkresulting.reconcile.read-timeout=5s", "bulkresulting.reconcile.give-up-checks-max-per-run=10")
+                "bulkresulting.reconcile.read-timeout=3s", "bulkresulting.reconcile.give-up-checks-max-per-run=10")
                 .run(context -> assertThat(context).hasNotFailed());
     }
 
@@ -88,11 +91,11 @@ class ReconcileSettingsValidatorTest {
 
     @Test
     void fewer_reads_in_flight_should_stop_start_up_on_the_worst_case_run() {
-        // ceil(150 / 9) = 17 rounds x 11 s + 30 s = 217 s, past 4 min - 30 s = 210 s.
+        // ceil(150 / 9) = 17 rounds x 13 s + 30 s = 251 s, past 4 min 15 s - 30 s = 225 s.
         runner.withPropertyValues(PREFIX + "reads-in-flight=9").run(context -> {
             assertThat(context).as("expected the context to refuse to start").hasFailed();
             assertThat(context.getStartupFailure()).rootCause()
-                    .hasMessageStartingWith(PREFIX + "lock-at-most-for must exceed run-margin + the worst-case run");
+                    .hasMessageStartingWith(PREFIX + "lock-at-most-for must be at least run-margin + the worst-case run");
         });
     }
 
@@ -116,21 +119,21 @@ class ReconcileSettingsValidatorTest {
 
     @Test
     void a_most_checks_per_run_past_the_window_should_stop_start_up_on_the_worst_case_run() {
-        // ceil(200 / 10) = 20 rounds x 11 s + 30 s = 250 s, past 210 s.
+        // ceil(200 / 10) = 20 rounds x 13 s + 30 s = 290 s, past 225 s.
         runner.withPropertyValues(PREFIX + "give-up-checks-max-per-run=100").run(context -> {
             assertThat(context).as("expected the context to refuse to start").hasFailed();
             assertThat(context.getStartupFailure()).rootCause()
-                    .hasMessageStartingWith(PREFIX + "lock-at-most-for must exceed run-margin + the worst-case run");
+                    .hasMessageStartingWith(PREFIX + "lock-at-most-for must be at least run-margin + the worst-case run");
         });
     }
 
     @Test
     void a_longer_read_timeout_should_stop_start_up_on_the_worst_case_run() {
-        // 15 rounds x 13 s + 30 s = 225 s, past 210 s.
-        runner.withPropertyValues(PREFIX + "read-timeout=12s").run(context -> {
+        // 15 rounds x (2 s + 11 s + 1 s) + 30 s = 240 s, past 225 s.
+        runner.withPropertyValues(PREFIX + "read-timeout=11s").run(context -> {
             assertThat(context).as("expected the context to refuse to start").hasFailed();
             assertThat(context.getStartupFailure()).rootCause()
-                    .hasMessageStartingWith(PREFIX + "lock-at-most-for must exceed run-margin + the worst-case run");
+                    .hasMessageStartingWith(PREFIX + "lock-at-most-for must be at least run-margin + the worst-case run");
         });
     }
 
