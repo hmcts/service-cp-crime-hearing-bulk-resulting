@@ -681,7 +681,7 @@ assertion.
 **Goal**: a run that is stopped, interrupted or out of time ends CUT_OFF promptly, releases its lease
 while the pool is open, and records no false hearing failure; plan.md 134 to 137 holds at any setting.
 
-- [ ] T092a Red: `{test}/reconcile/ReconcileRunnerTest.java` and `{test}/integration/ReconcileShutdownIT.java`:
+- [x] T092a Red: `{test}/reconcile/ReconcileRunnerTest.java` and `{test}/integration/ReconcileShutdownIT.java`:
   `stop()` called while a read is still unanswered (the read released only after the run has ended, never
   from `stop()` itself) ends the run promptly CUT_OFF (reason STOPPED), well before the read timeout or the
   cutoff; the lease is released before the scheduler's pool closes. `stopping` is checked at the start of
@@ -700,10 +700,21 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   actual: 10.04S to be less than: 5S" (the run interrupted at the phase timeout and thrown as "The
   reconcile run was interrupted"); three "[the run's outcome] expected: CUT_OFF but was: COMPLETED" (stopped
   before the run, during pass 2, during the last decision); "[rows read after the stop] Expecting empty but
-  was: [a0000000-…-000000000001]".
-- [ ] T092b Green: `stop()` wakes a run waiting on a read (cancel its open futures, or `reads.shutdownNow()`,
+  was: [a0000000-…-000000000001]" (`e5f836d`).
+- [x] T092b Green: `stop()` wakes a run waiting on a read (cancel its open futures, or `reads.shutdownNow()`,
   or wait in short slices checking `stopping`); `ReconcileConfiguration`'s Javadoc and plan.md 134 to 137
   ("the scheduler's stop waits for that run…") hold.
+  As built: the run waits on a read in slices of at most 100 ms, looking for a stop before each; the time
+  left shrinks by each slice waited and never stays above what the monotonic clock shows, and the
+  `left <= 0` guard at the top of each slice is the wait's only way out at the cutoff. Each pass starts by
+  looking for a stop, and a read's worker makes no read once the run is stopped (its row carried forward).
+  `stop()` itself only sets the flag: no read is cancelled or interrupted from it, and the read pool is still
+  closed with `shutdownNow()` as the run ends (T079). A checked read failure is wrapped in a helper, as PMD
+  forbids building it inside the wait's loop. The Javadocs of `ReconcileRunner`, `ReconcileScheduler` and
+  `ReconcileConfiguration.Scheduling` and plan.md (Run, lock and fence) say the stop wakes the wait. Green
+  (`./gradlew test --tests '*ReconcileRunnerTest' --tests '*ReconcileShutdownIT' --tests
+  '*ReconcileSchedulerTest' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 32 + 1 +
+  12 tests, 0 failed; Checkstyle and PMD (main and test) clean.
 - [ ] T092c Red then green: an interrupt while waiting on a read ends the run CUT_OFF with the interrupt flag
   kept, not FAILED (`ReconcileRunner` 258 to 260); `ReconcileRunnerTest` 628 to 645, which pins FAILED, is
   changed to expect CUT_OFF, as this review asks.

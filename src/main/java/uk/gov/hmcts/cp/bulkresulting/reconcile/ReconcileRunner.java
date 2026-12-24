@@ -46,8 +46,9 @@ import org.slf4j.LoggerFactory;
  * unchanged and counted as carried forward, however the run stops. A change cut off by its fence stops
  * the run as {@link RunOutcome#CUT_OFF}, a failed one as {@link RunOutcome#FAILED}; any other failure,
  * a read's included, also ends the run as failed and is thrown on. Asked to {@link #stop()} as the service
- * closes, the run stops between rows as {@link RunOutcome#CUT_OFF}: no new read or change starts, and a
- * read already returned is not acted on. A row whose batch template is not a JSON array (no line count)
+ * closes, the run stops as {@link RunOutcome#CUT_OFF}: no new pass, read or change starts (each pass, each
+ * row and each read's worker looks for the stop first), a wait on a read still unanswered wakes within one
+ * wait slice, and a read already returned is not acted on. A row whose batch template is not a JSON array (no line count)
  * is read but never decided: it is left unchanged, counted as carried forward, and named in one ERROR
  * line a run by its batch reference and the column, as 003 FR-028 names a corrupted batch.
  * {@link ReconcileObserver#runFinished} is called exactly once.</p>
@@ -64,6 +65,8 @@ public class ReconcileRunner {
     private static final Logger LOGGER = LoggerFactory.getLogger(ReconcileRunner.class);
     private static final String NO_TIME_LEFT = "NO_TIME_LEFT";
     private static final String STOPPED = "STOPPED";
+    /** The longest single wait on a read before the run looks again for a stop and the time left. */
+    private static final long WAIT_SLICE_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
     private static final ThreadFactory READ_THREADS = Thread.ofPlatform().name("reconcile-read-", 0).factory();
 
     private final ReconcileStore store;
@@ -96,9 +99,10 @@ public class ReconcileRunner {
     }
 
     /**
-     * Asks a run under way to stop between rows, as the service closes: no new read or change starts after
-     * it, the run ends as {@link RunOutcome#CUT_OFF} and its work not reached is carried forward. A runner
-     * stopped stays stopped.
+     * Asks a run under way to stop, as the service closes: no new pass, read or change starts after it, a
+     * wait on a read still unanswered wakes within one wait slice (100 ms), the run ends as
+     * {@link RunOutcome#CUT_OFF} and its work not reached is carried forward. A runner stopped stays
+     * stopped.
      */
     public void stop() {
         stopping = true;
@@ -145,6 +149,7 @@ public class ReconcileRunner {
 
     /** Pass 1. */
     private void freeOrphans(final RunLease lease, final Tally tally) {
+        stopIfAsked();
         final List<TakenSlot> orphans = store.takenSlots().stream().filter(slot -> !slot.recorded()).toList();
         int index = 0;
         try {
@@ -163,6 +168,7 @@ public class ReconcileRunner {
 
     /** Pass 2: the reserved checks, carried forward until their reads land. */
     private void reservedChecks(final Instant runStart, final Tally tally, final Set<Key> seen) {
+        stopIfAsked();
         final List<GiveUpCheckRow> checks = store.giveUpChecks(runStart, settings.giveUpChecksPerRun());
         checks.forEach(check -> seen.add(new Key(check.bulkId(), check.hearingId())));
         tally.carriedForward += checks.size();
@@ -170,6 +176,7 @@ public class ReconcileRunner {
 
     /** Pass 3. */
     private void unconfirmed(final RunLease lease, final Tally tally, final ExecutorService reads) {
+        stopIfAsked();
         final List<UnconfirmedRow> rows = store.unconfirmed();
         final Deque<Pending> window = new ArrayDeque<>();
         int next = 0;
@@ -200,10 +207,13 @@ public class ReconcileRunner {
         }
     }
 
-    /** Submits the row's read; its worker checks admission again just before the call and, with no time left, makes none. */
+    /**
+     * Submits the row's read; its worker checks admission and the stop again just before the call and, with
+     * no time left or the run stopped, makes none.
+     */
     private Pending read(final ExecutorService reads, final RunLease lease, final UnconfirmedRow row) {
-        return new Pending(row, reads.submit(
-                () -> timeForRead(lease) ? Optional.of(reader.readShare(row)) : Optional.<ReadOutcome>empty()));
+        return new Pending(row, reads.submit(() -> timeForRead(lease) && !stopping
+                ? Optional.of(reader.readShare(row)) : Optional.<ReadOutcome>empty()));
     }
 
     private void act(final RunLease lease, final Tally tally, final UnconfirmedRow row, final ReadOutcome outcome) {
@@ -227,6 +237,7 @@ public class ReconcileRunner {
 
     /** Pass 4: with time left, further checks not already met in this run, carried forward until their reads land. */
     private void furtherChecks(final RunLease lease, final Tally tally, final Set<Key> seen) {
+        stopIfAsked();
         if (timeForRead(lease)) {
             for (final GiveUpCheckRow check : store.giveUpChecks(lease.lockedAt(), settings.giveUpChecksMaxPerRun())) {
                 if (seen.add(new Key(check.bulkId(), check.hearingId()))) {
@@ -243,25 +254,36 @@ public class ReconcileRunner {
     }
 
     /**
-     * Waits for a read no longer than the time left to the cutoff: empty when its worker made no read;
-     * the run cut off when the cutoff passes first.
+     * Waits for a read no longer than the time left to the cutoff, in slices of at most
+     * {@link #WAIT_SLICE_NANOS}, looking for a stop before each: empty when its worker made no read; the
+     * run cut off when the cutoff passes first or the run is stopped. The time left shrinks by each slice
+     * waited, and never stays above what the monotonic clock shows.
      */
     private Optional<ReadOutcome> await(final RunLease lease, final Future<Optional<ReadOutcome>> outcome) {
-        final long left = lease.cutoffNanos() - nanoTime.getAsLong();
-        if (left <= 0) {
-            throw new RunCutOffException(NO_TIME_LEFT);
+        long left = lease.cutoffNanos() - nanoTime.getAsLong();
+        while (true) {
+            if (left <= 0) {
+                throw new RunCutOffException(NO_TIME_LEFT);
+            }
+            stopIfAsked();
+            final long slice = Math.min(left, WAIT_SLICE_NANOS);
+            try {
+                return outcome.get(slice, TimeUnit.NANOSECONDS);
+            } catch (final TimeoutException notYet) {
+                left = Math.min(left - slice, lease.cutoffNanos() - nanoTime.getAsLong());
+            } catch (final InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("The reconcile run was interrupted", interrupted);
+            } catch (final ExecutionException failed) {
+                throw readFailure(failed);
+            }
         }
-        try {
-            return outcome.get(left, TimeUnit.NANOSECONDS);
-        } catch (final TimeoutException timedOut) {
-            throw new RunCutOffException(NO_TIME_LEFT, timedOut);
-        } catch (final InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("The reconcile run was interrupted", interrupted);
-        } catch (final ExecutionException failed) {
-            throw failed.getCause() instanceof RuntimeException runtime ? runtime
-                    : new IllegalStateException("A reconcile read failed", failed.getCause());
-        }
+    }
+
+    /** A read's own failure, thrown on: unchecked as it was thrown, a checked one wrapped. */
+    private static RuntimeException readFailure(final ExecutionException failed) {
+        return failed.getCause() instanceof RuntimeException runtime ? runtime
+                : new IllegalStateException("A reconcile read failed", failed.getCause());
     }
 
     /** A read under way: empty once done when its worker found no time left and made no read. */
