@@ -290,7 +290,7 @@ class ReconcileSettingsRulesTest {
             final ReconcileSettings settings = with("read-timeout", Duration.ofSeconds(Long.MAX_VALUE));
             assertThatCode(() -> violations(settings)).as("no unnamed exception").doesNotThrowAnyException();
             assertThat(violations(settings)).as("expected violations naming lock-at-most-for").containsExactly(
-                    PREFIX + "lock-at-most-for must exceed connect-timeout + read-timeout + run-margin", WORST_CASE);
+                    WORST_CASE, PREFIX + "lock-at-most-for must exceed connect-timeout + read-timeout + run-margin");
         }
 
         @Test
@@ -309,7 +309,7 @@ class ReconcileSettingsRulesTest {
             final ReconcileSettings settings = with("read-timeout", Duration.ofSeconds(Long.MAX_VALUE / 10));
             assertThatCode(() -> violations(settings)).as("no unnamed exception").doesNotThrowAnyException();
             assertThat(violations(settings)).as("expected violations naming lock-at-most-for").containsExactly(
-                    PREFIX + "lock-at-most-for must exceed connect-timeout + read-timeout + run-margin", WORST_CASE);
+                    WORST_CASE, PREFIX + "lock-at-most-for must exceed connect-timeout + read-timeout + run-margin");
         }
 
         @Test
