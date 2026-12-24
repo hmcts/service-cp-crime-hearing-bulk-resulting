@@ -301,6 +301,14 @@ never the process or tool that produced it.
   seams; T037 asserts `hearingGivenUp`'s `draftRead`, false for a past-`D` overdue row, which gets no
   draft read (decided in review, 24 Dec 2026). Docs only, no red run.
 
+- [x] T072 Full build after T068 to T071: green on `d731195` (`./gradlew build -Dtest.noFailFast=true`):
+  exit 0 in 6 min 40 s; 2,730 tests, 0 failed, 0 skipped; Checkstyle, PMD (main and test) and the
+  coverage gate passed. JaCoCo report regenerated on the same commit (`./gradlew jacocoTestReport`,
+  which ran the suite again: 2,730 tests, 0 failed): line 5,476 of 5,510 (99.38%), branch 2,446 of 2,553
+  (95.81%), report totals; `ReconcileSettingsRules`' overflow guard (`lambda$worstCaseRun$1`) 2 of 2
+  branches. Hikari again logged "Connection refused" warnings from cached contexts whose Postgres
+  container had already stopped; no test failed.
+
 ## Dependencies and execution order
 
 - Phase 1 first (T001 before any code). T002 and T003 in parallel.
