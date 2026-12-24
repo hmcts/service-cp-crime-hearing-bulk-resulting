@@ -81,7 +81,7 @@ management:
 
 authz:
   http:
-    enabled: ${AUTHZ_ENABLED:true}
+    enabled: true
     identity-url-template: ${CP_BASE_URL:http://localhost:8080}/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions
     user-id-header: "CJSCPPUID"
     action-header: "CPP-ACTION"

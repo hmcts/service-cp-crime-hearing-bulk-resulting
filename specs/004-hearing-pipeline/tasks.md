@@ -24,11 +24,13 @@ commit. Nothing reads a hearing yet, so no row reaches DRAFT_SAVED except by a t
   are in `src/test/resources/draft`. Phase 7 goes ahead.
 - **Re-check before the first command** (FR-018): the read step (Phase 3) sends no command, so it
   lands before the re-check (Phase 4). No command step (save, share) may land before Phase 4.
+  Superseded 23 Dec 2026 (dev team decision): the re-check is removed (T051 to T053) and the submit's
+  permission check is the only one.
 - **Dispatch** stays `off` in every deployed environment until 005's outcome source and 006's
   expired-wait beans are in place (FR-008a).
 
 **Phase map**: Phase 1 setup · Phase 2 foundational (mostly done in PR #32) · Phase 3 US3 read step ·
-Phase 4 US3 re-check and permission sweep · Phase 5 US3 template pass · Phase 6 US1 share ·
+Phase 4 US3 re-check and permission sweep (removed by T051 to T053) · Phase 5 US3 template pass · Phase 6 US1 share ·
 Phase 7 US1 save · Phase 8 US2 remainder · Phase 9 US4 cap and fairness · Phase 10 US5
 faults and outages · Phase 11 polish.
 
@@ -80,6 +82,9 @@ code, roll-up and stored ids, and that no command was sent (`ReadStepIT`).
 - Note (dev team decision, 22 Dec 2026): a read-step SUCCESS records the batch's `created_by` as `shared_by` and the start of the latest shared date of this batch's lines as `shared_at` (`ReadDecision.Succeeded`, `HearingRows.finishSuccess` through `finalMove`; `finish` and `ReadDecision.Settled` refuse SUCCESS). The code change and its red/green evidence are recorded under 005's T026 (`specs/005-outcome-events/tasks.md`).
 
 ## Phase 4: User Story 3 — re-check and permission sweep (P1) ✅
+
+Removed 23 Dec 2026 (dev team decision; FR-018): the tasks below are kept as history; T051 to T053
+take the re-check and the sweep out.
 
 - [x] T022 [US3] Red: `{test}/security/AccessRecheckTest.java` and `{test}/cp/UsersGroupsPermissionsClientIT.java` (logged-in-user permissions as the submitter; FR-034 query column). Seams: `{main}/pipeline/port/AccessRecheck.java`, `{main}/security/DroolsAccessRecheck.java`, `{main}/cp/UsersGroupsPermissionsClient.java`. Also red, for the read step's part of T023: `ReadStepTest` (re-check first, skipped once passed, each re-check result by the query column with `dependency=usersgroups`, withdrawn → `PermissionWithdrawn` with no hearing query, a back-off carries the pass), `PipelineWorkerTest` (the pass passed to `backOff`; `PermissionWithdrawn` → NOT_ELIGIBLE PERMISSION_WITHDRAWN for the row, the sweep following in T025) and `ReadStepIT` (a permissions stub for every case; `recheck_passed_at` recorded with READ and with a back-off and not re-checked on the retry; usersgroups 503 backs off unpassed, 403 is NOT_PERMITTED, the permission gone is PERMISSION_WITHDRAWN, none reading hearing). Further seams: `{main}/security/SubmitterPermissions.java`, `UserPermissions.java`, `package-info.java`; `ReadDecision.PermissionWithdrawn` and `BackOff.recheckPassed`; `PipelineRow.recheckPassed` (read at claim); `HearingRows.backOff` taking the pass; `FinalOutcome.PERMISSION_WITHDRAWN`; `ReadStep` taking `AccessRecheck`; the beans in `PipelineConfiguration` (the filter's `DroolsAuthzEngine`, or one over `classpath:/acl/**/*.drl` when the filter is off). Red (`./gradlew test --tests '*AccessRecheckTest' --tests '*UsersGroupsPermissionsClientIT' --tests '*ReadStepTest' --tests '*PipelineWorkerTest' --tests '*ReadStepIT' -Dtest.noFailFast=true`): 142 tests, 65 failed: `AccessRecheckTest` 14/14 (13 assertion, 1 `WantedButNotInvoked`), `UsersGroupsPermissionsClientIT` 28/28 (21 assertion, 7 WireMock verification), `ReadStepTest` 15 of 50 (8 assertion, 1 `WantedButNotInvoked`, 6 `NullPointerException` from the seam reading hearing when the re-check must stop it), `PipelineWorkerTest` 2 of 26 (`WantedButNotInvoked`, `PotentialStubbingProblem`), `ReadStepIT` 6 of 24 (assertions)
 - [x] T023 [US3] Green: re-check over the service's Drools rules for `bulkresulting.submit-batch` (FR-018, FR-018a); pass recorded in `recheck_passed_at` by the read step. `{main}/security/DroolsAccessRecheck.java` (the filter's `DroolsAuthzEngine` with a lazy provider: usersgroups read once, as the submitter, when the rule first asks, answered by the filter's own `RequestUserAndGroupProvider`; a failed read decides before the rule), `{main}/cp/UsersGroupsPermissionsClient.java` on `{main}/cp/PipelineQueryHttp.java` (the query call and FR-034 classification moved out of `HearingReadClient`, unchanged), `ReadStep` (re-check first unless passed; failures by the query column with `dependency=usersgroups`; withdrawn → `PermissionWithdrawn`), `PipelineWorker` (the pass passed to `backOff`; `PermissionWithdrawn` finishes the row NOT_ELIGIBLE PERMISSION_WITHDRAWN until T025's sweep), `JdbcHearingRows` (`recordRead` and a back-off after the pass set `recheck_passed_at` if unset). Green (same command plus `--tests '*HearingReadClientTest'`): 180 tests, 0 failed (`HearingReadClientTest` 38/38 unchanged). Review round 1 (test coverage): `UsersGroupsPermissionsClientIT` pins a group without a name dropped and a permission without its object or action held as no value; `AccessRecheckTest` pins such permissions WITHDRAWN and the provider's read-once memo (a rule asking three times, on a read answered and a read failed). Red against a provider reading on every question and a client keeping nameless groups (`./gradlew test --tests '*AccessRecheckTest' --tests '*UsersGroupsPermissionsClientIT' -Dtest.noFailFast=true`): 47 tests, 3 failed (2 `TooManyActualInvocations`, 1 `NullPointerException` from the null group name); green: 47 tests, 0 failed. Review round 1 (test coverage, spec compliance): `{test}/integration/AccessRecheckFilterOffIT.java` runs the context with `authz.http.enabled=false`: no `DroolsAuthzEngine` bean, the `AccessRecheck` bean PASSED for a holder of the bulk permission (read as the submitter) and WITHDRAWN without it. Red against the fallback engine over a pattern with no rules: 3 tests, 1 failed (`expected: Ok[value=PASSED] but was: Ok[value=WITHDRAWN]`); green: 3 tests, 0 failed
@@ -150,10 +155,97 @@ The draft form is contracts/consumed-apis.md (Draft body, Draft line, Draft prom
 - [x] T049 Review fixes of PR #40, and decisions credited by role. (1) `PrivacyIT` asserts no metric tag and no span holds the bulkId (or a batch reference), and two new cases: a batch with a generated `batch_ref` (003 FR-033a) logs its `batch_ref` and never the bulkId, and a batch with none logs the bulkId (`cd801fd`, `490478c`). Green on their first run against the code as built (a pin: 7 tests, 0 failed). Mutations, each reverted: a counter tagged with the bulkId in `PipelineWorker`'s read step fails the failures case on "metric tags: no bulkId"; the read step's log line given the bulkId in place of its log reference fails the `batch_ref` case on "log lines: the withheld bulkId". (2) The reference data case no longer depends on elapsed time: the suite sets `backoff-steps` and `backoff-repeat` to 10 minutes, so a row that backs off is not due again within a test and each poll claims the row the test expects (claims order by `next_attempt_at`). Shown: with the 5 s default and a 6.5 s pause before the second row, the one poll claims the backed-off row and the unreadable row stays at READ (1 test, 1 failed); with the 10-minute back-off and the same pause, 1 test, 0 failed; the pause removed. (3) `MigrationV3IT` pins V3's `bulk_draft_owner` primary key (hearing_id, hearing_day), its `version_written >= 1` check and the absence of a foreign key to the batch (a record naming a batch with no row is written and read), the claim, deadline and slot checks, one row per slot, the slot's taken check and its link to the row, and a non-empty `JdbcBulkDraftVersions` read (`3d47a36`; 3 tests, 0 failed). Mutations of V3, each reverted: `version_written >= 0` fails the constraint pin; a slot check admitting SUCCESS fails "Expecting code to raise a throwable". (4) Docs (`2978457`): plan.md's Lock order and Transaction bounds describe deadlock handling as built (004's own transactions are not retried: the transaction rolls back with nothing written; a failed claim claims nothing and the next poll picks the rows up; a failed transaction under a claim ends its run and leaves the claim to expire; the lock order batch → slot → row → `bulk_draft_owner` avoids cycles); README's `BULK_PIPELINE_BACKOFF_STEPS` follows FR-034 (an uncertain command answer waits as if accepted and does not back off); the comments that called FR-028 the default branch name the decided rule (decided 19 Dec 2026, confirmed 22 Dec 2026); T047 dates the rule likewise; wording of the task records tidied (findings, dates and SHAs unchanged); 005's tasks.md records US2 scenario 6 as covered on `main` by `OwnershipSearchJourneyIT`; plan.md, Resumed attempt ownership, records the as-built quirk (a resumed row holding no slot is checked only when the claim has locked a free slot for it, and a row not shown as the batch's uses one of the poll's waiting places without taking the slot; harmless, retried next poll; behaviour kept). (5) Decisions credited by role, never by name, across the repository (`f6a0a8a`): the draft-ownership model (decided 19 Dec 2026, confirmed 22 Dec 2026) as a TA decision (18 places), every other "user decision" and the one named technical decision as a dev team decision; `CLAUDE.md` states the rule (TA for high-level architecture, dev team for detailed technical decisions, PO for business decisions, BA for analysis). Full build after `./gradlew clean` on `490478c`: `./gradlew build -Dtest.noFailFast=true` → BUILD SUCCESSFUL, 2650 tests, 0 failed (the first run on `2978457` passed every test and stopped on one PMD finding in the new case, fixed in `490478c`). `PrivacyIT` run 10 times on `490478c`: 7 tests, 0 failed, each run.
 - [x] T050 Attribution and wording follow-ups, docs only (no behaviour change, so no red run; `3902024`, `aa63d7f` and this task's third commit). The 21 Dec 2026 decision that a resume continues at the step where the row stopped, with the save resend, is credited as a TA decision wherever it is cited (006 plan.md and data-model.md, 004 plan.md's FR-028 entry, 005 data-model.md); shared-by and shared-at, the template check mode, the 23 Dec 2026 activation condition and the reference data client stay dev team decisions. 006 plan.md states its deadlock and serialisation-failure retry (up to 3 times while time is left) as 006's own bound, with 006's behaviour unchanged. 004 plan.md's Transaction bounds and Lock order scope the no-retry rule to 004's own transactions (the claim and the work under a claim) and note that 005's applying transactions are run again up to 3 times on 40P01 or 40001 (`TransientLockRetry`). README's `BULK_PIPELINE_BACKOFF_STEPS` gives its causes as examples. Wording of review records tidied across 002, 003, 004 and 005 and `CLAUDE.md`; findings, dates and SHAs unchanged.
 
+## Phase 12: Remove the access re-check (dev team decision, 23 Dec 2026)
+
+The only permission check is the submit's (`POST /batches` through the authorisation filter with the
+"Bulk resulting for Enforcement" permission rule, 003 FR-036a); bulk authorisation is granted at
+submission for the lifetime of the accepted batch (FR-018), including a batch held while dispatch is off
+(FR-008a, the pre-release state). Reasons: hearing's own access control, applied to every command and
+query sent as the submitter, is the control for later changes to the submitter's rights (a 401 or 403
+still ends the row NOT_ELIGIBLE (NOT_PERMITTED)); and a re-check per hearing cost a usersgroups read
+and a rules compilation each, a load that restarted a 1-CPU STE pod.
+
+- [x] T051 Red (`d30aaba`): `{test}/integration/PipelinePermissionReadsIT.java`, against the committed
+  `docker/wiremock` stubs, dispatch `unguarded`, the poll driven by the test: a batch submitted
+  through the authorisation filter, read and saved by the pipeline makes exactly one usersgroups
+  permissions read (the submit's); and hearing's 401 or 403 on the read or the save ends each row
+  NOT_ELIGIBLE (NOT_PERMITTED) with that one read only. Red on `origin/main` (`3feef99`), each case on
+  an assertion: "Expected size: 1 but was: 3" (the submit's read and one re-check per hearing); the
+  NOT_PERMITTED assertions already held.
+- [x] T052 Green (`5111b00`): `AccessRecheck`, `PermissionSweep`, `DroolsAccessRecheck`,
+  `SubmitterPermissions`, `UserPermissions` (the `security` package) and
+  `UsersGroupsPermissionsClient` removed (`UsersGroupsProfileClient` stays for the submit); `ReadStep`
+  reads the hearing first, with no usersgroups dependency; `ReadDecision` without
+  `PermissionWithdrawn` and `BackOff` without its pass flag; `PipelineRow` without `recheckPassed`;
+  the worker without the sweep; `HearingRows` / `JdbcHearingRows` without `withdrawPermission`, and
+  neither the claim, `recordRead` nor `backOff` reads or writes `recheck_passed_at` (writing restored by T055);
+  `PipelineConfiguration` without the re-check's beans. `FinalOutcome.PERMISSION_WITHDRAWN` removed: the
+  stored code is read as text (`BatchView.Row` to `TakenBatchHearing.failureCode`), so a row recorded
+  with it still reads through `GET /batches/{bulkId}` (new `BatchReadsIT` case). Tests of the removed
+  code deleted (`AccessRecheckTest`, `UsersGroupsPermissionsClientIT`, `AccessRecheckFilterOffIT`,
+  `PermissionSweepIT`) and the re-check's cases in `ReadStepTest`, `ReadStepIT`, `PipelineWorkerTest`,
+  `PipelineHooksIT` and `FaultIT` replaced or dropped; fixtures no longer seed `recheck_passed_at`;
+  `TemplatePassIT` backs a row off on hearing's read (503) instead of usersgroups. `HTTP_TRIES` (3) is
+  kept: it allowed for the re-check, `get.hearing` and the share result or draft; a read now makes at
+  most two queries in turn, so the third is margin and the start-up check is unchanged. Full build
+  (`clean build --parallel`, 8 forks): 294 classes, 2573 tests, 0 failures, 0 skipped; Checkstyle,
+  PMD and JaCoCo pass. `MigrationV3IT`'s V3 assertions unchanged.
+- [x] T053 Docs (this task's commit): FR-018 kept as a removal note (FR-018a and FR-018b with it), US3
+  scenarios 4 and 5 and SC-008's withdrawal half removed, FR-016, FR-042, Key Entities, Assumptions
+  and Dependencies updated, and the release gate recorded (hearing's deployed access rules must enforce
+  the submitter's current permissions on the six pipeline calls, disabled accounts included); plan.md,
+  data-model.md, row-contract.md and consumed-apis.md here; 005 data-model.md's note on
+  `recheck_passed_at`; 006 spec.md and contracts/slice-seams.md (no re-check to skip; resumed commands
+  rely on hearing's own access control); 007 contracts/consumed-apis.md and hook-calls.md; CLAUDE.md.
+- [x] T054 No column removal (decision recorded, nothing to build): `recheck_passed_at` stays.
+  Constitution Principle VIII makes migrations forward-only and additive, with no column dropped, so no
+  migration removing it is planned; it is written, never read, for rolling-deploy and rollback safety
+  (FR-045, T055). `MigrationV3IT` keeps asserting V3 as shipped.
+- [x] T055 Review fix, rolling deploy and rollback (FR-045). Red (`1ef323c`): `ReadStepIT` expects
+  `recheck_passed_at` written by the read recorded and by a back-off; on `c821567`'s code 2 of 24 tests
+  failed, each on that assertion (`recheck_passed_written` false, expected true). The same commit adds
+  to `PipelinePermissionReadsIT` that each save command carries the submitter's `CJSCPPUID` (a pin,
+  green on its first run). Green (`ea82eda`): `JdbcHearingRows.recordRead` and `backOff` set
+  `recheck_passed_at = COALESCE(recheck_passed_at, now())`, where the previous release wrote it, written
+  and never read, so that release's permission sweep (NULL taken as "not past the re-check") cannot
+  withdraw a row this release has read or backed off while both run or after a rollback; comments that
+  still named the permission sweep or usersgroups as a pipeline dependency corrected (`JdbcHearingRows`,
+  `batch/package-info`, `PipelineObserver`, `CallAttempt`). Targeted run (`PipelinePermissionReadsIT`,
+  `ReadStepIT`, `FaultIT`, `PipelineHooksIT`) green.
+- [x] T056 Review fixes, docs only (this task's commit): plan.md's FR-045 note; `recheck_passed_at`
+  described as written, never read, in data-model.md, row-contract.md and 005 data-model.md, and kept
+  under Principle VIII (T054 reworded); FR-018's rationale and the assumption reworded (hearing's own
+  access control is the control for later changes, a batch held while dispatch is off runs on the
+  submit-time authorisation); the release gate made precise in spec.md and plan.md (the six calls
+  named, refused for a disabled submitter and for one without the permissions hearing requires, run on
+  STE as two such test users with the refusals recorded by the release owner; dual-role users keep
+  their own hearing rights by design); FR-016's sentence repaired; plan.md's SC-008 references aligned
+  with the one-clause SC-008 and `PipelinePermissionReadsIT` credited with FR-018 and FR-034 instead;
+  006 spec.md's out-of-scope line split; 007 data-model.md's transition matrix lists the template pass
+  for 004's `finalMove` in place of the sweep.
+- [x] T057 Docs (this task's commit): the release gate narrowed to one check (dev team decision, 23 Dec
+  2026): the six calls refused for an existing STE test user without the permissions hearing requires;
+  the disabled-account case dropped, as a batch runs for minutes after the submit's check. spec.md and
+  plan.md updated; T053 and T056 left as recorded.
+- [x] T058 [US3] The authorisation filter cannot be switched off (FR-018; dev team decision, 24 Dec 2026),
+  as it is now the only bulk permission check: `application.yaml` sets `authz.http.enabled: true` with
+  no `AUTHZ_ENABLED` switch, and `{main}/config/AuthorisationRequired.java` stops start-up unless the
+  property is `true` (also catching an `AUTHZ_HTTP_ENABLED` environment variable or a missing setting).
+  `{test}/config/AuthorisationRequiredTest.java` pins: `application.yaml` switches it on;
+  `AUTHZ_ENABLED=false` no longer turns it off; `false`, `FALSE`, `no`, a non-boolean value or a missing
+  setting stop start-up naming the property. Red against a guard that checks nothing and the old
+  `${AUTHZ_ENABLED:true}` (`./gradlew test --tests '*AuthorisationRequiredTest' -Dtest.noFailFast=true`):
+  7 tests, 6 failed; green: 7 tests, 0 failed. Review round 1 (security): the guard compared the value as a
+  Spring `Boolean`, which reads `yes`, `on` and `1` as true while the library registers the filter only
+  for `true`; it now accepts `true` (any case) only, and the test adds `yes`, `on`, `1` and blank. Red
+  against the `Boolean` comparison: 11 tests, 3 failed (`yes`, `on`, `1` started); green: 11 tests, 0
+  failed. `ActionHeaderFilter`'s Javadoc and 007's plan.md and
+  consumed-apis.md no longer describe a switched-off filter.
+
 ## Dependencies and execution order
 
 - Phase 2's done tasks are enough for Phase 3. T008 (write guard) blocks Phases 6 and 7; Phase 4
-  (re-check) blocks Phases 6 and 7.
+  (re-check) blocked Phases 6 and 7 until its removal (T051 to T053).
 - Phase 3: T011 first; T012 and T018 in parallel with T014; T016 after T015; T020 last.
 - Phases 9 and 10 can run once Phase 6 lands; 005 and 006 joint suites are theirs (plan.md, Testing).
 

@@ -89,10 +89,6 @@ class PrivacyIT {
 
     private static final String COMMANDS = "/hearing-command-api/command/api/rest/hearing/hearings";
     private static final String QUERY = "/hearing-query-api/query/api/rest/hearing/hearings/";
-    private static final String PERMISSIONS =
-            "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions";
-    private static final String BULK_PERMISSION = """
-            {"groups": [], "permissions": [{"object": "Bulk resulting for Enforcement", "action": "Home page link"}]}""";
     private static final String STATUS = "status";
     private static final String STEP = "step";
     private static final String FAILURE_CODE = "failure_code";
@@ -198,7 +194,6 @@ class PrivacyIT {
     @BeforeEach
     void reset() {
         WIREMOCK.resetAll();
-        WIREMOCK.stubFor(get(urlPathEqualTo(PERMISSIONS)).willReturn(okJson(BULK_PERMISSION)));
         notepad(okJson(NOTEPAD_ANSWER));
         // Each test's batch has the same id: the notepad answers held for the last test's batch are let go.
         ticker.advance(Duration.ofHours(1));
@@ -277,12 +272,12 @@ class PrivacyIT {
                 .formatted(C1, D1, O1, C2, D2, M2, O2);
     }
 
-    /** A row the read step recorded at READ, its re-check passed, due at once; then any further columns. */
+    /** A row the read step recorded at READ, due at once; then any further columns. */
     private void atRead(final UUID hearing, final String extra) {
         jdbc.sql("""
                         INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, step, attempt, read_targets,
-                                                            version_read, recheck_passed_at, next_attempt_at)
-                        VALUES (:b, :h, 'IN_PROGRESS', 'READ', 1, CAST(:t AS jsonb), 0, now(),
+                                                            version_read, next_attempt_at)
+                        VALUES (:b, :h, 'IN_PROGRESS', 'READ', 1, CAST(:t AS jsonb), 0,
                                 now() - interval '1 second')""")
                 .param("b", BULK).param("h", hearing).param("t", targets()).update();
         if (!extra.isEmpty()) {

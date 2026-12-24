@@ -18,13 +18,10 @@ import uk.gov.hmcts.cp.bulkresulting.batch.JdbcInflightSlots;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingReadClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.NotepadDefinitionsClient;
-import uk.gov.hmcts.cp.bulkresulting.cp.UsersGroupsPermissionsClient;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
-import uk.gov.hmcts.cp.bulkresulting.pipeline.PermissionSweep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadStep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.TemplatePass;
-import uk.gov.hmcts.cp.bulkresulting.pipeline.port.AccessRecheck;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.Batches;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DispatchGate;
@@ -39,10 +36,6 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PollGate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ResultDefinitions;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.PipelinePoller;
-import uk.gov.hmcts.cp.bulkresulting.security.DroolsAccessRecheck;
-import uk.gov.hmcts.cp.bulkresulting.security.SubmitterPermissions;
-import uk.gov.moj.cpp.authz.drools.DroolsAuthzEngine;
-import uk.gov.moj.cpp.authz.http.config.HttpAuthzProperties;
 
 /**
  * Wires the per-hearing pipeline (004, User Story 2 slice). 004's replaceable defaults are in
@@ -171,54 +164,16 @@ public class PipelineConfiguration {
     }
 
     /**
-     * usersgroups' logged-in-user permissions for the access re-check, as the submitter, on their own
-     * client and the pipeline's timeouts, with no retry.
+     * The read step: no permission read of its own, as bulk authorisation is granted at submission for
+     * the accepted batch's lifetime (004 FR-018).
      *
-     * @param properties the service settings
-     * @param pipeline   the pipeline settings
-     * @param observer   the call hook
-     * @return the client
-     */
-    @Bean
-    public SubmitterPermissions submitterPermissions(final BulkResultingProperties properties,
-                                                     final PipelineProperties pipeline, final CallObserver observer) {
-        return new UsersGroupsPermissionsClient(properties.cp().baseUrl(), pipeline.connectTimeout(),
-                pipeline.readTimeout(), observer);
-    }
-
-    /**
-     * The access re-check over the service's own Drools rules: the authorisation filter's engine when
-     * the filter is on, otherwise an engine over the same rules ({@code classpath:/acl/**}{@code /*.drl}),
-     * so the re-check never depends on the filter's switch (FR-018a).
-     *
-     * @param engine      the filter's engine, when there is one
-     * @param permissions the submitter's permissions
-     * @return the re-check
-     */
-    @Bean
-    public AccessRecheck accessRecheck(final ObjectProvider<DroolsAuthzEngine> engine,
-                                       final SubmitterPermissions permissions) {
-        return new DroolsAccessRecheck(engine.getIfAvailable(PipelineConfiguration::serviceRules), permissions);
-    }
-
-    private static DroolsAuthzEngine serviceRules() {
-        final HttpAuthzProperties rules = new HttpAuthzProperties();
-        rules.setDroolsClasspathPattern("classpath:/acl/**/*.drl");
-        return new DroolsAuthzEngine(rules);
-    }
-
-    /**
-     * The read step.
-     *
-     * @param queries       hearing's queries
-     * @param draftOwners   the draft-ownership record
-     * @param accessRecheck the access re-check
+     * @param queries     hearing's queries
+     * @param draftOwners the draft-ownership record
      * @return the step
      */
     @Bean
-    public ReadStep readStep(final HearingQueries queries, final DraftOwners draftOwners,
-                             final AccessRecheck accessRecheck) {
-        return new ReadStep(queries, draftOwners, accessRecheck);
+    public ReadStep readStep(final HearingQueries queries, final DraftOwners draftOwners) {
+        return new ReadStep(queries, draftOwners);
     }
 
     /**
@@ -242,7 +197,7 @@ public class PipelineConfiguration {
                                          final ResultDefinitions definitions, final ReadStep readStep, final ExpiredWaitRule rule,
                                          final UnconfirmedMove move, final PipelineProperties pipeline,
                                          final PipelineObserver observer, final ObjectProvider<Clock> clock) {
-        return new PipelineWorker(rows, commands, batches, definitions, readStep, new PermissionSweep(rows), rule, move,
+        return new PipelineWorker(rows, commands, batches, definitions, readStep, rule, move,
                 new PipelineWorker.Settings(pipeline.eventWait(), pipeline.sendWindow(),
                         pipeline.connectTimeout().plus(pipeline.readTimeout()), pipeline.writeReserve(),
                         pipeline.idleLimit(), new Backoff(pipeline.backoffSteps(), pipeline.backoffRepeat(), pipeline.backoffBudget())),

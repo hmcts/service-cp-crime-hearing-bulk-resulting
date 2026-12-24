@@ -51,10 +51,6 @@ import uk.gov.moj.cpp.authz.http.config.HttpAuthzProperties;
  * ({@link UrlPathHelper#getPathWithinApplication}, without the context path, path parameters
  * removed and percent-encoding decoded).</p>
  *
- * <p>Both behaviours stay active when the authorisation filter is disabled
- * ({@code authz.http.enabled=false}); the excluded prefixes and the header name then take that
- * filter's defaults.</p>
- *
  * <p>A null or blank {@code authz.http.action-header} stops the application at start-up: the
  * authorisation filter would then read no action header at all, so every request would be named
  * {@code "<METHOD> <path>"} and refused.</p>

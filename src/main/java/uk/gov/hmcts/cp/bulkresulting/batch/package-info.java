@@ -11,8 +11,8 @@
  * {@code bulk_draft_owner}, run inside the snapshot) implements {@code search.port.BulkDraftVersions}; this package may
  * depend on those ports and their records,
  * and the core never depends on it. {@code JdbcHearingRows} and {@code BatchRollup} tell 007's hook
- * ({@code PipelineObserver}) of each claim, each final move (the template pass's and the permission
- * sweep's included) and each roll-up that changes the batch, inside the transaction that made it.
+ * ({@code PipelineObserver}) of each claim, each final move (the template pass's
+ * included) and each roll-up that changes the batch, inside the transaction that made it.
  * A resumed attempt's claim checks the draft-ownership record through {@code DraftOwners}, in the claim
  * transaction, and a row the record does not show as the batch's moves to DRAFT_IN_PROGRESS there
  * (004 FR-028; the ownership rule decided 19 Dec 2026, confirmed 22 Dec 2026).
