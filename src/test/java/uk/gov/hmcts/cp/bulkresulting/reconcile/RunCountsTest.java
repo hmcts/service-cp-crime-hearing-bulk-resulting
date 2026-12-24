@@ -71,7 +71,8 @@ class RunCountsTest {
     }
 
     @Test
-    void a_give_up_should_say_whether_its_draft_read_was_made() {
+    @DisplayName("a give-up carries whether its draft read was made (a shape pin: T037 asserts the value the runner sets)")
+    void a_give_up_should_carry_its_draft_read_as_a_shape_pin() {
         final GiveUpEvent made = new GiveUpEvent(new BulkRef(BULK, BULK), HEARING, Step.SHARE_SENT, 2, "NOT_SHARED",
                 "OUTCOME_NOT_CONFIRMED", null, Boolean.TRUE, "synthetic-share", true);
         final GiveUpEvent notMade = new GiveUpEvent(new BulkRef(BULK, BULK), HEARING, Step.DRAFT_SENT, 1,
