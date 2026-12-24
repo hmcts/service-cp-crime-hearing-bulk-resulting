@@ -88,7 +88,7 @@ Settings; 005 `data-model.md`, Configuration; 006 `plan.md`, Settings). None is 
 | `BULK_EVENTS_IDLE_IN_TRANSACTION_TIMEOUT` | `10s` | `idle_in_transaction_session_timeout` of each of 005's transactions (at least 1ms) |
 | `BULK_RECONCILE_INTERVAL` | `5m` | Between reconcile runs; longer than `BULK_RECONCILE_LOCK_AT_MOST_FOR` |
 | `BULK_RECONCILE_GIVE_UP_BUDGET` | `30m` | From a hearing's first UNCONFIRMED to its give-up ("Failed to share"); longer than `BULK_PIPELINE_EVENT_WAIT`, which is reconcile's settle delay |
-| `BULK_RECONCILE_LOCK_AT_MOST_FOR` | `4m` | A run's lease on the database clock; must hold the run margin and the worst-case run at the most give-up checks |
+| `BULK_RECONCILE_LOCK_AT_MOST_FOR` | `255s` | A run's lease on the database clock (4 min 15 s); at least the run margin plus the worst-case run at the most give-up checks, each round of reads costing connect timeout + read timeout + 1 s |
 | `BULK_RECONCILE_LOCK_AT_LEAST_FOR` | `30s` | The least a lease is held after its run ends; shorter than the lease |
 | `BULK_RECONCILE_RUN_MARGIN` | `30s` | How long before the lease ends a run stops committing changes (its cutoff) |
 | `BULK_RECONCILE_CONNECT_TIMEOUT` | `2s` | Connect timeout of reconcile's reads of hearing |

@@ -170,7 +170,7 @@ bulkresulting:
     # settle delay is pipeline.event-wait. Start-up refuses an inconsistent combination, naming it.
     interval: ${BULK_RECONCILE_INTERVAL:5m}
     give-up-budget: ${BULK_RECONCILE_GIVE_UP_BUDGET:30m}
-    lock-at-most-for: ${BULK_RECONCILE_LOCK_AT_MOST_FOR:4m}
+    lock-at-most-for: ${BULK_RECONCILE_LOCK_AT_MOST_FOR:255s}
     lock-at-least-for: ${BULK_RECONCILE_LOCK_AT_LEAST_FOR:30s}
     run-margin: ${BULK_RECONCILE_RUN_MARGIN:30s}
     connect-timeout: ${BULK_RECONCILE_CONNECT_TIMEOUT:2s}

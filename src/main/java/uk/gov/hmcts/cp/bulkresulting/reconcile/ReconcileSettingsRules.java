@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * The consistency rules of reconcile's settings (006 plan.md, Settings; FR-026, US6 scenario 6). Each
@@ -23,6 +24,7 @@ public final class ReconcileSettingsRules {
     private static final Duration SLOT_CHANGES = Duration.ofSeconds(20);
     /** The change after each read in a round. */
     private static final Duration CHANGE = Duration.ofSeconds(1);
+    private static final long NANOS_PER_SECOND = 1_000_000_000L;
     /** The overdue UNCONFIRMED rows of the threshold workload (SC-002), one read each. */
     private static final int OVERDUE_ROWS = 100;
 
@@ -31,7 +33,8 @@ public final class ReconcileSettingsRules {
 
     /**
      * The rules the settings break, in the order they are checked. The comparisons are made only once
-     * every duration is positive and every count at least 1.
+     * every duration is positive and every count at least 1. A sum longer than the longest
+     * {@link Duration} breaks the rule it is compared in, naming that rule's setting.
      *
      * @param settings the settings
      * @return one message per rule broken, each naming its setting; empty when every rule holds
@@ -43,34 +46,49 @@ public final class ReconcileSettingsRules {
                     PREFIX + LOCK_AT_LEAST_FOR + " must be less than lock-at-most-for");
             check(violations, settings.lockAtMostFor().compareTo(settings.interval()) < 0,
                     PREFIX + LOCK_AT_MOST_FOR + " must be less than interval");
-            check(violations, settings.connectTimeout().plus(settings.readTimeout()).plus(settings.runMargin())
-                            .compareTo(settings.lockAtMostFor()) < 0,
+            check(violations, plus(settings.connectTimeout(), settings.readTimeout())
+                            .flatMap(read -> plus(read, settings.runMargin()))
+                            .filter(read -> read.compareTo(settings.lockAtMostFor()) < 0).isPresent(),
                     PREFIX + LOCK_AT_MOST_FOR + " must exceed connect-timeout + read-timeout + run-margin");
             check(violations, settings.giveUpBudget().compareTo(settings.eventWait()) > 0,
                     PREFIX + "give-up-budget must exceed " + EVENT_WAIT);
-            check(violations, settings.verificationPeriod().compareTo(settings.interval()
-                            .plus(settings.lockAtMostFor())) >= 0,
+            check(violations, plus(settings.interval(), settings.lockAtMostFor())
+                            .filter(least -> settings.verificationPeriod().compareTo(least) >= 0).isPresent(),
                     PREFIX + "verification-period must be at least interval + lock-at-most-for");
             check(violations, settings.giveUpChecksPerRun() <= settings.giveUpChecksMaxPerRun(),
                     PREFIX + "give-up-checks-per-run must not exceed give-up-checks-max-per-run");
-            check(violations, worstCaseRun(settings).compareTo(settings.lockAtMostFor()
-                            .minus(settings.runMargin())) <= 0,
-                    PREFIX + LOCK_AT_MOST_FOR + " must exceed run-margin + the worst-case run (start + slot changes"
-                            + " + one read round per reads-in-flight of the most give-up checks and 100 overdue rows,"
-                            + " each round read-timeout + 1 s)");
+            check(violations, worstCaseRun(settings).filter(run -> run.compareTo(settings.lockAtMostFor()
+                            .minus(settings.runMargin())) <= 0).isPresent(),
+                    PREFIX + LOCK_AT_MOST_FOR + " must be at least run-margin + the worst-case run (start + slot"
+                            + " changes + one read round per reads-in-flight of the most give-up checks and 100 overdue"
+                            + " rows, each round connect-timeout + read-timeout + 1 s)");
         }
         return List.copyOf(violations);
     }
 
     /**
      * The worst-case run at the most give-up checks (plan.md, Settings and Reserved checks): one read for
-     * each reserved check and each overdue row, {@code reads-in-flight} at once, every read at the read
-     * timeout and followed by its change.
+     * each reserved check and each overdue row, {@code reads-in-flight} at once, every read taking its
+     * connect and its read timeout and followed by its change. Counted in {@code long}; empty when the run
+     * is longer than the longest {@link Duration}, which no lease can hold.
      */
-    private static Duration worstCaseRun(final ReconcileSettings settings) {
-        final int reads = settings.giveUpChecksMaxPerRun() + OVERDUE_ROWS;
-        final int rounds = (reads + settings.readsInFlight() - 1) / settings.readsInFlight();
-        return START.plus(SLOT_CHANGES).plus(settings.readTimeout().plus(CHANGE).multipliedBy(rounds));
+    private static Optional<Duration> worstCaseRun(final ReconcileSettings settings) {
+        final long reads = (long) settings.giveUpChecksMaxPerRun() + OVERDUE_ROWS;
+        final long rounds = (reads + settings.readsInFlight() - 1) / settings.readsInFlight();
+        final Duration fixed = START.plus(SLOT_CHANGES);
+        return plus(settings.connectTimeout(), settings.readTimeout()).flatMap(read -> plus(read, CHANGE))
+                .filter(round -> round.getSeconds() < (Long.MAX_VALUE - fixed.getSeconds() - 1) / rounds)
+                .map(round -> fixed.plus(round.multipliedBy(rounds)));
+    }
+
+    /**
+     * The sum of two positive durations, or empty when it is longer than the longest {@link Duration},
+     * checked without an exception.
+     */
+    private static Optional<Duration> plus(final Duration first, final Duration second) {
+        final long carry = (first.getNano() + (long) second.getNano()) / NANOS_PER_SECOND;
+        final boolean fits = first.getSeconds() <= Long.MAX_VALUE - second.getSeconds() - carry;
+        return fits ? Optional.of(first.plus(second)) : Optional.empty();
     }
 
     private static List<String> positive(final ReconcileSettings settings) {

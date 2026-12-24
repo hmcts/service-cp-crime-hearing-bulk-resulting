@@ -9,12 +9,13 @@ Every id below is synthetic.
 
 # Short run timings so a run can be watched locally (they pass the start-up rules, pinned in
 # ReconcileSettingsRulesTest and ReconcileSettingsValidatorTest: at 10 give-up checks a run the
-# worst case is 10 s + 20 s + ceil(110 / 10) = 11 rounds x 6 s = 96 s, inside 110 s - 5 s = 105 s).
+# worst case is 10 s + 20 s + ceil(110 / 10) = 11 rounds x (2 s connect + 3 s read + 1 s) = 96 s,
+# inside 110 s - 5 s = 105 s).
 # The waits that decide outcomes keep their defaults: event wait (settle delay) 60 s, give-up
 # budget 30 min.
 export BULK_RECONCILE_INTERVAL=2m BULK_RECONCILE_LOCK_AT_MOST_FOR=110s \
        BULK_RECONCILE_LOCK_AT_LEAST_FOR=5s BULK_RECONCILE_RUN_MARGIN=5s \
-       BULK_RECONCILE_READ_TIMEOUT=5s BULK_RECONCILE_GIVE_UP_CHECKS_MAX_PER_RUN=10
+       BULK_RECONCILE_READ_TIMEOUT=3s BULK_RECONCILE_GIVE_UP_CHECKS_MAX_PER_RUN=10
 docker compose up -d postgres wiremock
 ./gradlew bootRun                        # port 4550, migrates V1 to V5
 ```

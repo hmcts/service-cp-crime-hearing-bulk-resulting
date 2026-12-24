@@ -28,7 +28,7 @@ Approach in one line per part:
   two ports, `ExpiredWaitRule` (the pure decision) and `UnconfirmedMove` (the write); 004 records
   and sends a repeat. 004's start-up refuses dispatch `on` while either bean is 004's default, so
   006's two beans are in every context where dispatch may be on.
-- **One run at a time** through a lease row on the database clock (`lockAtMostFor` 4 min,
+- **One run at a time** through a lease row on the database clock (`lockAtMostFor` 4 min 15 s,
   `lockAtLeastFor` 30 s), acquired and released by the service's own SQL so the run holds the exact
   identity of its own acquisition.
 - **The run's turn is enforced by the database**: each change holds the lease row `FOR SHARE` where
@@ -61,14 +61,13 @@ one database, migrated by Flyway from V1; WireMock for hearing's two queries
 runs it
 **Project Type**: web service (background job in it)
 **Performance Goals**: threshold workload per run (SC-002): up to 10 orphaned slots, 10 reserved
-give-up checks and 100 overdue UNCONFIRMED rows, inside the 210 s between acquisition and cutoff.
+give-up checks and 100 overdue UNCONFIRMED rows, inside the 225 s between acquisition and cutoff.
 A give-up check is one read (share result). An overdue row is one read too: past `D` its budget has
 ended, so it is no resume candidate and gets no draft read. A resume or save-resend candidate (within
 its budget) takes two reads, the share result then the draft, one after the other; candidates come
 after the overdue rows in deadline order and are carried forward when time runs out (FR-007).
 Budget with starting values: 10 s to start + 20 s of slot changes + 11 rounds of 10 reads in flight
-× 11 s (one read at the 10 s timeout plus a 1 s change; also a candidate's two 5 s reads plus the
-change) = 151 s.
+× 13 s (one read at its 2 s connect and 10 s read timeouts plus a 1 s change) = 173 s.
 **Constraints**: no command to any CP context (FR-008); no system user; no personal data, user id
 or body in a log line; every time decision on the database clock; additive migration that leaves
 the previous release working during a rolling deploy
@@ -206,17 +205,18 @@ in pass 2, or given up in pass 3, is excluded from pass 4: each row is read at m
 
 **Reserved checks, sized from the backlog** (FR-021a, US3 scenario 11). With N unverified give-ups
 counted at the run's start and R = ⌊`verification-period` ÷ (`interval` + `lock-at-most-for`)⌋ runs
-guaranteed within any period (160 at the starting values: 24 hours, runs at most 9 minutes apart;
+guaranteed within any period (155 at the starting values: 24 hours, runs at most 9 minutes 15 seconds apart;
 the start-up rule `verification-period` ≥ `interval` + `lock-at-most-for` keeps R at least 1, so
 ⌈N ÷ R⌉ is always defined),
 the run reserves min(`give-up-checks-max-per-run`, max(`give-up-checks-per-run`, ⌈N ÷ R⌉)) checks,
 least recently checked first, so each give-up is reached within R runs whatever the UNCONFIRMED
-backlog. Supported backlog: R × `give-up-checks-max-per-run`, 8,000 at the starting values (50 a
+backlog. Supported backlog: R × `give-up-checks-max-per-run`, 7,750 at the starting values (50 a
 run). At 50 reserved checks the worst-case run (every read at the 10 s timeout) is 10 s to
-start + 20 s of slot changes + 15 rounds of 10 reads × 11 s = 195 s, inside the 210 s window, with
+start + 20 s of slot changes + 15 rounds of 10 reads × 13 s (2 s connect + 10 s read + 1 s change) =
+225 s, exactly the 225 s window, with
 the 100 overdue UNCONFIRMED rows of the threshold workload still read: a check and an overdue row
 are one read each (an overdue row is past its budget, so no draft read). A resume or save-resend
-candidate takes two reads, share then draft (2 × 10 s + 1 s at the timeout); candidates are ordered
+candidate takes two reads, share then draft (2 × (2 s + 10 s) + 1 s at the timeouts); candidates are ordered
 after the overdue rows by `D` and are carried forward when time runs out, so they are not inside
 this bound. Beyond the supported backlog,
 a give-up not reached before its period ends is expired unverified at that run's pass 2 (warning
@@ -317,7 +317,7 @@ refuses to start naming the setting. None is published by `GET /config`.
 |---|---|---|
 | `interval` | `BULK_RECONCILE_INTERVAL` | 5m |
 | `give-up-budget` | `BULK_RECONCILE_GIVE_UP_BUDGET` | 30m |
-| `lock-at-most-for` | `BULK_RECONCILE_LOCK_AT_MOST_FOR` | 4m |
+| `lock-at-most-for` | `BULK_RECONCILE_LOCK_AT_MOST_FOR` | 255s (4 min 15 s; decided in review, 24 Dec 2026) |
 | `lock-at-least-for` | `BULK_RECONCILE_LOCK_AT_LEAST_FOR` | 30s |
 | `run-margin` | `BULK_RECONCILE_RUN_MARGIN` | 30s |
 | `connect-timeout` | `BULK_RECONCILE_CONNECT_TIMEOUT` | 2s |
@@ -332,8 +332,14 @@ Rules: every duration positive and every count at least 1; `lock-at-least-for` <
 < `interval`; `connect-timeout` + `read-timeout` + `run-margin` < `lock-at-most-for`;
 `give-up-budget` > event wait; `verification-period` ≥ `interval` + `lock-at-most-for` (so R ≥ 1);
 `give-up-checks-per-run` ≤ `give-up-checks-max-per-run`; the worst-case run at the maximum (start +
-slot changes + ⌈(maximum + 100) ÷ `reads-in-flight`⌉ rounds of (`read-timeout` + 1 s)) inside
-`lock-at-most-for` − `run-margin`. The rounds count one read for each reserved check and each of the
+slot changes + ⌈(maximum + 100) ÷ `reads-in-flight`⌉ rounds of (`connect-timeout` + `read-timeout`
++ 1 s), as a read can take its connect and its read time) at most `lock-at-most-for` − `run-margin`,
+so `lock-at-most-for` must be at least `run-margin` + the worst-case run. At the starting values the
+worst case is 30 s + 15 × 13 s = 225 s, which a lease of 4 min 15 s holds exactly (decided in review,
+24 Dec 2026; 4 min leaves 210 s and is refused). The worst case is counted in `long`, and a sum or a
+run longer than the longest `Duration` breaks the rule it is compared in, naming that rule's
+setting, never wrapping or failing with an unnamed exception. The default is written `255s`, as
+Spring Boot's simple duration format takes one unit only (`4m15s` does not bind). The rounds count one read for each reserved check and each of the
 100 overdue rows (no draft read past the budget); a resume or save-resend candidate's two reads
 (share then draft) come after them in deadline order and are carried forward, so they are not in
 the bound (Reserved checks, above).
