@@ -744,6 +744,13 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   test) clean.
 - [ ] T092e Red then green: `act()` checks the cutoff before counting `readsFailed` or `readsRefused`, so a late
   read is counted only as carried forward.
+  As built: two `ReconcileRunnerTest` cases, a read answering `Failed("status=503")` or `Refused(403)` while
+  the run's thread waits on it, having first moved the clock past the cutoff: CUT_OFF, no decision, counts
+  with the row carried forward and no failed or refused read. Red (`./gradlew test --tests
+  '*ReconcileRunnerTest' -Dtest.noFailFast=true`): 36 tests, 2 failed, both `AssertionFailedError` "[the
+  late read counted only as carried forward] expected: RunCounts[… carriedForward=1, … readsFailed=0,
+  readsRefused=0] but was: RunCounts[… carriedForward=1, … readsFailed=1, readsRefused=0]" (and
+  `readsRefused=1` for the refused read).
 - [ ] T092f Red then green, or Docs: a run whose worker found no time, or whose store query returned after the
   cutoff, ends CUT_OFF; or, if that changes an outcome another task pins, `RunOutcome.COMPLETED`'s Javadoc
   says so instead.

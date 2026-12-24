@@ -458,6 +458,36 @@ class ReconcileRunnerTest {
     }
 
     @Test
+    @DisplayName("A failed read that returns after the cutoff is counted only as carried forward, not as failed")
+    void a_failed_read_returning_after_the_cutoff_should_be_counted_only_as_carried_forward() {
+        assertThat(lateRead(new ReadOutcome.Failed("status=503"))).as("the late read counted only as carried forward")
+                .isEqualTo(counts(1, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A refused read that returns after the cutoff is counted only as carried forward, not as refused")
+    void a_refused_read_returning_after_the_cutoff_should_be_counted_only_as_carried_forward() {
+        assertThat(lateRead(new ReadOutcome.Refused(403))).as("the late read counted only as carried forward")
+                .isEqualTo(counts(1, 0, 0, 0));
+    }
+
+    /** One read answering the given outcome after the cutoff, while the run's thread waits on it: the run's counts. */
+    private RunCounts lateRead(final ReadOutcome answer) {
+        when(store.unconfirmed()).thenReturn(rows(1));
+        final Thread runThread = Thread.currentThread();
+        final CountingReader counting = new CountingReader(row -> {
+            awaitWaiting(runThread);
+            clock.set(lease.cutoffNanos() + 1);
+            return answer;
+        });
+
+        assertThat(runner(counting, 1).run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        verify(decider, never()).decide(any(), any());
+        return finished(RunOutcome.CUT_OFF);
+    }
+
+    @Test
     @DisplayName("Reads that come back only after the cutoff: CUT_OFF, not COMPLETED; no later row read")
     void reads_coming_back_after_the_cutoff_should_end_the_run_cut_off() {
         final List<UnconfirmedRow> rows = rows(3);
