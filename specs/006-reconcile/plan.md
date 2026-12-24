@@ -1,6 +1,6 @@
 # Implementation Plan: Reconcile: waits, give-up and unconfirmed hearings
 
-**Branch**: `006-reconcile` | **Date**: 2026-12-03 | **Spec**: [spec.md](spec.md)
+**Branch**: `dev/006-reconcile` and the branches stacked on it | **Date**: 2026-12-03 | **Spec**: [spec.md](spec.md)
 **Input**: Feature specification from `specs/006-reconcile/spec.md`
 
 ## Summary
@@ -463,11 +463,15 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 │   ├── ReconcileExpiredWaitRule   implements pipeline.port.ExpiredWaitRule (004's port): FR-002 pure decision
 │   ├── ReconcileRunner            one run: order, admission, reserved checks, once-per-run, counts, outcome
 │   ├── ReconcileDecider           settle / CONFLICT / resume / save resend / give-up / give-up-check outcomes
+│   ├── ReconcileSettings          the settings as the core reads them, 004's event wait included
 │   ├── ReconcileSettingsRules     the FR-026 consistency rules
-│   ├── RunLease, RunCounts, RunOutcome, ReadOutcome (sealed: ShareLines(List<ShareLine>), DraftAnswer(HearingDraft), Failed, Refused)
+│   ├── GiveUpCheck                give_up_check values: UNVERIFIED, VERIFIED, CORRECTED, EXPIRED
+│   ├── GiveUpEvent, CorrectionEvent, ExpiryEvent   what ReconcileObserver is told of a give-up, a correction, an expiry
+│   ├── RunCounts, RunOutcome      what a run did and how it ended
+│   ├── RunLease, ReadOutcome (sealed: ShareLines(List<ShareLine>), DraftAnswer(HearingDraft), Failed, Refused)
 │   ├── UnconfirmedRow, GiveUpCheckRow   candidate snapshots (row version, step, times, batch submitter, date)
 │   ├── ReconcileStore, HearingRecordReader, RunLock, ReconcileObserver   ports
-│   └── NoOpReconcileObserver      default for ReconcileObserver (@ConditionalOnMissingBean)
+│   └── NoOpReconcileObserver      default for ReconcileObserver, bound by config.ReconcileDefaultsAutoConfiguration
 ├── batch/
 │   ├── JdbcReconcileStore         candidate queries, fenced CAS changes, orphaned slots; implements pipeline.port.UnconfirmedMove;
 │   │                              in package batch, so it reuses the package-private BatchRollup.rollUp / freeSlot and
@@ -484,7 +488,10 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 └── config/
     ├── ReconcileProperties        @ConfigurationProperties("bulkresulting.reconcile") record (not in BulkResultingProperties)
     ├── ReconcileSettingsValidator start-up refusal, delegates to ReconcileSettingsRules
-    └── ReconcileConfiguration     beans: reconcile's own HearingReadClient (not a HearingQueries bean), runner, run lock
+    ├── ReconcileConfiguration     beans: the settings validator; then reconcile's own HearingReadClient (not a
+    │                              HearingQueries bean), runner, run lock
+    └── ReconcileDefaultsAutoConfiguration   NoOpReconcileObserver under @ConditionalOnMissingBean, listed in
+                                   META-INF/spring/...AutoConfiguration.imports
 src/main/resources/
 ├── application.yaml               bulkresulting.reconcile block
 └── db/migration/V5__reconcile.sql

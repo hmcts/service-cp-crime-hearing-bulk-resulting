@@ -53,11 +53,12 @@ The hearing date may be any date, past or future: there is no date-range restric
 | `BULK_LISTING_MAX_RESULTS` | `4000` | Listing result count that is refused as too broad |
 | `CP_CONNECT_TIMEOUT`, `CP_READ_TIMEOUT`, `CP_MAX_ATTEMPTS`, `CP_PARALLELISM` | `2s`, `30s`, `3`, `10` | Common Platform client settings |
 
-### Pipeline and outcome event settings
+### Pipeline, outcome event and reconcile settings
 
-The per-hearing pipeline (004) and the outcome events (005), all in `application.yaml`. Start-up
-refuses an unsafe combination, naming the setting (004 `data-model.md`, Settings; 005
-`data-model.md`, Configuration). None is returned by `GET /config`.
+The per-hearing pipeline (004), the outcome events (005) and reconcile (006), all in
+`application.yaml`. Start-up refuses an unsafe combination, naming the setting (004 `data-model.md`,
+Settings; 005 `data-model.md`, Configuration; 006 `plan.md`, Settings). None is returned by
+`GET /config`.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -85,6 +86,17 @@ refuses an unsafe combination, naming the setting (004 `data-model.md`, Settings
 | `BULK_EVENTS_READ_CLAIM` | `1m` | How long an event waiting on hearing's shared-results read is held for it; greater than the pipeline's connect plus read timeout |
 | `BULK_EVENTS_LOCK_TIMEOUT` | `2s` | `lock_timeout` of each of 005's transactions (at least 1ms) |
 | `BULK_EVENTS_IDLE_IN_TRANSACTION_TIMEOUT` | `10s` | `idle_in_transaction_session_timeout` of each of 005's transactions (at least 1ms) |
+| `BULK_RECONCILE_INTERVAL` | `5m` | Between reconcile runs; longer than `BULK_RECONCILE_LOCK_AT_MOST_FOR` |
+| `BULK_RECONCILE_GIVE_UP_BUDGET` | `30m` | From a hearing's first UNCONFIRMED to its give-up ("Failed to share"); longer than `BULK_PIPELINE_EVENT_WAIT`, which is reconcile's settle delay |
+| `BULK_RECONCILE_LOCK_AT_MOST_FOR` | `4m` | A run's lease on the database clock; must hold the run margin and the worst-case run at the most give-up checks |
+| `BULK_RECONCILE_LOCK_AT_LEAST_FOR` | `30s` | The least a lease is held after its run ends; shorter than the lease |
+| `BULK_RECONCILE_RUN_MARGIN` | `30s` | How long before the lease ends a run stops committing changes (its cutoff) |
+| `BULK_RECONCILE_CONNECT_TIMEOUT` | `2s` | Connect timeout of reconcile's reads of hearing |
+| `BULK_RECONCILE_READ_TIMEOUT` | `10s` | Read timeout of reconcile's reads of hearing; one attempt, no retry |
+| `BULK_RECONCILE_READS_IN_FLIGHT` | `10` | Reconcile's reads at once |
+| `BULK_RECONCILE_GIVE_UP_CHECKS_PER_RUN` | `10` | The least give-up checks a run reserves; at most `BULK_RECONCILE_GIVE_UP_CHECKS_MAX_PER_RUN` |
+| `BULK_RECONCILE_GIVE_UP_CHECKS_MAX_PER_RUN` | `50` | The most give-up checks a run reserves, sized from the backlog of unverified give-ups |
+| `BULK_RECONCILE_VERIFICATION_PERIOD` | `24h` | How long an unverified give-up is checked again; at least the interval plus the lease |
 
 `CP_PARALLELISM` also bounds the save's reads of reference data's notepad parse: the short codes of a
 template not yet held are read in parallel, at most `CP_PARALLELISM` (10) at once across the instance
