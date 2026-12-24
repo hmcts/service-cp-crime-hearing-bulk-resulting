@@ -88,6 +88,13 @@ class ReconcileRunnerTest {
         return new ReconcileRunner(store, hearing, decider, observer, settings(readsInFlight), clock::get);
     }
 
+    /** Settings whose connect and read timeouts are a millisecond each, so a read fits in a short time left. */
+    private static ReconcileSettings shortReads(final int readsInFlight) {
+        return new ReconcileSettings(Duration.ofMinutes(5), Duration.ofMinutes(30), MOST, Duration.ofSeconds(30),
+                MARGIN, Duration.ofMillis(1), Duration.ofMillis(1), readsInFlight, PER_RUN, MAX_PER_RUN,
+                Duration.ofHours(24), Duration.ofSeconds(60));
+    }
+
     private static UnconfirmedRow row(final int number) {
         return new UnconfirmedRow(BULK, null, UUID.fromString("a0000000-0000-4000-8000-%012d".formatted(number)), 3,
                 "UNCONFIRMED", Step.SHARE_SENT, 1, 2, Set.of(), List.of(), true, null, Park.NONE, null, null,
@@ -337,7 +344,7 @@ class ReconcileRunnerTest {
     }
 
     @Test
-    @DisplayName("A read that returns after the cutoff is never acted on")
+    @DisplayName("A read that returns after the cutoff is never acted on, and the run ends CUT_OFF")
     void a_read_returning_after_the_cutoff_should_never_be_acted_on() {
         when(store.unconfirmed(LOCKED_AT)).thenReturn(rows(1));
         final CountingReader counting = new CountingReader(row -> {
@@ -348,7 +355,66 @@ class ReconcileRunnerTest {
         runner(counting, 1).run(lease);
 
         verify(decider, never()).decide(any(), any());
-        assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(1, 0, 0, 0));
+        assertThat(finished(RunOutcome.CUT_OFF)).isEqualTo(counts(1, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A reader that never returns: CUT_OFF once the cutoff passes, no wait past it, the open reads carried forward")
+    void a_reader_that_never_returns_should_end_the_run_cut_off_at_the_cutoff() {
+        clock.set(lease.cutoffNanos() - Duration.ofMillis(300).toNanos());
+        when(store.unconfirmed(LOCKED_AT)).thenReturn(rows(2));
+        final CountingReader counting = new CountingReader(row -> unanswered());
+        final ReconcileRunner runner = new ReconcileRunner(store, counting, decider, observer, shortReads(2), clock::get);
+
+        final long started = System.nanoTime();
+        final RunOutcome outcome = runner.run(lease);
+        final Duration took = Duration.ofNanos(System.nanoTime() - started);
+
+        assertThat(outcome).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+        assertThat(took).as("no wait on a read past the cutoff").isLessThan(Duration.ofSeconds(5));
+        verify(decider, never()).decide(any(), any());
+        verify(store, never()).giveUpChecks(LOCKED_AT, MAX_PER_RUN);
+        assertThat(finished(RunOutcome.CUT_OFF)).as("both abandoned reads carried forward").isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("Reads that come back only after the cutoff: CUT_OFF, not COMPLETED; no later row read")
+    void reads_coming_back_after_the_cutoff_should_end_the_run_cut_off() {
+        final List<UnconfirmedRow> rows = rows(3);
+        when(store.unconfirmed(LOCKED_AT)).thenReturn(rows);
+        final CountingReader counting = new CountingReader(row -> {
+            if (row.equals(rows.get(1))) {
+                clock.set(lease.cutoffNanos() + 1);
+            }
+            return NO_LINES;
+        });
+
+        assertThat(runner(counting, 1).run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        assertThat(counting.read).as("rows read").containsExactly(rows.get(0).hearingId(), rows.get(1).hearingId());
+        verify(decider).decide(rows.get(0), NO_LINES);
+        verify(decider, times(1)).decide(any(), any());
+        assertThat(finished(RunOutcome.CUT_OFF)).as("the late read's row and the unread one carried forward")
+                .isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A read admitted before the cutoff whose worker starts after it never calls the reader")
+    void a_read_whose_worker_starts_after_the_cutoff_should_never_call_the_reader() {
+        when(store.unconfirmed(LOCKED_AT)).thenReturn(rows(2));
+        final CountingReader counting = new CountingReader(row -> NO_LINES);
+        final Thread runThread = Thread.currentThread();
+        // The run's thread sees time left; a worker, starting later, sees the cutoff passed.
+        final ReconcileRunner runner = new ReconcileRunner(store, counting, decider, observer, settings(2),
+                () -> runThread.equals(Thread.currentThread()) ? clock.get() : lease.cutoffNanos() + 1);
+
+        runner.run(lease);
+
+        assertThat(counting.read).as("rows read by a worker starting after the cutoff").isEmpty();
+        verify(decider, never()).decide(any(), any());
+        final ArgumentCaptor<RunCounts> counts = ArgumentCaptor.forClass(RunCounts.class);
+        verify(observer, times(1)).runFinished(any(), any(), any(), any(), counts.capture());
+        assertThat(counts.getValue()).as("both rows carried forward").isEqualTo(counts(2, 0, 0, 0));
     }
 
     @Test
