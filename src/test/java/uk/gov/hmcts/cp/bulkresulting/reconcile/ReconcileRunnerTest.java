@@ -261,6 +261,8 @@ class ReconcileRunnerTest {
                 .allMatch(Thread.currentThread()::equals);
         assertThat(readOn).as("no read on the run's thread").hasSize(3)
                 .noneMatch(Thread.currentThread()::equals);
+        assertThat(readOn).as("every read on the run's named read pool")
+                .allSatisfy(thread -> assertThat(thread.getName()).startsWith("reconcile-read-"));
         verify(decider).decide(rows.get(0), new ReadOutcome.Failed("status=503"));
         verify(decider).decide(rows.get(1), new ReadOutcome.Refused(403));
         verify(decider).decide(rows.get(2), NO_LINES);
@@ -398,6 +400,23 @@ class ReconcileRunnerTest {
         verify(decider, never()).decide(any(), any());
         verify(store, never()).giveUpChecks(LOCKED_AT, MAX_PER_RUN);
         assertThat(finished(RunOutcome.CUT_OFF)).as("both abandoned reads carried forward").isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("The cutoff passing between a read's admission and the wait for it: CUT_OFF, no wait, the read carried forward")
+    void the_cutoff_passing_before_the_wait_for_a_read_should_end_the_run_cut_off() {
+        when(store.unconfirmed()).thenReturn(rows(1));
+        final Thread runThread = Thread.currentThread();
+        final AtomicInteger runThreadReads = new AtomicInteger();
+        // The run's thread sees time left when it admits the read, and the cutoff passed from then on.
+        final ReconcileRunner runner = new ReconcileRunner(store, new CountingReader(row -> NO_LINES), decider, observer,
+                settings(1), () -> !runThread.equals(Thread.currentThread()) || runThreadReads.getAndIncrement() == 0
+                        ? clock.get() : lease.cutoffNanos() + 1);
+
+        assertThat(runner.run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        verify(decider, never()).decide(any(), any());
+        assertThat(finished(RunOutcome.CUT_OFF)).as("the read carried forward").isEqualTo(counts(1, 0, 0, 0));
     }
 
     @Test
