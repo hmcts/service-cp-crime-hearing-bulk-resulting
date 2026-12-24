@@ -785,9 +785,22 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   reset" line and no unavailable `attemptEnded` from 004's `PipelineQueryHttp` (133 to 143) for a read 006
   abandoned. No 004 class changes: if this needs one, or needs T079's `shutdownNow()` pin changed, it is an
   open point, not built.
-- [ ] T092h Tests: `ReconcileShutdownIT` no longer releases the read from `ClosingSignal.stop()`, so it fails
+- [x] T092h Tests: `ReconcileShutdownIT` no longer releases the read from `ClosingSignal.stop()`, so it fails
   if `stop()` cannot wake the wait; `ReconcileRunnerTest` 405 to 420 fails without the `left <= 0` guard
   (each shown by a reverted mutation where it passes as written).
+  As built: `ReconcileShutdownIT`'s read waits for `runFinished` since T092a (no lifecycle bean answers it).
+  `the_cutoff_passing_before_the_wait_for_a_read_should_end_the_run_cut_off`'s read now answers only when
+  interrupted or after 10 s, and the run must end in under 5 s (its display name says CUT_OFF at once);
+  with a read that answered at once the wait's later checks reached the same outcome, so the guard was not
+  shown. As written (`./gradlew test --tests '*ReconcileRunnerTest' --tests '*ReconcileShutdownIT'
+  checkstyleTest pmdTest -Dtest.noFailFast=true`): 40 + 1 tests, 0 failed; Checkstyle and PMD (test) clean.
+  Mutations (not committed, reverted with `git checkout`): the wait's `left <= 0` guard removed: 40 tests, 3
+  failed, this case "[no wait on the read once the cutoff has passed] Expecting actual: 10.004S to be less
+  than: 5S", and T069's never-returning reader and T079's interrupted read, each "[the run's outcome]
+  expected: CUT_OFF but was: COMPLETED"; the wait's look for a stop removed: 41 tests, 2 failed, "[the run
+  ended soon after the stop, not when the read came back] Expecting actual: 10.008S to be less than: 5S" and
+  `ReconcileShutdownIT`'s "[the close, well before the read timeout and the cutoff] Expecting actual: 10.02S
+  to be less than: 5S".
 - [ ] T092i Docs: `RunLease`'s `@param acquiredNanos` says the monotonic time read before the acquire
   statement; `ReconcileRunner` 36 to 37 no longer says no read is open during a change. Sonar's code smells
   on this PR that need no decision: the repeated `bulk_id` and `hearing_id` literals in

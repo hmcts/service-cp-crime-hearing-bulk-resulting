@@ -420,14 +420,15 @@ class ReconcileRunnerTest {
     }
 
     @Test
-    @DisplayName("The cutoff passing between a read's admission and the wait for it: CUT_OFF, no wait, the read carried forward")
+    @DisplayName("The cutoff passing between a read's admission and the wait for it: CUT_OFF at once, no wait for the read")
     void the_cutoff_passing_before_the_wait_for_a_read_should_end_the_run_cut_off() {
         when(store.unconfirmed()).thenReturn(rows(1));
         final Thread runThread = Thread.currentThread();
         final AtomicBoolean workerStarted = new AtomicBoolean();
-        // The run's thread sees time left until the read's worker has started, and the cutoff passed from then on.
-        final ReconcileRunner runner = new ReconcileRunner(store, new CountingReader(row -> NO_LINES), decider, observer,
-                settings(1), () -> {
+        // The run's thread sees time left until the read's worker has started, and the cutoff passed from then on;
+        // the read answers only when interrupted or after 10 s, so only the wait's own cutoff check ends the run soon.
+        final ReconcileRunner runner = new ReconcileRunner(store, new CountingReader(row -> unanswered()), decider,
+                observer, settings(1), () -> {
                     if (!runThread.equals(Thread.currentThread())) {
                         workerStarted.set(true);
                     }
@@ -435,8 +436,12 @@ class ReconcileRunnerTest {
                             ? lease.cutoffNanos() + 1 : clock.get();
                 });
 
-        assertThat(runner.run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+        final long started = System.nanoTime();
+        final RunOutcome outcome = runner.run(lease);
+        final Duration took = Duration.ofNanos(System.nanoTime() - started);
 
+        assertThat(outcome).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+        assertThat(took).as("no wait on the read once the cutoff has passed").isLessThan(Duration.ofSeconds(5));
         verify(decider, never()).decide(any(), any());
         assertThat(finished(RunOutcome.CUT_OFF)).as("the read carried forward").isEqualTo(counts(1, 0, 0, 0));
     }
