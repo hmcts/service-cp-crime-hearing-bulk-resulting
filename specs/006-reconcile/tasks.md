@@ -822,8 +822,17 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   behaviour changed, no red run (`./gradlew test --tests '*JdbcReconcileStoreIT' --tests
   '*ReconcileRunnerTest' --tests '*JdbcRunLockIT' checkstyleMain checkstyleTest pmdMain pmdTest
   -Dtest.noFailFast=true`): 9 + 40 + 10 tests, 0 failed; Checkstyle and PMD (main and test) clean.
-- [ ] T092j Full build: `./gradlew build -Dtest.noFailFast=true` green, recorded with the commit, the test
+- [x] T092j Full build: `./gradlew build -Dtest.noFailFast=true` green, recorded with the commit, the test
   count and the JaCoCo figures from a report regenerated on that commit.
+  As built: on `b7ad35f`, `./gradlew build -Dtest.noFailFast=true` exit 0 three times (7m 53s, 7m 3s, 7m):
+  2817 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test) clean; the coverage check passed.
+  JaCoCo report regenerated on `b7ad35f` from the third build's data (`./gradlew jacocoTestReport -x test`):
+  line 99.22% (5733 of 5778), branch 95.85% (2496 of 2604). Two separate `jacocoTestReport` runs, which ran
+  the suite again, met the machine's load and changed nothing: the first hung with Hikari "Connection
+  refused" to its Testcontainers Postgres and no test finishing for 17 minutes (stopped, its test executor
+  killed); the second failed `BulkJourneyIT`'s context load on a Postgres "Read timed out" (2 tests), which
+  then passed alone (`./gradlew test --tests '*BulkJourneyIT' -Dtest.noFailFast=true`: 2 tests, 0 failed)
+  and in the third build. No test was changed for either.
 
 ## Dependencies and execution order
 
