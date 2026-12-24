@@ -718,6 +718,33 @@ assertion.
   guard on the shared time dropped fails the settle with none (`NullPointerException: instant`); the roll-up
   told `NoOpPipelineObserver` in place of the store's hook fails the hook case ("Expecting actual: [] to
   contain exactly …").
+- [x] T097 [US3] Pins on T038's give-up, check, correction and expiry ended by the fence, decided in review,
+  24 Dec 2026 (`{test}/integration/ReconcileGiveUpIT.java`; expected green, as each pins built behaviour; each
+  mutation below reverted). Each write is called directly under a lease from `JdbcRunLock`: with the lease
+  taken over before the change (`locked_by` changed), the give-up, check, correction and expiry each throw
+  `RunCutOffException` "Reconcile change cut off: LEASE_LOST"; with the database refusing the batch's
+  roll-up (a test trigger raising `P0001` on `bulk_resulting`'s update), the give-up and correction each
+  throw `RunFailedException` "Reconcile change failed: sqlState=P0001", and with it refusing the row's
+  update, the check and expiry do too. In both cases the UNCONFIRMED row and the give-up are unchanged,
+  the batch is not rolled up, no hook call is made and no `hearing given up`, `give-up corrected` or
+  `give-up unverified at period end` line is written. The two lost compare-and-set pins of T038 now also
+  check that a lost give-up, check, correction or expiry writes none of those lines. `RunCounts`' Javadoc
+  now says a check made counts its read, so a check whose write is lost or ended by the fence is counted
+  there and as carried forward; and the expiry's constant OUTCOME_NOT_CONFIRMED is explained where it is
+  sent (only a NOT_SHARED give-up writes the check state, and its one code is OUTCOME_NOT_CONFIRMED); no
+  behaviour changed. Pins (`./gradlew test --tests '*ReconcileGiveUpIT' checkstyleTest pmdTest --continue
+  -Dtest.noFailFast=true`): 15 tests, 0 failed; Checkstyle and PMD (test) clean (`7650b25`, `1fad6c5`).
+  Mutations (`./gradlew test --tests '*ReconcileGiveUpIT' -Dtest.noFailFast=true`): `Fenced.CutOff` mapped
+  to `false` fails the lease case only ("Expecting code to raise a throwable"); `Fenced.Failed` mapped to
+  `false` fails the refused case only (the same message); the give-up's hook call moved before its roll-up
+  fails the refused case only ("[no give-up hook call] Expecting empty"); the give-up and expiry lines
+  written whether or not the change was made fail the two lost compare-and-set pins only ("[no give-up,
+  correction or expiry line]"). Full build on `33e0d0c` (`./gradlew build -Dtest.noFailFast=true`): exit 0
+  (BUILD SUCCESSFUL in 8m 53s), 2931 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test) clean;
+  the coverage check passed. The JaCoCo report regenerated from that build's `test.exec` (`./gradlew
+  jacocoTestReport`): line 99.37 % (6012 of 6050), branch 95.91 % (2650 of 2763); in `JdbcReconcileStore`
+  every line of `giveUp`, `recordCheck`, `correct`, `expire`, `giveUpChecks` and `expiredGiveUps` is
+  covered. No flaky retry was needed.
 
 ## Dependencies and execution order
 
