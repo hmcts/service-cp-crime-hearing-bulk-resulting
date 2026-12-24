@@ -473,7 +473,7 @@ assertion.
   counted); the decider's Javadoc states the rule, and its stub answers `Unchanged` for every row until
   T029. data-model.md (Columns used) says the same. Green (same command, with `checkstyleMain
   checkstyleTest pmdMain pmdTest`): 79 tests, 0 failed; Checkstyle and PMD (main and test) clean.
-- [ ] T079 Tests that cannot fail or can hang (red where the code is wrong, else pins with a mutation):
+- [x] T079 Tests that cannot fail or can hang (red where the code is wrong, else pins with a mutation):
   `RunFenceIT` gains a `SingleConnectionDataSource` case showing the cutoff and the three timeouts end
   with the fenced transaction (fails if `set_config(..., false)`), `@Timeout` on the case at lines 376 to
   399, and scaled slack at lines 219 to 232 (lease 6 s, margin 2 s, `pg_sleep(2)`); `JdbcRunLockIT` lines
@@ -483,6 +483,41 @@ assertion.
   same-owner, changed-`lock_until` case; `RunFenceIT` line 326 polls `pg_locks` instead of sleeping;
   `ReconcileRunnerTest` line 246 uses a latch, line 221's thread claim is asserted, and a case fails if
   `shutdownNow()` becomes `shutdown()`.
+  As built, every one a pin (the code was right; none was red). `RunFenceIT`:
+  `the_cutoff_and_timeouts_should_end_with_the_fenced_transaction` (a `SingleConnectionDataSource`: after a
+  fenced change the same session reads `lock_timeout`, `statement_timeout` and
+  `idle_in_transaction_session_timeout` `0` and the cutoff setting empty);
+  `a_change_whose_lease_end_was_changed_should_be_cut_off_before_it_writes` (same owner and `locked_at`,
+  `lock_until` moved a minute by SQL: `CutOff(LEASE_LOST)`, the change never run); `@Timeout(30)` on the
+  lock-wait case; the `BR001` case at lease 6 s, margin 2 s, `pg_sleep(2)` and a pause to the cutoff plus
+  800 ms (each slack four times what it was); the deadlock case waits by polling `pg_locks` for a lock not
+  granted (every 20 ms, at most 30 s) in place of `sleep(300)`. `JdbcRunLockIT`: the instance-clock case is
+  renamed `a_monotonic_time_ten_minutes_ahead_should_change_no_answer` ("A monotonic time ten minutes ahead
+  changes no answer: the lease is judged on the database clock"), its acquisitions made by a lock whose
+  monotonic clock reads ten minutes ahead, no FR-010 claim, every assertion kept;
+  `a_release_whose_lease_end_was_changed_should_change_nothing` (same owner, `lock_until` moved: the release
+  leaves it). `ReconcileSchedulerTest`: the two dispatch-gate cases build the scheduler in an
+  `ApplicationContextRunner` holding the dispatch gate (answering off) beside the lease, runner and poll
+  gate, so a scheduler taking the gate would get it, and `never()` / `verifyNoInteractions` can fail (the
+  scheduler takes no dispatch gate, so none can be handed to it directly). `ReconcileRunnerTest`: the
+  readsInFlight case's reads wait together on a latch for a fourth (300 ms, none coming), in place of a
+  50 ms sleep; the read-outcomes case asserts every decision on the run's thread and no read on it;
+  `a_run_ending_with_a_read_open_should_interrupt_it` (a run cut off with a read open: the read is
+  interrupted within 5 s). Pins: first run (`./gradlew test --tests '*RunFenceIT' --tests '*JdbcRunLockIT'
+  --tests '*ReconcileRunnerTest' --tests '*ReconcileSchedulerTest' -Dtest.noFailFast=true`) 66 tests, 0
+  failed (20 + 9 + 25 + 12). Mutations (not committed, reverted with `git checkout`): `RunFence`'s four
+  `set_config(…, true)` as `false`, `JdbcRunLock.release` without `lock_until` in its `WHERE`, the run's
+  `shutdownNow()` as `shutdown()` and the read cap one higher (window and pool): 54 tests, 7 failed, among
+  them the single-session case ("[the same session after the fenced transaction] … idle_timeout=209978ms"),
+  the release case ("[lock_until after the release] expected … but was …"), the interrupt case ("[the open
+  read interrupted as the run ended] Expecting value to be true but was false") and, run alone with the
+  cap mutation, the readsInFlight case ("[the most reads at once] expected: 3 but was: 4"); `RunFence`'s
+  lease read without `lock_until`, every read made on the run's thread (a completed future) and a scheduler
+  given an `@Autowired` constructor taking the dispatch gate and consulting it: 57 tests, 10 failed, among
+  them "[expected CutOff] expected: CutOff[reason=LEASE_LOST] but was: Done[value=1]", "[no read on the
+  run's thread] Expecting no elements … Test worker", Mockito's "Never wanted here: dispatchGate.open()" and
+  "Wanted but not invoked: runner.run(…)". The decided-on-the-run's-thread half was not mutated on its own.
+  Green (`… checkstyleTest pmdTest`): 66 tests, 0 failed; Checkstyle and PMD (test) clean.
 - [ ] T080 Red: `{test}/cp/ReconcileHearingReaderTest.java`: a read interrupted at run end logs no
   `hearing read failed` line (as 005's `stopping()`), while a real failure still logs once.
 - [ ] T081 Green: `ReconcileHearingReader` skips the failure line when the thread is interrupted.

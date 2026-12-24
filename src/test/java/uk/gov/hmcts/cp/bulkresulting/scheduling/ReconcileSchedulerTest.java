@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -30,6 +31,7 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -68,14 +70,28 @@ class ReconcileSchedulerTest {
         return new ReconcileScheduler(lock, runner, pollGate);
     }
 
+    /**
+     * The scheduler built by its context from the beans there, the dispatch gate (answering off) among
+     * them: a scheduler that took the gate would get it, so the checks that it is never asked can fail.
+     */
+    private ApplicationContextRunner offeredTheDispatchGate() {
+        return new ApplicationContextRunner()
+                .withBean(RunLock.class, () -> lock)
+                .withBean(ReconcileRunner.class, () -> runner)
+                .withBean(PollGate.class, () -> pollGate)
+                .withBean(DispatchGate.class, () -> dispatchGate)
+                .withBean(ReconcileScheduler.class);
+    }
+
     @Test
     @DisplayName("Poll gate open: the lease is taken, the run made, and the lease released")
     void fire_with_the_poll_gate_open_should_run_under_the_lease_and_release_it() {
         when(pollGate.open()).thenReturn(true);
         when(lock.acquire()).thenReturn(Optional.of(LEASE));
         when(runner.run(LEASE)).thenReturn(RunOutcome.COMPLETED);
+        lenient().when(dispatchGate.open()).thenReturn(false);
 
-        scheduler().fire();
+        offeredTheDispatchGate().run(context -> context.getBean(ReconcileScheduler.class).fire());
 
         verify(dispatchGate, never()).open();
         final InOrder order = inOrder(lock, runner);
@@ -89,8 +105,9 @@ class ReconcileSchedulerTest {
     void fire_should_never_consult_the_dispatch_gate() {
         when(pollGate.open()).thenReturn(true);
         when(lock.acquire()).thenReturn(Optional.of(LEASE));
+        lenient().when(dispatchGate.open()).thenReturn(false);
 
-        scheduler().fire();
+        offeredTheDispatchGate().run(context -> context.getBean(ReconcileScheduler.class).fire());
 
         verify(runner).run(LEASE);
         verifyNoInteractions(dispatchGate);

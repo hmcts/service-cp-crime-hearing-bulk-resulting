@@ -171,19 +171,18 @@ class ReconcileRunnerTest {
         }
     }
 
-    private static ReadOutcome slowly(final ReadOutcome outcome) {
-        try {
-            TimeUnit.MILLISECONDS.sleep(50);
-        } catch (final InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-        }
-        return outcome;
-    }
-
     /** Throws the given failure, checked or not, from a reader that declares none. */
     @SuppressWarnings("unchecked")
     private static <E extends Throwable> ReadOutcome thrown(final Throwable failure) throws E {
         throw (E) failure;
+    }
+
+    private static void awaitQuietly(final CountDownLatch latch) {
+        try {
+            latch.await(300, TimeUnit.MILLISECONDS);
+        } catch (final InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** A read that never answers until the run's executor interrupts it. */
@@ -240,12 +239,25 @@ class ReconcileRunnerTest {
     void each_row_should_be_read_once_and_its_outcome_counted() {
         final List<UnconfirmedRow> rows = rows(3);
         when(store.unconfirmed(LOCKED_AT)).thenReturn(rows);
-        final CountingReader counting = new CountingReader(ReconcileRunnerTest::byLastDigit);
+        final List<Thread> readOn = Collections.synchronizedList(new ArrayList<>());
+        final List<Thread> decidedOn = Collections.synchronizedList(new ArrayList<>());
+        final CountingReader counting = new CountingReader(row -> {
+            readOn.add(Thread.currentThread());
+            return byLastDigit(row);
+        });
+        when(decider.decide(any(), any())).thenAnswer(call -> {
+            decidedOn.add(Thread.currentThread());
+            return new RowDecision.Unchanged();
+        });
 
         runner(counting, 3).run(lease);
 
         assertThat(counting.read).as("each row read once").containsExactlyInAnyOrderElementsOf(
                 rows.stream().map(UnconfirmedRow::hearingId).toList());
+        assertThat(decidedOn).as("every decision on the run's thread").hasSize(3)
+                .allMatch(Thread.currentThread()::equals);
+        assertThat(readOn).as("no read on the run's thread").hasSize(3)
+                .noneMatch(Thread.currentThread()::equals);
         verify(decider).decide(rows.get(0), new ReadOutcome.Failed("status=503"));
         verify(decider).decide(rows.get(1), new ReadOutcome.Refused(403));
         verify(decider).decide(rows.get(2), NO_LINES);
@@ -256,7 +268,14 @@ class ReconcileRunnerTest {
     @DisplayName("At most readsInFlight reads at once")
     void at_most_reads_in_flight_reads_should_be_open_at_once() {
         when(store.unconfirmed(LOCKED_AT)).thenReturn(rows(10));
-        final CountingReader counting = new CountingReader(row -> slowly(NO_LINES));
+        // The first reads wait together for a fourth: three are surely open at once, and a fourth, which the
+        // cap forbids, would be seen open beside them; with none coming, the wait ends after 300 ms.
+        final CountDownLatch four = new CountDownLatch(4);
+        final CountingReader counting = new CountingReader(row -> {
+            four.countDown();
+            awaitQuietly(four);
+            return NO_LINES;
+        });
 
         runner(counting, 3).run(lease);
 
@@ -376,6 +395,28 @@ class ReconcileRunnerTest {
         verify(decider, never()).decide(any(), any());
         verify(store, never()).giveUpChecks(LOCKED_AT, MAX_PER_RUN);
         assertThat(finished(RunOutcome.CUT_OFF)).as("both abandoned reads carried forward").isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A run ending with a read still open interrupts it: the read pool is shut down now, not drained")
+    void a_run_ending_with_a_read_open_should_interrupt_it() throws InterruptedException {
+        clock.set(lease.cutoffNanos() - Duration.ofMillis(300).toNanos());
+        when(store.unconfirmed(LOCKED_AT)).thenReturn(rows(1));
+        final CountDownLatch interrupted = new CountDownLatch(1);
+        final CountingReader counting = new CountingReader(row -> {
+            try {
+                new CountDownLatch(1).await(10, TimeUnit.SECONDS);
+            } catch (final InterruptedException stopped) {
+                interrupted.countDown();
+                Thread.currentThread().interrupt();
+            }
+            return NO_LINES;
+        });
+        final ReconcileRunner runner = new ReconcileRunner(store, counting, decider, observer, shortReads(1), clock::get);
+
+        assertThat(runner.run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        assertThat(interrupted.await(5, TimeUnit.SECONDS)).as("the open read interrupted as the run ended").isTrue();
     }
 
     @Test
