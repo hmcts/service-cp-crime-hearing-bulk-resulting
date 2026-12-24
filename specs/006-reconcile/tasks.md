@@ -518,9 +518,19 @@ assertion.
   run's thread] Expecting no elements … Test worker", Mockito's "Never wanted here: dispatchGate.open()" and
   "Wanted but not invoked: runner.run(…)". The decided-on-the-run's-thread half was not mutated on its own.
   Green (`… checkstyleTest pmdTest`): 66 tests, 0 failed; Checkstyle and PMD (test) clean.
-- [ ] T080 Red: `{test}/cp/ReconcileHearingReaderTest.java`: a read interrupted at run end logs no
+- [x] T080 Red: `{test}/cp/ReconcileHearingReaderTest.java`: a read interrupted at run end logs no
   `hearing read failed` line (as 005's `stopping()`), while a real failure still logs once.
-- [ ] T081 Green: `ReconcileHearingReader` skips the failure line when the thread is interrupted.
+  As built: `a_read_interrupted_at_run_end_should_write_no_line` in the `Logging` group: a share read made
+  with the thread already interrupted (the stub delayed 2 s) answers `Failed`, keeps the interrupt and
+  writes no 006 line; a 503 read afterwards writes exactly one. Red (`./gradlew test --tests
+  '*ReconcileHearingReaderTest' -Dtest.noFailFast=true`): 42 tests, 1 failed, the new case,
+  `AssertionError` "[no 006 line for a read interrupted at run end] Expecting empty but was: [[WARN] hearing
+  read failed: operation=hearing.get-share-result-v2, failure=failure=reset, …]" (`28736f9`).
+- [x] T081 Green: `ReconcileHearingReader` skips the failure line when the thread is interrupted.
+  As built: the line is written only when the reading thread is not interrupted (the interrupt left set
+  for the run to see); the class Javadoc says so. Green (`./gradlew test --tests
+  '*ReconcileHearingReaderTest' checkstyleMain pmdMain -Dtest.noFailFast=true`): 42 tests, 0 failed;
+  Checkstyle and PMD (main) clean.
 - [ ] T082 Refactor (no assertion changes; every existing test green): `HearingRecordReader` takes a small
   read key both `UnconfirmedRow` and `GiveUpCheckRow` provide (so T036 need not change the port);
   `RowDecision`'s status and failure code become enums; `UnconfirmedRow.status` is dropped;

@@ -28,7 +28,8 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
  * is not a readable 2xx). Each failed or refused read writes 006's one WARN line, {@code hearing read
  * failed}, with the batch (its {@code batchRef} where the bulkId is withheld), the hearing, the
  * operation, the status or failure kind and the elapsed time in the MDC, never a body or a user id;
- * 004's client writes its own line too.</p>
+ * 004's client writes its own line too. A read interrupted as the run ends (its thread interrupted)
+ * writes no line of 006's: the run abandons it, and it says nothing about hearing.</p>
  */
 public class ReconcileHearingReader implements HearingRecordReader {
 
@@ -88,7 +89,8 @@ public class ReconcileHearingReader implements HearingRecordReader {
             case ReadOutcome.Refused refused -> "status=" + refused.status();
             case ReadOutcome.Failed failed -> failed.kind();
         };
-        if (failure != null) {
+        // A read interrupted as the run ends is no failure of hearing's: no line, as 005's applier when stopping.
+        if (failure != null && !Thread.currentThread().isInterrupted()) {
             logFailure(row, operation, failure, elapsedMs);
         }
         pauseAt(PausePoint.AFTER_READ);
