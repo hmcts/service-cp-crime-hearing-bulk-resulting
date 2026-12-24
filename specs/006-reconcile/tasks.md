@@ -645,6 +645,18 @@ assertion.
 - [x] T092 Full build after T085 to T091: on `5cf5bc8`, `./gradlew build -Dtest.noFailFast=true` exit 0
   (BUILD SUCCESSFUL in 7m 53s): 2866 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test) clean;
   the coverage check passed. No flaky retry was needed.
+- [x] T093 Full build of User Story 1 (T022 to T028) after PR #43's and #44's review fixes were merged
+  in at `e891df1`. Each task's record was checked against the code as merged: the reader's read key, the
+  decision enums, `unconfirmed()` without a run start, reconcile's own task scheduler and the fence's
+  `PROPAGATION_REQUIRES_NEW` leave the expired-wait rule, `moveToUnconfirmed` (its own transaction, outside
+  the fence, never setting `bulkresulting.run_cutoff`), the two beans behind 004's ports and the three
+  ITs as recorded; nothing was stale, so no code changed. On `e891df1`, `./gradlew build
+  -Dtest.noFailFast=true` exit 0 (BUILD SUCCESSFUL in 8m 19s): 2898 tests, 0 failed, 0 skipped;
+  Checkstyle and PMD (main and test) clean; the coverage check passed. The JaCoCo report regenerated on
+  the same commit (`./gradlew jacocoTestReport`, which reran the suite: 2898 tests, 0 failed): line
+  99.23 % (5919 of 5965), branch 95.80 % (2598 of 2712). No flaky retry was needed. `BulkJourneyIT` still
+  runs dispatch `unguarded` (T054 switches it); dispatch `on` is startable with 005's source active, as
+  `ReconcileWiringIT` shows.
 
 ## Dependencies and execution order
 
