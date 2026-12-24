@@ -509,7 +509,7 @@ class ReconcileRunnerTest {
     }
 
     @Test
-    @DisplayName("A read admitted before the cutoff whose worker starts after it never calls the reader")
+    @DisplayName("A read admitted before the cutoff whose worker starts after it never calls the reader: CUT_OFF")
     void a_read_whose_worker_starts_after_the_cutoff_should_never_call_the_reader() {
         when(store.unconfirmed()).thenReturn(rows(2));
         final CountingReader counting = new CountingReader(row -> NO_LINES);
@@ -522,9 +522,65 @@ class ReconcileRunnerTest {
 
         assertThat(counting.read).as("rows read by a worker starting after the cutoff").isEmpty();
         verify(decider, never()).decide(any(), any());
-        final ArgumentCaptor<RunCounts> counts = ArgumentCaptor.forClass(RunCounts.class);
-        verify(observer, times(1)).runFinished(any(), any(), any(), any(), counts.capture());
-        assertThat(counts.getValue()).as("both rows carried forward").isEqualTo(counts(2, 0, 0, 0));
+        verify(store, never()).giveUpChecks(LOCKED_AT, MAX_PER_RUN);
+        assertThat(finished(RunOutcome.CUT_OFF)).as("both rows carried forward").isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("The orphaned slots' query returning after the cutoff: CUT_OFF, no slot freed, the slots carried forward")
+    void the_slots_query_returning_after_the_cutoff_should_end_the_run_cut_off() {
+        when(store.takenSlots()).thenAnswer(call -> {
+            clock.set(lease.cutoffNanos() + 1);
+            return List.of(slot(3, false), slot(4, false));
+        });
+
+        assertThat(runner(reader, 1).run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        verify(store, never()).freeOrphan(any(), any());
+        verify(store, never()).unconfirmed();
+        assertThat(finished(RunOutcome.CUT_OFF)).as("both slots carried forward").isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("The reserved checks' query returning after the cutoff: CUT_OFF, the rows never loaded")
+    void the_reserved_checks_query_returning_after_the_cutoff_should_end_the_run_cut_off() {
+        when(store.giveUpChecks(LOCKED_AT, PER_RUN)).thenAnswer(call -> {
+            clock.set(lease.cutoffNanos() + 1);
+            return List.of(check(1));
+        });
+
+        assertThat(runner(reader, 1).run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        verify(store, never()).unconfirmed();
+        assertThat(finished(RunOutcome.CUT_OFF)).as("the check carried forward").isEqualTo(counts(1, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("The UNCONFIRMED rows' query returning after the cutoff: CUT_OFF, no read, the rows carried forward")
+    void the_unconfirmed_query_returning_after_the_cutoff_should_end_the_run_cut_off() {
+        when(store.unconfirmed()).thenAnswer(call -> {
+            clock.set(lease.cutoffNanos() + 1);
+            return rows(2);
+        });
+
+        assertThat(runner(reader, 1).run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        verify(reader, never()).readShare(any());
+        verify(store, never()).giveUpChecks(LOCKED_AT, MAX_PER_RUN);
+        assertThat(finished(RunOutcome.CUT_OFF)).as("both rows carried forward").isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("The further checks' query returning after the cutoff: CUT_OFF, the checks carried forward")
+    void the_further_checks_query_returning_after_the_cutoff_should_end_the_run_cut_off() {
+        when(store.giveUpChecks(LOCKED_AT, MAX_PER_RUN)).thenAnswer(call -> {
+            clock.set(lease.cutoffNanos() + 1);
+            return List.of(check(1), check(2));
+        });
+
+        assertThat(runner(reader, 1).run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        assertThat(finished(RunOutcome.CUT_OFF)).as("both checks carried forward").isEqualTo(counts(2, 0, 0, 0));
     }
 
     @Test

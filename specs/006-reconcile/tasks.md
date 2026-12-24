@@ -757,6 +757,15 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
 - [ ] T092f Red then green, or Docs: a run whose worker found no time, or whose store query returned after the
   cutoff, ends CUT_OFF; or, if that changes an outcome another task pins, `RunOutcome.COMPLETED`'s Javadoc
   says so instead.
+  As built (built, not documented instead: no other task pins COMPLETED for either case; the pinned
+  COMPLETED cases, a run whose own admission finds too little time for one more read before the cutoff,
+  T018's, stand): `a_read_whose_worker_starts_after_the_cutoff_should_never_call_the_reader` now expects
+  `runFinished(CUT_OFF)` and pass 4 never started, in place of any outcome (an exact expectation); four new
+  cases, each store query (the taken slots, the reserved checks, the UNCONFIRMED rows, the further checks)
+  answering after moving the clock past the cutoff: CUT_OFF, no change, read or later query, the work it
+  returned carried forward. Red (`./gradlew test --tests '*ReconcileRunnerTest' -Dtest.noFailFast=true`): 40
+  tests, 5 failed, every one an assertion failure: Mockito's `NeverWantedButInvoked` "store.giveUpChecks(…,
+  50)" for the worker case and "[the run's outcome] expected: CUT_OFF but was: COMPLETED" for each query.
 - [ ] T092g A cut-off or stopped read records no false hearing failure: no "Dependency hearing query failed …
   reset" line and no unavailable `attemptEnded` from 004's `PipelineQueryHttp` (133 to 143) for a read 006
   abandoned. No 004 class changes: if this needs one, or needs T079's `shutdownNow()` pin changed, it is an
