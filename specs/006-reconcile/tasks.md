@@ -569,8 +569,12 @@ assertion.
   red commit are recorded on those tasks. 004's `contracts/consumed-apis.md` (its opening paragraph) and
   006's plan.md ("No 004 class changes", Logging) name the one 004 change 006 makes, T013b's. Docs only,
   no red run.
-- [ ] T084 Full build: `./gradlew build -Dtest.noFailFast=true` green, recorded with the commit, the test
+- [x] T084 Full build: `./gradlew build -Dtest.noFailFast=true` green, recorded with the commit, the test
   count and the JaCoCo figures from a report regenerated on that commit.
+  As built: on `c7a91a7`, `./gradlew build -Dtest.noFailFast=true` exit 0 (BUILD SUCCESSFUL in 7m 23s):
+  2861 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test) clean; the coverage check passed.
+  JaCoCo report regenerated on `c7a91a7` (`./gradlew jacocoTestReport`): line 99.14% (5854 of 5905),
+  branch 95.75% (2570 of 2684). No flaky retry was needed.
 
 ## Dependencies and execution order
 
