@@ -284,6 +284,17 @@ never the process or tool that produced it.
   bound, `AssertionFailedError`; the guard removed, 43 tests, 2 failed, the overflowing round ("no
   unnamed exception", `AssertionError`) and the case at the bound.
 
+- [x] T069 Red: `{test}/reconcile/RunCountsTest.java`: a null settled count is refused with a
+  `NullPointerException`, as `Map.copyOf` refused it before T063 moved `RunCounts` to an unmodifiable
+  `TreeMap` (a null status still is). The give-up draft-read case is renamed
+  `a_give_up_should_carry_its_draft_read_as_a_shape_pin`, its display name saying T037 asserts the value
+  the runner sets (`79f80b4`). Red (`./gradlew test --tests '*RunCountsTest' -Dtest.noFailFast=true`): 7
+  tests, 1 failed, `AssertionError` "Expecting code to raise a throwable" (`e605b12`).
+- [x] T070 Green: `RunCounts`'s compact constructor checks every count with `Objects.requireNonNull` before
+  the copy; its Javadoc says a null map, status or count is refused. Green (`./gradlew test --tests
+  '*RunCountsTest' --tests '*Reconcile*Test' checkstyleMain checkstyleTest pmdMain pmdTest
+  -Dtest.noFailFast=true`): 74 tests, 0 failed; Checkstyle and PMD (main and test) clean.
+
 ## Dependencies and execution order
 
 - Phase 1 first (T001 before any code). T002 and T003 in parallel.

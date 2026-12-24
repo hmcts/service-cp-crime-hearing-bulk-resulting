@@ -2,6 +2,7 @@ package uk.gov.hmcts.cp.bulkresulting.reconcile;
 
 import java.util.Collections;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 
 /**
@@ -28,7 +29,8 @@ public record RunCounts(Map<String, Integer> settledByStatus, int resumed, int s
                         int carriedForward, int slotsFreed, int readsFailed, int readsRefused) {
 
     /**
-     * Copies the map into an unmodifiable one sorted by status, so its order is stable.
+     * Copies the map into an unmodifiable one sorted by status, so its order is stable. A null map, status or
+     * count is refused with a {@link NullPointerException}.
      *
      * @param settledByStatus    rows settled, by the status written
      * @param resumed            rows resumed
@@ -45,6 +47,7 @@ public record RunCounts(Map<String, Integer> settledByStatus, int resumed, int s
      * @param readsRefused       reads refused
      */
     public RunCounts {
+        settledByStatus.values().forEach(Objects::requireNonNull);
         settledByStatus = Collections.unmodifiableMap(new TreeMap<>(settledByStatus));
     }
 }
