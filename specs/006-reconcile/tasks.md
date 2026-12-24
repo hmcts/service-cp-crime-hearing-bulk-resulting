@@ -698,6 +698,26 @@ assertion.
   jacocoTestReport -Dtest.noFailFast=true`, which reran the suite: 2876 tests, 0 failed): line 99.30 %
   (5851 of 5892), branch 95.81 % (2559 of 2671). No flaky retry was needed. 005's `BulkJourneyIT` is
   unchanged (T054 switches its dispatch).
+- [x] T096 [US2] Pins on T032's settle, decided in review, 24 Dec 2026 (`{test}/integration/ReconcileSettleIT.java`;
+  expected green, as each pins built behaviour; each mutation below reverted). The store's `settle` is called
+  directly under a lease from `JdbcRunLock`: the lease taken over before the change (`locked_by` changed) is
+  `RunCutOffException` "Reconcile change cut off: LEASE_LOST"; a change the database refuses (a test trigger
+  raising `P0001` on the row's update) is `RunFailedException` "Reconcile change failed: sqlState=P0001";
+  in both the row and the batch are unchanged. Also: SHARED_ELSEWHERE from shared lines naming no sharer
+  (a run) writes `shared_by` NULL and `shared_at` the day; a `Settle` with no sharer or shared time writes
+  both NULL (the store's null guard on the shared time is defensive, as the decider always gives a shared
+  day, and says so); `Unchanged` and `Resume` are refused with `IllegalArgumentException` before any
+  change, nothing written; each applied settle tells 004's `PipelineObserver.batchRolledUp` once with the
+  roll-ups before and after (a batch's last row COMPLETED; a batch with a row still waiting stays
+  IN_PROGRESS, its done count 0 to 1, so it is told too, as 004 tells the hook of any roll-up change), and a
+  lost settle tells it nothing (`fb0ef7b`). Pins (`./gradlew test --tests '*ReconcileSettleIT'
+  checkstyleTest pmdTest -Dtest.noFailFast=true`): 18 tests, 0 failed; Checkstyle and PMD (test) clean.
+  Mutations (`./gradlew test --tests '*ReconcileSettleIT' -Dtest.noFailFast=true`, each failing exactly
+  one case): `Fenced.CutOff` mapped to `false` fails the lost lease ("Expecting code to raise a
+  throwable"); `Fenced.Failed` mapped to `false` fails the refused change (the same message); the null
+  guard on the shared time dropped fails the settle with none (`NullPointerException: instant`); the roll-up
+  told `NoOpPipelineObserver` in place of the store's hook fails the hook case ("Expecting actual: [] to
+  contain exactly …").
 
 ## Dependencies and execution order
 
