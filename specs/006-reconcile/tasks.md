@@ -657,6 +657,39 @@ assertion.
   99.23 % (5919 of 5965), branch 95.80 % (2598 of 2712). No flaky retry was needed. `BulkJourneyIT` still
   runs dispatch `unguarded` (T054 switches it); dispatch `on` is startable with 005's source active, as
   `ReconcileWiringIT` shows.
+- [x] T094 [US1] Pins on T025's move, decided in review, 24 Dec 2026 (`{test}/integration/ExpiredWaitIT.java`,
+  `CompareAndSet`; expected green, as each pins built behaviour; each mutation below reverted). T024's
+  case of a stale version, another claim and an unknown row is split into one case each (`3f5eb59`). Added
+  (`c820015`), the move started on its own thread while a session of the test's holds a lock: the row
+  repointed to another slot while the move waits on its slot lock is lost on the row's re-check, nothing
+  written and the slot first read still held; a claim taken over in the same wait is lost on the
+  compare-and-set's `claim_token`; a move that waits on the row lock while the test's session, holding the
+  row, then asks for the slot is ended by the database as the deadlock's victim and answers `false`,
+  nothing written. Also: a slot release that changes no slot (a test trigger skipping the release) throws
+  `IllegalStateException` "A slot release changed 0 rows" with the row's write rolled back and the slot
+  held; a statement running past a 2 s processing deadline (a test trigger sleeping on the move's update)
+  is answered `false`, nothing written. Pins (`./gradlew test --tests '*ExpiredWaitIT$CompareAndSet'
+  -Dtest.noFailFast=true`): 11 tests, 0 failed. Mutations (same command), each failing exactly one case
+  unless stated: the row re-check always true fails the repointed row ("[lost on the row's re-check]
+  Expecting value to be false but was true"); `row_version` dropped from the compare-and-set fails the
+  stale version; `claim_token` dropped from it fails the claim taken over (the case of another claim still
+  passes, as the first read also matches the claim); the slot lock always true fails the slot cleared
+  under the row ("A slot release changed 0 rows") and both cases that wait on the slot lock (no wait to
+  see); the release check never failing fails the release that changes no slot. The catch narrowed to
+  `PessimisticLockingFailureException` fails the statement past its deadline and the lost move waiting on
+  the row lock (`PipelineRunException`): both end as `QueryTimeoutException`, as `statement_timeout`,
+  counted from the statement's start, is met before the equal `lock_timeout`; narrowed to
+  `QueryTimeoutException` it fails the deadlock victim (`PessimisticLockingFailureException`, "deadlock
+  detected"). The wider catch is kept, as a deadlock's victim has written nothing and 004 ends its run as
+  on any lost write; its log line now names a lock or statement bound, not only the deadline
+  (`01edeef`). plan.md, Expired waits, now says a lost move leaves 004's claim to expire, as 004's
+  `PipelineWorker` does and T024 pins (`50e357e`). One branch of the re-check stays unreached: the row
+  gone between the first read and its lock, which no write path allows while the row holds its slot.
+  Full build on `50e357e`: `./gradlew build -Dtest.noFailFast=true` exit 0 (BUILD SUCCESSFUL in 8m 11s):
+  2905 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test) clean; the coverage check passed.
+  The JaCoCo report regenerated on the same commit (`./gradlew jacocoTestReport -Dtest.noFailFast=true`,
+  which reran the suite: 2905 tests, 0 failed): line 99.25 % (5920 of 5965), branch 95.91 % (2601 of
+  2712). No flaky retry was needed.
 
 ## Dependencies and execution order
 
