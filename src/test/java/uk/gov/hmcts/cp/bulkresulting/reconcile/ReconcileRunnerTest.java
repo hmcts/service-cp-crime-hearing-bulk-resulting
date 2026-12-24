@@ -59,6 +59,7 @@ class ReconcileRunnerTest {
     private static final int PER_RUN = 10;
     private static final int MAX_PER_RUN = 50;
     private static final ReadOutcome NO_LINES = new ReadOutcome.ShareLines(List.of());
+    private static final UUID RUN_ID = UUID.fromString("0f0f0f0f-0000-4000-8000-000000000001");
 
     @Mock
     private ReconcileStore store;
@@ -70,7 +71,7 @@ class ReconcileRunnerTest {
     private ReconcileObserver observer;
 
     private final AtomicLong clock = new AtomicLong(ACQUIRED);
-    private final RunLease lease = new RunLease(LOCKED_AT, LOCKED_AT.plus(MOST), "pod-a/0f0f0f0f-0000-4000-8000-000000000001", MARGIN, ACQUIRED);
+    private final RunLease lease = new RunLease(LOCKED_AT, LOCKED_AT.plus(MOST), "pod-a/" + RUN_ID, MARGIN, ACQUIRED);
 
     @BeforeEach
     void decideNothing() {
@@ -116,6 +117,15 @@ class ReconcileRunnerTest {
         verify(observer, times(1)).runFinished(any(), eq(outcome), any(), any(), counts.capture());
         verify(observer, times(1)).runFinished(any(), any(), any(), any(), any());
         return counts.getValue();
+    }
+
+    /** The run id, start and end {@code runFinished} was given, once, with the outcome. */
+    private List<Object> finishedWith(final RunOutcome outcome) {
+        final ArgumentCaptor<UUID> runId = ArgumentCaptor.forClass(UUID.class);
+        final ArgumentCaptor<Instant> start = ArgumentCaptor.forClass(Instant.class);
+        final ArgumentCaptor<Instant> end = ArgumentCaptor.forClass(Instant.class);
+        verify(observer, times(1)).runFinished(runId.capture(), eq(outcome), start.capture(), end.capture(), any());
+        return List.of(runId.getValue(), start.getValue(), end.getValue());
     }
 
     private static RunCounts counts(final int carriedForward, final int slotsFreed, final int readsFailed,
@@ -244,6 +254,56 @@ class ReconcileRunnerTest {
 
         assertThat(counting.read).as("every row read once").hasSize(10).doesNotHaveDuplicates();
         assertThat(counting.most.get()).as("the most reads at once").isEqualTo(3);
+    }
+
+    // ---------------------------------------------------------------- run id, start and end
+
+    @Test
+    @DisplayName("COMPLETED: runFinished gets the lease's run id, start = lockedAt, end = start + the monotonic elapsed time")
+    void a_completed_run_should_finish_with_the_leases_run_id_and_its_database_start_and_monotonic_end() {
+        final UnconfirmedRow only = row(1);
+        when(store.unconfirmed(LOCKED_AT)).thenReturn(List.of(only));
+        when(reader.readShare(only)).thenAnswer(call -> {
+            clock.addAndGet(Duration.ofSeconds(7).toNanos());
+            return NO_LINES;
+        });
+
+        runner(reader, 1).run(lease);
+
+        assertThat(finishedWith(RunOutcome.COMPLETED)).as("run id, start and end")
+                .containsExactly(RUN_ID, LOCKED_AT, LOCKED_AT.plusSeconds(7));
+    }
+
+    @Test
+    @DisplayName("CUT_OFF: runFinished gets the lease's run id, start = lockedAt, end = start + the monotonic elapsed time")
+    void a_cut_off_run_should_finish_with_the_leases_run_id_and_its_database_start_and_monotonic_end() {
+        final TakenSlot orphan = slot(3, false);
+        when(store.takenSlots()).thenReturn(List.of(orphan));
+        when(store.freeOrphan(lease, orphan)).thenAnswer(call -> {
+            clock.addAndGet(Duration.ofMillis(3_250).toNanos());
+            throw new RunCutOffException("LEASE_LOST");
+        });
+
+        runner(reader, 1).run(lease);
+
+        assertThat(finishedWith(RunOutcome.CUT_OFF)).as("run id, start and end")
+                .containsExactly(RUN_ID, LOCKED_AT, LOCKED_AT.plusMillis(3_250));
+    }
+
+    @Test
+    @DisplayName("FAILED: runFinished gets the lease's run id, start = lockedAt, end = start + the monotonic elapsed time")
+    void a_failed_run_should_finish_with_the_leases_run_id_and_its_database_start_and_monotonic_end() {
+        final TakenSlot orphan = slot(3, false);
+        when(store.takenSlots()).thenReturn(List.of(orphan));
+        when(store.freeOrphan(lease, orphan)).thenAnswer(call -> {
+            clock.addAndGet(Duration.ofSeconds(11).toNanos());
+            throw new RunFailedException("23514");
+        });
+
+        runner(reader, 1).run(lease);
+
+        assertThat(finishedWith(RunOutcome.FAILED)).as("run id, start and end")
+                .containsExactly(RUN_ID, LOCKED_AT, LOCKED_AT.plusSeconds(11));
     }
 
     // ---------------------------------------------------------------- admission
