@@ -748,7 +748,7 @@ assertion.
   guard on the shared time dropped fails the settle with none (`NullPointerException: instant`); the roll-up
   told `NoOpPipelineObserver` in place of the store's hook fails the hook case ("Expecting actual: [] to
   contain exactly …").
-- [x] T097 [US3] Pins on T038's give-up, check, correction and expiry ended by the fence, decided in review,
+- [x] T097 [US3] Pins on T038's give-up, check, correction and expiry ended by the fence, dev team decision,
   24 Dec 2026 (`{test}/integration/ReconcileGiveUpIT.java`; expected green, as each pins built behaviour; each
   mutation below reverted). Each write is called directly under a lease from `JdbcRunLock`: with the lease
   taken over before the change (`locked_by` changed), the give-up, check, correction and expiry each throw
@@ -775,7 +775,7 @@ assertion.
   jacocoTestReport`): line 99.37 % (6012 of 6050), branch 95.91 % (2650 of 2763); in `JdbcReconcileStore`
   every line of `giveUp`, `recordCheck`, `correct`, `expire`, `giveUpChecks` and `expiredGiveUps` is
   covered. No flaky retry was needed.
-- [x] T098 [US3] Pins on T036's runner and T038's lines, decided in review, 24 Dec 2026 (expected green, as each
+- [x] T098 [US3] Pins on T036's runner and T038's lines, dev team decision, 24 Dec 2026 (expected green, as each
   pins built behaviour; each mutation below reverted). `ReconcileRunnerTest.ReservedChecks`: an expiry whose
   compare-and-set is lost to a late success is counted carried forward, not expired (two expired give-ups, one
   expiry made and one lost: expired 1, carried forward 1, no read); and a check the decider answers with
