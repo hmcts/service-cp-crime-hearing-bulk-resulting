@@ -676,6 +676,43 @@ assertion.
   (BUILD SUCCESSFUL in 7m 53s): 2866 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test) clean;
   the coverage check passed. No flaky retry was needed.
 
+## Phase 12: Second review of PR #44 (24 Dec 2026)
+
+**Goal**: a run that is stopped, interrupted or out of time ends CUT_OFF promptly, releases its lease
+while the pool is open, and records no false hearing failure; plan.md 134 to 137 holds at any setting.
+
+- [ ] T092a Red: `{test}/reconcile/ReconcileRunnerTest.java` and `{test}/integration/ReconcileShutdownIT.java`:
+  `stop()` called while a read is still unanswered (the read released only after the run has ended, never
+  from `stop()` itself) ends the run promptly CUT_OFF (reason STOPPED), well before the read timeout or the
+  cutoff; the lease is released before the scheduler's pool closes. `stopping` is checked at the start of
+  each pass and in the read worker before it calls the reader.
+- [ ] T092b Green: `stop()` wakes a run waiting on a read (cancel its open futures, or `reads.shutdownNow()`,
+  or wait in short slices checking `stopping`); `ReconcileConfiguration`'s Javadoc and plan.md 134 to 137
+  ("the scheduler's stop waits for that run…") hold.
+- [ ] T092c Red then green: an interrupt while waiting on a read ends the run CUT_OFF with the interrupt flag
+  kept, not FAILED (`ReconcileRunner` 258 to 260); `ReconcileRunnerTest` 628 to 645, which pins FAILED, is
+  changed to expect CUT_OFF, as this review asks.
+- [ ] T092d Red then green: a read that throws after the cutoff, or after `stop()`, is checked against the
+  cutoff and `stopping` before the `ExecutionException` branch, and ends CUT_OFF, not FAILED.
+- [ ] T092e Red then green: `act()` checks the cutoff before counting `readsFailed` or `readsRefused`, so a late
+  read is counted only as carried forward.
+- [ ] T092f Red then green, or Docs: a run whose worker found no time, or whose store query returned after the
+  cutoff, ends CUT_OFF; or, if that changes an outcome another task pins, `RunOutcome.COMPLETED`'s Javadoc
+  says so instead.
+- [ ] T092g A cut-off or stopped read records no false hearing failure: no "Dependency hearing query failed …
+  reset" line and no unavailable `attemptEnded` from 004's `PipelineQueryHttp` (133 to 143) for a read 006
+  abandoned. No 004 class changes: if this needs one, or needs T079's `shutdownNow()` pin changed, it is an
+  open point, not built.
+- [ ] T092h Tests: `ReconcileShutdownIT` no longer releases the read from `ClosingSignal.stop()`, so it fails
+  if `stop()` cannot wake the wait; `ReconcileRunnerTest` 405 to 420 fails without the `left <= 0` guard
+  (each shown by a reverted mutation where it passes as written).
+- [ ] T092i Docs: `RunLease`'s `@param acquiredNanos` says the monotonic time read before the acquire
+  statement; `ReconcileRunner` 36 to 37 no longer says no read is open during a change. Sonar's code smells
+  on this PR that need no decision: the repeated `bulk_id` and `hearing_id` literals in
+  `JdbcReconcileStore` as constants, and its single-line text block as a plain string.
+- [ ] T092j Full build: `./gradlew build -Dtest.noFailFast=true` green, recorded with the commit, the test
+  count and the JaCoCo figures from a report regenerated on that commit.
+
 ## Dependencies and execution order
 
 - Phase 1 first (T001 before any code). T002 and T003 in parallel.
