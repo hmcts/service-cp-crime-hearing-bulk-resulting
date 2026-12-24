@@ -824,14 +824,16 @@ class ReconcileGiveUpIT {
                 ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, GiveUpCheck.VERIFIED);
         final RowDecision.GiveUp unattributed = new RowDecision.GiveUp(ReconcileStatus.SHARED_ELSEWHERE,
                 ReconcileFailureCode.UNATTRIBUTED, null);
+        final List<ILoggingEvent> events;
         final RunLease lease = rig.lock().acquire().orElseThrow();
-        try {
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
             assertThat(rig.store().giveUp(lease, read.get(early), notShared, new Recording()))
                     .as("before D: lost").isFalse();
             assertThat(rig.store().giveUp(lease, read.get(parked), notShared, new Recording()))
                     .as("NOT_SHARED for an ALL_TARGETS_SHARED_PENDING park: lost").isFalse();
             assertThat(rig.store().giveUp(lease, read.get(unparked), unattributed, new Recording()))
                     .as("UNATTRIBUTED for a row not parked: lost").isFalse();
+            events = capture.quietEvents();
         } finally {
             rig.lock().release(lease);
         }
@@ -840,6 +842,7 @@ class ReconcileGiveUpIT {
         assertUnchanged(parked, ALL_TARGETS_SHARED_PENDING);
         assertUnchanged(unparked, null);
         assertThat(GIVEN_UP).as("no hook call for a lost give-up").isEmpty();
+        assertNoGiveUpLine(events);
     }
 
     @Test
@@ -851,13 +854,15 @@ class ReconcileGiveUpIT {
         final GiveUpCheckRow read = rig.store().expiredGiveUps().getFirst();
         client.sql("UPDATE bulk_resulting_hearing SET status = 'SUCCESS' WHERE hearing_id = :h")
                 .param("h", hearing).update();
+        final List<ILoggingEvent> events;
         final RunLease lease = rig.lock().acquire().orElseThrow();
-        try {
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
             assertThat(rig.store().recordCheck(lease, read, new RowDecision.CheckOutcome(GiveUpCheck.VERIFIED, null,
                     null), new Recording())).as("check").isFalse();
             assertThat(rig.store().correct(lease, read, new RowDecision.CheckOutcome(GiveUpCheck.CORRECTED, SUBMITTER,
                     DAY_START), new Recording())).as("correction").isFalse();
             assertThat(rig.store().expire(lease, read, new Recording())).as("expiry").isFalse();
+            events = capture.quietEvents();
         } finally {
             rig.lock().release(lease);
         }
@@ -868,6 +873,13 @@ class ReconcileGiveUpIT {
         assertThat(row.get(ROW_VERSION)).isEqualTo(5);
         assertThat(CORRECTED).isEmpty();
         assertThat(EXPIRED).isEmpty();
+        assertNoGiveUpLine(events);
+    }
+
+    /** Asserts that none of the give-up, correction and expiry lines was written. */
+    private static void assertNoGiveUpLine(final List<ILoggingEvent> events) {
+        assertThat(events).as("no give-up, correction or expiry line").noneMatch(event ->
+                List.of(GIVEN_UP_LINE, CORRECTED_LINE, EXPIRED_LINE).contains(event.getFormattedMessage()));
     }
 
     // ---------------------------------------------------------------- the store's writes ended by the fence
@@ -904,8 +916,7 @@ class ReconcileGiveUpIT {
         assertThat(GIVEN_UP).as("no give-up hook call").isEmpty();
         assertThat(CORRECTED).as("no correction hook call").isEmpty();
         assertThat(EXPIRED).as("no expiry hook call").isEmpty();
-        assertThat(events).as("no give-up, correction or expiry line").noneMatch(event ->
-                List.of(GIVEN_UP_LINE, CORRECTED_LINE, EXPIRED_LINE).contains(event.getFormattedMessage()));
+        assertNoGiveUpLine(events);
         assertThat(batchRow(BULK)).as("batch not rolled up").containsEntry(STATUS, "IN_PROGRESS")
                 .containsEntry("done_count", 0).containsEntry("failed_count", 0);
     }
