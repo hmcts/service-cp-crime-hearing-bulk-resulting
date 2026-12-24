@@ -47,6 +47,14 @@ class RunCountsTest {
     }
 
     @Test
+    void a_null_settled_count_should_be_refused() {
+        final Map<String, Integer> source = new HashMap<>();
+        source.put("SUCCESS", null);
+        assertThatThrownBy(() -> counts(source)).as("a null count refused, as Map.copyOf refused it")
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
     void the_settled_counts_should_iterate_in_status_order_and_refuse_changes() {
         final Map<String, Integer> source = new HashMap<>();
         List.of("TECHNICAL_FAILURE", "SUCCESS", "NOT_SHARED", "CONFLICT", "SHARED_ELSEWHERE", "NOT_ELIGIBLE",
