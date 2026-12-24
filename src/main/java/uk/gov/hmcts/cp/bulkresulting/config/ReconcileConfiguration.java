@@ -74,7 +74,17 @@ public class ReconcileConfiguration {
      */
     @Bean
     public RunFence reconcileRunFence(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager) {
-        return new RunFence(jdbcClient, new TransactionTemplate(transactionManager), System::nanoTime);
+        return new RunFence(jdbcClient, fenceTransactions(transactionManager), System::nanoTime);
+    }
+
+    /**
+     * The transactions each fenced change runs in.
+     *
+     * @param transactionManager the transaction manager
+     * @return the template
+     */
+    public static TransactionTemplate fenceTransactions(final PlatformTransactionManager transactionManager) {
+        return new TransactionTemplate(transactionManager);
     }
 
     /**

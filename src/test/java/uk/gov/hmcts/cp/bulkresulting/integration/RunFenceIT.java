@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
@@ -38,12 +39,14 @@ import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.hmcts.cp.bulkresulting.batch.Fenced;
 import uk.gov.hmcts.cp.bulkresulting.batch.RunFence;
+import uk.gov.hmcts.cp.bulkresulting.config.ReconcileConfiguration;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.JdbcRunLock;
 
@@ -158,8 +161,11 @@ class RunFenceIT {
         private final long until;
 
         private PausingFence(final long until) {
-            super(JdbcClient.create(dataSource), new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
-                    System::nanoTime);
+            this(until, new TransactionTemplate(new DataSourceTransactionManager(dataSource)));
+        }
+
+        private PausingFence(final long until, final TransactionTemplate transactions) {
+            super(JdbcClient.create(dataSource), transactions, System::nanoTime);
             this.until = until;
         }
 
@@ -498,7 +504,60 @@ class RunFenceIT {
         assertThat(change.get(30, TimeUnit.SECONDS)).as(EXPECTED_CUT_OFF).isInstanceOf(Fenced.CutOff.class);
     }
 
+    @Test
+    @DisplayName("Inside an open outer transaction the change does not join it: Done means committed at once")
+    void a_change_inside_an_outer_transaction_should_commit_on_its_own() {
+        final RunLease lease = lease(Duration.ofMinutes(4), Duration.ofSeconds(30));
+        final PlatformTransactionManager manager = new DataSourceTransactionManager(dataSource);
+        final RunFence fence = new RunFence(JdbcClient.create(dataSource), ReconcileConfiguration.fenceTransactions(manager),
+                System::nanoTime);
+        final AtomicReference<Fenced<Integer>> result = new AtomicReference<>();
+        final AtomicReference<String> seenOutside = new AtomicReference<>();
+
+        new TransactionTemplate(manager).executeWithoutResult(outer -> {
+            result.set(fenced(fence, lease, jdbc -> mark(jdbc, FIRST, FENCED_VALUE)));
+            seenOutside.set(detailOutside(FIRST));
+            outer.setRollbackOnly();
+        });
+
+        assertThat(result.get()).isEqualTo(new Fenced.Done<>(1));
+        assertThat(seenOutside.get()).as("the write, seen from outside while the outer transaction is open")
+                .isEqualTo(FENCED_VALUE);
+        assertThat(detail(FIRST)).as("the write, after the outer transaction rolled back").isEqualTo(FENCED_VALUE);
+    }
+
+    @Test
+    @DisplayName("Inside an open outer transaction the cutoff is checked at the change's own commit (BR001)")
+    void a_change_inside_an_outer_transaction_should_meet_the_cutoff_at_its_own_commit() {
+        final RunLease lease = lease(Duration.ofMillis(1_500), Duration.ofMillis(500));
+        final PlatformTransactionManager manager = new DataSourceTransactionManager(dataSource);
+        final RunFence fence = new PausingFence(lease.cutoffNanos() + Duration.ofMillis(200).toNanos(),
+                ReconcileConfiguration.fenceTransactions(manager));
+        final AtomicReference<Fenced<Integer>> result = new AtomicReference<>();
+
+        final Throwable outerFailure = catchThrowable(() -> new TransactionTemplate(manager).executeWithoutResult(outer -> {
+            result.set(fenced(fence, lease, jdbc -> mark(jdbc, FIRST, FENCED_VALUE)));
+            outer.setRollbackOnly();
+        }));
+
+        assertThat(result.get()).as(EXPECTED_CUT_OFF).isEqualTo(new Fenced.CutOff<>(Fenced.Reason.COMMIT_REFUSED));
+        assertThat(outerFailure).as("the outer transaction, untouched by the change").isNull();
+        assertThat(detail(FIRST)).isNull();
+    }
+
     // ---------------------------------------------------------------- small helpers
+
+    /** The row's detail read on a connection of its own, outside any transaction of this thread. */
+    private static String detailOutside(final UUID hearing) {
+        try (Connection own = DriverManager.getConnection(url, POSTGRES.getUsername(), POSTGRES.getPassword());
+             Statement statement = own.createStatement();
+             ResultSet rows = statement.executeQuery(
+                     "SELECT failure_detail FROM bulk_resulting_hearing WHERE hearing_id = '" + hearing + "'")) {
+            return rows.next() ? rows.getString(1) : null;
+        } catch (final SQLException failed) {
+            throw new IllegalStateException(failed);
+        }
+    }
 
     private static int raise(final JdbcClient jdbc, final String sqlState) {
         jdbc.sql("DO $$ BEGIN RAISE EXCEPTION 'synthetic' USING ERRCODE = '" + sqlState + "'; END $$").update();
