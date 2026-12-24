@@ -5,7 +5,6 @@ import java.util.concurrent.ExecutorService;
 import org.springframework.context.ApplicationContext;
 import uk.gov.hmcts.cp.bulkresulting.config.PipelineProperties;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
-import uk.gov.hmcts.cp.bulkresulting.pipeline.PermissionSweep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadStep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.TemplatePass;
@@ -43,7 +42,7 @@ public final class DefaultRulePoller {
         final PipelineObserver observer = context.getBean(PipelineObserver.class);
         final PipelineWorker worker = new PipelineWorker(rows, context.getBean(HearingCommands.class),
                 context.getBean(Batches.class), context.getBean(ResultDefinitions.class), context.getBean(ReadStep.class),
-                new PermissionSweep(rows), new WaitAgainExpiredWaitRule(), new UnreachableUnconfirmedMove(),
+                new WaitAgainExpiredWaitRule(), new UnreachableUnconfirmedMove(),
                 new PipelineWorker.Settings(pipeline.eventWait(), pipeline.sendWindow(),
                         pipeline.connectTimeout().plus(pipeline.readTimeout()), pipeline.writeReserve(),
                         pipeline.idleLimit(), new Backoff(pipeline.backoffSteps(), pipeline.backoffRepeat(),

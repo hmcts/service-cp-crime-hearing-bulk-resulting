@@ -68,7 +68,6 @@ import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.NotepadDefinitionsClient;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRowRef;
-import uk.gov.hmcts.cp.bulkresulting.pipeline.PermissionSweep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadStep;
@@ -224,7 +223,7 @@ class ExpiredWaitIT {
         final PipelineWorker worker = new PipelineWorker(rows, new HearingCommandClient(Loopback.baseUrl(WIREMOCK),
                 CONNECT, READ), new JdbcBatches(jdbc), new NotepadDefinitionsClient(Loopback.baseUrl(WIREMOCK), CONNECT,
                 READ, new NoOpCallObserver(), BACKOFF.budget(), Ticker.systemTicker(), 10), readStep,
-                new PermissionSweep(rows), rule, new WatchedMove(store()), new PipelineWorker.Settings(EVENT_WAIT,
+                rule, new WatchedMove(store()), new PipelineWorker.Settings(EVENT_WAIT,
                 SEND_WINDOW, CONNECT.plus(READ), RESERVE, IDLE, BACKOFF), observer, Clock.systemUTC());
         return new PipelinePoller(() -> true, () -> true, rows, new TemplatePass(rows), worker, runs, 1, observer);
     }
