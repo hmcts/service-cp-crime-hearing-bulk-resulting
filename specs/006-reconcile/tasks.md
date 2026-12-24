@@ -728,7 +728,7 @@ assertion.
   jacocoTestReport -Dtest.noFailFast=true`, which reran the suite: 2876 tests, 0 failed): line 99.30 %
   (5851 of 5892), branch 95.81 % (2559 of 2671). No flaky retry was needed. 005's `BulkJourneyIT` is
   unchanged (T054 switches its dispatch).
-- [x] T096 [US2] Pins on T032's settle, decided in review, 24 Dec 2026 (`{test}/integration/ReconcileSettleIT.java`;
+- [x] T096 [US2] Pins on T032's settle, dev team decision, 24 Dec 2026 (`{test}/integration/ReconcileSettleIT.java`;
   expected green, as each pins built behaviour; each mutation below reverted). The store's `settle` is called
   directly under a lease from `JdbcRunLock`: the lease taken over before the change (`locked_by` changed) is
   `RunCutOffException` "Reconcile change cut off: LEASE_LOST"; a change the database refuses (a test trigger
