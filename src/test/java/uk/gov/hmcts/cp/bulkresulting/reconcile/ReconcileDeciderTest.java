@@ -250,4 +250,217 @@ class ReconcileDeciderTest {
                     .hasMessage("A draft answer is not a share read");
         }
     }
+
+    /**
+     * A row past its give-up deadline {@code D} (the store's {@link UnconfirmedRow#deadlinePassed()}, which
+     * includes the settle delay after the last UNCONFIRMED; FR-018a) that no earlier rule settles
+     * (data-model.md, Settling (e) and Give-up; FR-019), over two target offences and a one-line template.
+     * The deadline is the store's flag, computed on the database clock: the timing cases (one second before
+     * {@code D}, a 10-minute budget given up at 11 minutes) are {@code ReconcileGiveUpIT}'s.
+     */
+    @Nested
+    @DisplayName("GiveUp (FR-019)")
+    class GiveUp {
+
+        private static final UUID O1 = UUID.fromString("f0000000-0000-4000-8000-000000000d01");
+        private static final UUID O2 = UUID.fromString("f0000000-0000-4000-8000-000000000d02");
+        private static final UUID CLERK = UUID.fromString("bbbbbbbb-bbbb-4bbb-8bbb-000000000d01");
+        private static final UUID CLERK_LINE = UUID.fromString("aaaaaaaa-aaaa-4aaa-8aaa-000000000d01");
+        private static final LocalDate DAY = LocalDate.parse("2026-12-01");
+        private static final Instant DAY_START = Instant.parse("2026-12-01T00:00:00Z");
+        private static final ReconcileDecider DECIDER = new ReconcileDecider();
+        private static final RowDecision UNCHANGED = new RowDecision.Unchanged();
+        private static final RowDecision VERIFIED = new RowDecision.GiveUp(ReconcileStatus.NOT_SHARED,
+                ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, GiveUpCheck.VERIFIED);
+        private static final RowDecision UNVERIFIED = new RowDecision.GiveUp(ReconcileStatus.NOT_SHARED,
+                ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, GiveUpCheck.UNVERIFIED);
+        private static final RowDecision UNATTRIBUTED = new RowDecision.GiveUp(ReconcileStatus.SHARED_ELSEWHERE,
+                ReconcileFailureCode.UNATTRIBUTED, null);
+        private static final ReadOutcome FAILED = new ReadOutcome.Failed("status=503");
+
+        /** A row with two target offences, its settle delay and budget passed, and its deadline as given. */
+        private static UnconfirmedRow row(final Park park, final boolean deadlinePassed) {
+            return new UnconfirmedRow(BULK, null, HEARING, 6, Step.SHARE_SENT, 1, 2, Set.of(O1, O2), List.of(), true,
+                    null, park, null, null, THEN, THEN, SUBMITTER, DAY, 1, false, true, true, deadlinePassed);
+        }
+
+        private static ShareLine own(final UUID offenceId) {
+            return new ShareLine(ResultLineIds.lineId(BULK, HEARING, offenceId, 0), offenceId, DAY, SUBMITTER);
+        }
+
+        private static ReadOutcome lines(final ShareLine... lines) {
+            return new ReadOutcome.ShareLines(List.of(lines));
+        }
+
+        private static ReadOutcome partlyShared() {
+            return lines(own(O1));
+        }
+
+        @Test
+        @DisplayName("Not parked, the day not shared, past D: NOT_SHARED (OUTCOME_NOT_CONFIRMED), verified")
+        void not_shared_past_the_deadline_should_give_up_verified() {
+            assertThat(DECIDER.decide(row(Park.NONE, true), lines())).as("empty line list").isEqualTo(VERIFIED);
+            assertThat(DECIDER.decide(row(Park.NONE, true), lines(new ShareLine(CLERK_LINE, O1, null, null))))
+                    .as("a line, not shared").isEqualTo(VERIFIED);
+        }
+
+        @Test
+        @DisplayName("Not parked, the day partly shared, past D: NOT_SHARED, unverified")
+        void partly_shared_past_the_deadline_should_give_up_unverified() {
+            assertThat(DECIDER.decide(row(Park.NONE, true), partlyShared())).isEqualTo(UNVERIFIED);
+        }
+
+        @Test
+        @DisplayName("A failed read past D: NOT_SHARED, unverified, not parked or parked CONFLICT_PENDING")
+        void a_failed_read_past_the_deadline_should_give_up_unverified() {
+            assertThat(DECIDER.decide(row(Park.NONE, true), FAILED)).as("not parked").isEqualTo(UNVERIFIED);
+            assertThat(DECIDER.decide(row(Park.CONFLICT_PENDING, true), FAILED)).as("CONFLICT_PENDING")
+                    .isEqualTo(UNVERIFIED);
+        }
+
+        @Test
+        @DisplayName("CONFLICT_PENDING read not or partly shared past D: CONFLICT, (c) before (e)")
+        void conflict_pending_past_the_deadline_should_still_settle_conflict() {
+            assertThat(DECIDER.decide(row(Park.CONFLICT_PENDING, true), lines())).isEqualTo(new RowDecision.Conflict());
+            assertThat(DECIDER.decide(row(Park.CONFLICT_PENDING, true), partlyShared()))
+                    .isEqualTo(new RowDecision.Conflict());
+        }
+
+        @Test
+        @DisplayName("ALL_TARGETS_SHARED_PENDING past D, not shared, partly shared, failed or refused: SHARED_ELSEWHERE "
+                + "(UNATTRIBUTED), no check")
+        void all_targets_shared_pending_past_the_deadline_should_give_up_unattributed() {
+            final UnconfirmedRow parked = row(Park.ALL_TARGETS_SHARED_PENDING, true);
+
+            assertThat(DECIDER.decide(parked, lines())).as("not shared").isEqualTo(UNATTRIBUTED);
+            assertThat(DECIDER.decide(parked, partlyShared())).as("partly shared").isEqualTo(UNATTRIBUTED);
+            assertThat(DECIDER.decide(parked, FAILED)).as("failed").isEqualTo(UNATTRIBUTED);
+            assertThat(DECIDER.decide(parked, new ReadOutcome.Refused(403))).as("refused").isEqualTo(UNATTRIBUTED);
+        }
+
+        @Test
+        @DisplayName("Past D, the day shared: settled by (a) or (b), never given up")
+        void shared_past_the_deadline_should_settle_not_give_up() {
+            assertThat(DECIDER.decide(row(Park.NONE, true), lines(own(O1), own(O2))))
+                    .isEqualTo(new RowDecision.Settle(ReconcileStatus.SUCCESS, SUBMITTER, DAY_START));
+            assertThat(DECIDER.decide(row(Park.ALL_TARGETS_SHARED_PENDING, true),
+                    lines(new ShareLine(CLERK_LINE, O1, DAY, CLERK), new ShareLine(CLERK_LINE, O2, DAY, CLERK))))
+                    .isEqualTo(new RowDecision.Settle(ReconcileStatus.SHARED_ELSEWHERE, CLERK, DAY_START));
+        }
+
+        @Test
+        @DisplayName("A refused read past D on a row not parked ALL_TARGETS_SHARED_PENDING: NOT_ELIGIBLE, not given up")
+        void a_refused_read_past_the_deadline_should_make_the_row_not_eligible() {
+            final RowDecision notEligible = new RowDecision.NotEligible(ReconcileFailureCode.NOT_PERMITTED);
+
+            assertThat(DECIDER.decide(row(Park.NONE, true), new ReadOutcome.Refused(401))).isEqualTo(notEligible);
+            assertThat(DECIDER.decide(row(Park.CONFLICT_PENDING, true), new ReadOutcome.Refused(403)))
+                    .isEqualTo(notEligible);
+        }
+
+        @Test
+        @DisplayName("Before D (one second before it, the flag false): unchanged, whatever the read and park")
+        void before_the_deadline_should_be_unchanged() {
+            assertThat(DECIDER.decide(row(Park.NONE, false), lines())).as("not shared").isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(row(Park.NONE, false), partlyShared())).as("partly").isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(row(Park.NONE, false), FAILED)).as("failed").isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(row(Park.CONFLICT_PENDING, false), FAILED)).as("conflict pending, failed")
+                    .isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(row(Park.ALL_TARGETS_SHARED_PENDING, false), lines())).as("parked, not shared")
+                    .isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(row(Park.ALL_TARGETS_SHARED_PENDING, false), new ReadOutcome.Refused(403)))
+                    .as("parked, refused").isEqualTo(UNCHANGED);
+        }
+
+        @Test
+        @DisplayName("A row whose batch template gives no line count is never given up")
+        void a_row_with_no_template_line_count_should_never_be_given_up() {
+            final UnconfirmedRow row = new UnconfirmedRow(BULK, null, HEARING, 6, Step.SHARE_SENT, 1, 2, Set.of(O1, O2),
+                    List.of(), true, null, Park.NONE, null, null, THEN, THEN, SUBMITTER, DAY, null, false, true, true,
+                    true);
+
+            assertThat(DECIDER.decide(row, lines())).isEqualTo(UNCHANGED);
+        }
+    }
+
+    /**
+     * A check of an unverified NOT_SHARED give-up (data-model.md, Give-up check states; FR-021a), over two
+     * target offences and a one-line template.
+     */
+    @Nested
+    @DisplayName("GiveUpCheck (FR-021a)")
+    class Checks {
+
+        private static final UUID O1 = UUID.fromString("f0000000-0000-4000-8000-000000000e01");
+        private static final UUID O2 = UUID.fromString("f0000000-0000-4000-8000-000000000e02");
+        private static final UUID CLERK = UUID.fromString("bbbbbbbb-bbbb-4bbb-8bbb-000000000e01");
+        private static final UUID CLERK_LINE = UUID.fromString("aaaaaaaa-aaaa-4aaa-8aaa-000000000e01");
+        private static final LocalDate DAY = LocalDate.parse("2026-07-15");
+        private static final LocalDate LATER = LocalDate.parse("2026-07-16");
+        private static final Instant LATER_START = Instant.parse("2026-07-15T23:00:00Z");
+        private static final ReconcileDecider DECIDER = new ReconcileDecider();
+        private static final RowDecision VERIFIED = new RowDecision.CheckOutcome(GiveUpCheck.VERIFIED, null, null);
+        private static final RowDecision CHECKED_ONLY = new RowDecision.CheckOutcome(null, null, null);
+
+        private static GiveUpCheckRow check(final Integer templateLineCount) {
+            return new GiveUpCheckRow(BULK, null, HEARING, 7, Step.SHARE_SENT, 1, Set.of(O1, O2), null, null, THEN, THEN,
+                    SUBMITTER, DAY, templateLineCount, false);
+        }
+
+        private static ShareLine own(final UUID offenceId, final LocalDate sharedDate) {
+            return new ShareLine(ResultLineIds.lineId(BULK, HEARING, offenceId, 0), offenceId, sharedDate, SUBMITTER);
+        }
+
+        private static ShareLine clerks(final UUID offenceId) {
+            return new ShareLine(CLERK_LINE, offenceId, DAY, CLERK);
+        }
+
+        private static ReadOutcome lines(final ShareLine... lines) {
+            return new ReadOutcome.ShareLines(List.of(lines));
+        }
+
+        @Test
+        @DisplayName("Not shared: VERIFIED, no sharer")
+        void not_shared_should_verify() {
+            assertThat(DECIDER.check(check(1), lines())).isEqualTo(VERIFIED);
+        }
+
+        @Test
+        @DisplayName("Shared, none of the lines this batch's: VERIFIED, the row stays NOT_SHARED")
+        void shared_by_others_only_should_verify() {
+            assertThat(DECIDER.check(check(1), lines(clerks(O1), clerks(O2)))).isEqualTo(VERIFIED);
+        }
+
+        @Test
+        @DisplayName("Shared with this batch's lines: CORRECTED, the submitter and the start of this batch's latest "
+                + "shared day in Europe/London")
+        void shared_with_this_batchs_lines_should_correct() {
+            assertThat(DECIDER.check(check(1), lines(own(O1, DAY), own(O2, LATER))))
+                    .isEqualTo(new RowDecision.CheckOutcome(GiveUpCheck.CORRECTED, SUBMITTER, LATER_START));
+        }
+
+        @Test
+        @DisplayName("Partly shared, a failed read or a refused one: only the check time recorded")
+        void partly_shared_failed_or_refused_should_record_the_check_only() {
+            assertThat(DECIDER.check(check(1), lines(own(O1, DAY)))).as("partly").isEqualTo(CHECKED_ONLY);
+            assertThat(DECIDER.check(check(1), new ReadOutcome.Failed("failure=timeout"))).as("failed")
+                    .isEqualTo(CHECKED_ONLY);
+            assertThat(DECIDER.check(check(1), new ReadOutcome.Refused(401))).as("refused").isEqualTo(CHECKED_ONLY);
+        }
+
+        @Test
+        @DisplayName("A give-up whose batch template gives no line count: only the check time recorded")
+        void a_check_with_no_template_line_count_should_record_the_check_only() {
+            assertThat(DECIDER.check(check(null), lines(own(O1, DAY), own(O2, DAY)))).isEqualTo(CHECKED_ONLY);
+        }
+
+        @Test
+        @DisplayName("A draft answer is no share read: refused")
+        void a_draft_answer_should_be_refused_as_a_check_read() {
+            final ReadOutcome draft = new ReadOutcome.DraftAnswer(new HearingDraft.Versioned(3));
+
+            assertThatThrownBy(() -> DECIDER.check(check(1), draft)).isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("A draft answer is not a share read");
+        }
+    }
 }
