@@ -224,12 +224,14 @@ class ReconcileSchedulerTest {
 
         assertThat(thrown).as("the runner's own failure").isInstanceOf(IllegalStateException.class)
                 .hasMessage("synthetic run");
+        assertThat(thrown.getSuppressed()).as("the release's failure, added to the runner's").singleElement()
+                .satisfies(suppressed -> assertThat(suppressed).hasMessage("synthetic release"));
         assertThat(releaseFailedLines(logs)).as("the failed release, logged once").hasSize(1);
     }
 
     @Test
-    @DisplayName("Release throws after a run that ended: logged once, the firing ends normally")
-    void a_failed_release_after_a_run_should_be_logged_once() {
+    @DisplayName("Release throws after a run that ended: thrown to the task scheduler, which records it; no line of its own")
+    void a_failed_release_after_a_run_that_ended_should_be_thrown() {
         when(pollGate.open()).thenReturn(true);
         when(lock.acquire()).thenReturn(Optional.of(LEASE));
         when(runner.run(LEASE)).thenReturn(RunOutcome.COMPLETED);
@@ -242,9 +244,10 @@ class ReconcileSchedulerTest {
             detach(logs);
         }
 
-        assertThat(thrown).as("the firing ends normally").isNull();
-        assertThat(releaseFailedLines(logs)).as("the failed release, logged once").singleElement()
-                .satisfies(event -> assertThat(event.getLevel()).isEqualTo(Level.WARN));
+        assertThat(thrown).as("the release's failure, thrown").isInstanceOf(IllegalStateException.class)
+                .hasMessage("synthetic release");
+        assertThat(releaseFailedLines(logs)).as("no line of its own: the task scheduler records what is thrown")
+                .isEmpty();
     }
 
     @Test
