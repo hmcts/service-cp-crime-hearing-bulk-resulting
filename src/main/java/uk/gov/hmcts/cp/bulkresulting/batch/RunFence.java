@@ -13,6 +13,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
 
@@ -169,8 +170,21 @@ public class RunFence {
         return result;
     }
 
-    /** The SQLSTATE of the first {@link SQLException} in the cause chain, or null. */
+    /**
+     * The SQLSTATE of the change's first failure: where the rollback after it failed too (the server
+     * ended the session, so the rollback meets a closed connection, {@code 08003}), the failure the
+     * rollback overrode is read first; else the first {@link SQLException} in the cause chain, or null.
+     */
     private static String sqlState(final Throwable failure) {
+        String sqlState = null;
+        if (failure instanceof TransactionSystemException system && system.getApplicationException() != null) {
+            sqlState = firstSqlState(system.getApplicationException());
+        }
+        return sqlState == null ? firstSqlState(failure) : sqlState;
+    }
+
+    /** The SQLSTATE of the first {@link SQLException} in the cause chain, or null. */
+    private static String firstSqlState(final Throwable failure) {
         String sqlState = null;
         Throwable cause = failure;
         while (cause != null && sqlState == null) {

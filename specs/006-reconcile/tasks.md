@@ -359,12 +359,21 @@ assertion.
   `RunCutOffException` and `RunOutcome.CUT_OFF` say so. Green (`./gradlew test --tests
   '*ReconcileRunnerTest' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 21
   tests, 0 failed; Checkstyle and PMD (main and test) clean.
-- [ ] T071 Red: `{test}/integration/RunFenceIT.java`: a real idle-in-transaction kill (the session's
+- [x] T071 Red: `{test}/integration/RunFenceIT.java`: a real idle-in-transaction kill (the session's
   `idle_in_transaction_session_timeout` passes inside a fenced change, then a statement runs) is reported
   `CutOff`, not `Failed` (the server's 25P03, which Spring's failed rollback on the dead connection hides
   behind 08003).
-- [ ] T072 Green: `RunFence` classifies by the first failure's SQLSTATE (`TransactionSystemException
+  As built: `an_idle_in_transaction_kill_should_be_cut_off_as_timed_out` (lease 3 s, margin 1 s: the
+  change writes, idles 3 s past the ~2 s timeout, then writes again; `CutOff(TIMED_OUT)`, neither write
+  landed). Red (`./gradlew test --tests '*RunFenceIT' -Dtest.noFailFast=true`): 16 tests, 1 failed, the
+  new case, `AssertionFailedError` "[expected CutOff] expected: CutOff[reason=TIMED_OUT] but was:
+  Failed[sqlState=08003]" (`e6b9d8e`).
+- [x] T072 Green: `RunFence` classifies by the first failure's SQLSTATE (`TransactionSystemException
   .getApplicationException()` first, or the SQLSTATE recorded inside `attempt`).
+  As built: `sqlState` reads a `TransactionSystemException`'s application exception (the failure its
+  failed rollback overrode) first, and the first `SQLException` of the thrown failure's cause chain only
+  when that gives none. Green (`./gradlew test --tests '*RunFenceIT' checkstyleMain pmdMain
+  -Dtest.noFailFast=true`): 16 tests, 0 failed; Checkstyle and PMD (main) clean.
 - [ ] T073 Red: `{test}/integration/RunFenceIT.java`: a fenced change called inside an open outer
   transaction does not join it: `Done` means committed (a reader outside sees the write at once) and the
   cutoff is checked at its own commit.
