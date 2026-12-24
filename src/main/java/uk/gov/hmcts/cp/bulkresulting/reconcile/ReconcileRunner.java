@@ -258,7 +258,8 @@ public class ReconcileRunner {
     /**
      * Waits for a read no longer than the time left to the cutoff, in slices of at most
      * {@link #WAIT_SLICE_NANOS}, looking for a stop before each: empty when its worker made no read; the
-     * run cut off when the cutoff passes first or the run is stopped, or interrupted (the task scheduler
+     * run cut off when the cutoff passes first or the run is stopped (a read that failed after either
+     * included), or interrupted (the task scheduler
      * closing), the interrupt kept for the caller. The time left shrinks by each slice
      * waited, and never stays above what the monotonic clock shows.
      */
@@ -279,8 +280,18 @@ public class ReconcileRunner {
                 Thread.currentThread().interrupt();
                 throw new RunCutOffException(STOPPED, interrupted);
             } catch (final ExecutionException failed) {
+                // A read that failed after the cutoff or a stop is abandoned, as one returned then would be.
+                cutOffIfPassed(lease);
+                stopIfAsked();
                 throw readFailure(failed);
             }
+        }
+    }
+
+    /** Ends the run as cut off once the cutoff has passed on the monotonic clock. */
+    private void cutOffIfPassed(final RunLease lease) {
+        if (nanoTime.getAsLong() - lease.cutoffNanos() >= 0) {
+            throw new RunCutOffException(NO_TIME_LEFT);
         }
     }
 
