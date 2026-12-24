@@ -189,6 +189,69 @@ run line per run (FR-005 to FR-010, FR-027). **Independent test**: `ReconcileLoc
 - [ ] T056 [P] Docs: `CLAUDE.md` (006 status in Setup and the Scope Rule and "Not built yet" paragraphs; feature 5's open item closed; dispatch `on` now possible where 005's source is active); `README.md` "Pipeline and outcome event settings" renamed to include reconcile, with one row per `BULK_RECONCILE_*` setting (interval 5m, give-up budget 30m, lock at most 4m, lock at least 30s, run margin 30s, connect timeout 2s, read timeout 10s, reads in flight 10, give-up checks per run 10, maximum per run 50, verification period 24h), its meaning and the start-up rules; `.claude/rules/design_rules.md` and `.claude/agents/*.md` checked and changed only where they state 006 is unbuilt or describe reconcile; `{main}/batch`, `cp`, `scheduling`, `config` and `reconcile` `package-info.java` true to what landed. Docs only.
 - [ ] T057 Final full build: `./gradlew build -Dtest.noFailFast=true` then `./gradlew jacocoTestReport check` on the same commit: Checkstyle, PMD (main and test), the coverage gate (LINE ≥ 0.88, BRANCH ≥ 0.85) green; `./gradlew validateApiSpecVersions` unchanged at api 0.4.0; record test count and coverage here.
 
+## Phase 10: Review of PR #43 (24 Dec 2026)
+
+Each red task lands before its green one. Wording follows the review: say what was decided and when,
+never the process or tool that produced it.
+
+- [ ] T058 Docs: `tasks.md` names no tool or process: replace "/speckit-analyze remediation" (T001, Open
+  points), "gate round 1" (T006, open point 5) and the committer and verdict sentences (Implementation
+  strategy, Suggested PR boundaries) with what was decided and when (for example "the analysis of 23 Dec
+  2026", "added after review, 23 Dec 2026"), and drop the process sentences. `plan.md`: line 3 names the
+  branches `dev/006-reconcile` and its stacked successors; the source tree (Project structure) lists every
+  class landed so far (`config.ReconcileConfiguration`, `config.ReconcileDefaultsAutoConfiguration`,
+  `config.ReconcileSettingsValidator`, `reconcile.CorrectionEvent`, `ExpiryEvent`, `GiveUpCheck`,
+  `GiveUpEvent`, `NoOpReconcileObserver`, `ReconcileObserver`, `ReconcileSettings`, `ReconcileSettingsRules`,
+  `RunCounts`, `RunOutcome`, and any type T062/T063 add). `README.md`: the eleven `BULK_RECONCILE_*`
+  settings with their defaults and one line each (T056 then only checks them).
+- [ ] T059 Red: `{test}/reconcile/ReconcileSettingsRulesTest.java`: (a) the worst-case run costs each round
+  at `connectTimeout + readTimeout + 1 s` (a read can take its connect and its read time): a case at the
+  old defaults with `lockAtMostFor` 4 min (worst case 30 s + 15 × 13 s = 225 s against 210 s) is refused
+  naming `bulkresulting.reconcile.lock-at-most-for`; (b) the new default `lockAtMostFor` 4m15s passes with
+  every other FR-026 value as decided (user decision, 23 Dec 2026: interval 5 min, read timeout 10 s,
+  10 reads in flight, 10 give-up checks per run) and `verificationPeriod ≥ interval + lockAtMostFor`;
+  (c) `giveUpChecksMaxPerRun` = `Integer.MAX_VALUE` (and a duration near `Duration`'s limit) is a named
+  violation, never a wrapped negative count or an unnamed exception; (d) the equality case (test line 178)
+  keeps passing and its message reads "must be at least". The quickstart's short timings still pass (or
+  are retuned in quickstart.md with the case updated to them, never loosened).
+- [ ] T060 Green: `ReconcileSettingsRules` computes the worst case in `long` with overflow reported as a
+  violation naming the setting, costs a round at `connectTimeout + readTimeout + 1 s`, and words the
+  equality rule "must be at least"; `lock-at-most-for` defaults to 4m15s in `ReconcileProperties` and
+  `application.yaml` (`${BULK_RECONCILE_LOCK_AT_MOST_FOR:4m15s}`); `plan.md` Settings (lines 334 to 336)
+  states the round cost and the new default; `quickstart.md` and README agree.
+- [ ] T061 Red-or-pin: `{test}/integration/MigrationV5IT.java`: a case that sets the cutoff 1 s ahead on the
+  database clock, writes, sleeps 1.1 s and expects BR001 on commit (fails if the trigger used `now()`;
+  show it by a temporary mutation, reverted); the `pg_sleep(1.1)` moves from the no-setting case into it;
+  each successful write is distinguishable (its own value) and asserted right after its commit (lines
+  339 to 346); `bulk_job_lock`'s column names, types, nullability and primary key asserted, not only that
+  it is empty. Green on its first run is recorded as a pin with the mutation evidence.
+- [ ] T062 Red: the hook fields 007's `contracts/hook-calls.md` names (lines 113 and 116):
+  `{test}/reconcile/RunCountsTest.java` and the observer tests: `runFinished` carries the run id, the
+  outcome, start and end instants and the counts; `GiveUpEvent` carries `draftRead` (whether the
+  give-up's draft read was made). Assert them through `NoOpReconcileObserver` with real values (replacing
+  the anonymous observer with nulls at lines 34 to 43); `RunCounts` iterates in a stable key order (an
+  unmodifiable `TreeMap`). Compile-safe seams only, so the red run is an assertion.
+- [ ] T063 Green: `ReconcileObserver.runFinished(RunId or UUID runId, RunOutcome, Instant start, Instant
+  end, RunCounts)` (a `RunReport` record if that reads better), `GiveUpEvent.draftRead`, `RunCounts` over an
+  unmodifiable `TreeMap`; Javadoc on each; 007's hook-calls.md and 006's slice-seams.md and plan.md name
+  the same fields; open point on the hook fields closed in tasks.md. No 007 type imported.
+- [ ] T064 Pin: a `@SpringBootTest` context (an existing Spring IT that already starts the service, for
+  example `{test}/integration/ServiceStartupIT.java`) asserts exactly one `ReconcileSettingsValidator` bean,
+  so a later condition or package move cannot drop the start-up refusal unnoticed.
+- [ ] T065 Tidy tests named in the review: drop the index check in
+  `ReconcileDefaultsAutoConfigurationTest` (lines 48 and 49; the imports file's line order does not decide
+  auto-configuration order); drop `ConfigIT` lines 83 and 84 and `ReconcileSettingsRulesTest` lines 158 to
+  161 only after confirming, in the task's record, the earlier assertion that already covers each. Nothing
+  else is removed or loosened.
+- [ ] T066 Docs, PR #45's seam: `contracts/slice-seams.md` "Resumed row" row takes #45's wording (no
+  permission check comes first, as there is no re-check to skip: the pipeline makes none of its own, 004
+  FR-018, and a 401 or 403 makes the row NOT_ELIGIBLE (NOT_PERMITTED)); its `JdbcReconcileStore` row
+  (line 11) stays as it is. T027's green command drops `*PermissionSweepIT` (which #45 deletes) and names
+  `*PipelinePermissionReadsIT` (which #45 adds, run with dispatch `unguarded`), noting that it arrives with
+  #45.
+- [ ] T067 Full build: `./gradlew build -Dtest.noFailFast=true` green, recorded with the commit, the test
+  count and the JaCoCo figures from a report regenerated on that commit.
+
 ## Dependencies and execution order
 
 - Phase 1 first (T001 before any code). T002 and T003 in parallel.
