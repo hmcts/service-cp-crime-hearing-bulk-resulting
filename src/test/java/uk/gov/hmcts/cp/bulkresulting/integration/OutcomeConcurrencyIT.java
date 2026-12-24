@@ -81,7 +81,6 @@ import uk.gov.hmcts.cp.bulkresulting.events.port.NoOpTerminationPoints;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeEventObserver;
 import uk.gov.hmcts.cp.bulkresulting.events.port.OutcomeTransactions;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
-import uk.gov.hmcts.cp.bulkresulting.pipeline.PermissionSweep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadStep;
@@ -254,7 +253,7 @@ class OutcomeConcurrencyIT {
         final PipelineWorker.Settings settings = new PipelineWorker.Settings(EVENT_WAIT, SEND_WINDOW,
                 CONNECT.plus(READ), RESERVE, IDLE, BACKOFF);
         return new PipelineWorker(rows, new HearingCommandClient(Loopback.baseUrl(WIREMOCK), CONNECT, READ),
-                new JdbcBatches(jdbc), definitions, readStep, new PermissionSweep(rows), rule,
+                new JdbcBatches(jdbc), definitions, readStep, rule,
                 new UnreachableUnconfirmedMove(), settings, new NoOpPipelineObserver(), Clock.systemUTC());
     }
 

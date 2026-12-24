@@ -45,7 +45,7 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
 /**
  * 004's hook ports (plan.md, Seams with 007): the default beans, and the row store's calls of
- * {@link PipelineObserver} in the claim, final-move, permission-sweep and template-pass transactions
+ * {@link PipelineObserver} in the claim, final-move and template-pass transactions
  * and at each roll-up that changes the batch, against a real PostgreSQL. Every fixture is synthetic.
  */
 @Testcontainers
@@ -328,24 +328,6 @@ class PipelineHooksIT {
 
             assertThat(recording.named("finalMove")).isEmpty();
             assertThat(recording.named("batchRolledUp")).isEmpty();
-        }
-
-        @Test
-        void the_permission_sweep_should_report_each_row_it_withdraws_and_one_roll_up() {
-            PipelineRows.row(jdbc, first, "PENDING", null, "");
-            PipelineRows.row(jdbc, resumed, "PENDING", null, "next_attempt_at = now() + interval '1 hour'");
-            final PipelineRow row = claimOnly(first);
-            final String detail = "step=read;dependency=usersgroups;failure=permission-withdrawn";
-
-            assertThat(rows.withdrawPermission(row, detail)).isEqualTo(2);
-
-            assertThat(recording.named("finalMove")).allSatisfy(call -> assertThat(call.inTransaction()).isTrue())
-                    .extracting(call -> call.args().getFirst()).containsExactlyInAnyOrder(
-                            new StatusChange(StatusChange.WORKER, BATCH, first, "IN_PROGRESS", "NOT_ELIGIBLE", null, 1,
-                                    null, "PERMISSION_WITHDRAWN", detail),
-                            new StatusChange(StatusChange.WORKER, BATCH, resumed, "PENDING", "NOT_ELIGIBLE", null, 1,
-                                    null, "PERMISSION_WITHDRAWN", detail));
-            assertThat(recording.named("batchRolledUp")).hasSize(1);
         }
 
         @Test

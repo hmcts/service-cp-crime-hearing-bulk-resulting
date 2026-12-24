@@ -21,7 +21,6 @@ import java.util.UUID;
  * @param readTargets             the ids read
  * @param inflightSlot            the slot held, from the claim
  * @param budgetSpent             true when a retry's 15-minute budget has run out (FR-035)
- * @param recheckPassed           true when the access re-check has passed ({@code recheck_passed_at} set)
  * @param batch                   the batch's facts
  * @param claimDeadlineAt         the processing deadline D ({@code claim_deadline_at}, database clock),
  *                                from which the store computes each statement's allowance
@@ -35,7 +34,7 @@ import java.util.UUID;
 public record PipelineRow(HearingRowRef ref, int rowVersion, UUID claimToken, Step step, int attempt, int attempts,
                           UUID pendingDefendantId, List<UUID> confirmedDefendantIds, String commandCorrelationId,
                           String repeatUsedCorrelationId, ReadTargets readTargets, Integer inflightSlot,
-                          boolean budgetSpent, boolean recheckPassed, BatchFacts batch,
+                          boolean budgetSpent, BatchFacts batch,
                           OffsetDateTime claimDeadlineAt, long deadlineNanos, Duration stepAge,
                           Integer versionRead) {
 
@@ -55,7 +54,6 @@ public record PipelineRow(HearingRowRef ref, int rowVersion, UUID claimToken, St
      * @param readTargets             the ids read
      * @param inflightSlot            the slot
      * @param budgetSpent             whether the budget is spent
-     * @param recheckPassed           whether the re-check has passed
      * @param batch                   the batch
      * @param claimDeadlineAt         D, on the database clock
      * @param deadlineNanos           the monotonic deadline

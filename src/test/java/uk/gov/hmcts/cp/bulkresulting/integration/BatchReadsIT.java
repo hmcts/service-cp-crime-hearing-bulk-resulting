@@ -282,6 +282,23 @@ class BatchReadsIT {
         }
 
         @Test
+        void a_row_withdrawn_by_the_retired_access_recheck_should_still_read_with_its_code() throws Exception {
+            // PERMISSION_WITHDRAWN is no longer produced (004 FR-018, dev team decision, 23 Dec 2026), but rows
+            // recorded before then keep it and stay readable as recorded (api 0.4.0: failureCode is the stored code).
+            final UUID withdrawn = UUID.randomUUID();
+            batch(withdrawn, COURT, CREATED, "FAILED", "IN_PERSON", "enforce", 1, 0, null);
+            row(withdrawn, H1, "NOT_ELIGIBLE", List.of(C1), null, null, "PERMISSION_WITHDRAWN");
+
+            final HttpResponse<String> response = read(OTHER_USER, "/batches/" + withdrawn);
+
+            assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+            final JsonNode row = json(response).get("hearings").get(0);
+            assertThat(row.get("status").asString()).isEqualTo("NOT_ELIGIBLE");
+            assertThat(row.get("failureCode").asString()).isEqualTo("PERMISSION_WITHDRAWN");
+            assertNoClerkNameOrPromptValue(response);
+        }
+
+        @Test
         void a_wholly_refused_batch_with_no_attendance_stored_should_read_as_not_present() throws Exception {
             seedRefused();
 
