@@ -7,6 +7,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.stubbing.ServeEvent;
@@ -16,6 +17,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
@@ -36,15 +38,24 @@ import uk.gov.hmcts.cp.bulkresulting.batch.RunFence;
 import uk.gov.hmcts.cp.bulkresulting.config.ReconcileConfiguration;
 import uk.gov.hmcts.cp.bulkresulting.cp.ReconcileHearingReader;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ResultLineIds;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpCallObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpPipelineObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.Rollup;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileDecider;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileObserver;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileRunner;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileSettings;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileStatus;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RowDecision;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunCounts;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunCutOffException;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunFailedException;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunOutcome;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.JdbcRunLock;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
@@ -99,6 +110,8 @@ class ReconcileSettleIT {
     private static final String UPDATED = "updated_recently";
     private static final String DONE = "done_count";
     private static final String FAILED = "failed_count";
+    /** A settle as SUCCESS by the submitter on the day, written through the store directly. */
+    private static final RowDecision SHARED = new RowDecision.Settle(ReconcileStatus.SUCCESS, SUBMITTER, DAY_START);
 
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
@@ -109,6 +122,9 @@ class ReconcileSettleIT {
 
     private static JdbcClient client;
     private static JdbcRunLock lock;
+    private static DataSourceTransactionManager transactionManager;
+    private static RunFence fence;
+    private static JdbcReconcileStore store;
     private static ReconcileRunner runner;
 
     /** The reader with its test-only pause point: runs the suite's change once, between a read and its write. */
@@ -136,11 +152,9 @@ class ReconcileSettleIT {
                 + "currentSchema=" + SCHEMA;
         final DataSource dataSource = new DriverManagerDataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword());
         client = JdbcClient.create(dataSource);
-        final DataSourceTransactionManager transactionManager = new DataSourceTransactionManager(dataSource);
-        final RunFence fence = new RunFence(client, ReconcileConfiguration.fenceTransactions(transactionManager),
-                System::nanoTime);
-        final JdbcReconcileStore store = new JdbcReconcileStore(client, new TransactionTemplate(transactionManager),
-                BUDGET, EVENT_WAIT, SETTINGS.verificationPeriod(), fence, new NoOpPipelineObserver());
+        transactionManager = new DataSourceTransactionManager(dataSource);
+        fence = new RunFence(client, ReconcileConfiguration.fenceTransactions(transactionManager), System::nanoTime);
+        store = storeTelling(new NoOpPipelineObserver());
         lock = new JdbcRunLock(client, SETTINGS.lockAtMostFor(), SETTINGS.lockAtLeastFor(), SETTINGS.runMargin(),
                 "settle-it", System::nanoTime);
         final ReconcileObserver observer = new ReconcileObserver() {
@@ -252,6 +266,12 @@ class ReconcileSettleIT {
 
     private static void share(final UUID hearing, final String body) {
         share(hearing, SUBMITTER, 200, body);
+    }
+
+    /** A store over the suite's schema and fence that tells the given 004 hook of each roll-up. */
+    private static JdbcReconcileStore storeTelling(final PipelineObserver pipelineObserver) {
+        return new JdbcReconcileStore(client, new TransactionTemplate(transactionManager), BUDGET, EVENT_WAIT,
+                SETTINGS.verificationPeriod(), fence, pipelineObserver);
     }
 
     // ---------------------------------------------------------------- running and reading
@@ -583,5 +603,142 @@ class ReconcileSettleIT {
 
         assertThat(row(hearing)).containsEntry(STATUS, "NOT_SHARED").containsEntry(ROW_VERSION, 3)
                 .containsEntry(SHARED_BY, null);
+    }
+
+    @Test
+    @DisplayName("US2 sc 2: shared elsewhere on lines that name no sharer: SHARED_ELSEWHERE, shared_by NULL, the day")
+    void shared_elsewhere_with_no_sharer_should_write_shared_by_null() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+        share(hearing, resultLines(unnamed(O1), unnamed(O2)));
+
+        final RunCounts counts = run();
+
+        assertSettled(hearing, "SHARED_ELSEWHERE", null, null);
+        assertThat(sharedAt(hearing)).as("shared_at still the day").isEqualTo(DAY_START);
+        assertThat(counts.settledByStatus()).containsExactly(Map.entry("SHARED_ELSEWHERE", 1));
+    }
+
+    /** A line shared on the day for the offence, not this batch's, naming no sharer. */
+    private static String unnamed(final UUID offence) {
+        return """
+                {"resultLineId": "%s", "offenceId": "%s", "sharedDate": "%s"}"""
+                .formatted(UUID.randomUUID(), offence, DAY);
+    }
+
+    // ---------------------------------------------------------------- the store's settle, called directly
+
+    /** Calls the store's settle for the row under a fresh lease, after the given change to the lease or schema. */
+    private static boolean settleDirectly(final JdbcReconcileStore target, final UUID hearing,
+                                          final RowDecision decision, final Runnable beforeSettle) {
+        final UnconfirmedRow read = target.unconfirmed().stream().filter(row -> row.hearingId().equals(hearing))
+                .findFirst().orElseThrow();
+        final RunLease lease = lock.acquire().orElseThrow();
+        try {
+            beforeSettle.run();
+            return target.settle(lease, read, decision);
+        } finally {
+            client.sql("DELETE FROM bulk_job_lock").update();
+        }
+    }
+
+    @Test
+    @DisplayName("Settle with its lease taken over before the change: cut off (LEASE_LOST), nothing written")
+    void settle_with_its_lease_lost_should_be_cut_off_and_write_nothing() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+
+        assertThatThrownBy(() -> settleDirectly(store, hearing, SHARED, () -> client.sql(
+                        "UPDATE bulk_job_lock SET locked_by = 'another-instance'").update()))
+                .isExactlyInstanceOf(RunCutOffException.class)
+                .hasMessage("Reconcile change cut off: LEASE_LOST");
+
+        assertUnchanged(hearing, null);
+        assertThat(batchRow(BULK)).containsEntry(STATUS, "IN_PROGRESS").containsEntry(DONE, 0);
+    }
+
+    @Test
+    @DisplayName("Settle whose change the database refuses: failed with that SQLSTATE, nothing written")
+    void settle_refused_by_the_database_should_fail_with_its_sql_state_and_write_nothing() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+        client.sql("""
+                CREATE FUNCTION refuse_hearing_update() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    RAISE EXCEPTION 'synthetic refusal' USING ERRCODE = 'P0001';
+                END $$""").update();
+        client.sql("""
+                CREATE TRIGGER refuse_hearing_update BEFORE UPDATE ON bulk_resulting_hearing
+                FOR EACH ROW EXECUTE FUNCTION refuse_hearing_update()""").update();
+        try {
+            assertThatThrownBy(() -> settleDirectly(store, hearing, SHARED, () -> {}))
+                    .isExactlyInstanceOf(RunFailedException.class)
+                    .hasMessage("Reconcile change failed: sqlState=P0001");
+        } finally {
+            client.sql("DROP TRIGGER refuse_hearing_update ON bulk_resulting_hearing").update();
+            client.sql("DROP FUNCTION refuse_hearing_update()").update();
+        }
+
+        assertUnchanged(hearing, null);
+        assertThat(batchRow(BULK)).containsEntry(STATUS, "IN_PROGRESS").containsEntry(DONE, 0);
+    }
+
+    @Test
+    @DisplayName("A settle with no sharer and no shared time writes shared_by and shared_at NULL")
+    void settle_with_no_sharer_or_time_should_write_both_null() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+
+        assertThat(settleDirectly(store, hearing,
+                new RowDecision.Settle(ReconcileStatus.SHARED_ELSEWHERE, null, null), () -> {})).isTrue();
+
+        assertSettled(hearing, "SHARED_ELSEWHERE", null, null);
+        assertThat(row(hearing).get(SHARED_AT)).isNull();
+    }
+
+    @Test
+    @DisplayName("A decision that settles nothing is refused before any change, nothing written")
+    void a_decision_that_settles_nothing_should_be_refused_and_write_nothing() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+
+        assertThatThrownBy(() -> settleDirectly(store, hearing, new RowDecision.Unchanged(), () -> {}))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Not a settling decision: Unchanged");
+        assertThatThrownBy(() -> settleDirectly(store, hearing, new RowDecision.Resume(Step.SHARE_SENT), () -> {}))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Not a settling decision: Resume");
+
+        assertUnchanged(hearing, null);
+    }
+
+    @Test
+    @DisplayName("US2 sc 5: each settle that changes a batch's roll-up tells 004's hook once, with the roll-ups "
+            + "before and after; a lost settle tells it nothing")
+    void a_settle_should_tell_004s_hook_of_the_roll_up() {
+        batch(BULK);
+        batch(BULK_2);
+        final UUID last = unconfirmed(BULK, null, SETTLED);
+        final UUID first = unconfirmed(BULK_2, null, SETTLED);
+        final UUID waiting = unconfirmed(BULK_2, null, SETTLED);
+        final List<String> told = new CopyOnWriteArrayList<>();
+        final JdbcReconcileStore telling = storeTelling(new PipelineObserver() {
+            @Override
+            public void batchRolledUp(final BulkRef bulkRef, final Rollup previousRollup, final Rollup newRollup,
+                                      final Map<String, Integer> countsByFinalStatus, final OffsetDateTime createdAt) {
+                told.add(bulkRef.bulkId() + " " + previousRollup.status() + "/" + previousRollup.doneCount() + " -> "
+                        + newRollup.status() + "/" + newRollup.doneCount() + " " + countsByFinalStatus);
+            }
+        });
+
+        assertThat(settleDirectly(telling, last, SHARED, () -> {})).isTrue();
+        assertThat(settleDirectly(telling, first, SHARED, () -> client.sql(
+                "UPDATE bulk_resulting_hearing SET row_version = row_version + 1 WHERE hearing_id = :h")
+                .param("h", first).update())).as("lost").isFalse();
+        assertThat(settleDirectly(telling, waiting, SHARED, () -> {})).isTrue();
+
+        assertThat(told).containsExactly(
+                BULK + " IN_PROGRESS/0 -> COMPLETED/1 {SUCCESS=1}",
+                BULK_2 + " IN_PROGRESS/0 -> IN_PROGRESS/1 {SUCCESS=1}");
     }
 }
