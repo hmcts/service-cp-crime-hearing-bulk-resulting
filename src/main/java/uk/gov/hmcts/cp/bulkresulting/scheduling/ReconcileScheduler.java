@@ -20,7 +20,8 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLock;
  * gate is open and its own context is not closing; that context's closed event stops a run under way
  * between rows. It never asks 004's dispatch gate: reconcile sends no command, so it keeps settling,
  * giving up and freeing slots while dispatch is off. A firing that cannot take the lease is skipped; a
- * lease taken is released in {@code finally}, a failed release logged once.
+ * lease taken is released however the run ends: a failed release is thrown after a run that ended, and
+ * after a run that threw is logged once and added to the run's failure, which is thrown on.
  */
 public class ReconcileScheduler implements ApplicationListener<ContextClosedEvent>, ApplicationContextAware {
 
@@ -55,11 +56,7 @@ public class ReconcileScheduler implements ApplicationListener<ContextClosedEven
         if (!closing && pollGate.open()) {
             final Optional<RunLease> lease = lock.acquire();
             if (lease.isPresent()) {
-                try {
-                    runner.run(lease.get());
-                } finally {
-                    release(lease.get());
-                }
+                runUnder(lease.get());
             } else {
                 LOGGER.debug("Reconcile run skipped: the lease is held");
             }
@@ -67,18 +64,34 @@ public class ReconcileScheduler implements ApplicationListener<ContextClosedEven
     }
 
     /**
-     * Releases the lease. A failed release is logged once and not thrown: the lease lapses at its own
-     * {@code lock_until} (a release only shortens the hold to the least one), and throwing from
-     * {@code finally} would hide the runner's own failure.
+     * Runs under the lease, then releases it. A failed release after a run that ended is thrown, so the
+     * task scheduler records it (the lease lapses at its own {@code lock_until} meanwhile). After a run
+     * that threw, the release is still made; its failure is logged once and added to the run's own
+     * failure as suppressed, so it never hides it, and the run's failure is thrown on.
      */
-    // The lock port may fail with any unchecked failure (the JDBC lock's DataAccessException among them),
-    // and none may escape finally over the runner's own.
+    // The run may end with any failure, an Error included, and the lease must be released after each; the
+    // failure is always thrown on, with a failed release added to it.
     @SuppressWarnings("PMD.AvoidCatchingGenericException")
-    private void release(final RunLease lease) {
+    private void runUnder(final RunLease lease) {
+        try {
+            runner.run(lease);
+        } catch (final Throwable runFailed) {
+            releaseAfter(lease, runFailed);
+            throw runFailed;
+        }
+        lock.release(lease);
+    }
+
+    /** Releases the lease after a run that threw: a failed release is logged once and added to the run's failure. */
+    // The lock port may fail with any unchecked failure (the JDBC lock's DataAccessException among them); it is
+    // added to the run's own failure, which is thrown on.
+    @SuppressWarnings("PMD.AvoidCatchingGenericException")
+    private void releaseAfter(final RunLease lease, final Throwable runFailed) {
         try {
             lock.release(lease);
         } catch (final RuntimeException failed) {
-            LOGGER.warn("Reconcile lease release failed: failure={}", failed.getClass().getSimpleName(), failed);
+            LOGGER.warn("Reconcile lease release failed: failure={}", failed.getClass().getSimpleName());
+            runFailed.addSuppressed(failed);
         }
     }
 

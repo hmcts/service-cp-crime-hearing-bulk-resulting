@@ -134,8 +134,10 @@ decided evidence; 006's land with 006. Records are never deleted to repair an ea
   `outcomeEventSweepScheduler`; neither Spring Boot's scheduler, which 004's `PipelinePoller` uses, nor
   005's), stopped with the context (decided in review, 24 Dec 2026): the context's own closed event
   stops a run under way between rows, the scheduler's stop waits for it, and its lease is released
-  before the connection pool closes; a failed release is logged once and never hides the run's own
-  failure. It fires only while 004's `PollGate` port is open (the
+  before the connection pool closes. A failed release is never swallowed (constitution Principle IV):
+  after a run that ended it is thrown, and the task scheduler records it; after a run that threw it is
+  logged once and added to the run's own failure as suppressed, which is thrown on, so it never hides it
+  (decided in review, 24 Dec 2026; the lease lapses at its `lock_until` either way). It fires only while 004's `PollGate` port is open (the
   gate 004's poller uses; 007 supplies a replacement bean) and the context is not closing. It does
   **not** consult 004's `DispatchGate`: reconcile sends no command, so it keeps settling, giving up
   and freeing slots while dispatch is off. A firing that cannot acquire the lease is skipped.
