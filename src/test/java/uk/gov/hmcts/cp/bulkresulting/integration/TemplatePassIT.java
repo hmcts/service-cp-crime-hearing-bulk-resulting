@@ -371,7 +371,10 @@ class TemplatePassIT {
         @CsvSource(delimiter = '|', value = {
             "a link that is a number    | [{\"lineId\": null, \"childLineIds\": [7]}]",
             "a line id that is a number | [{\"lineId\": 7, \"childLineIds\": []}]",
-            "a link that is not a UUID  | [{\"lineId\": null, \"childLineIds\": [\"line-1\"]}]"
+            "a link that is not a UUID  | [{\"lineId\": null, \"childLineIds\": [\"line-1\"]}]",
+            "a template that is an object of lines | {\"first\": {\"lineId\": null, \"childLineIds\": []}}",
+            "a template that is a string | \"lines\"",
+            "a template that is a number | 7"
         })
         void a_stored_template_that_cannot_be_read_should_leave_its_batch_unclaimed_and_unchanged_and_others_claimed(
                 final String fault, final String template) {
