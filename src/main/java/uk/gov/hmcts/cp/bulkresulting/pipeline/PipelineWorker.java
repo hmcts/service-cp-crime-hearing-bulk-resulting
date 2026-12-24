@@ -56,7 +56,6 @@ public class PipelineWorker {
     private final Batches batches;
     private final ResultDefinitions definitions;
     private final ReadStep readStep;
-    private final PermissionSweep permissionSweep;
     private final ExpiredWaitRule expiredWaitRule;
     private final UnconfirmedMove unconfirmedMove;
     private final Settings settings;
@@ -88,7 +87,6 @@ public class PipelineWorker {
      * @param batches         the share's read of its batch
      * @param definitions     reference data's notepad definitions, for the save
      * @param readStep        the read step
-     * @param permissionSweep the permission sweep
      * @param expiredWaitRule the expired-wait rule
      * @param unconfirmedMove the move to UNCONFIRMED
      * @param settings        the timings
@@ -96,7 +94,7 @@ public class PipelineWorker {
      * @param clock           the clock the share's date is read from, in Europe/London
      */
     public PipelineWorker(final HearingRows rows, final HearingCommands commands, final Batches batches,
-                          final ResultDefinitions definitions, final ReadStep readStep, final PermissionSweep permissionSweep,
+                          final ResultDefinitions definitions, final ReadStep readStep,
                           final ExpiredWaitRule expiredWaitRule, final UnconfirmedMove unconfirmedMove,
                           final Settings settings, final PipelineObserver observer, final Clock clock) {
         this.rows = rows;
@@ -105,7 +103,6 @@ public class PipelineWorker {
         this.definitions = definitions;
         this.clock = clock;
         this.readStep = readStep;
-        this.permissionSweep = permissionSweep;
         this.expiredWaitRule = expiredWaitRule;
         this.unconfirmedMove = unconfirmedMove;
         this.settings = settings;
@@ -203,16 +200,10 @@ public class PipelineWorker {
                 }
                 case ReadDecision.BackOff backOff -> {
                     if (!rows.backOff(row, settings.backoff().delay(row.attempts() + 1), settings.backoff().budget(),
-                            backOff.detail(), backOff.recheckPassed())) {
+                            backOff.detail())) {
                         lost(row, "back-off");
                     }
                     yield "back-off";
-                }
-                case ReadDecision.PermissionWithdrawn withdrawn -> {
-                    if (!permissionSweep.sweep(row, withdrawn.detail())) {
-                        lost(row, "sweep");
-                    }
-                    yield "NOT_ELIGIBLE;code=PERMISSION_WITHDRAWN";
                 }
             };
             LOGGER.info("Pipeline run: batch={}, hearing={}, step=read, result={}", row.batch().logRef(),
@@ -267,7 +258,7 @@ public class PipelineWorker {
                         FinalOutcome.NOT_PERMITTED, REFERENCE_DATA + STATUS + refused.status());
                 case QueryResult.Unavailable<Map<String, ResultDefinition>> unavailable -> {
                     if (!rows.backOff(row, settings.backoff().delay(row.attempts() + 1), settings.backoff().budget(),
-                            REFERENCE_DATA + unavailable.detail(), row.recheckPassed())) {
+                            REFERENCE_DATA + unavailable.detail())) {
                         lost(row, "back-off");
                     }
                     LOGGER.info("Pipeline run: batch={}, hearing={}, step=save, result=back-off",

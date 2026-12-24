@@ -10,12 +10,12 @@ by any writer, frees the slot (`bulk_id`, `hearing_id`, `taken_at` NULL, matched
 | Transition | Writer | Status | Step / attendance fields | Attempt, correlation id | `next_attempt_at` | Claim | Slot |
 |---|---|---|---|---|---|---|---|
 | Template pass | 004, on an unclaimed PENDING row | TECHNICAL_FAILURE (TEMPLATE_LINK) | unchanged | unchanged | NULL | none | none held |
-| Read recorded | 004 | IN_PROGRESS | READ; `version_read`, `read_targets`, `recheck_passed_at`; failure detail cleared | `attempts` 0, `step_started_at` NULL (the read's budget has ended; the save's first back-off, of its reference data read, or else its (b), starts a new one, as after a confirmation); attempt and id unchanged | now | released | kept |
+| Read recorded | 004 | IN_PROGRESS | READ; `version_read`, `read_targets`; `recheck_passed_at` set when NULL (written, never read: FR-045); failure detail cleared | `attempts` 0, `step_started_at` NULL (the read's budget has ended; the save's first back-off, of its reference data read, or else its (b), starts a new one, as after a confirmation); attempt and id unchanged | now | released | kept |
 | Command sent (b) | 004 | unchanged | DRAFT_SENT; ATTENDANCE_SENT + `pending_defendant_id`; SHARE_SENT | id set; share id appended to `share_correlation_ids` if absent; `attempts` 0, `step_started_at` now when the id is new (the save keeps one a back-off of its reference data read already set) | now + event wait | kept | kept |
 | Repeat sent (b) | 004 on 006's REPEAT | unchanged | unchanged; `repeat_used_correlation_id` = current id | unchanged | now + event wait | kept | kept |
 | Call accepted (2xx) | 004 | unchanged | unchanged | unchanged | unchanged | released | kept |
 | Call uncertain (FR-034) | 004 | unchanged | unchanged | unchanged | unchanged | released | kept |
-| Back-off (query unavailable) | 004 | unchanged | unchanged (+ re-check pass); `attempts` + 1; cause in `failure_detail` | unchanged; `step_started_at` set to now when NULL (a reference data back-off at READ, where the read recorded cleared it, starts the save's 15-minute budget) | back-off, capped at the budget's end | released | kept |
+| Back-off (query unavailable) | 004 | unchanged | unchanged; `recheck_passed_at` set when NULL (written, never read: FR-045); `attempts` + 1; cause in `failure_detail` | unchanged; `step_started_at` set to now when NULL (a reference data back-off at READ, where the read recorded cleared it, starts the save's 15-minute budget) | back-off, capped at the budget's end | released | kept |
 | Rollback (not sent) | 004, on the version (b) wrote | unchanged | claim-time step, defendant, marker; `attempts` + 1 | id and `step_started_at` kept; a share's id removed from `share_correlation_ids` (every try of it was shown not sent), other share ids kept | back-off, capped at the budget's end | released | kept |
 | Deadline passed, rule says WAIT | 004 | unchanged | unchanged | unchanged | now + event wait | released | kept |
 | Deadline passed, rule says UNCONFIRM | 006's `UnconfirmedMove`, in 004's run | UNCONFIRMED | unchanged; first/last UNCONFIRMED times (006 FR-003) | unchanged | NULL | cleared | released; `inflight_slot` NULL |
@@ -108,7 +108,7 @@ the hearing team.
    `attempts` to 0 and `step_started_at` to NULL, because the confirmed command's budget has ended
    and the next step is a new command, not a retry: with no `step_started_at` no budget is running,
    the test does not apply, and the next command's (b) starts a new one.
-4. No step → re-check (unless passed) and read.
+4. No step → read (no permission check of the pipeline's own: FR-018).
 5. READ → save.
 6. DRAFT_SAVED, or ATTENDANCE_SENT with no defendant awaited → attendance for the next defendant
    not confirmed, or the share once all are; a resumed attempt keeps the confirmed set, so it
@@ -157,8 +157,6 @@ follow it. 004's claim takes row, batch (`FOR SHARE`) and slot locks with `SKIP 
 order: due rows already holding a slot, then free slots at or below the instance's cap, then only as
 many waiting rows as slots it locked (plan.md, Claim transaction), so it never waits for them (007's first-start write at the `claimed` call upgrades the batch lock with
 `NOWAIT`, last, and is skipped if the lock is busy); the one lock it may wait for is the draft-ownership record of a resumed
-attempt, which is last in the order. The permission sweep locks its batch `FOR UPDATE` first, so no
-claim of that batch commits a slot while it runs, and validates the initiating worker's claim, row
-version and deadline under the locks before any write. Locks are acquired in this order with
+attempt, which is last in the order. Locks are acquired in this order with
 lock-only statements; in a worker's transaction the fenced CAS on the hearing row is then the first
 write (plan.md, Transaction bounds).

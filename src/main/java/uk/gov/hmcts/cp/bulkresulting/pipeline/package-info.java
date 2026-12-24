@@ -3,9 +3,8 @@
  * Story 3's read step, User Story 1's save and share, and User Story 2, attendance for every defendant
  * before the share.
  *
- * <p>Built: the read step ({@code ReadStep}: the access re-check first, through
- * {@code AccessRecheck}, unless passed, its pass recorded with the run's result (FR-018, FR-018a),
- * and the permission gone sweeping the batch's rows not yet past it ({@code PermissionSweep}, FR-018b); the hearing read as the submitter, a shared day judged
+ * <p>Built: the read step ({@code ReadStep}: no permission read of its own, bulk authorisation being
+ * granted at submission for the accepted batch's lifetime (FR-018); the hearing read as the submitter, a shared day judged
  * by {@code SharedDayRule} with {@code ResultLineIds}, the eligibility checks and the draft rule; the
  * row settled, backed off or left at READ with the version and ids read, nothing written to hearing);
  * the claim of a due row at READ, or that 005 has recorded at DRAFT_SAVED (or at ATTENDANCE_SENT with

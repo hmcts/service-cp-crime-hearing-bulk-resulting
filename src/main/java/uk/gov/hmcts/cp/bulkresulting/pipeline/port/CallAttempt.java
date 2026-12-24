@@ -6,7 +6,7 @@ import java.time.Duration;
  * One attempt of one CP call, as {@link CallObserver} receives it (007 hook-calls.md): the call's
  * names and bounded values only, never an id, a header or a body.
  *
- * @param dependency  the context ({@code hearing}, {@code usersgroups})
+ * @param dependency  the context ({@code hearing}, {@code referencedata})
  * @param operation   the CP action name (007 contracts/consumed-apis.md, the {@code operation} tag)
  * @param origin      {@code pipeline}
  * @param step        the pipeline step ({@code read}, {@code att}, …)

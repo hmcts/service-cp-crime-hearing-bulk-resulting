@@ -2,7 +2,7 @@ package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
-import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
@@ -55,8 +55,8 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 @SpringBootTest(properties = {"bulkresulting.pipeline.dispatch=unguarded", "bulkresulting.pipeline.poll-interval=1h"})
 class TemplatePassIT {
 
-    private static final String PERMISSIONS =
-            "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions";
+    /** hearing's read, unavailable throughout, so a claimed row backs off with no command. */
+    private static final String HEARING_READ = "/hearing-query-api/query/api/rest/hearing/hearings/.*";
     private static final UUID SOUND = UUID.fromString("b0000000-0000-4000-8000-0000000000a1");
     private static final UUID HOLDERS = UUID.fromString("b0000000-0000-4000-8000-0000000000c1");
     private static final String A = "aaaaaaaa-aaaa-4aaa-8aaa-000000000001";
@@ -125,7 +125,7 @@ class TemplatePassIT {
     @BeforeEach
     void reset() {
         WIREMOCK.resetAll();
-        WIREMOCK.stubFor(get(urlPathEqualTo(PERMISSIONS)).willReturn(aResponse().withStatus(503)));
+        WIREMOCK.stubFor(get(urlPathMatching(HEARING_READ)).willReturn(aResponse().withStatus(503)));
         PipelineRows.clear(jdbc);
         batch(SOUND, SOUND_TEMPLATE, "enforce", "now() - interval '1 hour'");
         insert(SOUND, soundRow, PENDING, "now() - interval '2 seconds'", "");
@@ -392,7 +392,7 @@ class TemplatePassIT {
         void a_due_row_of_a_batch_whose_links_hold_should_be_claimed_with_a_slot() {
             poller.poll();
 
-            assertThat(row(soundRow)).as("claimed and read: usersgroups unavailable, so it backs off")
+            assertThat(row(soundRow)).as("claimed and read: hearing unavailable, so it backs off")
                     .containsEntry(STATUS, "IN_PROGRESS").containsEntry("attempt", 1).containsEntry(FAILURE_CODE, null)
                     .doesNotContainEntry("inflight_slot", null);
         }

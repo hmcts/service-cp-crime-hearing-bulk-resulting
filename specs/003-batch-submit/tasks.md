@@ -1327,6 +1327,16 @@ fixtures only; nothing is changed on STE-42.
   `elapsed_ms` unchanged at about 1540, so only the count moved), and the new count read 10 with the same
   pause both before and after the write (3 of 3 passed); with `bulkresulting.cp.parallelism=20`, 3 of 3
   failed the upper bound (hearing peak 20, notepad peak 12)
+- [x] T088 [US1] Pin (CRA-401 AC1): `{test}/integration/BatchSizeLimitIT.java` (`cc85b65`; PR #42 review
+  `0d1c278`). `POST /batches` at the service's shipped limit, no override: `GET /config` answers
+  `maxBatchSize` 100; 100 hearings are all taken (202, `takenCount` 100, none not taken; the stored hearing
+  ids are exactly the request's, the batch `IN_PROGRESS`, every row `PENDING` with `next_attempt_at` set);
+  101 are refused 400 `BATCH_SIZE_EXCEEDED` with no read of the submit's (the only request made is the
+  authorisation filter's permissions check; the bulk business types' 5-minute hold is moved past before
+  each test with `ControlledTicker`, so a rota business types read would be seen) and both batch tables
+  empty. `BatchSubmitIT` pins the same refusal at a configured limit of 5. Green on its first run (a pin:
+  the behaviour was built in T005 to T013). Mutation: the default limit raised to 101, both tests failed (the
+  100 test on `GET /config` answering 101, the 101 test on 202 for 400); reverted. Full `./gradlew build` at `a41d861`: BUILD SUCCESSFUL, 2653 tests, 0 failed.
 
 ## Dependencies and execution order
 

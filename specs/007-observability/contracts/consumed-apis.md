@@ -26,8 +26,9 @@ file on its own with the library's Drools (`KieHelper.addResource(…, ResourceT
 `verify()`), then every file together with a session created and disposed (the engine's own build),
 then primes `evaluate` while capturing the engine's `Drools verification errors` and `Drools
 evaluation failed` lines on the warm-up thread. `DroolsAuthzEngine` is a `final` class and keeps no
-compiled rule base, so the per-request build cannot be removed from the service side. When
-`authz.http.enabled` is false the auto-configuration, and so the engine bean, is absent.
+compiled rule base, so the per-request build cannot be removed from the service side. The
+engine bean is always present: `authz.http.enabled` cannot be false (004 FR-018, the service refuses to
+start).
 
 ## Common Platform calls timed and counted (FR-010, FR-018)
 
@@ -55,13 +56,15 @@ upstream work.
 | `hearing` | `hearing.share-days-results` (command) | `POST /hearings/{hearingId}/{hearingDay}` | 004 | `pipeline` | as the draft read: depends on upstream for a bulk-only user |
 | `progression` | `progression.query.prosecutioncase-v2` | `GET /prosecutioncases/{caseId}` | 001 | `search` | shipped for users in existing groups; depends on upstream for a bulk-only user: progression's v2 rule must admit the bulk permission (hmcts/cpp-context-progression#796) |
 | `usersgroups` | `usersgroups.get-logged-in-user-details` | `GET /users/logged-in-user` | 003 | `submit` | shipped |
-| `usersgroups` | `usersgroups.get-logged-in-user-permissions` (the access re-check) | `GET /users/logged-in-user/permissions` | 004 | `pipeline` | shipped |
 
 Interfaces marked as depending on upstream work are verified before go-live in each environment with
 the stored submitter's `CJSCPPUID` and with a user who holds only the bulk resulting role.
 
 The authorisation filter's own usersgroups call does not go through the service's client and is not in
-this table; its effect shows in the inbound request meter (403 by route) and the replacement line.
+this table; its effect shows in the inbound request meter (403 by route) and the replacement line. The
+pipeline makes no usersgroups call: its access re-check, which read
+`usersgroups.get-logged-in-user-permissions` as the submitter, was removed (004 FR-018, dev team
+decision, 23 Dec 2026); the identity client above is unchanged.
 
 The CP `RestClient` is built without an observation registry: its URIs are expanded, so an observed
 `uri` would carry path and query values. The service times each attempt itself with the tags above.

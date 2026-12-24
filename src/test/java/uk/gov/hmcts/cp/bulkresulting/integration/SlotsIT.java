@@ -58,7 +58,6 @@ import uk.gov.hmcts.cp.bulkresulting.cp.NotepadDefinitionsClient;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.AttendanceCommand;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Backoff;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CallResult;
-import uk.gov.hmcts.cp.bulkresulting.pipeline.PermissionSweep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadStep;
@@ -98,10 +97,6 @@ class SlotsIT {
     static final WireMockServer WIREMOCK = new WireMockServer(Loopback.wireMockOptions());
 
     private static final String QUERY = "/hearing-query-api/query/api/rest/hearing/hearings/";
-    private static final String PERMISSIONS =
-            "/usersgroups-query-api/query/api/rest/usersgroups/users/logged-in-user/permissions";
-    private static final String BULK_PERMISSION = """
-            {"groups": [], "permissions": [{"object": "Bulk resulting for Enforcement", "action": "Home page link"}]}""";
     private static final UUID COURT_ONE = UUID.fromString("11111111-1111-4111-8111-111111111111");
     private static final UUID COURT_TWO = UUID.fromString("11111111-1111-4111-8111-222222222222");
     private static final UUID SUBMITTER_ONE = PipelineRows.USER;
@@ -161,7 +156,6 @@ class SlotsIT {
     @BeforeEach
     void reset() {
         WIREMOCK.resetAll();
-        WIREMOCK.stubFor(get(urlPathEqualTo(PERMISSIONS)).willReturn(okJson(BULK_PERMISSION)));
         WIREMOCK.stubFor(get(urlPathEqualTo(PipelineRows.DEFINITIONS_PATH)).willReturn(okJson(PipelineRows.DEFINITIONS)));
         WIREMOCK.stubFor(get(urlPathMatching(QUERY + "[0-9a-f-]{36}/" + PipelineRows.DAY + "/draft-result"))
                 .willReturn(okJson("{\"targets\": []}")));
@@ -397,7 +391,7 @@ class SlotsIT {
         final PipelineWorker worker = new PipelineWorker(rows, commands, new JdbcBatches(jdbc),
                 new NotepadDefinitionsClient(Loopback.baseUrl(WIREMOCK), CONNECT, READ, new NoOpCallObserver(),
                         BACKOFF.budget(), Ticker.systemTicker(), 10),
-                readStep, new PermissionSweep(rows), new WaitAgainExpiredWaitRule(), new UnreachableUnconfirmedMove(),
+                readStep, new WaitAgainExpiredWaitRule(), new UnreachableUnconfirmedMove(),
                 new PipelineWorker.Settings(EVENT_WAIT, SEND_WINDOW, CONNECT.plus(READ), RESERVE, IDLE, BACKOFF),
                 new NoOpPipelineObserver(), Clock.systemUTC());
         final ExecutorService runs = Executors.newFixedThreadPool(workers);

@@ -41,6 +41,11 @@ public record PipelineProperties(@NotNull Duration pollInterval, @Min(1) int wor
                                  @NotBlank String dispatch) {
 
     private static final String PREFIX = "bulkresulting.pipeline.";
+    /**
+     * The whole queries (connect + read timeout each) a run's processing deadline must allow for: a read
+     * makes at most two in turn ({@code get.hearing}, then the share result or the draft) and the save's
+     * notepad reads take about one, so three leaves a query's margin.
+     */
     private static final int HTTP_TRIES = 3;
 
     /** Copies the list. */
