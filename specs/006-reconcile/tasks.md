@@ -785,6 +785,15 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   reset" line and no unavailable `attemptEnded` from 004's `PipelineQueryHttp` (133 to 143) for a read 006
   abandoned. No 004 class changes: if this needs one, or needs T079's `shutdownNow()` pin changed, it is an
   open point, not built.
+  Open, not built: it needs a 004 class change or T079's pin changed. The false lines come from the
+  interrupt the read pool's `shutdownNow()` gives an abandoned read as the run ends (T079 pins it): the JDK
+  client fails the call and 004's `PipelineQueryHttp.get` logs its WARN line and calls `attemptEnded` as
+  unavailable before 006 sees anything; `ReconcileHearingReader` (package `cp`) builds that caller itself.
+  Options: (a) a 004 change, `PipelineQueryHttp` writing no line and no attempt for a call whose thread is
+  interrupted, as `ReconcileHearingReader` already does for its own line (T081); (b) T079's pin changed, the
+  read pool closed with `shutdown()`, so an abandoned read ends by its own read timeout and records its real
+  outcome; (c) in 006's configuration only, a `CallObserver` wrapper that drops attempts ended on an
+  interrupted `reconcile-read-` thread, which removes the false attempt but not 004's WARN line.
 - [x] T092h Tests: `ReconcileShutdownIT` no longer releases the read from `ClosingSignal.stop()`, so it fails
   if `stop()` cannot wake the wait; `ReconcileRunnerTest` 405 to 420 fails without the `left <= 0` guard
   (each shown by a reverted mutation where it passes as written).
@@ -801,10 +810,18 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   ended soon after the stop, not when the read came back] Expecting actual: 10.008S to be less than: 5S" and
   `ReconcileShutdownIT`'s "[the close, well before the read timeout and the cutoff] Expecting actual: 10.02S
   to be less than: 5S".
-- [ ] T092i Docs: `RunLease`'s `@param acquiredNanos` says the monotonic time read before the acquire
+- [x] T092i Docs: `RunLease`'s `@param acquiredNanos` says the monotonic time read before the acquire
   statement; `ReconcileRunner` 36 to 37 no longer says no read is open during a change. Sonar's code smells
   on this PR that need no decision: the repeated `bulk_id` and `hearing_id` literals in
   `JdbcReconcileStore` as constants, and its single-line text block as a plain string.
+  As built: `RunLease`'s `@param acquiredNanos` says the monotonic time read just before the acquiring
+  statement, so the local cutoff errs early; `ReconcileRunner`'s Javadoc says reads of later rows may be open
+  on the read pool while the run's thread makes a change, with no remote call inside a fenced change, and that
+  a read whose worker finds no time ends the run CUT_OFF; `JdbcReconcileStore` names `bulk_id` and
+  `hearing_id` once each as constants and `NOT_SHARED_UNVERIFIED` is a plain string of the same value. No
+  behaviour changed, no red run (`./gradlew test --tests '*JdbcReconcileStoreIT' --tests
+  '*ReconcileRunnerTest' --tests '*JdbcRunLockIT' checkstyleMain checkstyleTest pmdMain pmdTest
+  -Dtest.noFailFast=true`): 9 + 40 + 10 tests, 0 failed; Checkstyle and PMD (main and test) clean.
 - [ ] T092j Full build: `./gradlew build -Dtest.noFailFast=true` green, recorded with the commit, the test
   count and the JaCoCo figures from a report regenerated on that commit.
 
@@ -897,4 +914,5 @@ Settled after review, 23 Dec 2026 (by 004's spec, not a new decision): a share a
 (UNREADABLE_RESPONSE) by 004's edge cases and FR-034, and parked ALL_TARGETS_SHARED_PENDING by 005's
 applier; T013b is corrected in place to say so (T083; pinned by `ReadStepIT` and `SharedReadIT`).
 
-No other open point remains.
+Open after Phase 12: T092g (false hearing failure lines for reads 006 abandons), which needs a 004 class
+change or T079's `shutdownNow()` pin changed; its options are on the task.

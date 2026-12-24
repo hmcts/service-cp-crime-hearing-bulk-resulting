@@ -46,8 +46,9 @@ public class JdbcReconcileStore implements ReconcileStore {
 
     private static final String BUDGET = "budgetMillis";
     private static final String WAIT = "waitMillis";
-    private static final String NOT_SHARED_UNVERIFIED = """
-            h.status = 'NOT_SHARED' AND h.give_up_check = 'UNVERIFIED'""";
+    private static final String NOT_SHARED_UNVERIFIED = "h.status = 'NOT_SHARED' AND h.give_up_check = 'UNVERIFIED'";
+    private static final String BULK_ID = "bulk_id";
+    private static final String HEARING_ID = "hearing_id";
 
     private final JdbcClient jdbcClient;
     private final Duration giveUpBudget;
@@ -97,8 +98,8 @@ public class JdbcReconcileStore implements ReconcileStore {
                         ORDER BY x.d, h.bulk_id, h.hearing_id""")
                 .param(BUDGET, giveUpBudget.toMillis())
                 .param(WAIT, eventWait.toMillis())
-                .query((rs, rowNum) -> new UnconfirmedRow(uuid(rs, "bulk_id"), uuid(rs, "batch_ref"),
-                        uuid(rs, "hearing_id"), rs.getInt("row_version"), step(rs),
+                .query((rs, rowNum) -> new UnconfirmedRow(uuid(rs, BULK_ID), uuid(rs, "batch_ref"),
+                        uuid(rs, HEARING_ID), rs.getInt("row_version"), step(rs),
                         rs.getInt("attempt"), rs.getObject("version_read", Integer.class), targets(rs),
                         uuids(rs.getArray("confirmed_defendant_ids")), rs.getBoolean("share_sent"),
                         rs.getString("command_correlation_id"), park(rs.getString("failure_code")),
@@ -128,8 +129,8 @@ public class JdbcReconcileStore implements ReconcileStore {
                 .param("periodMillis", verificationPeriod.toMillis())
                 .param("runStart", OffsetDateTime.ofInstant(runStart, ZoneOffset.UTC))
                 .param("limit", limit)
-                .query((rs, rowNum) -> new GiveUpCheckRow(uuid(rs, "bulk_id"), uuid(rs, "batch_ref"),
-                        uuid(rs, "hearing_id"), rs.getInt("row_version"), step(rs), rs.getInt("attempt"), targets(rs),
+                .query((rs, rowNum) -> new GiveUpCheckRow(uuid(rs, BULK_ID), uuid(rs, "batch_ref"),
+                        uuid(rs, HEARING_ID), rs.getInt("row_version"), step(rs), rs.getInt("attempt"), targets(rs),
                         rs.getString("command_correlation_id"), rs.getString("failure_detail"),
                         instant(rs, "given_up_at"), instant(rs, "give_up_checked_at"), uuid(rs, "created_by"),
                         rs.getObject("hearing_date", LocalDate.class), rs.getObject("template_lines", Integer.class),
@@ -153,7 +154,7 @@ public class JdbcReconcileStore implements ReconcileStore {
                         FROM bulk_inflight s
                         WHERE s.hearing_id IS NOT NULL
                         ORDER BY s.token_id""")
-                .query((rs, rowNum) -> new TakenSlot(rs.getInt("token_id"), uuid(rs, "hearing_id"), uuid(rs, "bulk_id"),
+                .query((rs, rowNum) -> new TakenSlot(rs.getInt("token_id"), uuid(rs, HEARING_ID), uuid(rs, BULK_ID),
                         instant(rs, "taken_at"), rs.getBoolean("recorded")))
                 .list();
     }

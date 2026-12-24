@@ -35,11 +35,11 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Reads run on a bounded executor of {@code readsInFlight} threads ({@code reconcile-read-<n>}), at
  * most that many at once; the decisions and the changes are made on the run's thread in the store's
- * order, with no read open during a change of the run's own. No remote call runs inside a fenced change:
- * a change holds only database statements. A read starts only while its connect and read timeouts fit before
+ * order. Reads of later rows may still be open on the read pool while the run's thread makes a row's
+ * change, but no remote call runs inside a fenced change: a change holds only database statements. A read starts only while its connect and read timeouts fit before
  * the cutoff on the monotonic clock ({@link RunLease#cutoffNanos()}), checked when it is admitted and
- * again on its worker just before the call; a read whose worker finds no time left is not made and its
- * row is carried forward. The run waits on a read only for the time left to the cutoff: once the
+ * again on its worker just before the call; a read whose worker finds no time left is not made, and the
+ * run ends as {@link RunOutcome#CUT_OFF} with its row carried forward. The run waits on a read only for the time left to the cutoff: once the
  * cutoff passes, with a read still open or one returned after it, the run stops as
  * {@link RunOutcome#CUT_OFF}, nothing returned after the cutoff is acted on, and the open reads are
  * abandoned and carried forward. Each row is read at most once in a run. Work not reached is left
