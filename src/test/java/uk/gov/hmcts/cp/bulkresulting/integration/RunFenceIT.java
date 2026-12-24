@@ -517,6 +517,24 @@ class RunFenceIT {
     }
 
     @Test
+    @DisplayName("The first SQLSTATE in the cause chain classifies: a deadlock state below another state is not retried")
+    void the_first_sql_state_in_the_cause_chain_should_classify_the_failure() {
+        final RunLease lease = lease(Duration.ofMinutes(4), Duration.ofSeconds(30));
+        final AtomicInteger attempts = new AtomicInteger();
+
+        final Fenced<Integer> result = fenced(fence(), lease, jdbc -> {
+            attempts.incrementAndGet();
+            mark(jdbc, FIRST, FENCED_VALUE);
+            throw new DataRetrievalFailureException("synthetic",
+                    new SQLException("synthetic", "23505", new SQLException("synthetic below", "40P01")));
+        });
+
+        assertThat(result).isEqualTo(new Fenced.Failed<>("23505"));
+        assertThat(attempts).as("no retry for the deadlock state below").hasValue(1);
+        assertThat(detail(FIRST)).isNull();
+    }
+
+    @Test
     @DisplayName("Any other SQL failure is Failed, and nothing lands")
     void any_other_sql_failure_should_be_failed() {
         final RunLease lease = lease(Duration.ofMinutes(4), Duration.ofSeconds(30));
