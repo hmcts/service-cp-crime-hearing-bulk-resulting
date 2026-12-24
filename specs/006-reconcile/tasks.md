@@ -258,8 +258,14 @@ never the process or tool that produced it.
   As built: the Resumed row's "skips the permission re-check (004 FR-018)" is replaced by #45's sentence
   word for word; no other row, and no 004 class, changed; #45 neither merged nor cherry-picked. Docs only,
   no red run.
-- [ ] T067 Full build: `./gradlew build -Dtest.noFailFast=true` green, recorded with the commit, the test
+- [x] T067 Full build: `./gradlew build -Dtest.noFailFast=true` green, recorded with the commit, the test
   count and the JaCoCo figures from a report regenerated on that commit.
+  Green on `a8f3b68` (`./gradlew build -Dtest.noFailFast=true`): exit 0 in 6 min 30 s; 2,726 tests, 0
+  failed, 0 skipped; Checkstyle, PMD (main and test) and the coverage gate passed. JaCoCo report
+  regenerated on the same commit (`./gradlew jacocoTestReport`, which ran the suite again: 2,726 tests, 0
+  failed): line 5,475 of 5,509 (99.38%), branch 2,445 of 2,553 (95.77%), report totals. Hikari logged
+  "Connection refused" warnings from cached contexts whose Postgres container had already stopped; no
+  test failed.
 
 ## Dependencies and execution order
 
