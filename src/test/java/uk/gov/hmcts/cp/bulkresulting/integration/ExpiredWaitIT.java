@@ -8,6 +8,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.BULK;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.D1;
@@ -36,6 +37,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
@@ -197,6 +199,10 @@ class ExpiredWaitIT {
         jdbc.sql("DROP TRIGGER IF EXISTS expired_wait_it_row_cutoff ON bulk_resulting_hearing").update();
         jdbc.sql("DROP TRIGGER IF EXISTS expired_wait_it_slot_cutoff ON bulk_inflight").update();
         jdbc.sql("DROP FUNCTION IF EXISTS expired_wait_it_note_cutoff()").update();
+        jdbc.sql("DROP TRIGGER IF EXISTS expired_wait_it_skip_release ON bulk_inflight").update();
+        jdbc.sql("DROP FUNCTION IF EXISTS expired_wait_it_skip_release()").update();
+        jdbc.sql("DROP TRIGGER IF EXISTS expired_wait_it_slow_move ON bulk_resulting_hearing").update();
+        jdbc.sql("DROP FUNCTION IF EXISTS expired_wait_it_slow_move()").update();
         jdbc.sql("DELETE FROM bulk_job_lock").update();
     }
 
@@ -574,6 +580,110 @@ class ExpiredWaitIT {
             assertLost(new HearingRowRef(BULK, UUID.randomUUID()), row.rowVersion(), row.claimToken());
         }
 
+        /** The move, started on the worker's thread while the test holds one of the hearing's locks. */
+        private Future<Boolean> moveWaitingOnALock(final PipelineRow row) {
+            return runs.submit(() -> store().moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken()));
+        }
+
+        @Test
+        void a_row_repointed_to_another_slot_while_the_move_waits_on_its_slot_should_be_lost() throws Exception {
+            final PipelineRow row = claimed();
+            final int other = jdbc.sql("SELECT min(token_id) FROM bulk_inflight WHERE hearing_id IS NULL")
+                    .query(Integer.class).single();
+            final Future<Boolean> move;
+            try (SessionLock holder = new SessionLock(SessionLock.SLOT_LOCK)) {
+                move = moveWaitingOnALock(row);
+                holder.awaitTheMoveWaitingOn("bulk_inflight");
+                holder.commitAfter("UPDATE bulk_resulting_hearing SET inflight_slot = " + other
+                        + " WHERE hearing_id = ?");
+            }
+
+            assertThat(move.get(AT_MOST.toSeconds(), TimeUnit.SECONDS)).as("lost on the row's re-check").isFalse();
+            final Map<String, Object> after = moved();
+            assertThat(after.get("status")).as("nothing written").isEqualTo(IN_PROGRESS);
+            assertThat(after.get("row_version")).isEqualTo(row.rowVersion());
+            assertThat(((Number) after.get("inflight_slot")).intValue()).as("the slot the test repointed it to")
+                    .isEqualTo(other);
+            assertThat(after.get("first_unconfirmed_at")).isNull();
+            assertThat(holdsSlot()).as("the slot first read still held").isTrue();
+        }
+
+        @Test
+        void a_claim_taken_over_while_the_move_waits_on_its_slot_should_be_lost() throws Exception {
+            final PipelineRow row = claimed();
+            final Future<Boolean> move;
+            try (SessionLock holder = new SessionLock(SessionLock.SLOT_LOCK)) {
+                move = moveWaitingOnALock(row);
+                holder.awaitTheMoveWaitingOn("bulk_inflight");
+                holder.commitAfter("UPDATE bulk_resulting_hearing SET claim_token = gen_random_uuid()"
+                        + " WHERE hearing_id = ?");
+            }
+
+            assertThat(move.get(AT_MOST.toSeconds(), TimeUnit.SECONDS)).as("lost on the claim").isFalse();
+            final Map<String, Object> after = moved();
+            assertThat(after.get("status")).as("nothing written").isEqualTo(IN_PROGRESS);
+            assertThat(after.get("row_version")).isEqualTo(row.rowVersion());
+            assertThat(after.get("claim_token")).as("the other claim kept").isNotNull()
+                    .isNotEqualTo(row.claimToken());
+            assertThat(after.get("first_unconfirmed_at")).isNull();
+            assertThat(holdsSlot()).as("slot held").isTrue();
+        }
+
+        @Test
+        void a_move_chosen_as_a_deadlock_victim_should_be_lost() throws Exception {
+            final PipelineRow row = claimed();
+            final Map<String, Object> before = moved();
+            final Future<Boolean> move;
+            try (SessionLock holder = new SessionLock(SessionLock.ROW_LOCK)) {
+                move = moveWaitingOnALock(row);
+                holder.awaitTheMoveWaitingOn("bulk_resulting_hearing");
+                holder.take(SessionLock.SLOT_LOCK);
+                assertThat(move.get(AT_MOST.toSeconds(), TimeUnit.SECONDS)).as("lost: the move waited first, so it"
+                        + " is the session that finds the deadlock and is ended").isFalse();
+            }
+
+            assertThat(moved()).as("nothing written").isEqualTo(before);
+            assertThat(holdsSlot()).as("slot held").isTrue();
+        }
+
+        @Test
+        void a_slot_release_that_changes_no_slot_should_throw_and_roll_back() {
+            final PipelineRow row = claimed();
+            jdbc.sql("""
+                            CREATE OR REPLACE FUNCTION expired_wait_it_skip_release() RETURNS trigger AS $$
+                            BEGIN
+                                RETURN CASE WHEN NEW.hearing_id IS NULL THEN NULL ELSE NEW END;
+                            END $$ LANGUAGE plpgsql""").update();
+            jdbc.sql("""
+                            CREATE TRIGGER expired_wait_it_skip_release BEFORE UPDATE ON bulk_inflight
+                            FOR EACH ROW EXECUTE FUNCTION expired_wait_it_skip_release()""").update();
+            final Map<String, Object> before = moved();
+
+            assertThatThrownBy(() -> store().moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken()))
+                    .isInstanceOf(IllegalStateException.class).hasMessage("A slot release changed 0 rows");
+
+            assertThat(moved()).as("the row's write rolled back").isEqualTo(before);
+            assertThat(holdsSlot()).as("slot held").isTrue();
+        }
+
+        @Test
+        void a_statement_running_past_the_processing_deadline_should_be_lost() {
+            final PipelineRow row = claimed(SHORT_DEADLINE);
+            jdbc.sql("""
+                            CREATE OR REPLACE FUNCTION expired_wait_it_slow_move() RETURNS trigger AS $$
+                            BEGIN
+                                IF NEW.status = 'UNCONFIRMED' THEN
+                                    PERFORM pg_sleep(10);
+                                END IF;
+                                RETURN NEW;
+                            END $$ LANGUAGE plpgsql""").update();
+            jdbc.sql("""
+                            CREATE TRIGGER expired_wait_it_slow_move BEFORE UPDATE ON bulk_resulting_hearing
+                            FOR EACH ROW EXECUTE FUNCTION expired_wait_it_slow_move()""").update();
+
+            assertLost(row.ref(), row.rowVersion(), row.claimToken());
+        }
+
         @Test
         void a_processing_deadline_already_passed_with_the_claim_live_should_be_lost() {
             final PipelineRow row = claimed();
@@ -684,6 +794,53 @@ class ExpiredWaitIT {
             final boolean moved = store.moveToUnconfirmed(row, rowVersion, claimToken);
             moves.add(new MoveCall(rowVersion, before, moved));
             return moved;
+        }
+    }
+
+    /** Holds one of the hearing's locks in a session of its own, so that a move started meanwhile waits on it. */
+    private final class SessionLock implements AutoCloseable {
+
+        private static final String SLOT_LOCK = "SELECT 1 FROM bulk_inflight WHERE hearing_id = ? FOR UPDATE";
+        private static final String ROW_LOCK = "SELECT 1 FROM bulk_resulting_hearing WHERE hearing_id = ? FOR UPDATE";
+
+        private final Connection connection;
+
+        SessionLock(final String lock) throws SQLException {
+            connection = dataSource.getConnection();
+            connection.setAutoCommit(false);
+            take(lock);
+        }
+
+        /** Takes a further lock of the hearing in the same session, waiting for it if need be. */
+        void take(final String lock) throws SQLException {
+            try (PreparedStatement statement = connection.prepareStatement(lock)) {
+                statement.setObject(1, hearing);
+                statement.executeQuery().close();
+            }
+        }
+
+        /** Waits until another session waits on a lock in its locking read of the table. */
+        void awaitTheMoveWaitingOn(final String table) {
+            await().atMost(AT_MOST).until(() -> jdbc.sql("""
+                            SELECT count(*) FROM pg_stat_activity
+                            WHERE pid <> pg_backend_pid() AND wait_event_type = 'Lock'
+                              AND query LIKE '%FROM ' || :table || '%FOR UPDATE%'""").param("table", table)
+                    .query(Integer.class).single() == 1);
+        }
+
+        /** Runs one update of the hearing's row in the holder's session, then commits, releasing its locks. */
+        void commitAfter(final String sql) throws SQLException {
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                statement.setObject(1, hearing);
+                assertThat(statement.executeUpdate()).as("the test's own update").isEqualTo(1);
+            }
+            connection.commit();
+        }
+
+        @Override
+        public void close() throws SQLException {
+            connection.rollback();
+            connection.close();
         }
     }
 
