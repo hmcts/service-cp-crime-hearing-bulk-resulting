@@ -28,7 +28,7 @@ class CandidateBulkRefTest {
     private static final LocalDate DAY = LocalDate.parse("2026-12-01");
 
     private static UnconfirmedRow unconfirmed(final UUID batchRef) {
-        return new UnconfirmedRow(BULK, batchRef, HEARING, 1, "UNCONFIRMED", Step.SHARE_SENT, 1, 2, Set.of(),
+        return new UnconfirmedRow(BULK, batchRef, HEARING, 1, Step.SHARE_SENT, 1, 2, Set.of(),
                 List.of(), false, null, Park.NONE, null, null, AT, AT, SUBMITTER, DAY, 1, false, false, false, false);
     }
 

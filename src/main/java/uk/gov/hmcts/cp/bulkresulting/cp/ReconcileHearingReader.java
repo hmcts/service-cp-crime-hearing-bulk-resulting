@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -12,9 +13,9 @@ import org.slf4j.MDC;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.QueryResult;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareLine;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.HearingReadKey;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.HearingRecordReader;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReadOutcome;
-import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
 
 /**
  * Reconcile's reads of hearing's record, as the batch's submitter (006 contracts/consumed-apis.md;
@@ -27,7 +28,8 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
  * is not a readable 2xx). Each failed or refused read writes 006's one WARN line, {@code hearing read
  * failed}, with the batch (its {@code batchRef} where the bulkId is withheld), the hearing, the
  * operation, the status or failure kind and the elapsed time in the MDC, never a body or a user id;
- * 004's client writes its own line too.</p>
+ * 004's client writes its own line too. A read interrupted as the run ends (its thread interrupted)
+ * writes no line of 006's: the run abandons it, and it says nothing about hearing.</p>
  */
 public class ReconcileHearingReader implements HearingRecordReader {
 
@@ -51,14 +53,14 @@ public class ReconcileHearingReader implements HearingRecordReader {
     }
 
     @Override
-    public ReadOutcome readShare(final UnconfirmedRow row) {
-        return read(row, SHARE, () -> client.shareResult(row.hearingId(), row.hearingDate(), row.createdBy()),
+    public ReadOutcome readShare(final HearingReadKey key) {
+        return read(key, SHARE, () -> client.shareResult(key.hearingId(), key.hearingDate(), key.createdBy()),
                 ReconcileHearingReader::shareLines);
     }
 
     @Override
-    public ReadOutcome readDraft(final UnconfirmedRow row) {
-        return read(row, DRAFT, () -> client.draft(row.hearingId(), row.hearingDate(), row.createdBy()),
+    public ReadOutcome readDraft(final HearingReadKey key) {
+        return read(key, DRAFT, () -> client.draft(key.hearingId(), key.hearingDate(), key.createdBy()),
                 ReadOutcome.DraftAnswer::new);
     }
 
@@ -68,41 +70,47 @@ public class ReconcileHearingReader implements HearingRecordReader {
 
     // Every variant is named so a new one fails to compile; Unreadable carries nothing to use.
     @SuppressWarnings("PMD.UnusedLocalVariable")
-    private <T> ReadOutcome read(final UnconfirmedRow row, final String operation,
+    private <T> ReadOutcome read(final HearingReadKey key, final String operation,
                                  final Supplier<QueryResult<T>> query,
                                  final Function<T, ReadOutcome> onAnswer) {
         final long started = System.nanoTime();
         final QueryResult<T> result = query.get();
         final long elapsedMs = Duration.ofNanos(System.nanoTime() - started).toMillis();
         final ReadOutcome outcome = switch (result) {
-            case QueryResult.Ok<T> ok -> onAnswer.apply(ok.value());
+            case QueryResult.Ok<T> ok -> Objects.requireNonNull(onAnswer.apply(ok.value()), "read outcome");
             case QueryResult.Refused<T> refused -> new ReadOutcome.Refused(refused.status());
             case QueryResult.Unavailable<T> unavailable -> new ReadOutcome.Failed(unavailable.detail());
             case QueryResult.Rejected<T> rejected -> new ReadOutcome.Failed("status=" + rejected.status());
             case QueryResult.Unreadable<T> unreadable -> new ReadOutcome.Failed("failure=unreadable");
         };
-        if (!(outcome instanceof ReadOutcome.ShareLines) && !(outcome instanceof ReadOutcome.DraftAnswer)) {
-            logFailure(row, operation, outcome, elapsedMs);
+        final String failure = switch (outcome) {
+            case ReadOutcome.ShareLines lines -> null;
+            case ReadOutcome.DraftAnswer draft -> null;
+            case ReadOutcome.Refused refused -> "status=" + refused.status();
+            case ReadOutcome.Failed failed -> failed.kind();
+        };
+        // A read interrupted as the run ends is no failure of hearing's: no line, as 005's applier when stopping.
+        if (failure != null && !Thread.currentThread().isInterrupted()) {
+            logFailure(key, operation, failure, elapsedMs);
         }
         pauseAt(PausePoint.AFTER_READ);
         return outcome;
     }
 
-    private static void logFailure(final UnconfirmedRow row, final String operation, final ReadOutcome outcome,
+    private static void logFailure(final HearingReadKey key, final String operation, final String failure,
                                    final long elapsedMs) {
         final Map<String, String> fields = new LinkedHashMap<>();
-        if (row.batchRef() == null) {
-            fields.put("bulkId", row.bulkId().toString());
+        if (key.batchRef() == null) {
+            fields.put("bulkId", key.bulkId().toString());
         } else {
-            fields.put("batchRef", row.batchRef().toString());
+            fields.put("batchRef", key.batchRef().toString());
         }
-        fields.put("hearingId", row.hearingId().toString());
+        fields.put("hearingId", key.hearingId().toString());
         fields.put("operation", operation);
-        fields.put("failure", outcome instanceof ReadOutcome.Refused refused ? "status=" + refused.status()
-                : ((ReadOutcome.Failed) outcome).kind());
+        fields.put("failure", failure);
         fields.put("elapsedMs", Long.toString(elapsedMs));
         final Map<String, String> before = new LinkedHashMap<>();
-        fields.keySet().forEach(key -> before.put(key, MDC.get(key)));
+        fields.keySet().forEach(name -> before.put(name, MDC.get(name)));
         try {
             fields.forEach(MDC::put);
             LOGGER.warn("hearing read failed: operation={}, failure={}, elapsedMs={}", operation,

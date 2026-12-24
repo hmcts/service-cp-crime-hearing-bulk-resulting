@@ -79,6 +79,12 @@ class JdbcRunLockIT {
         return new JdbcRunLock(JdbcClient.create(dataSource), MOST, least, MARGIN, host, System::nanoTime);
     }
 
+    /** A lock whose monotonic clock reads ten minutes ahead. */
+    private static JdbcRunLock skewed(final String host) {
+        return new JdbcRunLock(JdbcClient.create(dataSource), MOST, LEAST, MARGIN, host,
+                () -> System.nanoTime() + Duration.ofMinutes(10).toNanos());
+    }
+
     private static Map<String, Object> row() {
         return client.sql("SELECT lock_until, locked_at, locked_by FROM bulk_job_lock WHERE name = :n")
                 .param("n", NAME).query().singleRow();
@@ -191,6 +197,22 @@ class JdbcRunLockIT {
     }
 
     @Test
+    @DisplayName("The same owner with lock_until changed (by SQL): its release changes nothing")
+    void a_release_whose_lease_end_was_changed_should_change_nothing() {
+        final JdbcRunLock runner = lock("pod-a");
+        final RunLease lease = runner.acquire().orElseThrow(() -> new AssertionError("expected a lease, got 0"));
+        client.sql("UPDATE bulk_job_lock SET lock_until = lock_until + interval '1 minute'").update();
+        final Instant changed = instant(row().get(LOCK_UNTIL));
+
+        runner.release(lease);
+
+        final Map<String, Object> row = row();
+        assertThat(instant(row.get(LOCK_UNTIL))).as("lock_until after the release").isEqualTo(changed);
+        assertThat(row.get(LOCKED_BY)).isEqualTo(lease.lockedBy());
+        assertThat(instant(row.get(LOCKED_AT))).isEqualTo(lease.lockedAt());
+    }
+
+    @Test
     @DisplayName("A stale runner's release after a successor acquired changes nothing")
     void a_stale_release_should_leave_the_successors_lease() {
         final JdbcRunLock stale = lock("pod-a");
@@ -208,23 +230,38 @@ class JdbcRunLockIT {
     }
 
     @Test
-    @DisplayName("The instance clock is never read: a clock ten minutes ahead changes no answer")
-    void an_instance_clock_ten_minutes_ahead_should_change_no_answer() {
+    @DisplayName("A monotonic time ten minutes ahead changes no answer: the lease is judged on the database clock")
+    void a_monotonic_time_ten_minutes_ahead_should_change_no_answer() {
         final Clock ahead = Clock.offset(Clock.systemUTC(), Duration.ofMinutes(10));
         client.sql("""
                         INSERT INTO bulk_job_lock (name, lock_until, locked_at, locked_by)
                         VALUES (:n, clock_timestamp() + interval '1 minute', clock_timestamp() - interval '3 minutes',
                                 'pod-z/synthetic')""").param("n", NAME).update();
 
-        assertThat(lock("pod-a").acquire()).as("a lease live on the database clock, lapsed on the instance's")
+        assertThat(skewed("pod-a").acquire()).as("a lease live on the database clock, lapsed ten minutes on")
                 .isEmpty();
 
         client.sql("UPDATE bulk_job_lock SET lock_until = clock_timestamp() - interval '1 second'").update();
-        final RunLease lease = lock("pod-a").acquire()
+        final RunLease lease = skewed("pod-a").acquire()
                 .orElseThrow(() -> new AssertionError("expected exactly one lease, got 0"));
         assertThat(lease.lockedAt()).as("locked_at from the database clock")
                 .isBeforeOrEqualTo(databaseNow())
                 .isBefore(ahead.instant().minus(Duration.ofMinutes(9)));
         assertThat(lease.lockUntil()).isEqualTo(lease.lockedAt().plus(MOST));
+    }
+
+    @Test
+    @DisplayName("The monotonic time a lease carries is read before the acquiring statement, so its cutoff errs early")
+    void the_monotonic_time_should_be_read_before_the_acquiring_statement() {
+        final long before = 1_000L;
+        final long after = 2_000_000_000L;
+        // Answers "after" once the acquiring statement has committed its lease (autocommit), "before" until then.
+        final JdbcRunLock lock = new JdbcRunLock(JdbcClient.create(dataSource), MOST, LEAST, MARGIN, "pod-a",
+                () -> client.sql("SELECT count(*) FROM bulk_job_lock WHERE name = :n AND lock_until > clock_timestamp()")
+                        .param("n", NAME).query(Long.class).single() == 0L ? before : after);
+
+        final RunLease lease = lock.acquire().orElseThrow(() -> new AssertionError("expected a lease"));
+
+        assertThat(lease.acquiredNanos()).as("the monotonic time read before the statement").isEqualTo(before);
     }
 }

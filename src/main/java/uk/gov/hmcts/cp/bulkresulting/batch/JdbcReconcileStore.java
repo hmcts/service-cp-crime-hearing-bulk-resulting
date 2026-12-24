@@ -43,6 +43,10 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
  *       and the verification period ended at {@code given_up_at + verificationPeriod}.</li>
  * </ul>
  *
+ * <p>A batch's template line count is read only from a template that is a JSON array; any other
+ * template (003 FR-028 lets one through) gives no count (null, never 0), so one such batch never stops
+ * the read of every other row.</p>
+ *
  * <p>It is also 004's {@link UnconfirmedMove}: the move of a claimed row whose wait ran out, in a
  * transaction of its own (see {@link #moveToUnconfirmed}).</p>
  *
@@ -89,13 +93,14 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     }
 
     @Override
-    public List<UnconfirmedRow> unconfirmed(final Instant runStart) {
+    public List<UnconfirmedRow> unconfirmed() {
         return jdbcClient.sql("""
-                        SELECT h.bulk_id, b.batch_ref, h.hearing_id, h.row_version, h.status, h.step, h.attempt,
+                        SELECT h.bulk_id, b.batch_ref, h.hearing_id, h.row_version, h.step, h.attempt,
                                h.version_read, h.read_targets::text AS read_targets, h.confirmed_defendant_ids,
                                cardinality(h.share_correlation_ids) > 0 AS share_sent, h.command_correlation_id,
                                h.failure_code, h.failure_detail, h.resumed_at, x.f, x.l, b.created_by, b.hearing_date,
-                               jsonb_array_length(b.template) AS template_lines,
+                               CASE WHEN jsonb_typeof(b.template) = 'array' THEN jsonb_array_length(b.template) END
+                                   AS template_lines,
                                EXISTS (SELECT 1 FROM bulk_draft_owner o
                                        WHERE o.hearing_id = h.hearing_id AND o.hearing_day = b.hearing_date
                                          AND o.bulk_id = h.bulk_id AND o.version_written = h.version_read + 1) AS owned,
@@ -115,13 +120,13 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                 .param(BUDGET, giveUpBudget.toMillis())
                 .param(WAIT, eventWait.toMillis())
                 .query((rs, rowNum) -> new UnconfirmedRow(uuid(rs, "bulk_id"), uuid(rs, "batch_ref"),
-                        uuid(rs, "hearing_id"), rs.getInt("row_version"), rs.getString("status"), step(rs),
+                        uuid(rs, "hearing_id"), rs.getInt("row_version"), step(rs),
                         rs.getInt("attempt"), rs.getObject("version_read", Integer.class), targets(rs),
                         uuids(rs.getArray("confirmed_defendant_ids")), rs.getBoolean("share_sent"),
                         rs.getString("command_correlation_id"), park(rs.getString("failure_code")),
                         rs.getString("failure_detail"), instant(rs, "resumed_at"), instant(rs, "f"), instant(rs, "l"),
                         uuid(rs, "created_by"), rs.getObject("hearing_date", LocalDate.class),
-                        rs.getInt("template_lines"), rs.getBoolean("owned"), rs.getBoolean("settle_delay_passed"),
+                        rs.getObject("template_lines", Integer.class), rs.getBoolean("owned"), rs.getBoolean("settle_delay_passed"),
                         rs.getBoolean("budget_ended"), rs.getBoolean("deadline_passed")))
                 .list();
     }
@@ -132,7 +137,8 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                         SELECT h.bulk_id, b.batch_ref, h.hearing_id, h.row_version, h.step, h.attempt,
                                h.read_targets::text AS read_targets, h.command_correlation_id, h.failure_detail,
                                h.given_up_at, h.give_up_checked_at, b.created_by, b.hearing_date,
-                               jsonb_array_length(b.template) AS template_lines,
+                               CASE WHEN jsonb_typeof(b.template) = 'array' THEN jsonb_array_length(b.template) END
+                                   AS template_lines,
                                clock_timestamp() >= h.given_up_at + :periodMillis * interval '1 millisecond'
                                    AS period_ended
                         FROM bulk_resulting_hearing h
@@ -148,7 +154,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                         uuid(rs, "hearing_id"), rs.getInt("row_version"), step(rs), rs.getInt("attempt"), targets(rs),
                         rs.getString("command_correlation_id"), rs.getString("failure_detail"),
                         instant(rs, "given_up_at"), instant(rs, "give_up_checked_at"), uuid(rs, "created_by"),
-                        rs.getObject("hearing_date", LocalDate.class), rs.getInt("template_lines"),
+                        rs.getObject("hearing_date", LocalDate.class), rs.getObject("template_lines", Integer.class),
                         rs.getBoolean("period_ended")))
                 .list();
     }

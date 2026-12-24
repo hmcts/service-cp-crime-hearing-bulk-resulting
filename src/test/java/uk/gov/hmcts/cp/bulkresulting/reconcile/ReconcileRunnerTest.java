@@ -13,6 +13,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.spi.ILoggingEvent;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -27,6 +29,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -37,6 +40,7 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
+import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 
 /**
  * One reconcile run, with plain mocks (006 FR-007, FR-011, FR-027; plan.md, One run): the passes in
@@ -59,6 +63,7 @@ class ReconcileRunnerTest {
     private static final int PER_RUN = 10;
     private static final int MAX_PER_RUN = 50;
     private static final ReadOutcome NO_LINES = new ReadOutcome.ShareLines(List.of());
+    private static final UUID RUN_ID = UUID.fromString("0f0f0f0f-0000-4000-8000-000000000001");
 
     @Mock
     private ReconcileStore store;
@@ -70,7 +75,7 @@ class ReconcileRunnerTest {
     private ReconcileObserver observer;
 
     private final AtomicLong clock = new AtomicLong(ACQUIRED);
-    private final RunLease lease = new RunLease(LOCKED_AT, LOCKED_AT.plus(MOST), "pod-a/run", MARGIN, ACQUIRED);
+    private final RunLease lease = new RunLease(LOCKED_AT, LOCKED_AT.plus(MOST), "pod-a/" + RUN_ID, MARGIN, ACQUIRED);
 
     @BeforeEach
     void decideNothing() {
@@ -87,9 +92,16 @@ class ReconcileRunnerTest {
         return new ReconcileRunner(store, hearing, decider, observer, settings(readsInFlight), clock::get);
     }
 
+    /** Settings whose connect and read timeouts are a millisecond each, so a read fits in a short time left. */
+    private static ReconcileSettings shortReads(final int readsInFlight) {
+        return new ReconcileSettings(Duration.ofMinutes(5), Duration.ofMinutes(30), MOST, Duration.ofSeconds(30),
+                MARGIN, Duration.ofMillis(1), Duration.ofMillis(1), readsInFlight, PER_RUN, MAX_PER_RUN,
+                Duration.ofHours(24), Duration.ofSeconds(60));
+    }
+
     private static UnconfirmedRow row(final int number) {
         return new UnconfirmedRow(BULK, null, UUID.fromString("a0000000-0000-4000-8000-%012d".formatted(number)), 3,
-                "UNCONFIRMED", Step.SHARE_SENT, 1, 2, Set.of(), List.of(), true, null, Park.NONE, null, null,
+                Step.SHARE_SENT, 1, 2, Set.of(), List.of(), true, null, Park.NONE, null, null,
                 LOCKED_AT, LOCKED_AT, SUBMITTER, LocalDate.parse("2026-12-01"), 1, false, true, false, false);
     }
 
@@ -113,9 +125,18 @@ class ReconcileRunnerTest {
 
     private RunCounts finished(final RunOutcome outcome) {
         final ArgumentCaptor<RunCounts> counts = ArgumentCaptor.forClass(RunCounts.class);
-        verify(observer, times(1)).runFinished(eq(outcome), counts.capture());
-        verify(observer, times(1)).runFinished(any(), any());
+        verify(observer, times(1)).runFinished(any(), eq(outcome), any(), any(), counts.capture());
+        verify(observer, times(1)).runFinished(any(), any(), any(), any(), any());
         return counts.getValue();
+    }
+
+    /** The run id, start and end {@code runFinished} was given, once, with the outcome. */
+    private List<Object> finishedWith(final RunOutcome outcome) {
+        final ArgumentCaptor<UUID> runId = ArgumentCaptor.forClass(UUID.class);
+        final ArgumentCaptor<Instant> start = ArgumentCaptor.forClass(Instant.class);
+        final ArgumentCaptor<Instant> end = ArgumentCaptor.forClass(Instant.class);
+        verify(observer, times(1)).runFinished(runId.capture(), eq(outcome), start.capture(), end.capture(), any());
+        return List.of(runId.getValue(), start.getValue(), end.getValue());
     }
 
     private static RunCounts counts(final int carriedForward, final int slotsFreed, final int readsFailed,
@@ -126,17 +147,17 @@ class ReconcileRunnerTest {
     /** A reader answering with the given function, counting reads and the most at once. */
     private static final class CountingReader implements HearingRecordReader {
 
-        private final Function<UnconfirmedRow, ReadOutcome> answer;
+        private final Function<HearingReadKey, ReadOutcome> answer;
         private final AtomicInteger active = new AtomicInteger();
         private final AtomicInteger most = new AtomicInteger();
         private final List<UUID> read = Collections.synchronizedList(new ArrayList<>());
 
-        private CountingReader(final Function<UnconfirmedRow, ReadOutcome> answer) {
+        private CountingReader(final Function<HearingReadKey, ReadOutcome> answer) {
             this.answer = answer;
         }
 
         @Override
-        public ReadOutcome readShare(final UnconfirmedRow row) {
+        public ReadOutcome readShare(final HearingReadKey row) {
             final int now = active.incrementAndGet();
             most.accumulateAndGet(now, Math::max);
             try {
@@ -148,24 +169,23 @@ class ReconcileRunnerTest {
         }
 
         @Override
-        public ReadOutcome readDraft(final UnconfirmedRow row) {
+        public ReadOutcome readDraft(final HearingReadKey row) {
             throw new AssertionError("no draft read in this run");
         }
-    }
-
-    private static ReadOutcome slowly(final ReadOutcome outcome) {
-        try {
-            TimeUnit.MILLISECONDS.sleep(50);
-        } catch (final InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-        }
-        return outcome;
     }
 
     /** Throws the given failure, checked or not, from a reader that declares none. */
     @SuppressWarnings("unchecked")
     private static <E extends Throwable> ReadOutcome thrown(final Throwable failure) throws E {
         throw (E) failure;
+    }
+
+    private static void awaitQuietly(final CountDownLatch latch) {
+        try {
+            latch.await(300, TimeUnit.MILLISECONDS);
+        } catch (final InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** A read that never answers until the run's executor interrupts it. */
@@ -178,7 +198,7 @@ class ReconcileRunnerTest {
         return NO_LINES;
     }
 
-    private static ReadOutcome byLastDigit(final UnconfirmedRow row) {
+    private static ReadOutcome byLastDigit(final HearingReadKey row) {
         return switch (row.hearingId().toString().charAt(35)) {
             case '1' -> new ReadOutcome.Failed("status=503");
             case '2' -> new ReadOutcome.Refused(403);
@@ -197,7 +217,7 @@ class ReconcileRunnerTest {
         when(store.takenSlots()).thenReturn(List.of(live, orphan));
         when(store.freeOrphan(lease, orphan)).thenReturn(true);
         when(store.giveUpChecks(LOCKED_AT, PER_RUN)).thenReturn(List.of(check(1)));
-        when(store.unconfirmed(LOCKED_AT)).thenReturn(List.of(only));
+        when(store.unconfirmed()).thenReturn(List.of(only));
         when(store.giveUpChecks(LOCKED_AT, MAX_PER_RUN)).thenReturn(List.of(check(1), check(2)));
         when(reader.readShare(only)).thenReturn(NO_LINES);
 
@@ -208,7 +228,7 @@ class ReconcileRunnerTest {
         order.verify(store).takenSlots();
         order.verify(store).freeOrphan(lease, orphan);
         order.verify(store).giveUpChecks(LOCKED_AT, PER_RUN);
-        order.verify(store).unconfirmed(LOCKED_AT);
+        order.verify(store).unconfirmed();
         order.verify(reader).readShare(only);
         order.verify(decider).decide(only, NO_LINES);
         order.verify(store).giveUpChecks(LOCKED_AT, MAX_PER_RUN);
@@ -221,13 +241,28 @@ class ReconcileRunnerTest {
     @DisplayName("Read outcomes are counted, each row read once and decided on the run's thread")
     void each_row_should_be_read_once_and_its_outcome_counted() {
         final List<UnconfirmedRow> rows = rows(3);
-        when(store.unconfirmed(LOCKED_AT)).thenReturn(rows);
-        final CountingReader counting = new CountingReader(ReconcileRunnerTest::byLastDigit);
+        when(store.unconfirmed()).thenReturn(rows);
+        final List<Thread> readOn = Collections.synchronizedList(new ArrayList<>());
+        final List<Thread> decidedOn = Collections.synchronizedList(new ArrayList<>());
+        final CountingReader counting = new CountingReader(row -> {
+            readOn.add(Thread.currentThread());
+            return byLastDigit(row);
+        });
+        when(decider.decide(any(), any())).thenAnswer(call -> {
+            decidedOn.add(Thread.currentThread());
+            return new RowDecision.Unchanged();
+        });
 
         runner(counting, 3).run(lease);
 
         assertThat(counting.read).as("each row read once").containsExactlyInAnyOrderElementsOf(
                 rows.stream().map(UnconfirmedRow::hearingId).toList());
+        assertThat(decidedOn).as("every decision on the run's thread").hasSize(3)
+                .allMatch(Thread.currentThread()::equals);
+        assertThat(readOn).as("no read on the run's thread").hasSize(3)
+                .noneMatch(Thread.currentThread()::equals);
+        assertThat(readOn).as("every read on the run's named read pool")
+                .allSatisfy(thread -> assertThat(thread.getName()).startsWith("reconcile-read-"));
         verify(decider).decide(rows.get(0), new ReadOutcome.Failed("status=503"));
         verify(decider).decide(rows.get(1), new ReadOutcome.Refused(403));
         verify(decider).decide(rows.get(2), NO_LINES);
@@ -237,13 +272,70 @@ class ReconcileRunnerTest {
     @Test
     @DisplayName("At most readsInFlight reads at once")
     void at_most_reads_in_flight_reads_should_be_open_at_once() {
-        when(store.unconfirmed(LOCKED_AT)).thenReturn(rows(10));
-        final CountingReader counting = new CountingReader(row -> slowly(NO_LINES));
+        when(store.unconfirmed()).thenReturn(rows(10));
+        // The first reads wait together for a fourth: three are surely open at once, and a fourth, which the
+        // cap forbids, would be seen open beside them; with none coming, the wait ends after 300 ms.
+        final CountDownLatch four = new CountDownLatch(4);
+        final CountingReader counting = new CountingReader(row -> {
+            four.countDown();
+            awaitQuietly(four);
+            return NO_LINES;
+        });
 
         runner(counting, 3).run(lease);
 
         assertThat(counting.read).as("every row read once").hasSize(10).doesNotHaveDuplicates();
         assertThat(counting.most.get()).as("the most reads at once").isEqualTo(3);
+    }
+
+    // ---------------------------------------------------------------- run id, start and end
+
+    @Test
+    @DisplayName("COMPLETED: runFinished gets the lease's run id, start = lockedAt, end = start + the monotonic elapsed time")
+    void a_completed_run_should_finish_with_the_leases_run_id_and_its_database_start_and_monotonic_end() {
+        final UnconfirmedRow only = row(1);
+        when(store.unconfirmed()).thenReturn(List.of(only));
+        when(reader.readShare(only)).thenAnswer(call -> {
+            clock.addAndGet(Duration.ofSeconds(7).toNanos());
+            return NO_LINES;
+        });
+
+        runner(reader, 1).run(lease);
+
+        assertThat(finishedWith(RunOutcome.COMPLETED)).as("run id, start and end")
+                .containsExactly(RUN_ID, LOCKED_AT, LOCKED_AT.plusSeconds(7));
+    }
+
+    @Test
+    @DisplayName("CUT_OFF: runFinished gets the lease's run id, start = lockedAt, end = start + the monotonic elapsed time")
+    void a_cut_off_run_should_finish_with_the_leases_run_id_and_its_database_start_and_monotonic_end() {
+        final TakenSlot orphan = slot(3, false);
+        when(store.takenSlots()).thenReturn(List.of(orphan));
+        when(store.freeOrphan(lease, orphan)).thenAnswer(call -> {
+            clock.addAndGet(Duration.ofMillis(3_250).toNanos());
+            throw new RunCutOffException("LEASE_LOST");
+        });
+
+        runner(reader, 1).run(lease);
+
+        assertThat(finishedWith(RunOutcome.CUT_OFF)).as("run id, start and end")
+                .containsExactly(RUN_ID, LOCKED_AT, LOCKED_AT.plusMillis(3_250));
+    }
+
+    @Test
+    @DisplayName("FAILED: runFinished gets the lease's run id, start = lockedAt, end = start + the monotonic elapsed time")
+    void a_failed_run_should_finish_with_the_leases_run_id_and_its_database_start_and_monotonic_end() {
+        final TakenSlot orphan = slot(3, false);
+        when(store.takenSlots()).thenReturn(List.of(orphan));
+        when(store.freeOrphan(lease, orphan)).thenAnswer(call -> {
+            clock.addAndGet(Duration.ofSeconds(11).toNanos());
+            throw new RunFailedException("23514");
+        });
+
+        runner(reader, 1).run(lease);
+
+        assertThat(finishedWith(RunOutcome.FAILED)).as("run id, start and end")
+                .containsExactly(RUN_ID, LOCKED_AT, LOCKED_AT.plusSeconds(11));
     }
 
     // ---------------------------------------------------------------- admission
@@ -252,7 +344,7 @@ class ReconcileRunnerTest {
     @DisplayName("No read starts unless connect + read timeout fit before the cutoff: the rows are carried forward")
     void no_read_should_start_without_time_for_its_timeouts_before_the_cutoff() {
         clock.set(lease.cutoffNanos() - Duration.ofSeconds(11).toNanos());
-        when(store.unconfirmed(LOCKED_AT)).thenReturn(rows(2));
+        when(store.unconfirmed()).thenReturn(rows(2));
 
         assertThat(runner(reader, 3).run(lease)).isEqualTo(RunOutcome.COMPLETED);
 
@@ -264,7 +356,7 @@ class ReconcileRunnerTest {
     @Test
     @DisplayName("Reads stop once the time left no longer fits one: the rest is carried forward")
     void reads_should_stop_when_the_time_left_no_longer_fits_one() {
-        when(store.unconfirmed(LOCKED_AT)).thenReturn(rows(3));
+        when(store.unconfirmed()).thenReturn(rows(3));
         final CountingReader counting = new CountingReader(row -> {
             clock.addAndGet(Duration.ofSeconds(100).toNanos());
             return NO_LINES;
@@ -277,9 +369,9 @@ class ReconcileRunnerTest {
     }
 
     @Test
-    @DisplayName("A read that returns after the cutoff is never acted on")
+    @DisplayName("A read that returns after the cutoff is never acted on, and the run ends CUT_OFF")
     void a_read_returning_after_the_cutoff_should_never_be_acted_on() {
-        when(store.unconfirmed(LOCKED_AT)).thenReturn(rows(1));
+        when(store.unconfirmed()).thenReturn(rows(1));
         final CountingReader counting = new CountingReader(row -> {
             clock.set(lease.cutoffNanos() + 1);
             return NO_LINES;
@@ -288,20 +380,158 @@ class ReconcileRunnerTest {
         runner(counting, 1).run(lease);
 
         verify(decider, never()).decide(any(), any());
-        assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(1, 0, 0, 0));
+        assertThat(finished(RunOutcome.CUT_OFF)).isEqualTo(counts(1, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A reader that never returns: CUT_OFF once the cutoff passes, no wait past it, the open reads carried forward")
+    void a_reader_that_never_returns_should_end_the_run_cut_off_at_the_cutoff() {
+        clock.set(lease.cutoffNanos() - Duration.ofMillis(300).toNanos());
+        when(store.unconfirmed()).thenReturn(rows(2));
+        final CountingReader counting = new CountingReader(row -> unanswered());
+        final ReconcileRunner runner = new ReconcileRunner(store, counting, decider, observer, shortReads(2), clock::get);
+
+        final long started = System.nanoTime();
+        final RunOutcome outcome = runner.run(lease);
+        final Duration took = Duration.ofNanos(System.nanoTime() - started);
+
+        assertThat(outcome).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+        assertThat(took).as("no wait on a read past the cutoff").isLessThan(Duration.ofSeconds(5));
+        verify(decider, never()).decide(any(), any());
+        verify(store, never()).giveUpChecks(LOCKED_AT, MAX_PER_RUN);
+        assertThat(finished(RunOutcome.CUT_OFF)).as("both abandoned reads carried forward").isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("The cutoff passing between a read's admission and the wait for it: CUT_OFF, no wait, the read carried forward")
+    void the_cutoff_passing_before_the_wait_for_a_read_should_end_the_run_cut_off() {
+        when(store.unconfirmed()).thenReturn(rows(1));
+        final Thread runThread = Thread.currentThread();
+        final AtomicInteger runThreadReads = new AtomicInteger();
+        // The run's thread sees time left when it admits the read, and the cutoff passed from then on.
+        final ReconcileRunner runner = new ReconcileRunner(store, new CountingReader(row -> NO_LINES), decider, observer,
+                settings(1), () -> !runThread.equals(Thread.currentThread()) || runThreadReads.getAndIncrement() == 0
+                        ? clock.get() : lease.cutoffNanos() + 1);
+
+        assertThat(runner.run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        verify(decider, never()).decide(any(), any());
+        assertThat(finished(RunOutcome.CUT_OFF)).as("the read carried forward").isEqualTo(counts(1, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A run ending with a read still open interrupts it: the read pool is shut down now, not drained")
+    void a_run_ending_with_a_read_open_should_interrupt_it() throws InterruptedException {
+        clock.set(lease.cutoffNanos() - Duration.ofMillis(300).toNanos());
+        when(store.unconfirmed()).thenReturn(rows(1));
+        final CountDownLatch interrupted = new CountDownLatch(1);
+        final CountingReader counting = new CountingReader(row -> {
+            try {
+                new CountDownLatch(1).await(10, TimeUnit.SECONDS);
+            } catch (final InterruptedException stopped) {
+                interrupted.countDown();
+                Thread.currentThread().interrupt();
+            }
+            return NO_LINES;
+        });
+        final ReconcileRunner runner = new ReconcileRunner(store, counting, decider, observer, shortReads(1), clock::get);
+
+        assertThat(runner.run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        assertThat(interrupted.await(5, TimeUnit.SECONDS)).as("the open read interrupted as the run ended").isTrue();
+    }
+
+    @Test
+    @DisplayName("Reads that come back only after the cutoff: CUT_OFF, not COMPLETED; no later row read")
+    void reads_coming_back_after_the_cutoff_should_end_the_run_cut_off() {
+        final List<UnconfirmedRow> rows = rows(3);
+        when(store.unconfirmed()).thenReturn(rows);
+        final CountingReader counting = new CountingReader(row -> {
+            if (row.equals(rows.get(1))) {
+                clock.set(lease.cutoffNanos() + 1);
+            }
+            return NO_LINES;
+        });
+
+        assertThat(runner(counting, 1).run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        assertThat(counting.read).as("rows read").containsExactly(rows.get(0).hearingId(), rows.get(1).hearingId());
+        verify(decider).decide(rows.get(0), NO_LINES);
+        verify(decider, times(1)).decide(any(), any());
+        assertThat(finished(RunOutcome.CUT_OFF)).as("the late read's row and the unread one carried forward")
+                .isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A read admitted before the cutoff whose worker starts after it never calls the reader")
+    void a_read_whose_worker_starts_after_the_cutoff_should_never_call_the_reader() {
+        when(store.unconfirmed()).thenReturn(rows(2));
+        final CountingReader counting = new CountingReader(row -> NO_LINES);
+        final Thread runThread = Thread.currentThread();
+        // The run's thread sees time left; a worker, starting later, sees the cutoff passed.
+        final ReconcileRunner runner = new ReconcileRunner(store, counting, decider, observer, settings(2),
+                () -> runThread.equals(Thread.currentThread()) ? clock.get() : lease.cutoffNanos() + 1);
+
+        runner.run(lease);
+
+        assertThat(counting.read).as("rows read by a worker starting after the cutoff").isEmpty();
+        verify(decider, never()).decide(any(), any());
+        final ArgumentCaptor<RunCounts> counts = ArgumentCaptor.forClass(RunCounts.class);
+        verify(observer, times(1)).runFinished(any(), any(), any(), any(), counts.capture());
+        assertThat(counts.getValue()).as("both rows carried forward").isEqualTo(counts(2, 0, 0, 0));
     }
 
     @Test
     @DisplayName("A decision whose write has not landed yet leaves the row for the next run")
     void a_decision_with_no_write_yet_should_leave_the_row_and_carry_it_forward() {
         final UnconfirmedRow only = row(1);
-        when(store.unconfirmed(LOCKED_AT)).thenReturn(List.of(only));
+        when(store.unconfirmed()).thenReturn(List.of(only));
         when(reader.readShare(only)).thenReturn(NO_LINES);
         when(decider.decide(only, NO_LINES)).thenReturn(new RowDecision.Conflict());
 
         runner(reader, 1).run(lease);
 
         assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(1, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A row whose batch template gives no line count: left unchanged, not decided, and counted")
+    void a_row_with_no_template_line_count_should_be_left_unchanged_and_counted() {
+        final UnconfirmedRow usual = row(1);
+        final UnconfirmedRow odd = new UnconfirmedRow(BULK, null, UUID.fromString("a0000000-0000-4000-8000-000000000002"),
+                3, Step.SHARE_SENT, 1, 2, Set.of(), List.of(), true, null, Park.NONE, null, null,
+                LOCKED_AT, LOCKED_AT, SUBMITTER, LocalDate.parse("2026-12-01"), null, false, true, false, false);
+        when(store.unconfirmed()).thenReturn(List.of(usual, odd));
+        when(reader.readShare(any())).thenReturn(NO_LINES);
+
+        assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+        verify(decider).decide(usual, NO_LINES);
+        verify(decider, never()).decide(eq(odd), any());
+        assertThat(finished(RunOutcome.COMPLETED)).as("the row with no line count carried forward")
+                .isEqualTo(counts(1, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A row whose batch template gives no line count: one ERROR line naming its batch reference and the column")
+    void a_row_with_no_template_line_count_should_write_one_error_line_naming_its_batch() {
+        final UUID reference = UUID.fromString("c0000000-0000-4000-8000-000000000901");
+        final UnconfirmedRow odd = new UnconfirmedRow(BULK, reference, UUID.fromString("a0000000-0000-4000-8000-000000000002"),
+                3, Step.SHARE_SENT, 1, 2, Set.of(), List.of(), true, null, Park.NONE, null, null,
+                LOCKED_AT, LOCKED_AT, SUBMITTER, LocalDate.parse("2026-12-01"), null, false, true, false, false);
+        when(store.unconfirmed()).thenReturn(List.of(row(1), odd));
+        when(reader.readShare(any())).thenReturn(NO_LINES);
+        final List<ILoggingEvent> events;
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+            runner(reader, 1).run(lease);
+            events = capture.quietEvents();
+        }
+
+        assertThat(events.stream().filter(event -> event.getLevel() == Level.ERROR).toList())
+                .as("one ERROR line for the row with no line count").singleElement()
+                .satisfies(event -> assertThat(event.getFormattedMessage()).isEqualTo(
+                        "Reconcile row left unchanged: the stored batch template is not a JSON array: batch="
+                                + reference + ", column=bulk_resulting.template"));
     }
 
     // ---------------------------------------------------------------- how a run ends
@@ -317,7 +547,7 @@ class ReconcileRunnerTest {
         assertThat(runner(reader, 3).run(lease)).isEqualTo(RunOutcome.CUT_OFF);
 
         verify(store, never()).freeOrphan(lease, second);
-        verify(store, never()).unconfirmed(any());
+        verify(store, never()).unconfirmed();
         assertThat(finished(RunOutcome.CUT_OFF)).as("both slots carried forward").isEqualTo(counts(2, 0, 0, 0));
     }
 
@@ -329,14 +559,14 @@ class ReconcileRunnerTest {
 
         assertThat(runner(reader, 3).run(lease)).isEqualTo(RunOutcome.FAILED);
 
-        verify(store, never()).unconfirmed(any());
+        verify(store, never()).unconfirmed();
         assertThat(finished(RunOutcome.FAILED)).isEqualTo(counts(1, 0, 0, 0));
     }
 
     @Test
     @DisplayName("Any other failure: runFinished(FAILED) once, and the failure is thrown on")
     void any_other_failure_should_finish_the_run_as_failed_and_be_thrown() {
-        when(store.unconfirmed(LOCKED_AT)).thenThrow(new IllegalStateException("synthetic"));
+        when(store.unconfirmed()).thenThrow(new IllegalStateException("synthetic"));
 
         assertThatThrownBy(() -> runner(reader, 3).run(lease)).isInstanceOf(IllegalStateException.class)
                 .hasMessage("synthetic");
@@ -356,7 +586,7 @@ class ReconcileRunnerTest {
                 .hasMessage("synthetic");
 
         verify(store, never()).freeOrphan(lease, second);
-        verify(store, never()).unconfirmed(any());
+        verify(store, never()).unconfirmed();
         assertThat(finished(RunOutcome.FAILED)).as("both slots carried forward").isEqualTo(counts(2, 0, 0, 0));
     }
 
@@ -364,7 +594,7 @@ class ReconcileRunnerTest {
     @DisplayName("A read that throws: FAILED once, no later row read or decided, the rest carried forward")
     void a_read_that_throws_should_finish_the_run_as_failed_and_carry_the_rest_forward() {
         final List<UnconfirmedRow> rows = rows(3);
-        when(store.unconfirmed(LOCKED_AT)).thenReturn(rows);
+        when(store.unconfirmed()).thenReturn(rows);
         final CountingReader counting = new CountingReader(row -> row.equals(rows.get(1))
                 ? thrown(new IllegalStateException("synthetic")) : NO_LINES);
 
@@ -384,7 +614,7 @@ class ReconcileRunnerTest {
     @DisplayName("A read that throws a checked failure: wrapped, FAILED once, the rest carried forward")
     void a_read_that_throws_a_checked_failure_should_be_wrapped_and_finish_the_run_as_failed() {
         final IOException failure = new IOException("synthetic");
-        when(store.unconfirmed(LOCKED_AT)).thenReturn(rows(2));
+        when(store.unconfirmed()).thenReturn(rows(2));
         final CountingReader counting = new CountingReader(row -> thrown(failure));
 
         assertThatThrownBy(() -> runner(counting, 1).run(lease)).isInstanceOf(IllegalStateException.class)
@@ -398,7 +628,7 @@ class ReconcileRunnerTest {
     @Test
     @DisplayName("The run's thread interrupted while it waits for a read: FAILED once, the reads carried forward")
     void an_interrupted_wait_should_finish_the_run_as_failed_and_keep_the_interrupt() {
-        when(store.unconfirmed(LOCKED_AT)).thenAnswer(call -> {
+        when(store.unconfirmed()).thenAnswer(call -> {
             Thread.currentThread().interrupt();
             return rows(2);
         });
@@ -412,6 +642,44 @@ class ReconcileRunnerTest {
         assertThat(interrupted).as("the interrupt kept").isTrue();
         verify(decider, never()).decide(any(), any());
         assertThat(finished(RunOutcome.FAILED)).as("both open reads carried forward").isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("Stopped during an orphan's change: no later change starts; CUT_OFF, the rest carried forward")
+    void a_run_stopped_during_an_orphans_change_should_start_no_later_change() {
+        final TakenSlot first = slot(3, false);
+        final TakenSlot second = slot(4, false);
+        when(store.takenSlots()).thenReturn(List.of(first, second));
+        final ReconcileRunner runner = runner(reader, 1);
+        when(store.freeOrphan(lease, first)).thenAnswer(call -> {
+            runner.stop();
+            return true;
+        });
+
+        assertThat(runner.run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        verify(store, never()).freeOrphan(lease, second);
+        verify(store, never()).unconfirmed();
+        assertThat(finished(RunOutcome.CUT_OFF)).as("the second slot carried forward").isEqualTo(counts(1, 1, 0, 0));
+    }
+
+    @Test
+    @DisplayName("Stopped during a read: no new read and no change start; CUT_OFF, the rows carried forward")
+    void a_run_stopped_during_a_read_should_start_no_new_read_or_change() {
+        final List<UnconfirmedRow> rows = rows(3);
+        when(store.unconfirmed()).thenReturn(rows);
+        final AtomicReference<ReconcileRunner> runner = new AtomicReference<>();
+        final CountingReader counting = new CountingReader(row -> {
+            runner.get().stop();
+            return NO_LINES;
+        });
+        runner.set(runner(counting, 1));
+
+        assertThat(runner.get().run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        assertThat(counting.read).as("rows read").containsExactly(rows.get(0).hearingId());
+        verify(decider, never()).decide(any(), any());
+        assertThat(finished(RunOutcome.CUT_OFF)).as("every row carried forward").isEqualTo(counts(3, 0, 0, 0));
     }
 
     @Test

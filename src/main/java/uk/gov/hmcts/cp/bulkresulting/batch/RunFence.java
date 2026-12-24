@@ -13,6 +13,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
 
@@ -31,6 +32,11 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
  *   <li>commit, where V5's deferred check refuses a commit that starts at or after the cutoff
  *       ({@code BR001}).</li>
  * </ol>
+ *
+ * <p>The three timeouts apply to each statement of the change (and to each idle wait between its
+ * statements), not to the transaction as a whole; the cutoff itself is enforced at commit by V5's
+ * check, which is queued only by an UPDATE of {@code bulk_resulting_hearing} or {@code bulk_inflight}, so
+ * {@code BR001} guards those two tables' updates only.</p>
  *
  * <p>{@code BR001}, a timeout ({@code 55P03}, {@code 57014}, {@code 25P03}) and no matching lease row
  * are {@link Fenced.CutOff}; a deadlock ({@code 40P01}) or serialisation failure ({@code 40001}) is
@@ -169,8 +175,21 @@ public class RunFence {
         return result;
     }
 
-    /** The SQLSTATE of the first {@link SQLException} in the cause chain, or null. */
+    /**
+     * The SQLSTATE of the change's first failure: where the rollback after it failed too (the server
+     * ended the session, so the rollback meets a closed connection, {@code 08003}), the failure the
+     * rollback overrode is read first; else the first {@link SQLException} in the cause chain, or null.
+     */
     private static String sqlState(final Throwable failure) {
+        String sqlState = null;
+        if (failure instanceof TransactionSystemException system && system.getApplicationException() != null) {
+            sqlState = firstSqlState(system.getApplicationException());
+        }
+        return sqlState == null ? firstSqlState(failure) : sqlState;
+    }
+
+    /** The SQLSTATE of the first {@link SQLException} in the cause chain, or null. */
+    private static String firstSqlState(final Throwable failure) {
         String sqlState = null;
         Throwable cause = failure;
         while (cause != null && sqlState == null) {

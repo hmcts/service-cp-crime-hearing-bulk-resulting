@@ -5,7 +5,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcReconcileStore;
 import uk.gov.hmcts.cp.bulkresulting.batch.RunFence;
@@ -26,13 +28,17 @@ import uk.gov.hmcts.cp.bulkresulting.scheduling.ReconcileScheduler;
  * 006's beans (006 tasks.md, T021 and T027): the start-up check of reconcile's settings, hearing's
  * record read as the submitter, the lease, the fence, the store, the decisions, one run and its firing;
  * and the beans behind 004's {@code ExpiredWaitRule} and {@code UnconfirmedMove} ports, so that 004's
- * defaults step aside together. The firing runs on the scheduling {@code PipelineConfiguration}
- * enables. No setting turns reconcile off. The settings check is its own nested configuration, so that
- * it can be started alone.
+ * defaults step aside together. The firing runs on reconcile's own one-thread task scheduler, through
+ * the scheduling {@code PipelineConfiguration} enables. No setting turns reconcile off. The settings
+ * check and the task scheduler are nested configurations of their own, so that each can be started
+ * alone.
  */
 @Configuration(proxyBeanMethods = false)
-@Import(ReconcileConfiguration.Settings.class)
+@Import({ReconcileConfiguration.Settings.class, ReconcileConfiguration.Scheduling.class})
 public class ReconcileConfiguration {
+
+    /** The name of reconcile's own task scheduler, which {@code ReconcileScheduler.fire} names. */
+    public static final String RECONCILE_SCHEDULER = ReconcileScheduler.TASK_SCHEDULER;
 
     /** The host part of a lease's {@code locked_by} when the platform names none. */
     private static final String DEFAULT_HOST = "bulkresulting";
@@ -77,7 +83,21 @@ public class ReconcileConfiguration {
      */
     @Bean
     public RunFence reconcileRunFence(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager) {
-        return new RunFence(jdbcClient, new TransactionTemplate(transactionManager), System::nanoTime);
+        return new RunFence(jdbcClient, fenceTransactions(transactionManager), System::nanoTime);
+    }
+
+    /**
+     * The transactions each fenced change runs in: always a new one ({@code PROPAGATION_REQUIRES_NEW}),
+     * so a change never joins a transaction its caller has open; {@code Done} means committed, and the
+     * cutoff is checked at the change's own commit.
+     *
+     * @param transactionManager the transaction manager
+     * @return the template
+     */
+    public static TransactionTemplate fenceTransactions(final PlatformTransactionManager transactionManager) {
+        final TransactionTemplate transactions = new TransactionTemplate(transactionManager);
+        transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return transactions;
     }
 
     /**
@@ -146,6 +166,28 @@ public class ReconcileConfiguration {
     public ReconcileScheduler reconcileScheduler(final RunLock lock, final ReconcileRunner runner,
                                                  final PollGate pollGate) {
         return new ReconcileScheduler(lock, runner, pollGate);
+    }
+
+    /** Reconcile's own task scheduler, on its own. */
+    @Configuration(proxyBeanMethods = false)
+    public static class Scheduling {
+
+        /**
+         * Reconcile's task scheduler: one platform thread of its own, as 005's sweep scheduler. Not a
+         * default candidate, so Spring Boot's scheduler stays in place for every other scheduled task (the
+         * pipeline poller among them) and only reconcile's firing, naming it, runs here. Stopped with the
+         * context: its closed event stops a run under way between rows, and the scheduler's stop waits for
+         * that run, whose lease is released before the connection pool closes.
+         *
+         * @return the scheduler
+         */
+        @Bean(name = RECONCILE_SCHEDULER, defaultCandidate = false)
+        public ThreadPoolTaskScheduler reconcileTaskScheduler() {
+            final ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+            scheduler.setPoolSize(1);
+            scheduler.setThreadNamePrefix("reconcile-");
+            return scheduler;
+        }
     }
 
     /** The start-up check of reconcile's settings, on its own. */

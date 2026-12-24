@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
@@ -34,16 +35,20 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.hmcts.cp.bulkresulting.batch.Fenced;
 import uk.gov.hmcts.cp.bulkresulting.batch.RunFence;
+import uk.gov.hmcts.cp.bulkresulting.config.ReconcileConfiguration;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.JdbcRunLock;
 
@@ -158,8 +163,11 @@ class RunFenceIT {
         private final long until;
 
         private PausingFence(final long until) {
-            super(JdbcClient.create(dataSource), new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
-                    System::nanoTime);
+            this(until, new TransactionTemplate(new DataSourceTransactionManager(dataSource)));
+        }
+
+        private PausingFence(final long until, final TransactionTemplate transactions) {
+            super(JdbcClient.create(dataSource), transactions, System::nanoTime);
             this.until = until;
         }
 
@@ -205,6 +213,47 @@ class RunFenceIT {
     }
 
     @Test
+    @DisplayName("The same owner with lock_until changed (by SQL): cut off before any write")
+    void a_change_whose_lease_end_was_changed_should_be_cut_off_before_it_writes() {
+        final RunLease lease = lease(Duration.ofMinutes(4), Duration.ofSeconds(30));
+        client.sql("UPDATE bulk_job_lock SET lock_until = lock_until + interval '1 minute'").update();
+        final AtomicBoolean ran = new AtomicBoolean();
+
+        final Fenced<Integer> result = fenced(fence(), lease, jdbc -> {
+            ran.set(true);
+            return mark(jdbc, FIRST, FENCED_VALUE);
+        });
+
+        assertThat(result).as(EXPECTED_CUT_OFF).isEqualTo(new Fenced.CutOff<>(Fenced.Reason.LEASE_LOST));
+        assertThat(ran).as("the change ran").isFalse();
+        assertThat(detail(FIRST)).isNull();
+    }
+
+    @Test
+    @DisplayName("The cutoff and the three timeouts end with the fenced transaction: the session keeps none")
+    void the_cutoff_and_timeouts_should_end_with_the_fenced_transaction() {
+        final RunLease lease = lease(Duration.ofMinutes(4), Duration.ofSeconds(30));
+        try (SingleConnectionDataSource single = new SingleConnectionDataSource(url, POSTGRES.getUsername(),
+                POSTGRES.getPassword(), true)) {
+            final JdbcClient session = JdbcClient.create(single);
+            final RunFence fence = new RunFence(session,
+                    new TransactionTemplate(new DataSourceTransactionManager(single)), System::nanoTime);
+
+            assertThat(fenced(fence, lease, jdbc -> mark(jdbc, FIRST, FENCED_VALUE))).isEqualTo(new Fenced.Done<>(1));
+
+            final Map<String, Object> after = session.sql("""
+                            SELECT current_setting('bulkresulting.run_cutoff', true) AS cutoff,
+                                   current_setting('lock_timeout') AS lock_timeout,
+                                   current_setting('statement_timeout') AS statement_timeout,
+                                   current_setting('idle_in_transaction_session_timeout') AS idle_timeout""")
+                    .query().singleRow();
+            assertThat(after).as("the same session after the fenced transaction")
+                    .containsEntry("lock_timeout", "0").containsEntry("statement_timeout", "0")
+                    .containsEntry("idle_timeout", "0").containsEntry("cutoff", "");
+        }
+    }
+
+    @Test
     @DisplayName("No lease row: cut off before any write")
     void a_change_with_no_lease_row_should_be_cut_off() {
         final RunLease lease = lease(Duration.ofMinutes(4), Duration.ofSeconds(30));
@@ -219,11 +268,12 @@ class RunFenceIT {
     @Test
     @DisplayName("A commit starting after the cutoff (paused after the last statement) is refused with BR001")
     void a_commit_starting_after_the_cutoff_should_be_refused_and_land_nothing() {
-        final RunLease lease = lease(Duration.ofMillis(1_500), Duration.ofMillis(500));
-        final RunFence fence = new PausingFence(lease.cutoffNanos() + Duration.ofMillis(200).toNanos());
+        // Half the time left spent in a statement, so the pause past the cutoff stays inside the idle timeout.
+        final RunLease lease = lease(Duration.ofSeconds(6), Duration.ofSeconds(2));
+        final RunFence fence = new PausingFence(lease.cutoffNanos() + Duration.ofMillis(800).toNanos());
 
         final Fenced<Integer> result = fenced(fence, lease, jdbc -> {
-            jdbc.sql("SELECT pg_sleep(0.6)").query().listOfRows();
+            jdbc.sql("SELECT pg_sleep(2)").query().listOfRows();
             return mark(jdbc, FIRST, FENCED_VALUE);
         });
 
@@ -323,7 +373,7 @@ class RunFenceIT {
                     mark(jdbc, SECOND, FENCED_VALUE);
                     secondLocked.countDown();
                     await(otherHolds);
-                    sleep(300);
+                    awaitLockWait(jdbc);
                 }
                 return mark(jdbc, FIRST, FENCED_VALUE);
             });
@@ -374,6 +424,7 @@ class RunFenceIT {
     }
 
     @Test
+    @Timeout(30)
     @DisplayName("A lock wait reaching the cutoff (lock_timeout, 55P03) is cut off as TIMED_OUT, and nothing lands")
     void a_lock_wait_reaching_the_cutoff_should_be_cut_off_as_timed_out() throws Exception {
         final RunLease lease = lease(Duration.ofSeconds(3), Duration.ofSeconds(1));
@@ -414,6 +465,24 @@ class RunFenceIT {
     }
 
     @Test
+    @DisplayName("A real idle-in-transaction kill (25P03) is cut off as TIMED_OUT, not Failed, and nothing lands")
+    void an_idle_in_transaction_kill_should_be_cut_off_as_timed_out() {
+        final RunLease lease = lease(Duration.ofSeconds(3), Duration.ofSeconds(1));
+
+        // The session idles inside the change past its idle_in_transaction_session_timeout (the ~2 s left),
+        // so the server ends it; the next statement then fails on the dead connection.
+        final Fenced<Integer> result = fenced(fence(), lease, jdbc -> {
+            mark(jdbc, FIRST, FENCED_VALUE);
+            sleep(3_000);
+            return mark(jdbc, SECOND, FENCED_VALUE);
+        });
+
+        assertThat(result).as(EXPECTED_CUT_OFF).isEqualTo(new Fenced.CutOff<>(Fenced.Reason.TIMED_OUT));
+        assertThat(detail(FIRST)).isNull();
+        assertThat(detail(SECOND)).isNull();
+    }
+
+    @Test
     @DisplayName("No time left on the database clock, though the monotonic clock shows some: cut off before any write")
     void no_time_left_on_the_database_clock_should_be_cut_off_before_the_change_runs() throws Exception {
         final RunLease lease = lease(Duration.ofSeconds(1), Duration.ofMillis(500));
@@ -444,6 +513,24 @@ class RunFenceIT {
         });
 
         assertThat(result).isEqualTo(new Fenced.Failed<>(null));
+        assertThat(detail(FIRST)).isNull();
+    }
+
+    @Test
+    @DisplayName("The first SQLSTATE in the cause chain classifies: a deadlock state below another state is not retried")
+    void the_first_sql_state_in_the_cause_chain_should_classify_the_failure() {
+        final RunLease lease = lease(Duration.ofMinutes(4), Duration.ofSeconds(30));
+        final AtomicInteger attempts = new AtomicInteger();
+
+        final Fenced<Integer> result = fenced(fence(), lease, jdbc -> {
+            attempts.incrementAndGet();
+            mark(jdbc, FIRST, FENCED_VALUE);
+            throw new DataRetrievalFailureException("synthetic",
+                    new SQLException("synthetic", "23505", new SQLException("synthetic below", "40P01")));
+        });
+
+        assertThat(result).isEqualTo(new Fenced.Failed<>("23505"));
+        assertThat(attempts).as("no retry for the deadlock state below").hasValue(1);
         assertThat(detail(FIRST)).isNull();
     }
 
@@ -480,11 +567,79 @@ class RunFenceIT {
         assertThat(change.get(30, TimeUnit.SECONDS)).as(EXPECTED_CUT_OFF).isInstanceOf(Fenced.CutOff.class);
     }
 
+    @Test
+    @DisplayName("Inside an open outer transaction the change does not join it: Done means committed at once")
+    void a_change_inside_an_outer_transaction_should_commit_on_its_own() {
+        final RunLease lease = lease(Duration.ofMinutes(4), Duration.ofSeconds(30));
+        final PlatformTransactionManager manager = new DataSourceTransactionManager(dataSource);
+        final RunFence fence = new RunFence(JdbcClient.create(dataSource), ReconcileConfiguration.fenceTransactions(manager),
+                System::nanoTime);
+        final AtomicReference<Fenced<Integer>> result = new AtomicReference<>();
+        final AtomicReference<String> seenOutside = new AtomicReference<>();
+
+        new TransactionTemplate(manager).executeWithoutResult(outer -> {
+            result.set(fenced(fence, lease, jdbc -> mark(jdbc, FIRST, FENCED_VALUE)));
+            seenOutside.set(detailOutside(FIRST));
+            outer.setRollbackOnly();
+        });
+
+        assertThat(result.get()).isEqualTo(new Fenced.Done<>(1));
+        assertThat(seenOutside.get()).as("the write, seen from outside while the outer transaction is open")
+                .isEqualTo(FENCED_VALUE);
+        assertThat(detail(FIRST)).as("the write, after the outer transaction rolled back").isEqualTo(FENCED_VALUE);
+    }
+
+    @Test
+    @DisplayName("Inside an open outer transaction the cutoff is checked at the change's own commit (BR001)")
+    void a_change_inside_an_outer_transaction_should_meet_the_cutoff_at_its_own_commit() {
+        final RunLease lease = lease(Duration.ofSeconds(6), Duration.ofSeconds(2));
+        final PlatformTransactionManager manager = new DataSourceTransactionManager(dataSource);
+        final RunFence fence = new PausingFence(lease.cutoffNanos() + Duration.ofMillis(800).toNanos(),
+                ReconcileConfiguration.fenceTransactions(manager));
+        final AtomicReference<Fenced<Integer>> result = new AtomicReference<>();
+
+        // Half the time left spent in a statement, so the pause past the cutoff stays inside the idle timeout.
+        final Throwable outerFailure = catchThrowable(() -> new TransactionTemplate(manager).executeWithoutResult(outer -> {
+            result.set(fenced(fence, lease, jdbc -> {
+                jdbc.sql("SELECT pg_sleep(2)").query().listOfRows();
+                return mark(jdbc, FIRST, FENCED_VALUE);
+            }));
+            outer.setRollbackOnly();
+        }));
+
+        assertThat(result.get()).as(EXPECTED_CUT_OFF).isEqualTo(new Fenced.CutOff<>(Fenced.Reason.COMMIT_REFUSED));
+        assertThat(outerFailure).as("the outer transaction, untouched by the change").isNull();
+        assertThat(detail(FIRST)).isNull();
+    }
+
     // ---------------------------------------------------------------- small helpers
+
+    /** The row's detail read on a connection of its own, outside any transaction of this thread. */
+    private static String detailOutside(final UUID hearing) {
+        try (Connection own = DriverManager.getConnection(url, POSTGRES.getUsername(), POSTGRES.getPassword());
+             Statement statement = own.createStatement();
+             ResultSet rows = statement.executeQuery(
+                     "SELECT failure_detail FROM bulk_resulting_hearing WHERE hearing_id = '" + hearing + "'")) {
+            return rows.next() ? rows.getString(1) : null;
+        } catch (final SQLException failed) {
+            throw new IllegalStateException(failed);
+        }
+    }
 
     private static int raise(final JdbcClient jdbc, final String sqlState) {
         jdbc.sql("DO $$ BEGIN RAISE EXCEPTION 'synthetic' USING ERRCODE = '" + sqlState + "'; END $$").update();
         return 0;
+    }
+
+    /** Waits until some session waits on a lock (the other connection, blocked on this change's row). */
+    private static void awaitLockWait(final JdbcClient jdbc) {
+        final long until = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (jdbc.sql("SELECT count(*) FROM pg_locks WHERE NOT granted").query(Long.class).single() == 0) {
+            if (System.nanoTime() - until > 0) {
+                throw new IllegalStateException("no session came to wait on a lock");
+            }
+            sleep(20);
+        }
     }
 
     private static void await(final CountDownLatch latch) {

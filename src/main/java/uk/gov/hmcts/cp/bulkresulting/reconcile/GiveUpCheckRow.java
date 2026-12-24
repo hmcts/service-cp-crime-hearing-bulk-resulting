@@ -25,13 +25,13 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
  * @param giveUpCheckedAt      {@code give_up_checked_at}
  * @param createdBy            the batch's submitter
  * @param hearingDate          the batch's hearing date
- * @param templateLineCount    the batch's template line count
+ * @param templateLineCount    the batch's template line count, or null when its template is not a JSON array
  * @param periodEnded          {@code clock_timestamp() >= given_up_at + verificationPeriod}
  */
 public record GiveUpCheckRow(UUID bulkId, UUID batchRef, UUID hearingId, int rowVersion, Step step, int attempt,
                              Set<UUID> targetOffenceIds, String commandCorrelationId, String failureDetail,
                              Instant givenUpAt, Instant giveUpCheckedAt, UUID createdBy, LocalDate hearingDate,
-                             int templateLineCount, boolean periodEnded) {
+                             Integer templateLineCount, boolean periodEnded) implements HearingReadKey {
 
     /**
      * Copies the set.
@@ -49,7 +49,7 @@ public record GiveUpCheckRow(UUID bulkId, UUID batchRef, UUID hearingId, int row
      * @param giveUpCheckedAt      when last checked
      * @param createdBy            the submitter
      * @param hearingDate          the hearing date
-     * @param templateLineCount    the template line count
+     * @param templateLineCount    the template line count, or null
      * @param periodEnded          the verification-period flag
      */
     public GiveUpCheckRow {

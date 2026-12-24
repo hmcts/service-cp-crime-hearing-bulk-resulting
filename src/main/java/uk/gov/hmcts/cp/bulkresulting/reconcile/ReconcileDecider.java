@@ -7,7 +7,10 @@ package uk.gov.hmcts.cp.bulkresulting.reconcile;
 public class ReconcileDecider {
 
     /**
-     * The decision for one UNCONFIRMED row from its share read.
+     * The decision for one UNCONFIRMED row from its share read. A row whose batch template gives no line
+     * count ({@link UnconfirmedRow#templateLineCount()} null) is left unchanged: without the count this
+     * batch's lines cannot be told from another sharer's, so a shared day is never settled as
+     * SHARED_ELSEWHERE for want of it (the runner hands no such row here and counts it as carried forward).
      *
      * @param row   the row
      * @param share the share read

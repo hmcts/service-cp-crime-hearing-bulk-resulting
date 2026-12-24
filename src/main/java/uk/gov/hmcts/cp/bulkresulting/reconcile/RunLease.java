@@ -2,6 +2,7 @@ package uk.gov.hmcts.cp.bulkresulting.reconcile;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.UUID;
 
 /**
  * One acquisition of reconcile's lease, exactly as the acquiring statement returned it (006 plan.md,
@@ -19,6 +20,15 @@ public record RunLease(Instant lockedAt, Instant lockUntil, String lockedBy, Dur
 
     /** The lease row's name in {@code bulk_job_lock}, shared by the lock and the fence. */
     public static final String NAME = "bulk-reconcile";
+
+    /**
+     * The run's id: the part of {@code locked_by} after its host ({@code <host>/<runId>}).
+     *
+     * @return the run id the lock wrote
+     */
+    public UUID runId() {
+        return UUID.fromString(lockedBy.substring(lockedBy.lastIndexOf('/') + 1));
+    }
 
     /**
      * The run's cutoff on the database clock: no change of the run may start its commit after it.

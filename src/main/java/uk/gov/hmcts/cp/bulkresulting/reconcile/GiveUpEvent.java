@@ -17,7 +17,9 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
  * @param park                 the park the row held (CONFLICT_PENDING or ALL_TARGETS_SHARED_PENDING), or null
  * @param verified             for NOT_SHARED, whether a read showed the day not shared; null otherwise
  * @param lastCommandReference the last command's correlation id, only when the step shows it sent; or null
+ * @param draftRead            whether the give-up's draft read was made
  */
 public record GiveUpEvent(BulkRef bulkRef, UUID hearingId, Step lastStep, int attempt, String resultingStatus,
-                          String failureCode, String park, Boolean verified, String lastCommandReference) {
+                          String failureCode, String park, Boolean verified, String lastCommandReference,
+                          boolean draftRead) {
 }

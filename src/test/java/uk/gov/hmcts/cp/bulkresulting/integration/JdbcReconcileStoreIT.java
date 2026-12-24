@@ -1,15 +1,18 @@
 package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
@@ -50,6 +53,7 @@ class JdbcReconcileStoreIT {
     private static final UUID BULK_1 = UUID.fromString("b0000000-0000-4000-8000-000000000801");
     private static final UUID BULK_2 = UUID.fromString("b0000000-0000-4000-8000-000000000802");
     private static final UUID BULK_3 = UUID.fromString("b0000000-0000-4000-8000-000000000803");
+    private static final UUID BULK_4 = UUID.fromString("b0000000-0000-4000-8000-000000000804");
     private static final UUID BATCH_REF = UUID.fromString("c0000000-0000-4000-8000-000000000803");
     private static final UUID CASE = UUID.fromString("ca000000-0000-4000-8000-000000000801");
     private static final UUID D1 = UUID.fromString("d0000000-0000-4000-8000-000000000801");
@@ -61,7 +65,6 @@ class JdbcReconcileStoreIT {
             [{"caseId": "%s", "defendants": [
               {"defendantId": "%s", "masterDefendantId": null, "offenceIds": ["%s"]},
               {"defendantId": "%s", "offenceIds": ["%s"]}]}]""".formatted(CASE, D1, O1, D2, O2);
-    private static final String STATUS_UNCONFIRMED = "UNCONFIRMED";
     private static final String NOT_SHARED = "NOT_SHARED";
     private static final String UNVERIFIED = "UNVERIFIED";
 
@@ -170,7 +173,7 @@ class JdbcReconcileStoreIT {
                 .param("b", BULK_3).param("h1", UUID.randomUUID()).param("h2", UUID.randomUUID())
                 .param("h3", UUID.randomUUID()).update();
 
-        final List<UnconfirmedRow> rows = store.unconfirmed(databaseNow());
+        final List<UnconfirmedRow> rows = store.unconfirmed();
 
         assertThat(rows.stream().map(UnconfirmedRow::hearingId).toList())
                 .as("expected 8 rows in deadline order")
@@ -203,10 +206,10 @@ class JdbcReconcileStoreIT {
         client.sql("INSERT INTO bulk_draft_owner (hearing_id, hearing_day, version_written, bulk_id) "
                 + "VALUES (:h, :d, 5, :b)").param("h", hearing).param("d", DAY).param("b", BULK_3).update();
 
-        final List<UnconfirmedRow> rows = store.unconfirmed(databaseNow());
+        final List<UnconfirmedRow> rows = store.unconfirmed();
 
         assertThat(rows).as("expected 1 row").hasSize(1);
-        assertThat(rows.getFirst()).isEqualTo(new UnconfirmedRow(BULK_3, BATCH_REF, hearing, 7, STATUS_UNCONFIRMED,
+        assertThat(rows.getFirst()).isEqualTo(new UnconfirmedRow(BULK_3, BATCH_REF, hearing, 7,
                 Step.ATTENDANCE_SENT, 2, 4, Set.of(O1, O2), List.of(D1), false, "synthetic-attendance",
                 Park.CONFLICT_PENDING, "step=attendance;attempt=2", column(hearing, "resumed_at"),
                 column(hearing, "first_unconfirmed_at"), column(hearing, "last_unconfirmed_at"), SUBMITTER, DAY, 2,
@@ -224,7 +227,7 @@ class JdbcReconcileStoreIT {
                         VALUES (:b, :h, 'UNCONFIRMED', NULL, 1, NULL, now(), now(), 1)""")
                 .param("b", BULK_1).param("h", hearing).update();
 
-        final List<UnconfirmedRow> rows = store.unconfirmed(databaseNow());
+        final List<UnconfirmedRow> rows = store.unconfirmed();
 
         assertThat(rows).as("expected 1 row").hasSize(1);
         assertThat(rows.getFirst().step()).as("no step").isNull();
@@ -243,7 +246,7 @@ class JdbcReconcileStoreIT {
                 + "VALUES (:h1, :d, 4, :b1), (:h2, :d, 3, :b1)")
                 .param("h1", otherVersion).param("h2", otherBatch).param("d", DAY).param("b1", BULK_1).update();
 
-        final List<UnconfirmedRow> rows = store.unconfirmed(databaseNow());
+        final List<UnconfirmedRow> rows = store.unconfirmed();
 
         assertThat(rows).as("expected 2 rows").hasSize(2);
         final UnconfirmedRow first = rows.stream().filter(row -> row.hearingId().equals(otherVersion)).findFirst()
@@ -258,6 +261,52 @@ class JdbcReconcileStoreIT {
         assertThat(second.park()).isEqualTo(Park.NONE);
         assertThat(second.batchRef()).isNull();
         assertThat(second.templateLineCount()).isEqualTo(1);
+    }
+
+    /** A batch whose template is a JSON object, not an array, which 003's FR-028 lets through. */
+    private static void objectTemplateBatch() {
+        client.sql("""
+                        INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
+                                                    hearing_date, template, attendance_type, court_clerk, status,
+                                                    hearing_count, template_validation_mode, batch_ref)
+                        VALUES (:b, :u, 'hash', :c, :d, :d, CAST('{"lines": []}' AS jsonb), 'NOT_PRESENT',
+                                CAST('{"firstName": "Synthetic"}' AS jsonb), 'IN_PROGRESS', 1, 'enforce', NULL)""")
+                .param("b", BULK_4).param("u", SUBMITTER).param("c", COURT).param("d", DAY).update();
+    }
+
+    @Test
+    @DisplayName("unconfirmed: a batch template that is not a JSON array gives a null line count, never 0; other rows still read")
+    void unconfirmed_should_read_a_non_array_template_as_no_line_count() {
+        objectTemplateBatch();
+        final UUID odd = unconfirmed(BULK_4, "now()", "now()");
+        final UUID usual = unconfirmed(BULK_1, "now()", "now()");
+        final AtomicReference<List<UnconfirmedRow>> rows = new AtomicReference<>();
+
+        final Throwable thrown = catchThrowable(() -> rows.set(store.unconfirmed()));
+
+        assertThat(thrown).as("unconfirmed still reads every row").isNull();
+        assertThat(rows.get().stream().map(row -> Arrays.asList(row.hearingId(), row.templateLineCount()))
+                .toList()).as("each row's template line count").containsExactlyInAnyOrder(
+                        Arrays.asList(odd, null), Arrays.asList(usual, 1));
+    }
+
+    @Test
+    @DisplayName("giveUpChecks: a batch template that is not a JSON array gives a null line count; other checks still read")
+    void give_up_checks_should_read_a_non_array_template_as_no_line_count() {
+        objectTemplateBatch();
+        final UUID usual = givenUp(UNVERIFIED, NOT_SHARED, "now() - interval '2 hours'", "now() - interval '2 hours'");
+        final UUID odd = givenUp(UNVERIFIED, NOT_SHARED, "now() - interval '3 hours'", "now() - interval '3 hours'");
+        client.sql("UPDATE bulk_resulting_hearing SET bulk_id = :b WHERE hearing_id = :h").param("b", BULK_4)
+                .param("h", odd).update();
+        final Instant runStart = databaseNow();
+        final AtomicReference<List<GiveUpCheckRow>> checks = new AtomicReference<>();
+
+        final Throwable thrown = catchThrowable(() -> checks.set(store.giveUpChecks(runStart, 10)));
+
+        assertThat(thrown).as("giveUpChecks still reads every check").isNull();
+        assertThat(checks.get().stream().map(row -> Arrays.asList(row.hearingId(), row.templateLineCount()))
+                .toList()).as("each check's template line count").containsExactly(
+                        Arrays.asList(odd, null), Arrays.asList(usual, 2));
     }
 
     // ---------------------------------------------------------------- give-up checks

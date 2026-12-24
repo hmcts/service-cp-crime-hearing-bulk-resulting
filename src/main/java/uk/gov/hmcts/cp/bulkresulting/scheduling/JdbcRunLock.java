@@ -56,6 +56,8 @@ public class JdbcRunLock implements RunLock {
     @Override
     public Optional<RunLease> acquire() {
         final String lockedBy = host + "/" + UUID.randomUUID();
+        // Read before the statement, so the monotonic cutoff is never later than the database's: it errs early.
+        final long acquiredNanos = nanoTime.getAsLong();
         return jdbcClient.sql("""
                         INSERT INTO bulk_job_lock (name, lock_until, locked_at, locked_by)
                         SELECT :name, t.now + :mostMillis * interval '1 millisecond', t.now, :by
@@ -71,7 +73,7 @@ public class JdbcRunLock implements RunLock {
                 .param("by", lockedBy)
                 .query((rs, rowNum) -> new RunLease(rs.getObject("locked_at", OffsetDateTime.class).toInstant(),
                         rs.getObject("lock_until", OffsetDateTime.class).toInstant(), rs.getString("locked_by"),
-                        runMargin, nanoTime.getAsLong()))
+                        runMargin, acquiredNanos))
                 .optional();
     }
 

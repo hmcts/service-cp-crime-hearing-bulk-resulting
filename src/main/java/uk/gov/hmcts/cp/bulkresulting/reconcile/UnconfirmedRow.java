@@ -17,7 +17,6 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
  * @param batchRef              the batch's {@code batch_ref}, which replaces the bulkId in logs; or null
  * @param hearingId             the hearing
  * @param rowVersion            {@code row_version}
- * @param status                {@code status} (UNCONFIRMED when read)
  * @param step                  the step the row stopped at
  * @param attempt               the row's attempt
  * @param versionRead           {@code version_read}, or null
@@ -32,19 +31,19 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
  * @param lastUnconfirmedAt     L: {@code COALESCE(last_unconfirmed_at, updated_at)}
  * @param createdBy             the batch's submitter: {@code CJSCPPUID} on every read
  * @param hearingDate           the batch's hearing date, the day read
- * @param templateLineCount     the batch's template line count
+ * @param templateLineCount     the batch's template line count, or null when its template is not a JSON array
  * @param ownedAtNextVersion    whether {@code bulk_draft_owner} names this batch at {@code version_read + 1}
  * @param settleDelayPassed     {@code clock_timestamp() >= L + eventWait}
  * @param budgetEnded           {@code clock_timestamp() >= F + giveUpBudget}
  * @param deadlinePassed        {@code clock_timestamp() >= D}, {@code D = GREATEST(F + giveUpBudget, L + eventWait)}
  */
-public record UnconfirmedRow(UUID bulkId, UUID batchRef, UUID hearingId, int rowVersion, String status, Step step,
+public record UnconfirmedRow(UUID bulkId, UUID batchRef, UUID hearingId, int rowVersion, Step step,
                              int attempt, Integer versionRead, Set<UUID> targetOffenceIds,
                              List<UUID> confirmedDefendantIds, boolean shareSent, String commandCorrelationId,
                              Park park, String failureDetail, Instant resumedAt, Instant firstUnconfirmedAt,
-                             Instant lastUnconfirmedAt, UUID createdBy, LocalDate hearingDate, int templateLineCount,
+                             Instant lastUnconfirmedAt, UUID createdBy, LocalDate hearingDate, Integer templateLineCount,
                              boolean ownedAtNextVersion, boolean settleDelayPassed, boolean budgetEnded,
-                             boolean deadlinePassed) {
+                             boolean deadlinePassed) implements HearingReadKey {
 
     /**
      * Copies the collections.
@@ -53,7 +52,6 @@ public record UnconfirmedRow(UUID bulkId, UUID batchRef, UUID hearingId, int row
      * @param batchRef              the batch's reference, or null
      * @param hearingId             the hearing
      * @param rowVersion            the row version
-     * @param status                the status
      * @param step                  the step
      * @param attempt               the attempt
      * @param versionRead           the version read
@@ -68,7 +66,7 @@ public record UnconfirmedRow(UUID bulkId, UUID batchRef, UUID hearingId, int row
      * @param lastUnconfirmedAt     L
      * @param createdBy             the submitter
      * @param hearingDate           the hearing date
-     * @param templateLineCount     the template line count
+     * @param templateLineCount     the template line count, or null
      * @param ownedAtNextVersion    the ownership flag
      * @param settleDelayPassed     the settle-delay flag
      * @param budgetEnded           the budget flag
