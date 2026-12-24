@@ -13,6 +13,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.spi.ILoggingEvent;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -38,6 +40,7 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
+import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 
 /**
  * One reconcile run, with plain mocks (006 FR-007, FR-011, FR-027; plan.md, One run): the passes in
@@ -488,6 +491,28 @@ class ReconcileRunnerTest {
         verify(decider, never()).decide(eq(odd), any());
         assertThat(finished(RunOutcome.COMPLETED)).as("the row with no line count carried forward")
                 .isEqualTo(counts(1, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A row whose batch template gives no line count: one ERROR line naming its batch reference and the column")
+    void a_row_with_no_template_line_count_should_write_one_error_line_naming_its_batch() {
+        final UUID reference = UUID.fromString("c0000000-0000-4000-8000-000000000901");
+        final UnconfirmedRow odd = new UnconfirmedRow(BULK, reference, UUID.fromString("a0000000-0000-4000-8000-000000000002"),
+                3, Step.SHARE_SENT, 1, 2, Set.of(), List.of(), true, null, Park.NONE, null, null,
+                LOCKED_AT, LOCKED_AT, SUBMITTER, LocalDate.parse("2026-12-01"), null, false, true, false, false);
+        when(store.unconfirmed()).thenReturn(List.of(row(1), odd));
+        when(reader.readShare(any())).thenReturn(NO_LINES);
+        final List<ILoggingEvent> events;
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+            runner(reader, 1).run(lease);
+            events = capture.quietEvents();
+        }
+
+        assertThat(events.stream().filter(event -> event.getLevel() == Level.ERROR).toList())
+                .as("one ERROR line for the row with no line count").singleElement()
+                .satisfies(event -> assertThat(event.getFormattedMessage()).isEqualTo(
+                        "Reconcile row left unchanged: the stored batch template is not a JSON array: batch="
+                                + reference + ", column=bulk_resulting.template"));
     }
 
     // ---------------------------------------------------------------- how a run ends
