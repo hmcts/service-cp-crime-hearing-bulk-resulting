@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
@@ -322,8 +323,6 @@ class MigrationV5IT {
         final UUID hearing = UUID.fromString("a0000000-0000-4000-8000-000000000061");
         assertThat(store(dataSource).take(newBatch(BULK, List.of(hearing))))
                 .contains(new SubmitResult.Accepted(BULK, 1, List.of()));
-        final String onRow = "UPDATE bulk_resulting_hearing SET failure_detail = 'synthetic-%s' WHERE hearing_id = '"
-                + hearing + "'";
         final String onSlot = "UPDATE bulk_inflight SET owner = 'synthetic-%s' WHERE token_id = 2";
         final String pastCutoff = "SELECT set_config('bulkresulting.run_cutoff', "
                 + "(clock_timestamp() - interval '1 second')::text, true)";
@@ -334,7 +333,7 @@ class MigrationV5IT {
             connection.setAutoCommit(false);
 
             statement.execute(pastCutoff);
-            statement.executeUpdate(onRow.formatted("refused"));
+            updateRow(connection, "synthetic-refused", hearing);
             assertThatThrownBy(connection::commit).as("a cutoff past at commit, on the hearing row")
                     .isInstanceOfSatisfying(SQLException.class,
                             refused -> assertThat(refused.getSQLState()).isEqualTo(CUTOFF_REFUSED));
@@ -348,14 +347,14 @@ class MigrationV5IT {
             connection.rollback();
 
             statement.execute(futureCutoff);
-            statement.executeUpdate(onRow.formatted("before"));
+            updateRow(connection, "synthetic-before", hearing);
             statement.executeUpdate(onSlot.formatted("before"));
             assertThatCode(connection::commit).as("a cutoff still ahead at commit").doesNotThrowAnyException();
             assertThat(landed(client, hearing)).as("the write ahead of its cutoff landed, the refused ones did not")
                     .containsExactly(Optional.of("synthetic-before"), Optional.of("synthetic-before"));
 
             // The session's setting is now empty, not absent: a write that sets none queues no check.
-            statement.executeUpdate(onRow.formatted("unset"));
+            updateRow(connection, "synthetic-unset", hearing);
             statement.executeUpdate(onSlot.formatted("unset"));
             assertThatCode(connection::commit).as("no setting: committed whenever").doesNotThrowAnyException();
             assertThat(landed(client, hearing)).as("the write with no setting landed")
@@ -378,8 +377,7 @@ class MigrationV5IT {
             connection.setAutoCommit(false);
             statement.execute("SELECT set_config('bulkresulting.run_cutoff', "
                     + "(clock_timestamp() + interval '1 second')::text, true)");
-            statement.executeUpdate("UPDATE bulk_resulting_hearing SET failure_detail = 'synthetic-late' "
-                    + "WHERE hearing_id = '" + hearing + "'");
+            updateRow(connection, "synthetic-late", hearing);
             statement.executeUpdate("UPDATE bulk_inflight SET owner = 'synthetic-late' WHERE token_id = 2");
             statement.execute("SELECT pg_sleep(1.1)");
             assertThatThrownBy(connection::commit).as("the cutoff passed before the commit, on the database clock")
@@ -389,6 +387,17 @@ class MigrationV5IT {
         }
         assertThat(landed(client, hearing)).as("the refused write did not land")
                 .containsExactly(Optional.empty(), Optional.empty());
+    }
+
+    /** Sets the hearing row's {@code failure_detail} on the open transaction, the values bound as parameters. */
+    private static void updateRow(final Connection connection, final String detail, final UUID hearing)
+            throws SQLException {
+        try (PreparedStatement update = connection.prepareStatement(
+                "UPDATE bulk_resulting_hearing SET failure_detail = ? WHERE hearing_id = ?")) {
+            update.setString(1, detail);
+            update.setObject(2, hearing);
+            update.executeUpdate();
+        }
     }
 
     /** The hearing row's {@code failure_detail} and slot 2's {@code owner}, in that order. */
