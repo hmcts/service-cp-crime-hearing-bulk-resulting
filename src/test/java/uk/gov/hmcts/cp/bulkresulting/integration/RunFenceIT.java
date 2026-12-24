@@ -414,6 +414,24 @@ class RunFenceIT {
     }
 
     @Test
+    @DisplayName("A real idle-in-transaction kill (25P03) is cut off as TIMED_OUT, not Failed, and nothing lands")
+    void an_idle_in_transaction_kill_should_be_cut_off_as_timed_out() {
+        final RunLease lease = lease(Duration.ofSeconds(3), Duration.ofSeconds(1));
+
+        // The session idles inside the change past its idle_in_transaction_session_timeout (the ~2 s left),
+        // so the server ends it; the next statement then fails on the dead connection.
+        final Fenced<Integer> result = fenced(fence(), lease, jdbc -> {
+            mark(jdbc, FIRST, FENCED_VALUE);
+            sleep(3_000);
+            return mark(jdbc, SECOND, FENCED_VALUE);
+        });
+
+        assertThat(result).as(EXPECTED_CUT_OFF).isEqualTo(new Fenced.CutOff<>(Fenced.Reason.TIMED_OUT));
+        assertThat(detail(FIRST)).isNull();
+        assertThat(detail(SECOND)).isNull();
+    }
+
+    @Test
     @DisplayName("No time left on the database clock, though the monotonic clock shows some: cut off before any write")
     void no_time_left_on_the_database_clock_should_be_cut_off_before_the_change_runs() throws Exception {
         final RunLease lease = lease(Duration.ofSeconds(1), Duration.ofMillis(500));
