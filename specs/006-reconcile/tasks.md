@@ -715,7 +715,7 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   (`./gradlew test --tests '*ReconcileRunnerTest' --tests '*ReconcileShutdownIT' --tests
   '*ReconcileSchedulerTest' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 32 + 1 +
   12 tests, 0 failed; Checkstyle and PMD (main and test) clean.
-- [ ] T092c Red then green: an interrupt while waiting on a read ends the run CUT_OFF with the interrupt flag
+- [x] T092c Red then green: an interrupt while waiting on a read ends the run CUT_OFF with the interrupt flag
   kept, not FAILED (`ReconcileRunner` 258 to 260); `ReconcileRunnerTest` 628 to 645, which pins FAILED, is
   changed to expect CUT_OFF, as this review asks.
   As built: the case is renamed `an_interrupted_wait_should_end_the_run_cut_off_and_keep_the_interrupt` and
@@ -724,7 +724,12 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   interrupter is the task scheduler's `shutdownNow()` at close), so it is not a loosening. Red (`./gradlew
   test --tests '*ReconcileRunnerTest' -Dtest.noFailFast=true`): 32 tests, 1 failed, this case,
   `AssertionFailedError` "[nothing thrown: the run was stopped, not failed] expected: null but was:
-  java.lang.IllegalStateException: The reconcile run was interrupted".
+  java.lang.IllegalStateException: The reconcile run was interrupted" (`4e2bf65`). Green: an
+  `InterruptedException` in the wait re-sets the interrupt and throws `RunCutOffException(STOPPED)`; the
+  Javadocs of `ReconcileRunner`, `RunOutcome.CUT_OFF` and `RunCutOffException` say so (`./gradlew test --tests
+  '*ReconcileRunnerTest' --tests '*ReconcileShutdownIT' --tests '*ReconcileSchedulerTest' checkstyleMain
+  checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 32 + 1 + 12 tests, 0 failed; Checkstyle and PMD
+  (main and test) clean.
 - [ ] T092d Red then green: a read that throws after the cutoff, or after `stop()`, is checked against the
   cutoff and `stopping` before the `ExecutionException` branch, and ends CUT_OFF, not FAILED.
 - [ ] T092e Red then green: `act()` checks the cutoff before counting `readsFailed` or `readsRefused`, so a late

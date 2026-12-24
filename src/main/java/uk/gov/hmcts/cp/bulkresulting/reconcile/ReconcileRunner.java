@@ -48,7 +48,9 @@ import org.slf4j.LoggerFactory;
  * a read's included, also ends the run as failed and is thrown on. Asked to {@link #stop()} as the service
  * closes, the run stops as {@link RunOutcome#CUT_OFF}: no new pass, read or change starts (each pass, each
  * row and each read's worker looks for the stop first), a wait on a read still unanswered wakes within one
- * wait slice, and a read already returned is not acted on. A row whose batch template is not a JSON array (no line count)
+ * wait slice, and a read already returned is not acted on. A run interrupted while it waits on a read (the
+ * task scheduler's {@code shutdownNow()} as it closes, the only interrupter) ends the same way, CUT_OFF,
+ * with the interrupt kept. A row whose batch template is not a JSON array (no line count)
  * is read but never decided: it is left unchanged, counted as carried forward, and named in one ERROR
  * line a run by its batch reference and the column, as 003 FR-028 names a corrupted batch.
  * {@link ReconcileObserver#runFinished} is called exactly once.</p>
@@ -256,7 +258,8 @@ public class ReconcileRunner {
     /**
      * Waits for a read no longer than the time left to the cutoff, in slices of at most
      * {@link #WAIT_SLICE_NANOS}, looking for a stop before each: empty when its worker made no read; the
-     * run cut off when the cutoff passes first or the run is stopped. The time left shrinks by each slice
+     * run cut off when the cutoff passes first or the run is stopped, or interrupted (the task scheduler
+     * closing), the interrupt kept for the caller. The time left shrinks by each slice
      * waited, and never stays above what the monotonic clock shows.
      */
     private Optional<ReadOutcome> await(final RunLease lease, final Future<Optional<ReadOutcome>> outcome) {
@@ -272,8 +275,9 @@ public class ReconcileRunner {
             } catch (final TimeoutException notYet) {
                 left = Math.min(left - slice, lease.cutoffNanos() - nanoTime.getAsLong());
             } catch (final InterruptedException interrupted) {
+                // Only the task scheduler interrupts a run, as it closes: a stop, not a failure.
                 Thread.currentThread().interrupt();
-                throw new IllegalStateException("The reconcile run was interrupted", interrupted);
+                throw new RunCutOffException(STOPPED, interrupted);
             } catch (final ExecutionException failed) {
                 throw readFailure(failed);
             }
