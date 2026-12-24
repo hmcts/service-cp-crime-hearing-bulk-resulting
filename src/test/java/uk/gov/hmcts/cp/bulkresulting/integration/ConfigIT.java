@@ -10,7 +10,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -39,10 +38,6 @@ class ConfigIT {
     private static final WireMockServer WIREMOCK = new WireMockServer(wireMockOptions()
             .usingFilesUnderDirectory("docker/wiremock"));
     private static final HttpClient HTTP = HttpClient.newHttpClient();
-    /** Reconcile's settings (006 FR-026), none of them published. */
-    private static final List<String> RECONCILE_SETTINGS = List.of("interval", "giveUpBudget", "lockAtMostFor",
-            "lockAtLeastFor", "runMargin", "connectTimeout", "readTimeout", "readsInFlight", "giveUpChecksPerRun",
-            "giveUpChecksMaxPerRun", "verificationPeriod", "eventWait", "reconcile");
 
     @BeforeAll
     static void start() {
@@ -80,8 +75,6 @@ class ConfigIT {
         assertThat(response.statusCode()).isEqualTo(200);
         final JsonNode body = MAPPER.readTree(response.body());
         assertThat(body.propertyNames()).containsExactly("maxBatchSize");
-        assertThat(body.propertyNames()).as("no reconcile setting published").doesNotContainAnyElementsOf(
-                RECONCILE_SETTINGS);
         assertThat(body.get("maxBatchSize").asInt()).isEqualTo(expected);
     }
 

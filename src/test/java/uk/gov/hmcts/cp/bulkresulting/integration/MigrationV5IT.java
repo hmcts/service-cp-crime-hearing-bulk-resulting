@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -57,7 +58,9 @@ import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
  * partial indexes present; the previous release's statements (003's take, 004's claim and final move,
  * 005's park and the search's snapshot) run unchanged at V5, their writes never refused by the cutoff
  * check; and the cutoff check refusing at commit, with {@code BR001}, a write whose transaction set
- * {@code bulkresulting.run_cutoff} in the past, on the hearing row and on the slot. No Spring context:
+ * {@code bulkresulting.run_cutoff} in the past, on the hearing row and on the slot, and a write whose cutoff
+ * passes between the write and the commit (the check reads the database clock at commit, not the
+ * transaction's start). The lease table's columns and primary key are asserted. No Spring context:
  * each case migrates a schema of its own from V1 on one PostgreSQL server. Every fixture is synthetic.
  */
 @Testcontainers
@@ -213,6 +216,20 @@ class MigrationV5IT {
                 WHERE resumed_at IS NULL AND given_up_at IS NULL AND give_up_check IS NULL
                   AND give_up_checked_at IS NULL""")).as("the four new columns empty on every row").isEqualTo(3);
         assertThat(count(client, "SELECT count(*) FROM bulk_job_lock")).as("the lease table empty").isZero();
+        assertThat(client.sql("""
+                        SELECT column_name || ' ' || data_type || COALESCE('(' || character_maximum_length || ')', '')
+                               || ' ' || is_nullable
+                        FROM information_schema.columns
+                        WHERE table_schema = current_schema() AND table_name = 'bulk_job_lock'
+                        ORDER BY ordinal_position""").query(String.class).list()).as("the lease table's columns")
+                .containsExactly("name character varying(64) NO", "lock_until timestamp with time zone NO",
+                        "locked_at timestamp with time zone NO", "locked_by character varying(255) NO");
+        assertThat(client.sql("""
+                        SELECT string_agg(a.attname, ',' ORDER BY a.attnum)
+                        FROM pg_constraint c
+                        JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+                        WHERE c.conrelid = 'bulk_job_lock'::regclass AND c.contype = 'p'""").query(String.class)
+                .single()).as("the lease table's primary key").isEqualTo("name");
         assertThat(row(client, inFlight)).containsEntry(STATUS, "IN_PROGRESS").containsEntry("inflight_slot", 1);
         assertThat(count(client, "SELECT count(*) FROM bulk_inflight WHERE token_id = 1 AND hearing_id IS NOT NULL"))
                 .as("slot 1 still held").isEqualTo(1);
@@ -307,7 +324,7 @@ class MigrationV5IT {
                 .contains(new SubmitResult.Accepted(BULK, 1, List.of()));
         final String onRow = "UPDATE bulk_resulting_hearing SET failure_detail = 'synthetic-%s' WHERE hearing_id = '"
                 + hearing + "'";
-        final String onSlot = "UPDATE bulk_inflight SET taken_at = NULL WHERE token_id = 2";
+        final String onSlot = "UPDATE bulk_inflight SET owner = 'synthetic-%s' WHERE token_id = 2";
         final String pastCutoff = "SELECT set_config('bulkresulting.run_cutoff', "
                 + "(clock_timestamp() - interval '1 second')::text, true)";
         final String futureCutoff = "SELECT set_config('bulkresulting.run_cutoff', "
@@ -324,7 +341,7 @@ class MigrationV5IT {
             connection.rollback();
 
             statement.execute(pastCutoff);
-            statement.executeUpdate(onSlot);
+            statement.executeUpdate(onSlot.formatted("refused"));
             assertThatThrownBy(connection::commit).as("a cutoff past at commit, on the slot")
                     .isInstanceOfSatisfying(SQLException.class,
                             refused -> assertThat(refused.getSQLState()).isEqualTo(CUTOFF_REFUSED));
@@ -332,17 +349,52 @@ class MigrationV5IT {
 
             statement.execute(futureCutoff);
             statement.executeUpdate(onRow.formatted("before"));
-            statement.executeUpdate(onSlot);
+            statement.executeUpdate(onSlot.formatted("before"));
             assertThatCode(connection::commit).as("a cutoff still ahead at commit").doesNotThrowAnyException();
+            assertThat(landed(client, hearing)).as("the write ahead of its cutoff landed, the refused ones did not")
+                    .containsExactly(Optional.of("synthetic-before"), Optional.of("synthetic-before"));
 
             // The session's setting is now empty, not absent: a write that sets none queues no check.
             statement.executeUpdate(onRow.formatted("unset"));
-            statement.executeUpdate(onSlot);
-            statement.execute("SELECT pg_sleep(1.1)");
+            statement.executeUpdate(onSlot.formatted("unset"));
             assertThatCode(connection::commit).as("no setting: committed whenever").doesNotThrowAnyException();
+            assertThat(landed(client, hearing)).as("the write with no setting landed")
+                    .containsExactly(Optional.of("synthetic-unset"), Optional.of("synthetic-unset"));
         }
-        assertThat(client.sql("SELECT failure_detail FROM bulk_resulting_hearing WHERE hearing_id = :h")
-                .param("h", hearing).query(String.class).single()).as("only the writes that committed landed")
-                .isEqualTo("synthetic-unset");
+    }
+
+    @Test
+    @DisplayName("The cutoff check reads the clock at commit: a cutoff 1 s ahead at the write, passed by the commit")
+    void a_write_should_be_refused_when_its_cutoff_passes_between_the_write_and_the_commit() throws SQLException {
+        final String schema = "cutoff_clock_v5";
+        flyway(schema, "latest").migrate();
+        final DataSource dataSource = dataSource(schema);
+        final JdbcClient client = JdbcClient.create(dataSource);
+        final UUID hearing = UUID.fromString("a0000000-0000-4000-8000-000000000062");
+        assertThat(store(dataSource).take(newBatch(BULK, List.of(hearing))))
+                .contains(new SubmitResult.Accepted(BULK, 1, List.of()));
+
+        try (Connection connection = connection(schema); Statement statement = connection.createStatement()) {
+            connection.setAutoCommit(false);
+            statement.execute("SELECT set_config('bulkresulting.run_cutoff', "
+                    + "(clock_timestamp() + interval '1 second')::text, true)");
+            statement.executeUpdate("UPDATE bulk_resulting_hearing SET failure_detail = 'synthetic-late' "
+                    + "WHERE hearing_id = '" + hearing + "'");
+            statement.executeUpdate("UPDATE bulk_inflight SET owner = 'synthetic-late' WHERE token_id = 2");
+            statement.execute("SELECT pg_sleep(1.1)");
+            assertThatThrownBy(connection::commit).as("the cutoff passed before the commit, on the database clock")
+                    .isInstanceOfSatisfying(SQLException.class,
+                            refused -> assertThat(refused.getSQLState()).isEqualTo(CUTOFF_REFUSED));
+            connection.rollback();
+        }
+        assertThat(landed(client, hearing)).as("the refused write did not land")
+                .containsExactly(Optional.empty(), Optional.empty());
+    }
+
+    /** The hearing row's {@code failure_detail} and slot 2's {@code owner}, in that order. */
+    private static List<Optional<String>> landed(final JdbcClient client, final UUID hearing) {
+        return List.of(client.sql("SELECT failure_detail FROM bulk_resulting_hearing WHERE hearing_id = :h")
+                        .param("h", hearing).query(String.class).optional(),
+                client.sql("SELECT owner FROM bulk_inflight WHERE token_id = 2").query(String.class).optional());
     }
 }

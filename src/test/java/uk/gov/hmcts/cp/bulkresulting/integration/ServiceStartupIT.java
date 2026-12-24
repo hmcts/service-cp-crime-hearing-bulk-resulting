@@ -51,9 +51,9 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 /**
  * The service starts against a real Postgres, reports ready without a user, and serves
  * {@code GET /config} and {@code GET /} through the real authorisation filter; the search reads bulk's
- * own draft versions from the ownership record; and reconcile's beans (006 T021) are wired once each,
- * with its own hearing reader on its own timeouts, beside 004's one {@code HearingQueries} bean, and
- * its firing registered with the scheduler.
+ * own draft versions from the ownership record; reconcile's settings are checked at start-up; and
+ * reconcile's beans (006 T021) are wired once each, with its own hearing reader on its own timeouts,
+ * beside 004's one {@code HearingQueries} bean, and its firing registered with the scheduler.
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -142,6 +142,12 @@ class ServiceStartupIT {
                 .map(task -> task.getTask().getRunnable().toString()))
                 .as("ReconcileScheduler.fire registered with the scheduler")
                 .containsOnlyOnce(ReconcileScheduler.class.getName() + ".fire");
+    }
+
+    @Test
+    void the_service_should_hold_exactly_one_reconcile_settings_validator() {
+        assertThat(context.getBeansOfType(ReconcileSettingsValidator.class))
+                .as("the start-up refusal of reconcile's settings (FR-026)").hasSize(1);
     }
 
     @Test

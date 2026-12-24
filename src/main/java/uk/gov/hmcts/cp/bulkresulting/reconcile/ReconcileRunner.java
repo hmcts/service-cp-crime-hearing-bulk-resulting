@@ -98,7 +98,9 @@ public class ReconcileRunner {
             outcome = RunOutcome.FAILED;
         } finally {
             reads.shutdownNow();
-            observer.runFinished(outcome, tally.counts());
+            // Start is the lease's time on the database clock; end adds the run's monotonic elapsed time.
+            final Instant end = lease.lockedAt().plusNanos(nanoTime.getAsLong() - lease.acquiredNanos());
+            observer.runFinished(lease.runId(), outcome, lease.lockedAt(), end, tally.counts());
         }
         return outcome;
     }

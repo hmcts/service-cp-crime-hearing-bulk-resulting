@@ -48,7 +48,7 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.RunOutcome;
 class ReconcileSchedulerTest {
 
     private static final Instant LOCKED_AT = Instant.parse("2026-12-23T10:00:00Z");
-    private static final RunLease LEASE = new RunLease(LOCKED_AT, LOCKED_AT.plusSeconds(240), "pod-a/run",
+    private static final RunLease LEASE = new RunLease(LOCKED_AT, LOCKED_AT.plusSeconds(240), "pod-a/0f0f0f0f-0000-4000-8000-000000000001",
             Duration.ofSeconds(30), 0L);
 
     @Mock

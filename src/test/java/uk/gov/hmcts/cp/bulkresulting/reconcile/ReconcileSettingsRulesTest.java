@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.reconcile;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 import java.time.Duration;
 import java.util.List;
@@ -18,9 +19,13 @@ class ReconcileSettingsRulesTest {
     private static final String PREFIX = "bulkresulting.reconcile.";
     private static final String EVENT_WAIT = "bulkresulting.pipeline.event-wait";
 
-    /** The starting values: user decision, 23 Dec 2026, and plan.md's other defaults. */
+    /**
+     * The starting values: user decision, 23 Dec 2026 (interval 5 min, read timeout 10 s, 10 reads in flight, 10
+     * give-up checks per run, verification period 24 h, event wait 60 s), and plan.md's other defaults, the lease
+     * 4 min 15 s as decided in review, 24 Dec 2026.
+     */
     private static final ReconcileSettings DEFAULTS = new ReconcileSettings(Duration.ofMinutes(5),
-            Duration.ofMinutes(30), Duration.ofMinutes(4), Duration.ofSeconds(30), Duration.ofSeconds(30),
+            Duration.ofMinutes(30), Duration.ofSeconds(255), Duration.ofSeconds(30), Duration.ofSeconds(30),
             Duration.ofSeconds(2), Duration.ofSeconds(10), 10, 10, 50, Duration.ofHours(24), Duration.ofSeconds(60));
 
     /** One value of the defaults changed, by its setting's name. */
@@ -82,14 +87,14 @@ class ReconcileSettingsRulesTest {
 
         @Test
         void lock_at_least_for_not_below_lock_at_most_for_should_be_refused() {
-            assertThat(violations(with("lock-at-least-for", Duration.ofMinutes(4))))
+            assertThat(violations(with("lock-at-least-for", Duration.ofSeconds(255))))
                     .as("expected a violation naming lock-at-least-for")
                     .containsExactly(PREFIX + "lock-at-least-for must be less than lock-at-most-for");
         }
 
         @Test
         void lock_at_most_for_not_below_the_interval_should_be_refused() {
-            assertThat(violations(with("interval", Duration.ofMinutes(4)))).as("expected a violation naming lock-at-most-for")
+            assertThat(violations(with("interval", Duration.ofSeconds(255)))).as("expected a violation naming lock-at-most-for")
                     .containsExactly(PREFIX + "lock-at-most-for must be less than interval");
         }
 
@@ -130,7 +135,24 @@ class ReconcileSettingsRulesTest {
 
         @Test
         void a_verification_period_of_the_interval_and_the_lease_should_pass() {
-            assertThat(violations(with("verification-period", Duration.ofMinutes(9)))).isEmpty();
+            // 5 min + 4 min 15 s = 555 s.
+            assertThat(violations(with("verification-period", Duration.ofSeconds(555)))).isEmpty();
+        }
+
+        @Test
+        void a_verification_period_a_second_short_of_the_interval_and_the_lease_should_be_refused() {
+            assertThat(violations(with("verification-period", Duration.ofSeconds(554))))
+                    .as("expected a violation naming verification-period")
+                    .containsExactly(PREFIX + "verification-period must be at least interval + lock-at-most-for");
+        }
+
+        @Test
+        void an_interval_near_the_longest_duration_should_be_refused_naming_the_verification_period() {
+            // interval + lock-at-most-for passes the longest Duration: no period is that long.
+            final ReconcileSettings settings = with("interval", Duration.ofSeconds(Long.MAX_VALUE));
+            assertThatCode(() -> violations(settings)).as("no unnamed exception").doesNotThrowAnyException();
+            assertThat(violations(settings)).as("expected a violation naming verification-period")
+                    .containsExactly(PREFIX + "verification-period must be at least interval + lock-at-most-for");
         }
 
         @Test
@@ -150,48 +172,69 @@ class ReconcileSettingsRulesTest {
     @DisplayName("The worst-case run at the most checks fits before the cutoff")
     class WorstCase {
 
-        private static final String WORST_CASE = PREFIX + "lock-at-most-for must exceed run-margin + the worst-case "
-                + "run (start + slot changes + one read round per reads-in-flight of the most give-up checks and 100 "
-                + "overdue rows, each round read-timeout + 1 s)";
+        private static final String WORST_CASE = PREFIX + "lock-at-most-for must be at least run-margin + the "
+                + "worst-case run (start + slot changes + one read round per reads-in-flight of the most give-up checks "
+                + "and 100 overdue rows, each round connect-timeout + read-timeout + 1 s)";
+
+        /** The defaults' rounds: ceil((50 most checks + 100 overdue rows) / 10 reads in flight). */
+        private static final long ROUNDS = 15;
+        /** The first round, in seconds, refused before multiplying: (Long.MAX_VALUE - 30 s - 1 s) / rounds. */
+        private static final long OVERFLOW_BOUND = (Long.MAX_VALUE - 31) / ROUNDS;
+        private static final String UNDER_INTERVAL = PREFIX + "lock-at-most-for must be less than interval";
+        private static final String VERIFICATION = PREFIX
+                + "verification-period must be at least interval + lock-at-most-for";
+
+        /**
+         * The longest lease and interval, a 1 s margin, and a round of {@code OVERFLOW_BOUND + offset} seconds
+         * (2 s connect + read + 1 s change).
+         */
+        private static ReconcileSettings atTheOverflowBound(final long offset) {
+            return changed(change -> change.set("interval", Duration.ofSeconds(Long.MAX_VALUE))
+                    .set("lock-at-most-for", Duration.ofSeconds(Long.MAX_VALUE))
+                    .set("run-margin", Duration.ofSeconds(1))
+                    .set("read-timeout", Duration.ofSeconds(OVERFLOW_BOUND + offset - 3)));
+        }
 
         @Test
-        void the_starting_values_should_fit_with_195_seconds_in_a_210_second_window() {
-            // 10 s + 20 s + ceil(150 / 10) = 15 rounds x 11 s = 195 s, inside 4 min - 30 s = 210 s.
-            assertThat(violations(DEFAULTS)).doesNotContain(WORST_CASE);
+        void the_old_four_minute_lease_should_be_refused_naming_lock_at_most_for() {
+            // A round can take its connect and its read time: 225 s of worst case against 4 min - 30 s = 210 s.
+            assertThat(violations(with("lock-at-most-for", Duration.ofMinutes(4))))
+                    .as("expected a violation naming lock-at-most-for").containsExactly(WORST_CASE);
         }
 
         @Test
         void the_most_checks_per_run_raised_past_the_window_should_be_refused() {
-            // ceil(200 / 10) = 20 rounds x 11 s + 30 s = 250 s, past 210 s.
+            // ceil(200 / 10) = 20 rounds x 13 s + 30 s = 290 s, past 225 s.
             assertThat(violations(with("give-up-checks-max-per-run", 100))).as("expected a violation naming "
                     + "lock-at-most-for").containsExactly(WORST_CASE);
         }
 
         @Test
         void fewer_reads_in_flight_past_the_window_should_be_refused() {
-            // ceil(150 / 9) = 17 rounds x 11 s + 30 s = 217 s, past 210 s.
+            // ceil(150 / 9) = 17 rounds x 13 s + 30 s = 251 s, past 225 s.
             assertThat(violations(with("reads-in-flight", 9))).as("expected a violation naming lock-at-most-for")
                     .containsExactly(WORST_CASE);
         }
 
         @Test
         void a_window_exactly_as_long_as_the_worst_case_should_pass() {
-            // 195 s of worst case: a lease of 225 s with a 30 s margin leaves exactly 195 s.
-            assertThat(violations(with("lock-at-most-for", Duration.ofSeconds(225)))).isEmpty();
+            // 225 s of worst case: a lease of 255 s with a 30 s margin leaves exactly 225 s.
+            assertThat(violations(with("lock-at-most-for", Duration.ofSeconds(255)))).isEmpty();
         }
 
         @Test
         void a_window_a_second_short_of_the_worst_case_should_be_refused() {
-            assertThat(violations(with("lock-at-most-for", Duration.ofSeconds(224))))
+            assertThat(violations(with("lock-at-most-for", Duration.ofSeconds(254))))
                     .as("expected a violation naming lock-at-most-for").containsExactly(WORST_CASE);
         }
 
         @Test
         void the_quickstarts_short_timings_should_break_no_rule() {
-            // quickstart.md: 10 s + 20 s + ceil(110 / 10) = 11 rounds x 6 s = 96 s, inside 110 s - 5 s = 105 s.
+            // quickstart.md: 10 s + 20 s + ceil(110 / 10) = 11 rounds x (2 s + 3 s + 1 s) = 96 s, inside
+            // 110 s - 5 s = 105 s.
             final ReconcileSettings quickstart = changed(change -> change.set("interval", Duration.ofMinutes(2))
                     .set("lock-at-most-for", Duration.ofSeconds(110)).set("lock-at-least-for", Duration.ofSeconds(5))
-                    .set("run-margin", Duration.ofSeconds(5)).set("read-timeout", Duration.ofSeconds(5))
+                    .set("run-margin", Duration.ofSeconds(5)).set("read-timeout", Duration.ofSeconds(3))
                     .set("give-up-checks-max-per-run", 10));
             assertThat(violations(quickstart)).isEmpty();
         }
@@ -201,17 +244,77 @@ class ReconcileSettingsRulesTest {
             // At 50 checks: ceil(150 / 10) = 15 rounds x 6 s + 30 s = 120 s, past 105 s.
             final ReconcileSettings quickstart = changed(change -> change.set("interval", Duration.ofMinutes(2))
                     .set("lock-at-most-for", Duration.ofSeconds(110)).set("lock-at-least-for", Duration.ofSeconds(5))
-                    .set("run-margin", Duration.ofSeconds(5)).set("read-timeout", Duration.ofSeconds(5)));
+                    .set("run-margin", Duration.ofSeconds(5)).set("read-timeout", Duration.ofSeconds(3)));
             assertThat(violations(quickstart)).as("expected a violation naming lock-at-most-for")
                     .containsExactly(WORST_CASE);
         }
 
         @Test
         void a_longer_read_timeout_past_the_window_should_be_refused() {
-            // 15 rounds x 12 s + 30 s = 210 s fits; 15 x 13 s + 30 s = 225 s does not.
-            assertThat(violations(with("read-timeout", Duration.ofSeconds(11)))).isEmpty();
-            assertThat(violations(with("read-timeout", Duration.ofSeconds(12)))).as("expected a violation naming "
+            // 15 rounds x (2 s + 10 s + 1 s) + 30 s = 225 s fits; 15 x 14 s + 30 s = 240 s does not.
+            assertThat(violations(with("read-timeout", Duration.ofSeconds(10)))).isEmpty();
+            assertThat(violations(with("read-timeout", Duration.ofSeconds(11)))).as("expected a violation naming "
                     + "lock-at-most-for").containsExactly(WORST_CASE);
+        }
+
+        @Test
+        void a_longer_connect_timeout_past_the_window_should_be_refused() {
+            // 15 rounds x (3 s + 10 s + 1 s) + 30 s = 240 s, past 225 s: a round costs its connect time too.
+            assertThat(violations(with("connect-timeout", Duration.ofSeconds(3)))).as("expected a violation naming "
+                    + "lock-at-most-for").containsExactly(WORST_CASE);
+        }
+
+        @Test
+        void the_most_checks_per_run_at_the_largest_int_should_be_refused_naming_lock_at_most_for() {
+            // 2147483647 + 100 reads counted without wrapping: far past any window.
+            final ReconcileSettings settings = with("give-up-checks-max-per-run", Integer.MAX_VALUE);
+            assertThatCode(() -> violations(settings)).as("no unnamed exception").doesNotThrowAnyException();
+            assertThat(violations(settings)).as("expected a violation naming lock-at-most-for")
+                    .containsExactly(WORST_CASE);
+        }
+
+        @Test
+        void a_read_timeout_near_the_longest_duration_should_be_refused_naming_lock_at_most_for() {
+            // connect-timeout + read-timeout passes the longest Duration: no lease is that long.
+            final ReconcileSettings settings = with("read-timeout", Duration.ofSeconds(Long.MAX_VALUE));
+            assertThatCode(() -> violations(settings)).as("no unnamed exception").doesNotThrowAnyException();
+            assertThat(violations(settings)).as("expected violations naming lock-at-most-for").containsExactly(
+                    PREFIX + "lock-at-most-for must exceed connect-timeout + read-timeout + run-margin", WORST_CASE);
+        }
+
+        @Test
+        void every_read_at_once_with_the_most_checks_at_the_largest_int_should_count_two_rounds_and_pass() {
+            // Two rounds (2147483747 reads, 2147483647 in flight): the round count's sum (reads + reads-in-flight
+            // - 1) passes the largest int, so it is counted in long.
+            final ReconcileSettings settings = changed(change -> change.set("reads-in-flight", Integer.MAX_VALUE)
+                    .set("give-up-checks-max-per-run", Integer.MAX_VALUE));
+            assertThatCode(() -> violations(settings)).as("no unnamed exception").doesNotThrowAnyException();
+            assertThat(violations(settings)).as("two rounds of 13 s and 30 s fit").isEmpty();
+        }
+
+        @Test
+        void a_round_that_fits_but_overflows_once_multiplied_should_be_refused_naming_lock_at_most_for() {
+            // 2 s + Long.MAX_VALUE / 10 s + 1 s fits in a Duration; 15 rounds of it do not.
+            final ReconcileSettings settings = with("read-timeout", Duration.ofSeconds(Long.MAX_VALUE / 10));
+            assertThatCode(() -> violations(settings)).as("no unnamed exception").doesNotThrowAnyException();
+            assertThat(violations(settings)).as("expected violations naming lock-at-most-for").containsExactly(
+                    PREFIX + "lock-at-most-for must exceed connect-timeout + read-timeout + run-margin", WORST_CASE);
+        }
+
+        @Test
+        void a_round_one_second_under_the_overflow_bound_should_be_costed() {
+            // The longest lease, so the worst case alone decides: 30 s + 15 x (bound - 1) s fits before
+            // Long.MAX_VALUE - 1 s. The lease and interval break their own rules, named apart.
+            assertThat(violations(atTheOverflowBound(-1))).as("the round costed, the worst case fits")
+                    .containsExactly(UNDER_INTERVAL, VERIFICATION);
+        }
+
+        @Test
+        void a_round_at_the_overflow_bound_should_be_refused_naming_lock_at_most_for() {
+            final ReconcileSettings settings = atTheOverflowBound(0);
+            assertThatCode(() -> violations(settings)).as("no unnamed exception").doesNotThrowAnyException();
+            assertThat(violations(settings)).as("the round count times the round cost refused before multiplying")
+                    .containsExactly(UNDER_INTERVAL, VERIFICATION, WORST_CASE);
         }
     }
 

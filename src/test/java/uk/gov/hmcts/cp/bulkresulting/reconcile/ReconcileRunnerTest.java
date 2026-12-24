@@ -70,7 +70,7 @@ class ReconcileRunnerTest {
     private ReconcileObserver observer;
 
     private final AtomicLong clock = new AtomicLong(ACQUIRED);
-    private final RunLease lease = new RunLease(LOCKED_AT, LOCKED_AT.plus(MOST), "pod-a/run", MARGIN, ACQUIRED);
+    private final RunLease lease = new RunLease(LOCKED_AT, LOCKED_AT.plus(MOST), "pod-a/0f0f0f0f-0000-4000-8000-000000000001", MARGIN, ACQUIRED);
 
     @BeforeEach
     void decideNothing() {
@@ -113,8 +113,8 @@ class ReconcileRunnerTest {
 
     private RunCounts finished(final RunOutcome outcome) {
         final ArgumentCaptor<RunCounts> counts = ArgumentCaptor.forClass(RunCounts.class);
-        verify(observer, times(1)).runFinished(eq(outcome), counts.capture());
-        verify(observer, times(1)).runFinished(any(), any());
+        verify(observer, times(1)).runFinished(any(), eq(outcome), any(), any(), counts.capture());
+        verify(observer, times(1)).runFinished(any(), any(), any(), any(), any());
         return counts.getValue();
     }
 
