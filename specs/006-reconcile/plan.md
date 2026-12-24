@@ -78,12 +78,12 @@ to low hundreds; one job, two hearing queries, one migration
 
 | Item | Default taken | Closed by |
 |---|---|---|
-| FR-026 starting values: event wait, interval, give-up budget, reconcile read settings and verification period (spec FR-026, Assumptions) | 60 s (004's setting), 5 min, 30 min; 10 s read timeout, 10 reads in flight, 10 give-up checks per run, 24 h | decided: user decision, 23 Dec 2026, to be confirmed by performance testing on STE-42 |
+| FR-026 starting values: event wait, interval, give-up budget, reconcile read settings and verification period (spec FR-026, Assumptions) | 60 s (004's setting), 5 min, 30 min; 10 s read timeout, 10 reads in flight, 10 give-up checks per run, 24 h | decided: dev team decision, 23 Dec 2026, to be confirmed by performance testing on STE-42 |
 | Ownership evidence (spec FR-020; the FR-028 point below, shared with 002 and 004) | Resume past the save only rows whose save 005 confirmed; a save resend needs no record (spec FR-017a); no ownership write here | decided (TA decision: decided 19 Dec 2026, confirmed 22 Dec 2026) |
 | A give-up on a partly shared day (this plan) | NOT_SHARED, `give_up_check` UNVERIFIED, so later checks can still correct it | decided by spec US3 scenario 1 ("partly shared, Then the same, unverified") and quickstart.md's `31 ''` partly-shared row |
 | A refused read on an ALL_TARGETS_SHARED_PENDING row (this plan, spec FR-012) | A failed read, so the park ends SUCCESS or SHARED_ELSEWHERE as 005 FR-015 requires | this plan |
 | Hearing's access rules for the two queries | Hearing authorises each query independently by the submitter's groups; neither is guaranteed by bulk's own submit rule (see consumed-apis.md) | the release gate (004's Dependencies), which includes both reconcile reads by a bulk-only submitter with the same `CJSCPPUID` |
-| A non-2xx read other than 401 or 403 (400, 404, 409 …) | A failed read: row unchanged, or an unverified give-up at the deadline; never TECHNICAL_FAILURE (004 and 005 make the same answers TECHNICAL_FAILURE REQUEST_REJECTED; each caller classifies the shared client's `QueryResult.Rejected`, 004's consumed-apis.md) | decided: user decision, 23 Dec 2026 (a 404 for good is given up UNVERIFIED and re-checked until its verification period ends) |
+| A non-2xx read other than 401 or 403 (400, 404, 409 …) | A failed read: row unchanged, or an unverified give-up at the deadline; never TECHNICAL_FAILURE (004 and 005 make the same answers TECHNICAL_FAILURE REQUEST_REJECTED; each caller classifies the shared client's `QueryResult.Rejected`, 004's consumed-apis.md) | decided: dev team decision, 23 Dec 2026 (a 404 for good is given up UNVERIFIED and re-checked until its verification period ends) |
 | A refused read (401/403) on a CONFLICT_PENDING row | NOT_ELIGIBLE (NOT_PERMITTED), as on any UNCONFIRMED row not parked ALL_TARGETS_SHARED_PENDING | this plan, from FR-012 |
 
 Decided and applied (no longer open): a give-up of a row parked ALL_TARGETS_SHARED_PENDING ends
@@ -317,7 +317,7 @@ refuses to start naming the setting. None is published by `GET /config`.
 |---|---|---|
 | `interval` | `BULK_RECONCILE_INTERVAL` | 5m |
 | `give-up-budget` | `BULK_RECONCILE_GIVE_UP_BUDGET` | 30m |
-| `lock-at-most-for` | `BULK_RECONCILE_LOCK_AT_MOST_FOR` | 255s (4 min 15 s; decided in review, 24 Dec 2026) |
+| `lock-at-most-for` | `BULK_RECONCILE_LOCK_AT_MOST_FOR` | 255s (4 min 15 s; dev team decision, 24 Dec 2026) |
 | `lock-at-least-for` | `BULK_RECONCILE_LOCK_AT_LEAST_FOR` | 30s |
 | `run-margin` | `BULK_RECONCILE_RUN_MARGIN` | 30s |
 | `connect-timeout` | `BULK_RECONCILE_CONNECT_TIMEOUT` | 2s |
@@ -335,7 +335,7 @@ Rules: every duration positive and every count at least 1; `lock-at-least-for` <
 slot changes + ⌈(maximum + 100) ÷ `reads-in-flight`⌉ rounds of (`connect-timeout` + `read-timeout`
 + 1 s), as a read can take its connect and its read time) at most `lock-at-most-for` − `run-margin`,
 so `lock-at-most-for` must be at least `run-margin` + the worst-case run. At the starting values the
-worst case is 30 s + 15 × 13 s = 225 s, which a lease of 4 min 15 s holds exactly (decided in review,
+worst case is 30 s + 15 × 13 s = 225 s, which a lease of 4 min 15 s holds exactly (dev team decision,
 24 Dec 2026; 4 min leaves 210 s and is refused). The worst case is counted in `long`, and a sum or a
 run longer than the longest `Duration` breaks the rule it is compared in, naming that rule's
 setting, never wrapping or failing with an unnamed exception. The default is written `255s`, as
@@ -383,7 +383,7 @@ A failed or refused read is logged once by 004's shared `cp.PipelineQueryHttp` (
 `Dependency hearing query failed` line, kept as it is, as 005 plan.md accepts for its 207 read), and
 `ReconcileHearingReader` adds 006's own `hearing read failed` line with the reconcile fields; the
 run line counts it. No 004 class changes. The call hook (`CallObserver`) tags reconcile's reads
-with 004's step `read` (`HearingReadClient.STEP`); the tag stays `read` (user decision, 23 Dec 2026: no 004 change; 007 may tell reconcile's reads apart by operation).
+with 004's step `read` (`HearingReadClient.STEP`); the tag stays `read` (dev team decision, 23 Dec 2026: no 004 change; 007 may tell reconcile's reads apart by operation).
 
 ### Testing
 

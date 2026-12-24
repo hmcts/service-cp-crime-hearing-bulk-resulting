@@ -22,7 +22,7 @@ outcome and returns the raw lines or classification; the core `ReconcileDecider`
 A failed or refused read is logged once by `PipelineQueryHttp`'s WARN line (004's shared client, kept
 as it is, as 005 plan.md accepts for its 207 read), and `ReconcileHearingReader` adds 006's own
 `hearing read failed` line with the reconcile fields (plan.md, Logging). The call hook tags these reads
-with 004's step `read`; the tag stays `read` (user decision, 23 Dec 2026).
+with 004's step `read`; the tag stays `read` (dev team decision, 23 Dec 2026).
 
 ## `hearing.get-share-result-v2`
 
@@ -41,7 +41,7 @@ with 004's step `read`; the tag stays `read` (user decision, 23 Dec 2026).
   blank or non-JSON body, a missing or non-array `resultLines`, or a line breaking these rules is a
   **failed read**.
   004's `HearingReadClient.shareLines` read a missing or null `resultLines` as an empty list
-  (not shared) until T013b; user decision, 23 Dec 2026: it is a failed read, for 004's read step
+  (not shared) until T013b; dev team decision, 23 Dec 2026: it is a failed read, for 004's read step
   and for reconcile alike, and an empty array stays "not shared". Merge gate: confirm on STE-42
   that hearing answers an unshared day with `"resultLines": []` (the local stub's answer; the
   draft spike captured shared days only).
