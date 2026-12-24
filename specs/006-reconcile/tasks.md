@@ -690,6 +690,14 @@ assertion.
   The JaCoCo report regenerated on the same commit (`./gradlew jacocoTestReport -Dtest.noFailFast=true`,
   which reran the suite: 2905 tests, 0 failed): line 99.25 % (5920 of 5965), branch 95.91 % (2601 of
   2712). No flaky retry was needed.
+- [x] T095 Full build of User Story 2 (T029 to T032). On `877dd5b`, `./gradlew build -Dtest.noFailFast=true`
+  exit 0 (BUILD SUCCESSFUL in 7m 35s): 2876 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test)
+  clean; the coverage check passed. The count is below T094's 2905 because PR #45, merged in at `37cbd42`,
+  removed 004's access re-check and its suites (`PermissionSweepIT`, `AccessRecheckTest` and cases in
+  others); User Story 2 adds 34. The JaCoCo report regenerated on the same commit (`./gradlew
+  jacocoTestReport -Dtest.noFailFast=true`, which reran the suite: 2876 tests, 0 failed): line 99.30 %
+  (5851 of 5892), branch 95.81 % (2559 of 2671). No flaky retry was needed. 005's `BulkJourneyIT` is
+  unchanged (T054 switches its dispatch).
 
 ## Dependencies and execution order
 
