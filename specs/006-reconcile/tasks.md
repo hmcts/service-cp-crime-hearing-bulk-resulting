@@ -329,14 +329,36 @@ assertion.
   0 failed. Mutation: `ReconcileRunner.run` passing `lease.lockedAt()` as the end (not committed,
   reverted with `git checkout`): 18 tests, 3 failed, the three new cases, each `AssertionFailedError`
   "[run id, start and end] … to contain exactly".
-- [ ] T069 Red: `{test}/reconcile/ReconcileRunnerTest.java`: (a) a reader that never returns: the run
+- [x] T069 Red: `{test}/reconcile/ReconcileRunnerTest.java`: (a) a reader that never returns: the run
   ends CUT_OFF once the cutoff passes, waiting on no read past it (`Future.get` with the time left), the
   abandoned reads counted as carried forward, `runFinished` once; (b) reads that come back only after the
   cutoff: the run ends CUT_OFF, not COMPLETED; (c) a read admitted before the cutoff whose worker starts
   after it never calls the reader (admission re-checked inside the worker, just before the call).
-- [ ] T070 Green: `ReconcileRunner`: `await` takes the time left to the cutoff, stops the loop once the
+  As built: (a) `a_reader_that_never_returns_should_end_the_run_cut_off_at_the_cutoff` (300 ms left,
+  connect and read timeouts of 1 ms each so both reads are admitted, the run under 5 s, both reads
+  carried forward, no decision, no further checks); (b) the existing case
+  `a_read_returning_after_the_cutoff_should_never_be_acted_on` now expects CUT_OFF in place of COMPLETED
+  (its counts unchanged), and `reads_coming_back_after_the_cutoff_should_end_the_run_cut_off` (the
+  second of three reads returns after the cutoff: only the first decided, the third never read, two
+  carried forward); (c) `a_read_whose_worker_starts_after_the_cutoff_should_never_call_the_reader` (the
+  run's thread sees time left, a worker sees the cutoff passed). Red (`./gradlew test --tests
+  '*ReconcileRunnerTest' -Dtest.noFailFast=true`): 21 tests, 4 failed, every one an assertion failure:
+  "[the run's outcome] expected: CUT_OFF but was: COMPLETED" ((a), after waiting out the read, and (b)),
+  Mockito's "Argument(s) are different! Wanted: observer.runFinished(<any>, CUT_OFF, …)" (the existing
+  case) and "[rows read by a worker starting after the cutoff] Expecting empty but was: [… two hearing
+  ids]" ((c)) (`9192f7c`).
+- [x] T070 Green: `ReconcileRunner`: `await` takes the time left to the cutoff, stops the loop once the
   cutoff passes, counts abandoned reads as carried forward and ends CUT_OFF; the worker re-checks
   admission before calling the reader.
+  As built: `await` waits `Future.get` for the time left to the cutoff on the monotonic clock; none
+  left, or the wait timing out, throws `RunCutOffException` (`NO_TIME_LEFT`, a new constructor keeping
+  the cause), and a read returned at or after the cutoff does the same instead of being counted and
+  passed over, so the run ends CUT_OFF and pass 3's `finally` carries the open reads and the rows not
+  read forward; the worker re-checks admission (`timeForRead`) just before the call and, with no time
+  left, makes no read, its row carried forward and the run going on. Javadoc of the runner,
+  `RunCutOffException` and `RunOutcome.CUT_OFF` say so. Green (`./gradlew test --tests
+  '*ReconcileRunnerTest' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 21
+  tests, 0 failed; Checkstyle and PMD (main and test) clean.
 - [ ] T071 Red: `{test}/integration/RunFenceIT.java`: a real idle-in-transaction kill (the session's
   `idle_in_transaction_session_timeout` passes inside a fenced change, then a statement runs) is reported
   `CutOff`, not `Failed` (the server's 25P03, which Spring's failed rollback on the dead connection hides

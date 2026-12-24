@@ -6,12 +6,15 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.LongSupplier;
 
 /**
@@ -30,8 +33,12 @@ import java.util.function.LongSupplier;
  * <p>Reads run on a bounded executor of {@code readsInFlight} threads, at most that many at once; the
  * decisions and the changes are made on the run's thread in the store's order, with no read open
  * during a change of the run's own. A read starts only while its connect and read timeouts fit before
- * the cutoff on the monotonic clock ({@link RunLease#cutoffNanos()}); a read that returns after the
- * cutoff is never acted on. Each row is read at most once in a run. Work not reached is left
+ * the cutoff on the monotonic clock ({@link RunLease#cutoffNanos()}), checked when it is admitted and
+ * again on its worker just before the call; a read whose worker finds no time left is not made and its
+ * row is carried forward. The run waits on a read only for the time left to the cutoff: once the
+ * cutoff passes, with a read still open or one returned after it, the run stops as
+ * {@link RunOutcome#CUT_OFF}, nothing returned after the cutoff is acted on, and the open reads are
+ * abandoned and carried forward. Each row is read at most once in a run. Work not reached is left
  * unchanged and counted as carried forward, however the run stops. A change cut off by its fence stops
  * the run as {@link RunOutcome#CUT_OFF}, a failed one as {@link RunOutcome#FAILED}; any other failure,
  * a read's included, also ends the run as failed and is thrown on. {@link ReconcileObserver#runFinished} is called exactly once.</p>
@@ -44,6 +51,8 @@ import java.util.function.LongSupplier;
  * {@link RowDecision.Unchanged} is carried forward until its story's change lands.</p>
  */
 public class ReconcileRunner {
+
+    private static final String NO_TIME_LEFT = "NO_TIME_LEFT";
 
     private final ReconcileStore store;
     private final HearingRecordReader reader;
@@ -137,14 +146,19 @@ public class ReconcileRunner {
         try {
             while (next < rows.size() || !window.isEmpty()) {
                 if (next < rows.size() && window.size() < settings.readsInFlight() && timeForRead(lease)) {
-                    window.add(read(reads, rows.get(next)));
+                    window.add(read(reads, lease, rows.get(next)));
                     next++;
                 } else if (window.isEmpty()) {
                     tally.carriedForward += rows.size() - next;
                     next = rows.size();
                 } else {
                     final Pending head = window.peek();
-                    act(lease, tally, head.row(), await(head.outcome()));
+                    final Optional<ReadOutcome> outcome = await(lease, head.outcome());
+                    if (outcome.isPresent()) {
+                        act(lease, tally, head.row(), outcome.get());
+                    } else {
+                        tally.carriedForward++;
+                    }
                     window.poll();
                 }
             }
@@ -154,8 +168,10 @@ public class ReconcileRunner {
         }
     }
 
-    private Pending read(final ExecutorService reads, final UnconfirmedRow row) {
-        return new Pending(row, reads.submit(() -> reader.readShare(row)));
+    /** Submits the row's read; its worker checks admission again just before the call and, with no time left, makes none. */
+    private Pending read(final ExecutorService reads, final RunLease lease, final UnconfirmedRow row) {
+        return new Pending(row, reads.submit(
+                () -> timeForRead(lease) ? Optional.of(reader.readShare(row)) : Optional.<ReadOutcome>empty()));
     }
 
     private void act(final RunLease lease, final Tally tally, final UnconfirmedRow row, final ReadOutcome outcome) {
@@ -165,8 +181,9 @@ public class ReconcileRunner {
             tally.readsRefused++;
         }
         if (nanoTime.getAsLong() - lease.cutoffNanos() >= 0) {
-            tally.carriedForward++;
-        } else if (!(decider.decide(row, outcome) instanceof RowDecision.Unchanged)) {
+            throw new RunCutOffException(NO_TIME_LEFT);
+        }
+        if (!(decider.decide(row, outcome) instanceof RowDecision.Unchanged)) {
             tally.carriedForward++;
         }
     }
@@ -188,9 +205,19 @@ public class ReconcileRunner {
                 >= settings.connectTimeout().plus(settings.readTimeout()).toNanos();
     }
 
-    private static ReadOutcome await(final Future<ReadOutcome> outcome) {
+    /**
+     * Waits for a read no longer than the time left to the cutoff: empty when its worker made no read;
+     * the run cut off when the cutoff passes first.
+     */
+    private Optional<ReadOutcome> await(final RunLease lease, final Future<Optional<ReadOutcome>> outcome) {
+        final long left = lease.cutoffNanos() - nanoTime.getAsLong();
+        if (left <= 0) {
+            throw new RunCutOffException(NO_TIME_LEFT);
+        }
         try {
-            return outcome.get();
+            return outcome.get(left, TimeUnit.NANOSECONDS);
+        } catch (final TimeoutException timedOut) {
+            throw new RunCutOffException(NO_TIME_LEFT, timedOut);
         } catch (final InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("The reconcile run was interrupted", interrupted);
@@ -200,8 +227,8 @@ public class ReconcileRunner {
         }
     }
 
-    /** A read under way. */
-    private record Pending(UnconfirmedRow row, Future<ReadOutcome> outcome) {
+    /** A read under way: empty once done when its worker found no time left and made no read. */
+    private record Pending(UnconfirmedRow row, Future<Optional<ReadOutcome>> outcome) {
     }
 
     /** A row's identity within a run. */

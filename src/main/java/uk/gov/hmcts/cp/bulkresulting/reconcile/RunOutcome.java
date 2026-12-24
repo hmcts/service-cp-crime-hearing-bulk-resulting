@@ -4,7 +4,10 @@ package uk.gov.hmcts.cp.bulkresulting.reconcile;
 public enum RunOutcome {
     /** Every pass ran to its end, or ran out of work. */
     COMPLETED,
-    /** A change was refused by the fence (lease lost, the cutoff reached); the rest carried forward. */
+    /**
+     * A change was refused by the fence (lease lost, the cutoff reached), or the cutoff passed with a read
+     * open or returned after it; the rest carried forward.
+     */
     CUT_OFF,
     /** A database failure other than a lost lock stopped the run. */
     FAILED
