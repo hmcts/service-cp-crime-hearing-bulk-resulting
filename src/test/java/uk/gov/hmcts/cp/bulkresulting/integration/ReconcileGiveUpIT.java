@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -50,14 +51,20 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpPipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.CorrectionEvent;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ExpiryEvent;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpCheck;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpCheckRow;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpEvent;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileDecider;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileFailureCode;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileObserver;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileRunner;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileSettings;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileStatus;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RowDecision;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunCounts;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunOutcome;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.JdbcRunLock;
 import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
@@ -186,7 +193,7 @@ class ReconcileGiveUpIT {
     }
 
     /** A lease and a runner over the suite's schema with the given settings. */
-    private record Rig(JdbcRunLock lock, ReconcileRunner runner) {
+    private record Rig(JdbcRunLock lock, ReconcileRunner runner, JdbcReconcileStore store) {
     }
 
     @BeforeAll
@@ -233,7 +240,7 @@ class ReconcileGiveUpIT {
         final JdbcRunLock lock = new JdbcRunLock(client, settings.lockAtMostFor(), settings.lockAtLeastFor(),
                 settings.runMargin(), "give-up-it", CLOCK);
         return new Rig(lock, new ReconcileRunner(store, new AdvancingReader(Loopback.baseUrl(WIREMOCK)),
-                new ReconcileDecider(), new Recording(), settings, CLOCK));
+                new ReconcileDecider(), new Recording(), settings, CLOCK), store);
     }
 
     private static Rig rig() {
@@ -798,6 +805,66 @@ class ReconcileGiveUpIT {
         assertThat(lines(events, EXPIRED_LINE).stream().map(event -> event.getMDCPropertyMap().get("hearingId"))
                 .toList()).as("a WARN line for each unreached give-up")
                 .containsAll(unreached.stream().map(UUID::toString).toList());
+    }
+
+    @Test
+    @DisplayName("The give-up's compare-and-set re-checks D on the database clock and the park it was decided for")
+    void the_give_up_write_should_recheck_the_deadline_and_the_park() {
+        batch(BULK);
+        final UUID early = unconfirmed(BULK, null, "SHARE_SENT", "interval '5 minutes'", "interval '5 minutes'");
+        final UUID parked = overdue(BULK, ALL_TARGETS_SHARED_PENDING);
+        final UUID unparked = overdue(BULK, null);
+        final Rig rig = rig();
+        final Map<UUID, UnconfirmedRow> read = new HashMap<>();
+        rig.store().unconfirmed().forEach(row -> read.put(row.hearingId(), row));
+        final RowDecision.GiveUp notShared = new RowDecision.GiveUp(ReconcileStatus.NOT_SHARED,
+                ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, GiveUpCheck.VERIFIED);
+        final RowDecision.GiveUp unattributed = new RowDecision.GiveUp(ReconcileStatus.SHARED_ELSEWHERE,
+                ReconcileFailureCode.UNATTRIBUTED, null);
+        final RunLease lease = rig.lock().acquire().orElseThrow();
+        try {
+            assertThat(rig.store().giveUp(lease, read.get(early), notShared, new Recording()))
+                    .as("before D: lost").isFalse();
+            assertThat(rig.store().giveUp(lease, read.get(parked), notShared, new Recording()))
+                    .as("NOT_SHARED for an ALL_TARGETS_SHARED_PENDING park: lost").isFalse();
+            assertThat(rig.store().giveUp(lease, read.get(unparked), unattributed, new Recording()))
+                    .as("UNATTRIBUTED for a row not parked: lost").isFalse();
+        } finally {
+            rig.lock().release(lease);
+        }
+
+        assertUnchanged(early, null);
+        assertUnchanged(parked, ALL_TARGETS_SHARED_PENDING);
+        assertUnchanged(unparked, null);
+        assertThat(GIVEN_UP).as("no hook call for a lost give-up").isEmpty();
+    }
+
+    @Test
+    @DisplayName("A check, correction or expiry loses to a late success that made the give-up SUCCESS first")
+    void a_check_correction_or_expiry_should_lose_to_a_late_success() {
+        batch(BULK);
+        final UUID hearing = givenUp(BULK, null, "interval '25 hours'", "interval '1 hour'");
+        final Rig rig = rig();
+        final GiveUpCheckRow read = rig.store().expiredGiveUps().getFirst();
+        client.sql("UPDATE bulk_resulting_hearing SET status = 'SUCCESS' WHERE hearing_id = :h")
+                .param("h", hearing).update();
+        final RunLease lease = rig.lock().acquire().orElseThrow();
+        try {
+            assertThat(rig.store().recordCheck(lease, read, new RowDecision.CheckOutcome(GiveUpCheck.VERIFIED, null,
+                    null), new Recording())).as("check").isFalse();
+            assertThat(rig.store().correct(lease, read, new RowDecision.CheckOutcome(GiveUpCheck.CORRECTED, SUBMITTER,
+                    DAY_START), new Recording())).as("correction").isFalse();
+            assertThat(rig.store().expire(lease, read, new Recording())).as("expiry").isFalse();
+        } finally {
+            rig.lock().release(lease);
+        }
+
+        final Map<String, Object> row = row(hearing);
+        assertThat(row.get(STATUS)).as("the late success kept").isEqualTo("SUCCESS");
+        assertThat(row.get(GIVE_UP_CHECK)).isEqualTo(UNVERIFIED);
+        assertThat(row.get(ROW_VERSION)).isEqualTo(5);
+        assertThat(CORRECTED).isEmpty();
+        assertThat(EXPIRED).isEmpty();
     }
 
     /** The saturated rig, and the give-ups it starts with. */
