@@ -166,7 +166,7 @@ bulkresulting:
     lock-timeout: ${BULK_EVENTS_LOCK_TIMEOUT:2s}
     idle-in-transaction-timeout: ${BULK_EVENTS_IDLE_IN_TRANSACTION_TIMEOUT:10s}
   reconcile:
-    # 006: starting values, user decision, 23 Dec 2026, to be confirmed by performance testing. The
+    # 006: starting values, dev team decision, 23 Dec 2026, to be confirmed by performance testing. The
     # settle delay is pipeline.event-wait. Start-up refuses an inconsistent combination, naming it.
     interval: ${BULK_RECONCILE_INTERVAL:5m}
     give-up-budget: ${BULK_RECONCILE_GIVE_UP_BUDGET:30m}

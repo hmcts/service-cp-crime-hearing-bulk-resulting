@@ -120,7 +120,7 @@ public class HearingReadClient implements HearingQueries {
 
     /**
      * The share answer's lines. A missing or null {@code resultLines} is unreadable, never "not shared";
-     * an empty array is no lines (user decision, 23 Dec 2026; 006 tasks.md T013b).
+     * an empty array is no lines (dev team decision, 23 Dec 2026; 006 tasks.md T013b).
      */
     private static List<ShareLine> shareLines(final JsonNode body) {
         if (!body.isObject() || !body.hasNonNull("resultLines")) {
