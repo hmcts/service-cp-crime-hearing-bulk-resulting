@@ -188,6 +188,14 @@ class ReconcileRunnerTest {
         }
     }
 
+    private static void awaitQuietly(final CountDownLatch latch, final Duration patience) {
+        try {
+            latch.await(patience.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (final InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /** A read that never answers until the run's executor interrupts it. */
     private static ReadOutcome unanswered() {
         try {
@@ -680,6 +688,104 @@ class ReconcileRunnerTest {
         assertThat(counting.read).as("rows read").containsExactly(rows.get(0).hearingId());
         verify(decider, never()).decide(any(), any());
         assertThat(finished(RunOutcome.CUT_OFF)).as("every row carried forward").isEqualTo(counts(3, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("Stopped while a read is still unanswered: the wait wakes, CUT_OFF well before the read timeout")
+    void a_run_stopped_while_a_read_is_unanswered_should_end_cut_off_promptly() throws InterruptedException {
+        when(store.unconfirmed()).thenReturn(rows(2));
+        final CountDownLatch reading = new CountDownLatch(1);
+        // The read answers only when interrupted or after 10 s, never because the run was asked to stop.
+        final CountingReader counting = new CountingReader(row -> {
+            reading.countDown();
+            return unanswered();
+        });
+        final ReconcileRunner runner = runner(counting, 1);
+        final Thread stopper = Thread.ofPlatform().start(() -> {
+            awaitQuietly(reading, Duration.ofSeconds(5));
+            runner.stop();
+        });
+
+        final long started = System.nanoTime();
+        final RunOutcome outcome = runner.run(lease);
+        final Duration took = Duration.ofNanos(System.nanoTime() - started);
+        stopper.join();
+
+        assertThat(took).as("the run ended soon after the stop, not when the read came back")
+                .isLessThan(Duration.ofSeconds(5));
+        assertThat(outcome).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+        verify(decider, never()).decide(any(), any());
+        assertThat(finished(RunOutcome.CUT_OFF)).as("the open read and the unread row carried forward")
+                .isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A runner stopped before its run starts no pass: CUT_OFF, the store never asked")
+    void a_stopped_runner_should_start_no_pass() {
+        final ReconcileRunner runner = runner(reader, 1);
+        runner.stop();
+
+        assertThat(runner.run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        verify(store, never()).takenSlots();
+        verify(store, never()).unconfirmed();
+        assertThat(finished(RunOutcome.CUT_OFF)).isEqualTo(counts(0, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("Stopped during the reserved checks: the UNCONFIRMED rows are never loaded; CUT_OFF")
+    void a_run_stopped_during_the_reserved_checks_should_not_load_the_unconfirmed_rows() {
+        final ReconcileRunner runner = runner(reader, 1);
+        when(store.giveUpChecks(LOCKED_AT, PER_RUN)).thenAnswer(call -> {
+            runner.stop();
+            return List.of(check(1));
+        });
+
+        assertThat(runner.run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        verify(store, never()).unconfirmed();
+        verify(store, never()).giveUpChecks(LOCKED_AT, MAX_PER_RUN);
+        assertThat(finished(RunOutcome.CUT_OFF)).as("the reserved check carried forward").isEqualTo(counts(1, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("Stopped during the last row's decision: the further checks never start; CUT_OFF")
+    void a_run_stopped_during_its_last_decision_should_not_start_the_further_checks() {
+        final UnconfirmedRow only = row(1);
+        when(store.unconfirmed()).thenReturn(List.of(only));
+        when(reader.readShare(only)).thenReturn(NO_LINES);
+        final ReconcileRunner runner = runner(reader, 1);
+        when(decider.decide(only, NO_LINES)).thenAnswer(call -> {
+            runner.stop();
+            return new RowDecision.Unchanged();
+        });
+
+        assertThat(runner.run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        verify(store, never()).giveUpChecks(LOCKED_AT, MAX_PER_RUN);
+        assertThat(finished(RunOutcome.CUT_OFF)).isEqualTo(counts(0, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("Stopped after a read is admitted and before its worker calls the reader: no read is made")
+    void a_read_worker_should_not_call_the_reader_once_the_run_is_stopped() {
+        when(store.unconfirmed()).thenReturn(rows(1));
+        final CountingReader counting = new CountingReader(row -> NO_LINES);
+        final Thread runThread = Thread.currentThread();
+        final AtomicReference<ReconcileRunner> runner = new AtomicReference<>();
+        // The worker's own admission check is where the stop arrives: the run's thread never sees it first.
+        runner.set(new ReconcileRunner(store, counting, decider, observer, settings(1), () -> {
+            if (!runThread.equals(Thread.currentThread())) {
+                runner.get().stop();
+            }
+            return clock.get();
+        }));
+
+        assertThat(runner.get().run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+        assertThat(counting.read).as("rows read after the stop").isEmpty();
+        verify(decider, never()).decide(any(), any());
+        assertThat(finished(RunOutcome.CUT_OFF)).as("the row carried forward").isEqualTo(counts(1, 0, 0, 0));
     }
 
     @Test

@@ -686,6 +686,21 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   from `stop()` itself) ends the run promptly CUT_OFF (reason STOPPED), well before the read timeout or the
   cutoff; the lease is released before the scheduler's pool closes. `stopping` is checked at the start of
   each pass and in the read worker before it calls the reader.
+  As built: `ReconcileRunnerTest` gains five cases: stopped from another thread while the first of two reads
+  is unanswered (the read answers only when interrupted or after 10 s): CUT_OFF in under 5 s, no decision,
+  the open read and the unread row carried forward; a runner stopped before its run starts no pass (the store
+  never asked); stopped during pass 2's query, pass 3's rows are never loaded and pass 4 never starts;
+  stopped during the last row's decision, pass 4 never starts; stopped inside the worker's own admission
+  check, the reader is never called. `ReconcileShutdownIT` no longer has a lifecycle bean that answers the
+  read: the read waits until `runFinished` is called (or its worker is interrupted), and the close must
+  return in under 5 s, the lease released while the pool is open. Red (`./gradlew test --tests
+  '*ReconcileRunnerTest' --tests '*ReconcileShutdownIT' -Dtest.noFailFast=true`): 33 tests, 6 failed, every
+  one an assertion failure: "[the run ended soon after the stop, not when the read came back] Expecting
+  actual: 10.008S to be less than: 5S"; "[the close, well before the read timeout and the cutoff] Expecting
+  actual: 10.04S to be less than: 5S" (the run interrupted at the phase timeout and thrown as "The
+  reconcile run was interrupted"); three "[the run's outcome] expected: CUT_OFF but was: COMPLETED" (stopped
+  before the run, during pass 2, during the last decision); "[rows read after the stop] Expecting empty but
+  was: [a0000000-…-000000000001]".
 - [ ] T092b Green: `stop()` wakes a run waiting on a read (cancel its open futures, or `reads.shutdownNow()`,
   or wait in short slices checking `stopping`); `ReconcileConfiguration`'s Javadoc and plan.md 134 to 137
   ("the scheduler's stop waits for that run…") hold.
