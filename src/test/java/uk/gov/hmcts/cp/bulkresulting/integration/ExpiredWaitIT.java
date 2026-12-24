@@ -533,26 +533,45 @@ class ExpiredWaitIT {
     class CompareAndSet {
 
         private PipelineRow claimed() {
+            return claimed(DEADLINE);
+        }
+
+        private PipelineRow claimed(final Duration deadline) {
             seed("DRAFT_SENT", "command_correlation_id = '" + PipelineRows.saveId(hearing) + "'");
-            final List<PipelineRow> claimed = rows(DEADLINE).claim("expired-wait-it", 1, Set.of(BULK));
+            final List<PipelineRow> claimed = rows(deadline).claim("expired-wait-it", 1, Set.of(BULK));
             assertThat(claimed).hasSize(1);
             return claimed.getFirst();
         }
 
-        @Test
-        void a_stale_version_or_another_claim_should_be_lost_with_nothing_written() {
-            final PipelineRow row = claimed();
+        /** The move, called directly, its answer asserted lost with nothing written and the slot held. */
+        private void assertLost(final HearingRowRef ref, final int rowVersion, final UUID claimToken) {
             final Map<String, Object> before = moved();
 
-            assertThat(store().moveToUnconfirmed(row.ref(), row.rowVersion() - 1, row.claimToken())).as("stale")
-                    .isFalse();
-            assertThat(store().moveToUnconfirmed(row.ref(), row.rowVersion(), UUID.randomUUID())).as("another claim")
-                    .isFalse();
-            assertThat(store().moveToUnconfirmed(new HearingRowRef(BULK, UUID.randomUUID()), row.rowVersion(),
-                    row.claimToken())).as("no such row").isFalse();
+            assertThat(store().moveToUnconfirmed(ref, rowVersion, claimToken)).as("lost").isFalse();
 
             assertThat(moved()).as("nothing written").isEqualTo(before);
-            assertThat(holdsSlot()).isTrue();
+            assertThat(holdsSlot()).as("slot held").isTrue();
+        }
+
+        @Test
+        void a_stale_version_should_be_lost_with_nothing_written() {
+            final PipelineRow row = claimed();
+
+            assertLost(row.ref(), row.rowVersion() - 1, row.claimToken());
+        }
+
+        @Test
+        void another_claim_should_be_lost_with_nothing_written() {
+            final PipelineRow row = claimed();
+
+            assertLost(row.ref(), row.rowVersion(), UUID.randomUUID());
+        }
+
+        @Test
+        void no_such_row_should_be_lost_with_nothing_written() {
+            final PipelineRow row = claimed();
+
+            assertLost(new HearingRowRef(BULK, UUID.randomUUID()), row.rowVersion(), row.claimToken());
         }
 
         @Test
