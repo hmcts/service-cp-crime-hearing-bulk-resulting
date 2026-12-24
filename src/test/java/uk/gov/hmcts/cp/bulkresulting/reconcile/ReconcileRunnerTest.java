@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -33,6 +34,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -64,6 +66,7 @@ class ReconcileRunnerTest {
     private static final int MAX_PER_RUN = 50;
     private static final ReadOutcome NO_LINES = new ReadOutcome.ShareLines(List.of());
     private static final UUID RUN_ID = UUID.fromString("0f0f0f0f-0000-4000-8000-000000000001");
+    private static final RowDecision.CheckOutcome CHECKED_ONLY = new RowDecision.CheckOutcome(null, null, null);
 
     @Mock
     private ReconcileStore store;
@@ -80,6 +83,7 @@ class ReconcileRunnerTest {
     @BeforeEach
     void decideNothing() {
         lenient().when(decider.decide(any(), any())).thenReturn(new RowDecision.Unchanged());
+        lenient().when(decider.check(any(), any())).thenReturn(CHECKED_ONLY);
     }
 
     private static ReconcileSettings settings(final int readsInFlight) {
@@ -219,7 +223,8 @@ class ReconcileRunnerTest {
         when(store.giveUpChecks(LOCKED_AT, PER_RUN)).thenReturn(List.of(check(1)));
         when(store.unconfirmed()).thenReturn(List.of(only));
         when(store.giveUpChecks(LOCKED_AT, MAX_PER_RUN)).thenReturn(List.of(check(1), check(2)));
-        when(reader.readShare(only)).thenReturn(NO_LINES);
+        when(reader.readShare(any())).thenReturn(NO_LINES);
+        when(store.recordCheck(any(), any(), any())).thenReturn(true);
 
         final RunOutcome outcome = runner(reader, 3).run(lease);
 
@@ -228,13 +233,18 @@ class ReconcileRunnerTest {
         order.verify(store).takenSlots();
         order.verify(store).freeOrphan(lease, orphan);
         order.verify(store).giveUpChecks(LOCKED_AT, PER_RUN);
+        order.verify(reader).readShare(check(1));
+        order.verify(decider).check(check(1), NO_LINES);
         order.verify(store).unconfirmed();
         order.verify(reader).readShare(only);
         order.verify(decider).decide(only, NO_LINES);
         order.verify(store).giveUpChecks(LOCKED_AT, MAX_PER_RUN);
+        order.verify(reader).readShare(check(2));
+        order.verify(decider).check(check(2), NO_LINES);
         verify(store, never()).freeOrphan(lease, live);
-        assertThat(finished(RunOutcome.COMPLETED)).as("one slot freed; the two checks carried forward")
-                .isEqualTo(counts(2, 1, 0, 0));
+        verify(reader, times(1)).readShare(check(1));
+        assertThat(finished(RunOutcome.COMPLETED)).as("one slot freed; each check read once, none carried forward")
+                .isEqualTo(new RunCounts(Map.of(), 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, 0));
     }
 
     @Test
@@ -786,5 +796,232 @@ class ReconcileRunnerTest {
         verify(reader, never()).readShare(any());
         assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(0, 0, 0, 0));
         verify(store, times(2)).giveUpChecks(eq(LOCKED_AT), anyInt());
+    }
+
+    // ---------------------------------------------------------------- give-ups and their checks (FR-019, FR-021a)
+
+    /**
+     * Pass 3's give-up, and passes 2 and 4: the reserved checks sized from the backlog, the expiry of the
+     * give-ups past their verification period before any read, and the further checks with time left (FR-019,
+     * FR-021a; US3 scenario 11; plan.md, One run and Reserved checks).
+     */
+    @Nested
+    @DisplayName("ReservedChecks (FR-019, FR-021a)")
+    class ReservedChecks {
+
+        /** R = 24 h / (5 min + 255 s) = 155 runs, as at the starting values. */
+        private ReconcileSettings defaults() {
+            return withPeriod(Duration.ofHours(24));
+        }
+
+        private ReconcileSettings withPeriod(final Duration verificationPeriod) {
+            return new ReconcileSettings(Duration.ofMinutes(5), Duration.ofMinutes(30), Duration.ofSeconds(255),
+                    Duration.ofSeconds(30), MARGIN, Duration.ofSeconds(2), Duration.ofSeconds(10), 3, PER_RUN,
+                    MAX_PER_RUN, verificationPeriod, Duration.ofSeconds(60));
+        }
+
+        /** The limit pass 2 asks the store for, with N unverified give-ups counted at the run's start. */
+        private int reservedFor(final ReconcileSettings settings, final int unverified) {
+            clearInvocations(store);
+            when(store.unverifiedCount()).thenReturn(unverified);
+            new ReconcileRunner(store, reader, decider, observer, settings, clock::get).run(lease);
+            final ArgumentCaptor<Integer> limit = ArgumentCaptor.forClass(Integer.class);
+            verify(store, times(2)).giveUpChecks(eq(LOCKED_AT), limit.capture());
+            return limit.getAllValues().getFirst();
+        }
+
+        private GiveUpCheckRow expiredCheck(final int number) {
+            return new GiveUpCheckRow(BULK, null, UUID.fromString("e1000000-0000-4000-8000-%012d".formatted(number)), 5,
+                    Step.SHARE_SENT, 1, Set.of(), null, null, LOCKED_AT, LOCKED_AT, SUBMITTER,
+                    LocalDate.parse("2026-12-01"), 1, true);
+        }
+
+        @Test
+        @DisplayName("Reserved = min(max, max(perRun, ceil(N / R))), R = 155 at the starting values")
+        void reserved_checks_should_be_sized_from_the_backlog() {
+            assertThat(reservedFor(defaults(), 0)).as("N = 0").isEqualTo(PER_RUN);
+            assertThat(reservedFor(defaults(), 1_550)).as("N = 1,550: 10 a run").isEqualTo(PER_RUN);
+            assertThat(reservedFor(defaults(), 1_551)).as("N = 1,551: 11 a run").isEqualTo(11);
+            assertThat(reservedFor(defaults(), 7_750)).as("N = 7,750, the supported backlog: 50 a run").isEqualTo(50);
+            assertThat(reservedFor(defaults(), 7_751)).as("N = 7,751: the maximum").isEqualTo(MAX_PER_RUN);
+            assertThat(reservedFor(defaults(), 100_000)).as("N = 100,000: the maximum").isEqualTo(MAX_PER_RUN);
+        }
+
+        @Test
+        @DisplayName("R is at least 1: a period of one interval and lease gives R = 1, a shorter one too")
+        void r_should_be_at_least_one() {
+            final Duration oneRun = Duration.ofMinutes(5).plusSeconds(255);
+
+            assertThat(reservedFor(withPeriod(oneRun), 37)).as("R = 1").isEqualTo(37);
+            assertThat(reservedFor(withPeriod(oneRun.minusSeconds(1)), 23)).as("R = 0 read as 1").isEqualTo(23);
+            assertThat(reservedFor(withPeriod(oneRun.multipliedBy(2)), 37)).as("R = 2").isEqualTo(19);
+        }
+
+        @Test
+        @DisplayName("Each check is read in the store's order (least recently checked first), decided and written")
+        void reserved_checks_should_be_read_decided_and_written_in_the_stores_order() {
+            final List<GiveUpCheckRow> checks = List.of(check(1), check(2), check(3));
+            when(store.giveUpChecks(LOCKED_AT, PER_RUN)).thenReturn(checks);
+            when(reader.readShare(any())).thenReturn(NO_LINES);
+            final RowDecision.CheckOutcome corrected = new RowDecision.CheckOutcome(GiveUpCheck.CORRECTED, SUBMITTER,
+                    LOCKED_AT);
+            final RowDecision.CheckOutcome verified = new RowDecision.CheckOutcome(GiveUpCheck.VERIFIED, null, null);
+            when(decider.check(checks.get(0), NO_LINES)).thenReturn(corrected);
+            when(decider.check(checks.get(1), NO_LINES)).thenReturn(verified);
+            when(store.correct(lease, checks.get(0), corrected)).thenReturn(true);
+            when(store.recordCheck(any(), any(), any())).thenReturn(true);
+
+            assertThat(runner(reader, 2).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+            final InOrder order = inOrder(store);
+            order.verify(store).correct(lease, checks.get(0), corrected);
+            order.verify(store).recordCheck(lease, checks.get(1), verified);
+            order.verify(store).recordCheck(lease, checks.get(2), CHECKED_ONLY);
+            assertThat(finished(RunOutcome.COMPLETED)).as("three checks made: one verified, one corrected")
+                    .isEqualTo(new RunCounts(Map.of(), 0, 0, 0, 0, 3, 1, 1, 0, 0, 0, 0, 0));
+        }
+
+        @Test
+        @DisplayName("Pass 2 first expires the give-ups past their verification period, with no read, before any read")
+        void give_ups_past_their_period_should_be_expired_before_any_read() {
+            final GiveUpCheckRow expired = expiredCheck(1);
+            final GiveUpCheckRow expiredSince = expiredCheck(2);
+            final UnconfirmedRow only = row(1);
+            when(store.expiredGiveUps()).thenReturn(List.of(expired));
+            when(store.giveUpChecks(LOCKED_AT, PER_RUN)).thenReturn(List.of(expiredSince, check(1)));
+            when(store.unconfirmed()).thenReturn(List.of(only));
+            when(store.expire(any(), any())).thenReturn(true);
+            when(store.recordCheck(any(), any(), any())).thenReturn(true);
+            when(reader.readShare(any())).thenReturn(NO_LINES);
+
+            assertThat(runner(reader, 2).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+            final InOrder order = inOrder(store, reader);
+            order.verify(store).expire(lease, expired);
+            order.verify(reader).readShare(check(1));
+            order.verify(reader).readShare(only);
+            verify(store).expire(lease, expiredSince);
+            verify(reader, never()).readShare(expired);
+            verify(reader, never()).readShare(expiredSince);
+            verify(decider, never()).check(eq(expired), any());
+            assertThat(finished(RunOutcome.COMPLETED)).as("two expired, one check made")
+                    .isEqualTo(new RunCounts(Map.of(), 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 0));
+        }
+
+        @Test
+        @DisplayName("Pass 4 checks more with time left; a row checked in pass 2 or given up in pass 3 is not read again")
+        void further_checks_should_read_only_rows_not_met_in_the_run() {
+            final UnconfirmedRow overdue = row(1);
+            final GiveUpCheckRow givenUpNow = new GiveUpCheckRow(BULK, null, overdue.hearingId(), 4, Step.SHARE_SENT, 1,
+                    Set.of(), null, null, LOCKED_AT, LOCKED_AT, SUBMITTER, LocalDate.parse("2026-12-01"), 1, false);
+            final RowDecision.GiveUp giveUp = new RowDecision.GiveUp(ReconcileStatus.NOT_SHARED,
+                    ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, GiveUpCheck.UNVERIFIED);
+            when(store.giveUpChecks(LOCKED_AT, PER_RUN)).thenReturn(List.of(check(1)));
+            when(store.unconfirmed()).thenReturn(List.of(overdue));
+            when(store.giveUpChecks(LOCKED_AT, MAX_PER_RUN)).thenReturn(List.of(check(1), givenUpNow, check(2),
+                    check(3)));
+            when(reader.readShare(any())).thenReturn(NO_LINES);
+            when(decider.decide(overdue, NO_LINES)).thenReturn(giveUp);
+            when(store.giveUp(lease, overdue, giveUp)).thenReturn(true);
+            when(store.recordCheck(any(), any(), any())).thenReturn(true);
+
+            assertThat(runner(reader, 2).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+            verify(reader, times(1)).readShare(check(1));
+            verify(reader, never()).readShare(givenUpNow);
+            verify(reader).readShare(check(2));
+            verify(reader).readShare(check(3));
+            assertThat(finished(RunOutcome.COMPLETED)).as("one given up unverified, three checks made")
+                    .isEqualTo(new RunCounts(Map.of(), 0, 0, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0));
+        }
+
+        @Test
+        @DisplayName("Pass 4 makes no check without time for a read: its rows are carried forward")
+        void further_checks_should_wait_for_time_left() {
+            final List<UnconfirmedRow> rows = rows(1);
+            when(store.unconfirmed()).thenReturn(rows);
+            when(reader.readShare(rows.getFirst())).thenAnswer(call -> {
+                clock.set(lease.cutoffNanos() - Duration.ofSeconds(11).toNanos());
+                return NO_LINES;
+            });
+
+            assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+            verify(store, never()).giveUpChecks(LOCKED_AT, MAX_PER_RUN);
+            verify(decider, never()).check(any(), any());
+        }
+
+        @Test
+        @DisplayName("Pass 3 writes each give-up and counts it verified or not; an UNATTRIBUTED one counts unverified")
+        void give_ups_should_be_written_and_counted() {
+            final List<UnconfirmedRow> rows = rows(4);
+            when(store.unconfirmed()).thenReturn(rows);
+            when(reader.readShare(any())).thenReturn(NO_LINES);
+            final List<RowDecision.GiveUp> giveUps = List.of(
+                    new RowDecision.GiveUp(ReconcileStatus.NOT_SHARED, ReconcileFailureCode.OUTCOME_NOT_CONFIRMED,
+                            GiveUpCheck.VERIFIED),
+                    new RowDecision.GiveUp(ReconcileStatus.NOT_SHARED, ReconcileFailureCode.OUTCOME_NOT_CONFIRMED,
+                            GiveUpCheck.UNVERIFIED),
+                    new RowDecision.GiveUp(ReconcileStatus.SHARED_ELSEWHERE, ReconcileFailureCode.UNATTRIBUTED, null),
+                    new RowDecision.GiveUp(ReconcileStatus.NOT_SHARED, ReconcileFailureCode.OUTCOME_NOT_CONFIRMED,
+                            GiveUpCheck.VERIFIED));
+            for (int index = 0; index < rows.size(); index++) {
+                when(decider.decide(rows.get(index), NO_LINES)).thenReturn(giveUps.get(index));
+                when(store.giveUp(lease, rows.get(index), giveUps.get(index))).thenReturn(index < 3);
+            }
+
+            assertThat(runner(reader, 2).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+            final InOrder order = inOrder(store);
+            for (int index = 0; index < rows.size(); index++) {
+                order.verify(store).giveUp(lease, rows.get(index), giveUps.get(index));
+            }
+            verify(store, never()).settle(any(), any(), any());
+            assertThat(finished(RunOutcome.COMPLETED)).as("one verified, two unverified, the lost one carried forward")
+                    .isEqualTo(new RunCounts(Map.of(), 0, 0, 1, 2, 0, 0, 0, 0, 1, 0, 0, 0));
+        }
+
+        @Test
+        @DisplayName("A check whose write is lost to a late success is carried forward; a failed read is counted")
+        void a_lost_check_write_should_be_carried_forward() {
+            when(store.giveUpChecks(LOCKED_AT, PER_RUN)).thenReturn(List.of(check(1), check(2)));
+            when(reader.readShare(check(1))).thenReturn(new ReadOutcome.Failed("status=503"));
+            when(reader.readShare(check(2))).thenReturn(NO_LINES);
+            final RowDecision.CheckOutcome verified = new RowDecision.CheckOutcome(GiveUpCheck.VERIFIED, null, null);
+            when(decider.check(check(2), NO_LINES)).thenReturn(verified);
+            when(store.recordCheck(lease, check(1), CHECKED_ONLY)).thenReturn(true);
+            when(store.recordCheck(lease, check(2), verified)).thenReturn(false);
+
+            assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+            verify(decider).check(check(1), new ReadOutcome.Failed("status=503"));
+            assertThat(finished(RunOutcome.COMPLETED)).as("two checks made, the lost one carried forward")
+                    .isEqualTo(new RunCounts(Map.of(), 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 1, 0));
+        }
+
+        @Test
+        @DisplayName("A give-up, check or expiry cut off stops the run as CUT_OFF; one failed, as FAILED")
+        void a_give_up_check_or_expiry_cut_off_or_failed_should_stop_the_run() {
+            when(store.expiredGiveUps()).thenReturn(List.of(expiredCheck(1), expiredCheck(2)));
+            when(store.expire(lease, expiredCheck(1))).thenThrow(new RunCutOffException("LEASE_LOST"));
+
+            assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.CUT_OFF);
+
+            verify(store, never()).expire(lease, expiredCheck(2));
+            verify(store, never()).unconfirmed();
+            assertThat(finished(RunOutcome.CUT_OFF)).as("both expiries carried forward").isEqualTo(counts(2, 0, 0, 0));
+
+            clearInvocations(store, observer);
+            when(store.expiredGiveUps()).thenReturn(List.of());
+            when(store.giveUpChecks(LOCKED_AT, PER_RUN)).thenReturn(List.of(check(1)));
+            when(reader.readShare(any())).thenReturn(NO_LINES);
+            when(store.recordCheck(lease, check(1), CHECKED_ONLY)).thenThrow(new RunFailedException("23514"));
+
+            assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.FAILED);
+
+            verify(store, never()).unconfirmed();
+            assertThat(finished(RunOutcome.FAILED)).as("the check made, its row carried forward")
+                    .isEqualTo(new RunCounts(Map.of(), 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0));
+        }
     }
 }

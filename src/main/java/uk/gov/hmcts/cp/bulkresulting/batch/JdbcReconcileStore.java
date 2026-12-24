@@ -177,6 +177,31 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     }
 
     @Override
+    public List<GiveUpCheckRow> expiredGiveUps() {
+        return List.of();
+    }
+
+    @Override
+    public boolean giveUp(final RunLease lease, final UnconfirmedRow row, final RowDecision.GiveUp decision) {
+        return false;
+    }
+
+    @Override
+    public boolean recordCheck(final RunLease lease, final GiveUpCheckRow row, final RowDecision.CheckOutcome decision) {
+        return false;
+    }
+
+    @Override
+    public boolean correct(final RunLease lease, final GiveUpCheckRow row, final RowDecision.CheckOutcome decision) {
+        return false;
+    }
+
+    @Override
+    public boolean expire(final RunLease lease, final GiveUpCheckRow row) {
+        return false;
+    }
+
+    @Override
     public int unverifiedCount() {
         return jdbcClient.sql("SELECT count(*) FROM bulk_resulting_hearing h WHERE " + NOT_SHARED_UNVERIFIED)
                 .query(Integer.class).single();
