@@ -634,8 +634,8 @@ class ReconcileRunnerTest {
     }
 
     @Test
-    @DisplayName("The run's thread interrupted while it waits for a read: FAILED once, the reads carried forward")
-    void an_interrupted_wait_should_finish_the_run_as_failed_and_keep_the_interrupt() {
+    @DisplayName("The run's thread interrupted while it waits for a read (the task scheduler closing): CUT_OFF once, the interrupt kept")
+    void an_interrupted_wait_should_end_the_run_cut_off_and_keep_the_interrupt() {
         when(store.unconfirmed()).thenAnswer(call -> {
             Thread.currentThread().interrupt();
             return rows(2);
@@ -645,11 +645,10 @@ class ReconcileRunnerTest {
         final Throwable failure = catchThrowable(() -> runner(counting, 3).run(lease));
         final boolean interrupted = Thread.interrupted();
 
-        assertThat(failure).isInstanceOf(IllegalStateException.class).hasMessage("The reconcile run was interrupted")
-                .hasCauseInstanceOf(InterruptedException.class);
+        assertThat(failure).as("nothing thrown: the run was stopped, not failed").isNull();
         assertThat(interrupted).as("the interrupt kept").isTrue();
         verify(decider, never()).decide(any(), any());
-        assertThat(finished(RunOutcome.FAILED)).as("both open reads carried forward").isEqualTo(counts(2, 0, 0, 0));
+        assertThat(finished(RunOutcome.CUT_OFF)).as("both open reads carried forward").isEqualTo(counts(2, 0, 0, 0));
     }
 
     @Test

@@ -718,6 +718,13 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
 - [ ] T092c Red then green: an interrupt while waiting on a read ends the run CUT_OFF with the interrupt flag
   kept, not FAILED (`ReconcileRunner` 258 to 260); `ReconcileRunnerTest` 628 to 645, which pins FAILED, is
   changed to expect CUT_OFF, as this review asks.
+  As built: the case is renamed `an_interrupted_wait_should_end_the_run_cut_off_and_keep_the_interrupt` and
+  expects nothing thrown, the interrupt kept and `runFinished(CUT_OFF)` with both open reads carried forward,
+  in place of the `IllegalStateException` and FAILED; the review of PR #44 asks for this change (the only
+  interrupter is the task scheduler's `shutdownNow()` at close), so it is not a loosening. Red (`./gradlew
+  test --tests '*ReconcileRunnerTest' -Dtest.noFailFast=true`): 32 tests, 1 failed, this case,
+  `AssertionFailedError` "[nothing thrown: the run was stopped, not failed] expected: null but was:
+  java.lang.IllegalStateException: The reconcile run was interrupted".
 - [ ] T092d Red then green: a read that throws after the cutoff, or after `stop()`, is checked against the
   cutoff and `stopping` before the `ExecutionException` branch, and ends CUT_OFF, not FAILED.
 - [ ] T092e Red then green: `act()` checks the cutoff before counting `readsFailed` or `readsRefused`, so a late
