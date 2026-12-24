@@ -745,6 +745,35 @@ assertion.
   jacocoTestReport`): line 99.37 % (6012 of 6050), branch 95.91 % (2650 of 2763); in `JdbcReconcileStore`
   every line of `giveUp`, `recordCheck`, `correct`, `expire`, `giveUpChecks` and `expiredGiveUps` is
   covered. No flaky retry was needed.
+- [x] T098 [US3] Pins on T036's runner and T038's lines, decided in review, 24 Dec 2026 (expected green, as each
+  pins built behaviour; each mutation below reverted). `ReconcileRunnerTest.ReservedChecks`: an expiry whose
+  compare-and-set is lost to a late success is counted carried forward, not expired (two expired give-ups, one
+  expiry made and one lost: expired 1, carried forward 1, no read); and a check the decider answers with
+  anything but a check outcome throws `IllegalStateException` "A give-up check decided no check outcome", the
+  run ends FAILED once with the check made and its row carried forward, and nothing is written.
+  `ReconcileGiveUpIT`: a give-up, check, correction and expiry, each under its own short lease (6 s, margin
+  2 s) over a store whose fence holds the commit until 800 ms past the cutoff after the change's last
+  statement (most of the wait spent in `pg_sleep` so the idle wait stays inside the idle-in-transaction
+  timeout), each throw `RunCutOffException` "Reconcile change cut off: COMMIT_REFUSED" (`BR001`); the
+  UNCONFIRMED row, the give-up and the batch are unchanged and no `hearing given up`, `give-up corrected` or
+  `give-up unverified at period end` line is written. Hook calls are not asserted there: the hooks are told
+  inside the transaction whose commit is refused, and the hook bean defers what it is told until the commit
+  (007). Pins (`./gradlew test --tests '*ReconcileRunnerTest' --tests '*ReconcileGiveUpIT' checkstyleTest
+  pmdTest --continue -Dtest.noFailFast=true`): `ReconcileRunnerTest` 43 tests and `ReconcileGiveUpIT` 16 tests,
+  0 failed; Checkstyle and PMD (test) clean (`e39c907`, `e36980d`). Mutations: in the runner, a lost expiry
+  counted expired fails the lost-expiry case only ("expected: RunCounts[… expired=1, carriedForward=1 …] but
+  was: RunCounts[… expired=2, carriedForward=0 …]"), and the guard returning in place of throwing fails the
+  no-check-outcome case only ("Expecting code to raise a throwable") (`./gradlew test --tests
+  '*ReconcileRunnerTest' -Dtest.noFailFast=true`: 43 tests, 2 failed with both mutations in); in the store
+  (`./gradlew test --tests '*ReconcileGiveUpIT' -Dtest.noFailFast=true`), the `hearing given up`,
+  `give-up corrected` or `give-up unverified at period end` line moved, one at a time, inside its fenced
+  change after its last statement fails the commit-refused case each time ("[no give-up, correction or
+  expiry line]"), and also the case that checks that line's fields, as the moved line carried the batch and
+  hearing fields only. Full build on `e36980d` (`./gradlew build -Dtest.noFailFast=true`): exit 0 (BUILD
+  SUCCESSFUL in 8m 44s), 2934 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test) clean; the
+  coverage check passed. The JaCoCo report (`./gradlew jacocoTestReport`, which ran the suite again on
+  `e36980d`, green): line 99.40 % (6014 of 6050), branch 96.02 % (2653 of 2763); in `ReconcileRunner` the
+  lost-expiry branch and the no-check-outcome guard are covered. No flaky retry was needed.
 
 ## Dependencies and execution order
 
