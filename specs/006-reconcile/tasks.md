@@ -267,7 +267,7 @@ never the process or tool that produced it.
   "Connection refused" warnings from cached contexts whose Postgres container had already stopped; no
   test failed.
 
-- [x] T068 Pin: `{test}/reconcile/ReconcileSettingsRulesTest.java` drives the guard that stops the round
+- [x] T067a Pin: `{test}/reconcile/ReconcileSettingsRulesTest.java` drives the guard that stops the round
   count times the round cost from overflowing on its refusing side (T059(c): a duration near
   `Duration`'s limit that fits as a round but overflows once multiplied), with a boundary pair on either
   side of it, and the misnamed every-read-at-once case is renamed to what it asserts.
@@ -284,24 +284,24 @@ never the process or tool that produced it.
   bound, `AssertionFailedError`; the guard removed, 43 tests, 2 failed, the overflowing round ("no
   unnamed exception", `AssertionError`) and the case at the bound.
 
-- [x] T069 Red: `{test}/reconcile/RunCountsTest.java`: a null settled count is refused with a
+- [x] T067b Red: `{test}/reconcile/RunCountsTest.java`: a null settled count is refused with a
   `NullPointerException`, as `Map.copyOf` refused it before T063 moved `RunCounts` to an unmodifiable
   `TreeMap` (a null status still is). The give-up draft-read case is renamed
   `a_give_up_should_carry_its_draft_read_as_a_shape_pin`, its display name saying T037 asserts the value
   the runner sets (`79f80b4`). Red (`./gradlew test --tests '*RunCountsTest' -Dtest.noFailFast=true`): 7
   tests, 1 failed, `AssertionError` "Expecting code to raise a throwable" (`e605b12`).
-- [x] T070 Green: `RunCounts`'s compact constructor checks every count with `Objects.requireNonNull` before
+- [x] T067c Green: `RunCounts`'s compact constructor checks every count with `Objects.requireNonNull` before
   the copy; its Javadoc says a null map, status or count is refused. Green (`./gradlew test --tests
   '*RunCountsTest' --tests '*Reconcile*Test' checkstyleMain checkstyleTest pmdMain pmdTest
   -Dtest.noFailFast=true`): 74 tests, 0 failed; Checkstyle and PMD (main and test) clean.
 
-- [x] T071 Docs: the hook fields T062 and T063 added are pinned by value where they are set, not only by
+- [x] T067d Docs: the hook fields T062 and T063 added are pinned by value where they are set, not only by
   their shape: T018 asserts `runFinished`'s run id (the `<runId>` of the lease's `locked_by`) and its
   start and end from the runner's clock (start ≤ end), and gains a `java.time.Clock` in its constructor
   seams; T037 asserts `hearingGivenUp`'s `draftRead`, false for a past-`D` overdue row, which gets no
   draft read (decided in review, 24 Dec 2026). Docs only, no red run.
 
-- [x] T072 Full build after T068 to T071: green on `d731195` (`./gradlew build -Dtest.noFailFast=true`):
+- [x] T067e Full build after T067a to T067d: green on `d731195` (`./gradlew build -Dtest.noFailFast=true`):
   exit 0 in 6 min 40 s; 2,730 tests, 0 failed, 0 skipped; Checkstyle, PMD (main and test) and the
   coverage gate passed. JaCoCo report regenerated on the same commit (`./gradlew jacocoTestReport`,
   which ran the suite again: 2,730 tests, 0 failed): line 5,476 of 5,510 (99.38%), branch 2,446 of 2,553
