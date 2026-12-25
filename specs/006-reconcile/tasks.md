@@ -1162,10 +1162,24 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   comes first, before any counting. `./gradlew test --tests '*ReconcileRunnerTest' --tests
   '*ReconcileSettleIT' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`: 64 tests, 0
   failed; Checkstyle and PMD (main and test) clean.
-- [ ] T096b [US2] Tests: the template line count reaches the decider. `ReconcileDeciderTest`: a batch with a
+- [x] T096b [US2] Tests: the template line count reaches the decider. `ReconcileDeciderTest`: a batch with a
   three-line template whose own shared line is index 2 settles SUCCESS; a SUCCESS case where another
   sharer's line comes first; `ReconcileSettleIT`: a two-line template (not `'[{}]'`). Record that passing a
   constant `1`, or `row.attempt()`, to `isThisBatchs` fails the new cases (mutations, reverted).
+  As written: `ReconcileDeciderTest` gains `a_line_for_the_last_template_line_should_be_this_batchs` (a
+  three-line template, this batch's line for O1 at template line index 2, another sharer's for O2: SUCCESS)
+  and `success_should_be_decided_when_another_sharers_line_comes_first` (another sharer's line for O1, on a
+  later day, before this batch's for O2: SUCCESS, this batch's own day); `ReconcileSettleIT` gains
+  `a_line_for_the_second_template_line_should_settle_success` (a batch whose template is `[{}, {}]`, this
+  batch's line for O2 at template line index 1, run end to end: SUCCESS). As written (`./gradlew test
+  --tests '*ReconcileDeciderTest' --tests '*ReconcileSettleIT' checkstyleTest pmdTest
+  -Dtest.noFailFast=true`): 38 tests, 0 failed; Checkstyle and PMD (test) clean. Mutations (not committed,
+  reverted from a copy), same command: a constant `1` passed to `isThisBatchs`: 38 tests, 2 failed, the
+  three-line decider case "expected: Settle[status=SUCCESS, …] but was: Settle[status=SHARED_ELSEWHERE, …]"
+  and the two-line IT case "[status] expected: \"SUCCESS\" but was: \"SHARED_ELSEWHERE\""; `row.attempt()`
+  (1 in every fixture) passed instead: 38 tests, the same 2 failed with the same messages. The case where
+  another sharer's line comes first passes under both (its own line is at index 0); it pins that the
+  decision does not depend on which line is first.
 - [ ] T096c [US2] Tests: the write clauses can fail. `ReconcileSettleIT`: a settled hearing that holds a
   `bulk_inflight` row has its slot freed (dropping the free, `heldSlot=false`, fails it); a parked row settled
   SUCCESS has `failure_detail` cleared; a `failure_code` changed away from CONFLICT_PENDING between the read

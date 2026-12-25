@@ -66,8 +66,14 @@ class ReconcileDeciderTest {
 
         /** A row with two target offences and a one-line template, before its deadline. */
         private static UnconfirmedRow row(final Park park, final boolean settleDelayPassed) {
+            return row(park, settleDelayPassed, 1);
+        }
+
+        /** A row with two target offences, at attempt 1, and a template of the line count given, before its deadline. */
+        private static UnconfirmedRow row(final Park park, final boolean settleDelayPassed, final int templateLines) {
             return new UnconfirmedRow(BULK, null, HEARING, 4, Step.SHARE_SENT, 1, 2, Set.of(O1, O2), List.of(), true,
-                    null, park, null, null, THEN, THEN, SUBMITTER, WINTER, 1, false, settleDelayPassed, false, false);
+                    null, park, null, null, THEN, THEN, SUBMITTER, WINTER, templateLines, false, settleDelayPassed,
+                    false, false);
         }
 
         /** This batch's line for the offence, for the template line given. */
@@ -109,6 +115,25 @@ class ReconcileDeciderTest {
         void success_should_record_this_batchs_own_shared_day() {
             final RowDecision decision = DECIDER.decide(row(Park.NONE, true),
                     lines(own(O1, 0, WINTER), other(CLERK_LINE_2, O2, WINTER_LATER, CLERK)));
+
+            assertThat(decision).isEqualTo(new RowDecision.Settle(ReconcileStatus.SUCCESS, SUBMITTER, WINTER_START));
+        }
+
+        @Test
+        @DisplayName("(a) A three-line template: this batch's line for its third template line (index 2) is its own, "
+                + "so the day settles SUCCESS")
+        void a_line_for_the_last_template_line_should_be_this_batchs() {
+            final RowDecision decision = DECIDER.decide(row(Park.NONE, true, 3),
+                    lines(own(O1, 2, WINTER), other(CLERK_LINE_2, O2, WINTER, CLERK)));
+
+            assertThat(decision).isEqualTo(new RowDecision.Settle(ReconcileStatus.SUCCESS, SUBMITTER, WINTER_START));
+        }
+
+        @Test
+        @DisplayName("(a) SUCCESS when another sharer's line comes first and this batch's line follows")
+        void success_should_be_decided_when_another_sharers_line_comes_first() {
+            final RowDecision decision = DECIDER.decide(row(Park.NONE, true),
+                    lines(other(CLERK_LINE_1, O1, WINTER_LATER, CLERK), own(O2, 0, WINTER)));
 
             assertThat(decision).isEqualTo(new RowDecision.Settle(ReconcileStatus.SUCCESS, SUBMITTER, WINTER_START));
         }

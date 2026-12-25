@@ -64,8 +64,8 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
  * Settling; quickstart.md, the rows with {@code age=5}). Each run is the real runner, called directly with a
  * lease from {@link JdbcRunLock}, over the real store, fence, decider and reader; hearing's share result
  * is stubbed in WireMock for the submitter stored on the batch only. Rows read two target offences and
- * the batch template has one line. No Spring context: one schema migrated by Flyway from V1. Every
- * fixture is synthetic.
+ * the batch template has one line, except where a case gives it two. No Spring context: one schema migrated
+ * by Flyway from V1. Every fixture is synthetic.
  */
 @Testcontainers
 @DisplayName("Settling UNCONFIRMED rows from hearing's record (US2; FR-011 to FR-015)")
@@ -189,14 +189,20 @@ class ReconcileSettleIT {
     // ---------------------------------------------------------------- seeding
 
     private static void batch(final UUID bulkId, final UUID submitter) {
+        batch(bulkId, submitter, "[{}]");
+    }
+
+    /** A batch on the day with the template given (a JSON array, one element a template line). */
+    private static void batch(final UUID bulkId, final UUID submitter, final String template) {
         client.sql("""
                         INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
                                                     hearing_date, template, attendance_type, court_clerk, status,
                                                     hearing_count, template_validation_mode)
-                        VALUES (:b, :u, 'hash', :c, CAST(:d AS date), CAST(:d AS date), CAST('[{}]' AS jsonb),
+                        VALUES (:b, :u, 'hash', :c, CAST(:d AS date), CAST(:d AS date), CAST(:t AS jsonb),
                                 'NOT_PRESENT', CAST('{"firstName": "Synthetic"}' AS jsonb), 'IN_PROGRESS', 1,
                                 'enforce')""")
-                .param("b", bulkId).param("u", submitter).param("c", COURT).param("d", DAY).update();
+                .param("b", bulkId).param("u", submitter).param("c", COURT).param("d", DAY).param("t", template)
+                .update();
     }
 
     private static void batch(final UUID bulkId) {
@@ -235,9 +241,14 @@ class ReconcileSettleIT {
 
     /** This batch's line for the offence (template line 0), shared on the day. */
     private static String ours(final UUID bulkId, final UUID hearing, final UUID offence) {
+        return ours(bulkId, hearing, offence, 0);
+    }
+
+    /** This batch's line for the offence and the template line given, shared on the day. */
+    private static String ours(final UUID bulkId, final UUID hearing, final UUID offence, final int templateLine) {
         return """
                 {"resultLineId": "%s", "offenceId": "%s", "sharedDate": "%s"}"""
-                .formatted(ResultLineIds.lineId(bulkId, hearing, offence, 0), offence, DAY);
+                .formatted(ResultLineIds.lineId(bulkId, hearing, offence, templateLine), offence, DAY);
     }
 
     /** Another sharer's line for the offence, shared on the day. */
@@ -356,6 +367,21 @@ class ReconcileSettleIT {
         assertThat(slotsTaken()).as("no slot held").isZero();
         assertThat(counts.settledByStatus()).containsExactly(Map.entry("SUCCESS", 2));
         assertThat(counts.carriedForward()).isZero();
+    }
+
+    @Test
+    @DisplayName("US2 sc 1: a two-line template: this batch's line for its second template line is its own, so the "
+            + "day settles SUCCESS")
+    void a_line_for_the_second_template_line_should_settle_success() {
+        batch(BULK, SUBMITTER, "[{}, {}]");
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+        share(hearing, resultLines(clerks(O1), ours(BULK, hearing, O2, 1)));
+
+        final RunCounts counts = run();
+
+        assertSettled(hearing, "SUCCESS", null, SUBMITTER);
+        assertThat(sharedAt(hearing)).isEqualTo(DAY_START);
+        assertThat(counts.settledByStatus()).containsExactly(Map.entry("SUCCESS", 1));
     }
 
     @Test
