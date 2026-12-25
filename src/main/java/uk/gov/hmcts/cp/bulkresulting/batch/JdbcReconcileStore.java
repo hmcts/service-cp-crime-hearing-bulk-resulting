@@ -215,8 +215,9 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
      * {@inheritDoc}
      *
      * <p>One fenced change, in 004's lock order after the fence's lease row: the batch {@code FOR UPDATE},
-     * then any slot held for the row (an UNCONFIRMED row records none), then the row's compare-and-set on
-     * {@code row_version} and {@code status = 'UNCONFIRMED'}, with {@code t = clock_timestamp()} read once:
+     * then any slot held for the row (an UNCONFIRMED row records none), then the row {@code FOR UPDATE}, then
+     * its compare-and-set on {@code row_version} and {@code status = 'UNCONFIRMED'}, with
+     * {@code t = clock_timestamp()} read once, after the row lock (data-model.md, Timing):
      * CONFLICT also re-checks the CONFLICT_PENDING park and the settle delay ({@code t >= L + eventWait}),
      * NOT_ELIGIBLE that the row is not parked ALL_TARGETS_SHARED_PENDING. SUCCESS and SHARED_ELSEWHERE
      * clear the failure and record the sharer and shared time given; CONFLICT clears the code and keeps
@@ -276,6 +277,10 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
         final UUID hearingId = row.hearingId();
         BatchLocks.lockBatch(client, bulkId);
         final boolean heldSlot = BatchLocks.lockSlot(client, bulkId, hearingId);
+        // The row lock first, so t, read by the UPDATE below, is read after any wait on it (data-model.md, Timing).
+        client.sql("SELECT 1 FROM bulk_resulting_hearing WHERE bulk_id = :bulkId AND hearing_id = :hearingId"
+                        + " FOR UPDATE")
+                .param(BULK_ID_PARAM, bulkId).param(HEARING_ID_PARAM, hearingId).query(Integer.class).optional();
         JdbcClient.StatementSpec update = client.sql("WITH t AS MATERIALIZED (SELECT clock_timestamp() AS t)"
                         + " UPDATE bulk_resulting_hearing h SET " + write.set()
                         + ", updated_at = now(), row_version = h.row_version + 1" + SETTLE_WHERE + write.guard())

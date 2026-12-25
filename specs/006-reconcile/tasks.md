@@ -1199,7 +1199,7 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   SHARED_ELSEWHERE's SET: the parked-row case, "[005's detail cleared] expected: null but was: \"synthetic
   park detail\""; CONFLICT's `AND h.failure_code = 'CONFLICT_PENDING'` guard dropped: the park re-check
   case, "[still UNCONFIRMED] expected: \"UNCONFIRMED\" but was: \"CONFLICT\"".
-- [ ] T096d [US2] Red then green: `settled()` locks the row before it reads `t` in the UPDATE, as
+- [x] T096d [US2] Red then green: `settled()` locks the row before it reads `t` in the UPDATE, as
   data-model.md, Timing, says and `moveToUnconfirmed` does; or, if the order cannot change without a cost,
   a comment and plan.md say why US2's lower-bound check is safe and that User Stories 3 and 4 lock first.
   Red: `ReconcileSettleIT.a_settling_write_should_read_its_time_after_the_row_lock`: another writer holds the
@@ -1209,6 +1209,12 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   --tests '*ReconcileSettleIT*read_its_time_after_the_row_lock*' -Dtest.noFailFast=true`): 1 test, 1 failed:
   "[decided once the row lock was got, after the settle delay] Expecting value to be true but was false" (t
   read by the UPDATE's CTE before its wait on the row). Checkstyle and PMD (test) clean.
+  Green (red `d4fc9ec`): the order changes at the cost of one statement, so no comment or plan.md note is
+  needed. `JdbcReconcileStore.settled` takes the batch, then any slot, then the row `FOR UPDATE`, and only
+  then runs the compare-and-set whose CTE reads `t`, so `t` is read after any wait on the row, as
+  data-model.md, Timing, says and `moveToUnconfirmed` does; User Stories 3 and 4 reuse the same change.
+  `./gradlew test --tests '*ReconcileSettleIT' --tests '*JdbcReconcileStore*' --tests '*ExpiredWaitIT'
+  checkstyleMain pmdMain -Dtest.noFailFast=true`: 68 tests, 0 failed; Checkstyle and PMD (main) clean.
 - [ ] T096e [US2] Red then green: `RowDecision.Settle` refuses NOT_SHARED and any status it may not settle
   to, and `NotEligible` refuses a failure code other than those it may carry (an
   `IllegalArgumentException` from the record's constructor).
