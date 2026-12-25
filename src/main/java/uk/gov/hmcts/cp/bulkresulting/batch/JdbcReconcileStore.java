@@ -15,9 +15,11 @@ import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRowRef;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
@@ -63,6 +65,8 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     private static final String SLOT_COLUMN = "inflight_slot";
     /** The one slot a move frees. */
     private static final int ONE_SLOT = 1;
+    /** The server ended the move's session for idling in its transaction past the idle limit. */
+    private static final String IDLE_LIMIT_MET = "25P03";
     private static final String BUDGET = "budgetMillis";
     private static final String WAIT = "waitMillis";
     private static final String NOT_SHARED_UNVERIFIED = "h.status = 'NOT_SHARED' AND h.give_up_check = 'UNVERIFIED'";
@@ -192,17 +196,22 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
 
     /**
      * 004's move of a claimed row whose wait ran out to UNCONFIRMED (006 plan.md, Expired waits, steps
-     * 1 to 4; FR-003). 004 calls it outside any transaction of its own, so it opens one and bounds it
-     * from the row's processing deadline: {@code lock_timeout} and {@code statement_timeout} are set by
-     * the server to {@code claim_deadline_at - clock_timestamp()}. Its safety does not rest on those
-     * bounds but on the compare-and-set, which loses once the processing deadline has passed. It locks
-     * the row's slot, then the row, and only then reads {@code t = clock_timestamp()}, so a wait on
-     * either lock is never counted as claim time. It never runs under a reconcile run's lease or
-     * cutoff: it sets no {@code bulkresulting.run_cutoff} and makes no observer call (004 tells its own
-     * hook once this returns true). A statement ended by a lock or statement bound (the processing
-     * deadline running out; {@code statement_timeout} is met first, as it counts from the statement's
-     * start) or by the database ending a deadlock is rolled back and the move is lost, as on a lost
-     * compare-and-set: nothing is written, so 004 ends its run as on any lost write.
+     * 1 to 4; FR-003). 004 calls it outside any transaction of its own, so it opens one and bounds it as
+     * 004's transactions under a claim are bounded (004 plan, Transaction bounds): its first statement
+     * sets {@code idle_in_transaction_session_timeout} to 004's idle limit, and before each statement
+     * {@code lock_timeout} and {@code statement_timeout} are set by the server to what is left of the
+     * row's processing deadline, {@code claim_deadline_at - clock_timestamp()} (at least 1 ms), so a wait
+     * on one statement is never given again to the next, and a move stalled between two statements has
+     * its session ended by the server. Its safety does not rest on those bounds but on the
+     * compare-and-set, which loses once the processing deadline has passed. It locks the row's slot,
+     * then the row, and only then reads {@code t = clock_timestamp()}, so a wait on either lock is never
+     * counted as claim time. It never runs under a reconcile run's lease or cutoff: it sets no
+     * {@code bulkresulting.run_cutoff} and makes no observer call (004 tells its own hook once this
+     * returns true). A statement ended by a lock or statement bound (the processing deadline running out;
+     * {@code statement_timeout} is met first, as it counts from the statement's start), a deadlock the
+     * database ends, or the server ending the session at the idle limit ({@code 25P03}, as
+     * {@code RunFence} classifies it) is rolled back and the move is lost, as on a lost compare-and-set:
+     * nothing is written, so 004 ends its run as on any lost write and its claim expires.
      *
      * @param row        the row
      * @param rowVersion the version the worker holds
@@ -221,18 +230,29 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                 return applied;
             }));
         } catch (final PessimisticLockingFailureException | QueryTimeoutException outOfTime) {
-            LOGGER.info("Move to UNCONFIRMED not made: hearing={}, a lock or statement bound ended the move;"
-                    + " the transaction was rolled back", row.hearingId());
-            moved = false;
+            moved = lostToABound(row);
+        } catch (final DataAccessException | TransactionException failure) {
+            if (!IDLE_LIMIT_MET.equals(RunFence.sqlState(failure))) {
+                throw failure;
+            }
+            moved = lostToABound(row);
         }
         return moved;
+    }
+
+    /** A lock, statement or idle bound ended the move: rolled back, so lost. */
+    private static boolean lostToABound(final HearingRowRef row) {
+        LOGGER.info("Move to UNCONFIRMED not made: hearing={}, a lock, statement or idle bound ended the move;"
+                + " the transaction was rolled back", row.hearingId());
+        return false;
     }
 
     /** Steps 1 to 4 in the caller's transaction; false when lost. */
     private boolean move(final HearingRowRef row, final int rowVersion, final UUID claimToken) {
         final Map<String, Object> keys = Map.of(BULK_ID_PARAM, row.bulkId(), HEARING_ID_PARAM, row.hearingId());
-        final List<HeldSlot> read = jdbcClient.sql("""
-                        SELECT h.inflight_slot,
+        final List<ReadForMove> read = jdbcClient.sql("""
+                        SELECT h.inflight_slot, h.claim_deadline_at,
+                               set_config('idle_in_transaction_session_timeout', :idle, true),
                                set_config('lock_timeout', a.allowed, true),
                                set_config('statement_timeout', a.allowed, true)
                         FROM bulk_resulting_hearing h
@@ -240,14 +260,17 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                             SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM (h.claim_deadline_at - clock_timestamp()))
                                                     * 1000))::bigint || 'ms' AS allowed) a
                         WHERE h.bulk_id = :bulkId AND h.hearing_id = :hearingId AND h.claim_token = :token""")
-                .params(keys).param(TOKEN, claimToken)
-                .query((rs, rowNum) -> new HeldSlot(rs.getObject(SLOT_COLUMN, Integer.class)))
+                .params(keys).param(TOKEN, claimToken).param("idle", idleLimit.toMillis() + "ms")
+                .query((rs, rowNum) -> new ReadForMove(rs.getObject(SLOT_COLUMN, Integer.class),
+                        rs.getObject("claim_deadline_at", OffsetDateTime.class)))
                 .list();
         boolean applied = false;
         if (!read.isEmpty()) {
             final Integer slot = read.getFirst().slot();
-            if (slotLocked(keys, slot) && rowLockedWithSlot(keys, slot)) {
+            final OffsetDateTime deadline = read.getFirst().deadline();
+            if (slotLocked(keys, slot, deadline) && rowLockedWithSlot(keys, slot, deadline)) {
                 pauseAt(PausePoint.AFTER_ROW_LOCK);
+                allow(deadline);
                 applied = jdbcClient.sql("""
                                 WITH t AS MATERIALIZED (SELECT clock_timestamp() AS t)
                                 UPDATE bulk_resulting_hearing h
@@ -265,14 +288,33 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                         .update() == 1;
             }
             if (applied && slot != null) {
+                allow(deadline);
                 freeSlot(keys, slot);
             }
         }
         return applied;
     }
 
+    /**
+     * Sets {@code lock_timeout} and {@code statement_timeout} for the next statement to what is left of
+     * the processing deadline, computed by the server from {@code clock_timestamp()} (at least 1 ms), so
+     * time spent waiting on an earlier statement is never given again (004 plan, Transaction bounds).
+     */
+    private void allow(final OffsetDateTime deadline) {
+        jdbcClient.sql("""
+                        SELECT set_config('lock_timeout', a.allowed, true), set_config('statement_timeout', a.allowed, true)
+                        FROM (SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM (CAST(:deadline AS timestamptz) - clock_timestamp()))
+                                                      * 1000))::bigint || 'ms' AS allowed) a""")
+                .param("deadline", deadline)
+                .query((rs, rowNum) -> rowNum)
+                .list();
+    }
+
     /** Locks the row's slot, matched on its number and its holder; a row with none has nothing to lock. */
-    private boolean slotLocked(final Map<String, Object> keys, final Integer slot) {
+    private boolean slotLocked(final Map<String, Object> keys, final Integer slot, final OffsetDateTime deadline) {
+        if (slot != null) {
+            allow(deadline);
+        }
         return slot == null || !jdbcClient.sql("""
                         SELECT token_id FROM bulk_inflight
                         WHERE token_id = :slot AND hearing_id = :hearingId AND bulk_id = :bulkId
@@ -282,7 +324,9 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     }
 
     /** Locks the row and checks that the slot it records is still the one read. */
-    private boolean rowLockedWithSlot(final Map<String, Object> keys, final Integer slot) {
+    private boolean rowLockedWithSlot(final Map<String, Object> keys, final Integer slot,
+                                      final OffsetDateTime deadline) {
+        allow(deadline);
         final List<HeldSlot> locked = jdbcClient.sql("""
                         SELECT inflight_slot FROM bulk_resulting_hearing
                         WHERE bulk_id = :bulkId AND hearing_id = :hearingId
@@ -323,6 +367,10 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
 
     /** The slot a row records, or none. */
     private record HeldSlot(Integer slot) {
+    }
+
+    /** The move's first read: the slot the row records, or none, and the claim's processing deadline. */
+    private record ReadForMove(Integer slot, OffsetDateTime deadline) {
     }
 
     private static UUID uuid(final ResultSet rs, final String column) throws SQLException {

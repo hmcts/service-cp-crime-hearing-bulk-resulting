@@ -768,6 +768,7 @@ class ExpiredWaitIT {
                                 FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", hearing)
                         .query(Boolean.class).single());
                 slotHolder.close();
+                rowHolder.awaitTheMoveWaitingOn("bulk_resulting_hearing");
                 assertThat(move.get(AT_MOST.toSeconds(), TimeUnit.SECONDS)).as("lost").isFalse();
                 endedByTheDeadline = jdbc.sql("""
                                 SELECT clock_timestamp() < claim_deadline_at + interval '1500 milliseconds'

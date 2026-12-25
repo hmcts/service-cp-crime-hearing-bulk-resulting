@@ -944,9 +944,22 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   "[the row lock's wait ended by D, not 2 s before D plus a fresh allowance of the whole 6 s] Expecting
   value to be true but was false" and "[lost: the server ended the idle session (25P03)] Expecting value to
   be false but was true".
-- [ ] T094b [US1] Green: `JdbcReconcileStore`'s move sets the idle limit and recomputes the allowance
+- [x] T094b [US1] Green: `JdbcReconcileStore`'s move sets the idle limit and recomputes the allowance
   before each statement, as 004's transactions do. A 25P03 (idle limit met) is a lost move, answered as
   `RunFence` classifies it; say so in plan.md, Expired waits, and pin it if it can be reached in a test.
+  As built (red `4adde81`): the move's first read also reads `claim_deadline_at` and sets
+  `idle_in_transaction_session_timeout` to 004's idle limit; before the slot lock, the row lock, the
+  compare-and-set and the slot release, one `set_config` sets `lock_timeout` and `statement_timeout` to
+  `GREATEST(1 ms, claim_deadline_at − clock_timestamp())`, as before but each time afresh (to D throughout,
+  with no write reserve: the move has always run to D, and 006 is not given 004's reserve). A failure whose
+  first SQLSTATE (`RunFence.sqlState`, now package-private) is `25P03` is a lost move, as are the lock and
+  statement bounds and a deadlock caught before; any other failure still propagates. Reached in a test: the
+  server ends the session and the rollback then meets a closed connection, so the failure is a
+  `TransactionSystemException` whose application exception carries `25P03`, read first as `RunFence` reads
+  it. plan.md, Expired waits, says so. Green (`./gradlew test --tests '*ExpiredWaitIT' checkstyleMain
+  checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 24 tests, 0 failed; Checkstyle and PMD (main and
+  test) clean; and with `--tests '*JdbcReconcileStoreIT' --tests '*RunFenceIT' --tests '*ReconcileWiringIT'
+  --tests '*ReconcileSearchIT'`, 58 tests, 0 failed.
 - [ ] T094c [US1] Tests: the deadline guard can fail. In `ExpiredWaitIT`, follow the existing case that holds
   the slot lock and moves the deadline: a long deadline, hold the slot lock, move `claim_deadline_at` to a
   moment after the move's transaction start but before release, then release; the move must lose on
