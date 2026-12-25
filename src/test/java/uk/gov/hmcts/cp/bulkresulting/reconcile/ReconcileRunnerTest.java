@@ -106,6 +106,13 @@ class ReconcileRunnerTest {
                 LOCKED_AT, LOCKED_AT, SUBMITTER, LocalDate.parse("2026-12-01"), 1, false, true, false, false);
     }
 
+    /** Row {@code number} with the park given. */
+    private static UnconfirmedRow parked(final int number, final Park park) {
+        return new UnconfirmedRow(BULK, null, UUID.fromString("a0000000-0000-4000-8000-%012d".formatted(number)), 3,
+                Step.SHARE_SENT, 1, 2, Set.of(), List.of(), true, null, park, null, null,
+                LOCKED_AT, LOCKED_AT, SUBMITTER, LocalDate.parse("2026-12-01"), 1, false, true, false, false);
+    }
+
     private static List<UnconfirmedRow> rows(final int count) {
         final List<UnconfirmedRow> rows = new ArrayList<>();
         for (int number = 1; number <= count; number++) {
@@ -284,6 +291,22 @@ class ReconcileRunnerTest {
         verify(decider).decide(rows.get(1), new ReadOutcome.Refused(403));
         verify(decider).decide(rows.get(2), NO_LINES);
         assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(0, 0, 1, 1));
+    }
+
+    @Test
+    @DisplayName("FR-012: a refused read of a row parked ALL_TARGETS_SHARED_PENDING is counted as a failed read; "
+            + "on any other park, as refused")
+    void a_refused_read_on_all_targets_shared_pending_should_be_counted_as_failed() {
+        final UnconfirmedRow allTargets = parked(1, Park.ALL_TARGETS_SHARED_PENDING);
+        final UnconfirmedRow conflict = parked(2, Park.CONFLICT_PENDING);
+        final UnconfirmedRow unparked = parked(3, Park.NONE);
+        when(store.unconfirmed()).thenReturn(List.of(allTargets, conflict, unparked));
+        when(reader.readShare(any())).thenReturn(new ReadOutcome.Refused(403));
+
+        assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+        assertThat(finished(RunOutcome.COMPLETED)).as("one failed (the park), two refused")
+                .isEqualTo(counts(0, 0, 1, 2));
     }
 
     @Test

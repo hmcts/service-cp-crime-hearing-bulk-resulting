@@ -420,7 +420,8 @@ class ReconcileSettleIT {
         assertUnchanged(refused, ALL_TARGETS_SHARED_PENDING);
         assertSettled(shared, "SUCCESS", null, SUBMITTER);
         assertThat(counts.settledByStatus()).containsExactly(Map.entry("SUCCESS", 1));
-        assertThat(counts.readsRefused()).isEqualTo(1);
+        assertThat(counts.readsFailed()).as("FR-012: a refused read on this park is a failed read").isEqualTo(1);
+        assertThat(counts.readsRefused()).isZero();
     }
 
     @Test
