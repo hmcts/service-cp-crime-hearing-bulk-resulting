@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -409,6 +410,27 @@ class ReadStepIT {
                     .containsEntry("failure_detail", "step=read;dependency=hearing;failure=unreadable")
                     .containsEntry("inflight_slot", null);
             WIREMOCK.verify(1, getRequestedFor(urlPathEqualTo(QUERY + hearing)));
+        }
+
+        // 006 T013a/T013b (dev team decision, 23 Dec 2026, F1): a share answer with a missing or null resultLines
+        // is unreadable, never "not shared"; by FR-034's query column and 004's edge case for a 2xx that
+        // lacks what the step needs, the read step settles it TECHNICAL_FAILURE (UNREADABLE_RESPONSE).
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = {"{}", "{\"resultLines\": null}"})
+        void a_share_answer_with_no_result_lines_should_be_technical_failure_unreadable(final String body) {
+            final UUID hearing = UUID.randomUUID();
+            pending(hearing);
+            hearingAnswers(hearingBody(TODAY.formatted(true), true, COURT, "[]", PROSECUTION_CASES));
+            shareResultAnswers(body);
+
+            poller.poll();
+
+            assertThat(row(hearing)).containsEntry("status", "TECHNICAL_FAILURE")
+                    .containsEntry("failure_code", "UNREADABLE_RESPONSE")
+                    .containsEntry("failure_detail", "step=read;dependency=hearing;failure=unreadable")
+                    .containsEntry("inflight_slot", null);
+            WIREMOCK.verify(1, getRequestedFor(urlPathMatching(".*/share-results")));
+            nothingWrittenToHearing();
         }
 
         @Test

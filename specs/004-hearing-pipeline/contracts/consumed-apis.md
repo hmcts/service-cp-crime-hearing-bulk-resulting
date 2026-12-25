@@ -9,7 +9,10 @@ also bounded by the time its run has left (`min(read timeout, time left)`). A qu
 fixed timeouts only: start-up refuses settings unless 3 × (connect + read) + the write reserve + the
 idle limit is less than the processing deadline (data-model.md, Settings), and a write refused for lack of time leaves the
 row for its claim to expire, to run again. Commands are sent over HTTP/1.1 with the body serialised
-before the call and an exact `Content-Length`.
+before the call and an exact `Content-Length`. One change to this slice was made by 006 (006 tasks.md
+T013b): `HearingReadClient.shareLines` reads a missing or null `resultLines` as an unreadable answer, so
+the read step ends the row TECHNICAL_FAILURE (UNREADABLE_RESPONSE), with no back-off, as any unreadable
+2xx; an empty list still means not shared.
 
 ## Hearing commands (`/hearing-command-api/command/api/rest/hearing`), all answer 202
 
@@ -105,7 +108,7 @@ command checks the user's access to the hearing before queueing (403).
 |---|---|---|---|
 | `hearing.get.hearing` | `GET /hearings/{hearingId}` | `application/vnd.hearing.get.hearing+json` | `hearing.id`, `hearing.courtCentre.id`, `hearing.hasSharedResults`, `hearing.hearingDays[]` (`sittingDay`, first 10 characters as the day; `hasSharedResults`), `hearing.courtApplications` (non-empty = application), `hearing.prosecutionCases[].id`, `.defendants[]` (`id`, `masterDefendantId`), `.offences[].id` |
 | `hearing.get-draft-result-v2` | `GET /hearings/{hearingId}/{hearingDay}/draft-result` | `application/vnd.hearing.get-draft-result-v2+json` | Hearing returns the stored payload as saved. Top-level `version` (integer → a draft; with `resultLines` absent or an empty object → no draft, L = that version, decided 18 Dec 2026). A string `body` with `__metadata__` and no `version` → the UI's compressed draft (a draft, never bulk's; not decoded). With no draft hearing returns its targets shape (`targets`, no `version`) → L = 0 |
-| `hearing.get-share-result-v2` | `GET /hearings/{hearingId}/{hearingDay}/share-results` | `application/vnd.hearing.get-share-result-v2+json` | `resultLines[]` (`resultLineId`, `offenceId`, `sharedDate`, `delegatedPowers.userId`). No day-level flag: a line with a `sharedDate` is a shared line; the day is shared only when every target offence has one, partly shared when some have ([row-contract.md](row-contract.md), Shared-day rule); none, or an empty list, means not shared |
+| `hearing.get-share-result-v2` | `GET /hearings/{hearingId}/{hearingDay}/share-results` | `application/vnd.hearing.get-share-result-v2+json` | `resultLines[]` (`resultLineId`, `offenceId`, `sharedDate`, `delegatedPowers.userId`). No day-level flag: a line with a `sharedDate` is a shared line; the day is shared only when every target offence has one, partly shared when some have ([row-contract.md](row-contract.md), Shared-day rule); an empty `resultLines` list means not shared; a missing or null `resultLines` is an unreadable answer, never "not shared" (dev team decision, 23 Dec 2026; 006 tasks.md T013b) |
 
 ## Reference data (`/referencedata-query-api/query/api/rest/referencedata`), for the save only
 

@@ -42,7 +42,12 @@ public class ReconcileSettingsValidator implements InitializingBean {
         }
     }
 
-    private ReconcileSettings settings() {
+    /**
+     * The bound settings as the core reads them, with 004's event wait as the settle delay.
+     *
+     * @return the settings
+     */
+    /* default */ ReconcileSettings settings() {
         return new ReconcileSettings(reconcile.interval(), reconcile.giveUpBudget(), reconcile.lockAtMostFor(),
                 reconcile.lockAtLeastFor(), reconcile.runMargin(), reconcile.connectTimeout(), reconcile.readTimeout(),
                 reconcile.readsInFlight(), reconcile.giveUpChecksPerRun(), reconcile.giveUpChecksMaxPerRun(),
