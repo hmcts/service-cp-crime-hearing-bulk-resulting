@@ -1041,6 +1041,11 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   repeat's wait"), and the two deadline-guard cases.
 - [ ] T094h [US1] Red then green: a move that finds its slot not locked (`slotLocked` false) writes one log
   line (no bulkId, no personal data), so a corrupt row that loops is seen.
+  Red: `a_row_whose_slot_is_not_held_by_it_should_write_one_line_with_no_batch_id` in `ExpiredWaitIT`: the
+  row's slot freed under it, the move must write exactly one line naming the slot as not held, with the
+  hearing id and never the batch id (`CapturedLogs`). Red (`./gradlew test --tests
+  '*ExpiredWaitIT*not_held*' -Dtest.noFailFast=true`): 1 test, 1 failed: "[one line for a row whose slot is
+  not held by it] Expected size: 1 but was: 0 in: []". Checkstyle and PMD (test) clean.
 - [ ] T094i [US1] Tests: `ExpiredWaitIT.seed` and `ReconcileSearchIT` no longer set `recheck_passed_at` with a
   "re-check passed" comment (removed elsewhere by PR #45), unless a case needs it, with the reason stated;
   `ReconcileSearchIT`'s case that hides another hearing also asserts `OTHER_HEARING` is still listed.

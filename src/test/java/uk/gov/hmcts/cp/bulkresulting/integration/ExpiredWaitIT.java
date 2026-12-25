@@ -82,6 +82,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileObserver;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.PipelinePoller;
+import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
@@ -844,6 +845,22 @@ class ExpiredWaitIT {
             assertThat(store().moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken())).isFalse();
 
             assertThat(moved()).as("nothing written").isEqualTo(before);
+        }
+
+        @Test
+        void a_row_whose_slot_is_not_held_by_it_should_write_one_line_with_no_batch_id() {
+            final PipelineRow row = claimed();
+            jdbc.sql("UPDATE bulk_inflight SET bulk_id = NULL, hearing_id = NULL, taken_at = NULL WHERE hearing_id = :h")
+                    .param("h", hearing).update();
+
+            final List<String> lines = CapturedLogs.during(
+                    () -> store().moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken()));
+
+            final List<String> notHeld = lines.stream().filter(line -> line.contains("slot")
+                    && line.contains("not held")).toList();
+            assertThat(notHeld).as("one line for a row whose slot is not held by it").hasSize(1);
+            assertThat(notHeld.getFirst()).as("the hearing named, never the batch").contains(hearing.toString())
+                    .doesNotContain(BULK.toString());
         }
 
         @Test
