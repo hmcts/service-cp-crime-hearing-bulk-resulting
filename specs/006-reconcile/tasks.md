@@ -919,6 +919,50 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   build's data (`./gradlew jacocoTestReport -x test`): line 99.22% (5735 of 5780), branch 95.86% (2502 of
   2610). No flaky retry was needed.
 
+## Phase 13: Review of PR #46 (24 Dec 2026)
+
+User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the review; find the code by content.
+
+- [ ] T094a [US1] Red: `{test}/integration/ExpiredWaitIT.java`: the move meets 004's transaction bounds (004
+  plan.md, which names 006's `UnconfirmedMove` among them): `idle_in_transaction_session_timeout` is set,
+  and `lock_timeout` and `statement_timeout` are set again from the processing deadline before each
+  statement, so a move that waited most of its allowance on the slot lock gets only what is left for its
+  later statements, not a fresh allowance. Cases: a move that waits on the slot lock then meets a later
+  statement held past the deadline ends `false` within the deadline, not deadline plus a fresh allowance;
+  the move's session has the idle limit set. Compile-safe seams only, so the red run is a failing assertion.
+- [ ] T094b [US1] Green: `JdbcReconcileStore`'s move sets the idle limit and recomputes the allowance
+  before each statement, as 004's transactions do. A 25P03 (idle limit met) is a lost move, answered as
+  `RunFence` classifies it; say so in plan.md, Expired waits, and pin it if it can be reached in a test.
+- [ ] T094c [US1] Tests: the deadline guard can fail. In `ExpiredWaitIT`, follow the existing case that holds
+  the slot lock and moves the deadline: a long deadline, hold the slot lock, move `claim_deadline_at` to a
+  moment after the move's transaction start but before release, then release; the move must lose on
+  `claim_deadline_at > clock_timestamp()`. Record that `now()` in place of `clock_timestamp()`, and dropping
+  `claim_deadline_at > t.t`, each fail the new case (mutations, reverted). The row-lock case and the
+  already-past case stay.
+- [ ] T094d [US1] Red then green: the move's `TransactionTemplate` (`ReconcileConfiguration`) is
+  `PROPAGATION_REQUIRES_NEW` with `ISOLATION_READ_COMMITTED`, as the fence's is, so `true` always means
+  committed and a lost move cannot mark a caller's transaction rollback-only. A case run inside an outer
+  transaction shows it.
+- [ ] T094e [US1] Red then green: the move's catch classifies by SQLSTATE, as `RunFence` does (55P03 lock
+  not available, 57014 statement timeout, 40P01 deadlock, 25P03 idle limit), not by Spring exception type:
+  spring-jdbc 7.1 maps 55P03 to `UncategorizedSQLException`, which the present catch misses. A unit or IT
+  case per SQLSTATE; any other SQLSTATE still propagates.
+- [ ] T094f [US1] Tests: in the deadlock case, the test's holding session sets a long `deadlock_timeout`, so
+  the move is always the victim.
+- [ ] T094g [US1] Tests: `ExpiredWaitIT`'s SC-001 bounds no longer rely on about 0.5 s of wall-clock slack:
+  assert on database timestamps on both sides of `next_attempt_at`, or widen the bounds with the reason
+  stated. No bound is loosened beyond what SC-001 allows.
+- [ ] T094h [US1] Red then green: a move that finds its slot not locked (`slotLocked` false) writes one log
+  line (no bulkId, no personal data), so a corrupt row that loops is seen.
+- [ ] T094i [US1] Tests: `ExpiredWaitIT.seed` and `ReconcileSearchIT` no longer set `recheck_passed_at` with a
+  "re-check passed" comment (removed elsewhere by PR #45), unless a case needs it, with the reason stated;
+  `ReconcileSearchIT`'s case that hides another hearing also asserts `OTHER_HEARING` is still listed.
+- [ ] T094j Docs: `slice-seams.md` no longer says 004 "releases only its own claim"; it says a lost move
+  leaves 004's claim to expire, as plan.md does.
+- [ ] T094k Full build: `./gradlew build -Dtest.noFailFast=true` green after the merge of PR #44's second
+  review fixes and the tasks above, recorded with the commit, the test count and the JaCoCo figures from a
+  report regenerated on that commit.
+
 ## Dependencies and execution order
 
 - Phase 1 first (T001 before any code). T002 and T003 in parallel.
