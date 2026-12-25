@@ -1107,6 +1107,11 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   close to the deadline leaves the slot release only what is left of it (at least 1 ms), and a release ended
   there rolls the CAS back as a lost move, the claim left to expire. No behaviour changed; docs and Javadoc
   only, no red run (`./gradlew checkstyleMain pmdMain`: clean).
+- [x] T094p Full build after T094m to T094o: on `886f71d`, `./gradlew build -Dtest.noFailFast=true` exit 0
+  (BUILD SUCCESSFUL in 8m 13s): 2879 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test) clean;
+  the coverage check passed. JaCoCo report regenerated on `886f71d` from that build's data (`./gradlew
+  jacocoTestReport -x test`): line 99.25% (5817 of 5861), branch 95.92% (2536 of 2644); the move's catch
+  (`sqlState == null || …`) now has no missed branch. No flaky retry was needed.
 
 ## Dependencies and execution order
 
