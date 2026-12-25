@@ -812,6 +812,18 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   '*PipelineQueryHttpTest' --tests '*ReconcileHearingReaderTest' --tests '*HearingReadClientTest'
   checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 5 + 43 + 48 tests, 0 failed;
   Checkstyle and PMD (main and test) clean.
+  Pins of the guard's two halves (`13ef696`, no production change): a used answer whose read function
+  interrupts its thread still records one SUCCESS attempt (status 200) and writes no line, the flag kept;
+  an unreadable 2xx whose read function interrupts its thread writes no line and records no attempt, the
+  same rule as a call with no answer (option (a) applies to every failed result, answered or not, as
+  `ReconcileHearingReader`'s own line does; the Javadoc and 004 plan.md say so). As written (`./gradlew test
+  --tests '*PipelineQueryHttpTest' checkstyleTest pmdTest -Dtest.noFailFast=true`): 7 tests, 0 failed;
+  Checkstyle and PMD (test) clean. Mutations (not committed, reverted with `git checkout`): the guard
+  without its `!failed ||` half: 7 tests, 1 failed, the used answer's case, "Wanted but not invoked:
+  callObserver.attemptEnded(…) Actually, there were zero interactions with this mock."; the guard narrowed
+  to a call with no answer (`!failed || !(answered.isEmpty() && …isInterrupted())`): 7 tests, 1 failed, the
+  answered failure's case, "Expecting empty but was: [[WARN] Dependency synthetic query failed:
+  Unreadable[] after 16 ms]".
 - [x] T092h Tests: `ReconcileShutdownIT` no longer releases the read from `ClosingSignal.stop()`, so it fails
   if `stop()` cannot wake the wait; `ReconcileRunnerTest` 405 to 420 fails without the `left <= 0` guard
   (each shown by a reverted mutation where it passes as written).

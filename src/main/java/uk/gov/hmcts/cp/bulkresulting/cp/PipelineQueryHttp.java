@@ -34,7 +34,9 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
  * rejected. Logs the dependency, status and elapsed time of a failed call, never an id or a body.
  * A call whose thread is interrupted when it fails (abandoned by its caller, as 006's reconcile read
  * pool interrupts a read still open as a run ends) is classified the same, but writes no line and tells
- * the call hook nothing, its interrupt flag left set.</p>
+ * the call hook nothing, its interrupt flag left set; this holds for a failed status or an unreadable 2xx
+ * the dependency did send, as 006's reconcile reader treats its own line. A used answer always records
+ * its attempt, interrupted or not.</p>
  */
 final class PipelineQueryHttp {
 
