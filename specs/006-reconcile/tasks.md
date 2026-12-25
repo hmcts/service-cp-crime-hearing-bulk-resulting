@@ -1180,10 +1180,25 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   (1 in every fixture) passed instead: 38 tests, the same 2 failed with the same messages. The case where
   another sharer's line comes first passes under both (its own line is at index 0); it pins that the
   decision does not depend on which line is first.
-- [ ] T096c [US2] Tests: the write clauses can fail. `ReconcileSettleIT`: a settled hearing that holds a
+- [x] T096c [US2] Tests: the write clauses can fail. `ReconcileSettleIT`: a settled hearing that holds a
   `bulk_inflight` row has its slot freed (dropping the free, `heldSlot=false`, fails it); a parked row settled
   SUCCESS has `failure_detail` cleared; a `failure_code` changed away from CONFLICT_PENDING between the read
   and the write leaves the row as it is (dropping that guard fails it). Mutations recorded, reverted.
+  As written: three cases in `ReconcileSettleIT`. `a_settled_row_holding_a_slot_should_have_it_freed`: a row
+  not parked whose `bulk_inflight` slot 1 is seeded as held by it, shared on both offences: SUCCESS, no slot
+  taken, the batch COMPLETED. `a_parked_row_settled_success_should_have_its_detail_cleared`: a CONFLICT_PENDING
+  and an ALL_TARGETS_SHARED_PENDING row, each with 005's detail, shared on both offences: SUCCESS, code and
+  `failure_detail` NULL. `a_conflict_write_should_recheck_the_park`: a CONFLICT_PENDING row read not shared,
+  its `failure_code` set NULL between the read and the write with `row_version` kept: left UNCONFIRMED,
+  unparked, version 3, its detail as it was, carried forward. As written (`./gradlew test --tests
+  '*ReconcileSettleIT' checkstyleTest pmdTest -Dtest.noFailFast=true`): 22 tests, 0 failed; Checkstyle and PMD
+  (test) clean. Mutations (not committed, reverted from a copy; `./gradlew test --tests '*ReconcileSettleIT'
+  -Dtest.noFailFast=true`, each 22 tests, 1 failed): `heldSlot` passed as `false`: the slot case, "java.lang.
+  IllegalStateException: A slot release changed 1 rows"; the free dropped (`BatchRollup.rollUp` only): the
+  slot case, "[its slot freed] expected: 0 but was: 1"; `failure_detail = NULL` dropped from SUCCESS and
+  SHARED_ELSEWHERE's SET: the parked-row case, "[005's detail cleared] expected: null but was: \"synthetic
+  park detail\""; CONFLICT's `AND h.failure_code = 'CONFLICT_PENDING'` guard dropped: the park re-check
+  case, "[still UNCONFIRMED] expected: \"UNCONFIRMED\" but was: \"CONFLICT\"".
 - [ ] T096d [US2] Red then green: `settled()` locks the row before it reads `t` in the UPDATE, as
   data-model.md, Timing, says and `moveToUnconfirmed` does; or, if the order cannot change without a cost,
   a comment and plan.md say why US2's lower-bound check is safe and that User Stories 3 and 4 lock first.

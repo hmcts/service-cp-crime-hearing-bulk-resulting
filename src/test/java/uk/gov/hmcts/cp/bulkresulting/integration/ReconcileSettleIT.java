@@ -575,6 +575,60 @@ class ReconcileSettleIT {
     }
 
     @Test
+    @DisplayName("A CONFLICT write re-checks the park: a row no longer parked CONFLICT_PENDING since the read, its "
+            + "version kept, is left as it is")
+    void a_conflict_write_should_recheck_the_park() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, CONFLICT_PENDING, SETTLED);
+        share(hearing, resultLines());
+        BETWEEN_READ_AND_WRITE.set(() -> client.sql("""
+                        UPDATE bulk_resulting_hearing SET failure_code = NULL WHERE hearing_id = :h""")
+                .param("h", hearing).update());
+
+        final RunCounts counts = run();
+
+        assertUnchanged(hearing, null);
+        assertThat(row(hearing).get(FAILURE_DETAIL)).as("detail as it was").isEqualTo(PARK_DETAIL);
+        assertThat(counts.settledByStatus()).isEmpty();
+        assertThat(counts.carriedForward()).as("the lost write carried forward").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("FR-014: a settled row that holds a slot has it freed in the same change")
+    void a_settled_row_holding_a_slot_should_have_it_freed() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+        client.sql("""
+                        UPDATE bulk_inflight SET bulk_id = :b, hearing_id = :h, taken_at = now() - interval '10 minutes'
+                        WHERE token_id = 1""").param("b", BULK).param("h", hearing).update();
+        share(hearing, resultLines(ours(BULK, hearing, O1), ours(BULK, hearing, O2)));
+
+        final RunCounts counts = run();
+
+        assertSettled(hearing, "SUCCESS", null, SUBMITTER);
+        assertThat(slotsTaken()).as("its slot freed").isZero();
+        assertThat(batchRow(BULK)).containsEntry(STATUS, "COMPLETED").containsEntry(DONE, 1);
+        assertThat(counts.settledByStatus()).containsExactly(Map.entry("SUCCESS", 1));
+    }
+
+    @Test
+    @DisplayName("US2 sc 1: a parked row settled SUCCESS has its park and 005's detail cleared, from either park")
+    void a_parked_row_settled_success_should_have_its_detail_cleared() {
+        batch(BULK);
+        final UUID conflict = unconfirmed(BULK, CONFLICT_PENDING, SETTLED);
+        final UUID allTargets = unconfirmed(BULK, ALL_TARGETS_SHARED_PENDING, SETTLED);
+        share(conflict, resultLines(ours(BULK, conflict, O1), ours(BULK, conflict, O2)));
+        share(allTargets, resultLines(ours(BULK, allTargets, O1), ours(BULK, allTargets, O2)));
+
+        run();
+
+        for (final UUID hearing : List.of(conflict, allTargets)) {
+            assertSettled(hearing, "SUCCESS", null, SUBMITTER);
+            assertThat(row(hearing).get(FAILURE_DETAIL)).as("005's detail cleared").isNull();
+        }
+    }
+
+    @Test
     @DisplayName("A NOT_ELIGIBLE write re-checks the park: a row parked ALL_TARGETS_SHARED_PENDING since the read "
             + "is left")
     void a_not_eligible_write_should_recheck_the_park() {
