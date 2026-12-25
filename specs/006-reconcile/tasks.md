@@ -1215,7 +1215,7 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   data-model.md, Timing, says and `moveToUnconfirmed` does; User Stories 3 and 4 reuse the same change.
   `./gradlew test --tests '*ReconcileSettleIT' --tests '*JdbcReconcileStore*' --tests '*ExpiredWaitIT'
   checkstyleMain pmdMain -Dtest.noFailFast=true`: 68 tests, 0 failed; Checkstyle and PMD (main) clean.
-- [ ] T096e [US2] Red then green: `RowDecision.Settle` refuses NOT_SHARED and any status it may not settle
+- [x] T096e [US2] Red then green: `RowDecision.Settle` refuses NOT_SHARED and any status it may not settle
   to, and `NotEligible` refuses a failure code other than those it may carry (an
   `IllegalArgumentException` from the record's constructor).
   Red: `RowDecisionTest` (new, plain unit): `Settle` accepts SUCCESS and SHARED_ELSEWHERE and refuses
@@ -1223,6 +1223,11 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   UNATTRIBUTED and null, each refusal an `IllegalArgumentException` naming the value. Red (`./gradlew
   checkstyleTest pmdTest test --tests '*RowDecisionTest' -Dtest.noFailFast=true`): 5 tests, 3 failed, each
   "Expecting code to raise a throwable."; Checkstyle and PMD (test) clean.
+  Green (red `dba66d1`): `RowDecision.Settle`'s compact constructor refuses any status but SUCCESS and
+  SHARED_ELSEWHERE, and `NotEligible`'s any code but NOT_PERMITTED, each with an `IllegalArgumentException`
+  naming the value (no personal data). `./gradlew test --tests '*RowDecisionTest' --tests
+  '*ReconcileDeciderTest' --tests '*ReconcileRunnerTest' --tests '*ReconcileSettleIT' checkstyleMain pmdMain
+  -Dtest.noFailFast=true`: 93 tests, 0 failed; Checkstyle and PMD (main) clean.
 - [ ] T096f [US2] Red then green: a row settled NOT_ELIGIBLE from a CONFLICT_PENDING park: decide whether 005's
   `failure_detail` is kept or cleared, by what the spec and data-model say (if neither says, keep today's
   behaviour, record it as an open point for the team), and pin it.
