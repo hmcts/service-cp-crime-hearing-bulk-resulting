@@ -997,6 +997,16 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   not available, 57014 statement timeout, 40P01 deadlock, 25P03 idle limit), not by Spring exception type:
   spring-jdbc 7.1 maps 55P03 to `UncategorizedSQLException`, which the present catch misses. A unit or IT
   case per SQLSTATE; any other SQLSTATE still propagates.
+  Red: `JdbcReconcileStoreMoveTest` (unit, the move's template mocked to throw), each failure as
+  `JdbcTemplate` gives it in spring-jdbc 7.1 with no `sql-error-codes.xml` (`SQLExceptionSubclassTranslator`,
+  else `UncategorizedSQLException`): 55P03 (`UncategorizedSQLException`), 57014 (`QueryTimeoutException`),
+  40P01 (`PessimisticLockingFailureException`) and 25P03 (the application exception of a failed rollback's
+  `TransactionSystemException`) each lost with no failure escaping; 23505 and 40001 (a
+  `CannotAcquireLockException`) propagate. Red (`./gradlew test --tests '*JdbcReconcileStoreMoveTest'
+  -Dtest.noFailFast=true`): 5 tests, 2 failed: the 55P03 case, "[no failure escapes the move] expected: null
+  but was: org.springframework.jdbc.UncategorizedSQLException …", and the propagation case, "[40001 (in a
+  lock failure's type) is not one of the four] Expecting actual: null and: … to refer to the same object";
+  25P03 already passes since T094b. Checkstyle and PMD (test) clean.
 - [ ] T094f [US1] Tests: in the deadlock case, the test's holding session sets a long `deadlock_timeout`, so
   the move is always the victim.
 - [ ] T094g [US1] Tests: `ExpiredWaitIT`'s SC-001 bounds no longer rely on about 0.5 s of wall-clock slack:
