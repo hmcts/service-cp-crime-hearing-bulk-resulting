@@ -144,6 +144,57 @@ class PipelineQueryHttpTest {
     }
 
     @Test
+    @DisplayName("A used answer whose thread is interrupted as it is read still records its attempt")
+    void a_used_answer_on_an_interrupted_thread_should_record_its_attempt_and_write_no_line() {
+        WIREMOCK.stubFor(get(urlPathEqualTo(PATH)).willReturn(okJson("{\"id\": 1}")));
+        final AtomicReference<QueryResult<JsonNode>> result = new AtomicReference<>();
+        final AtomicBoolean stillInterrupted = new AtomicBoolean();
+
+        final List<ILoggingEvent> lines = transportLines(() -> {
+            try {
+                result.set(http.get(OPERATION, http.uri(PATH), TYPE, SUBMITTER, node -> {
+                    Thread.currentThread().interrupt();
+                    return node;
+                }));
+            } finally {
+                stillInterrupted.set(Thread.interrupted());
+            }
+        });
+
+        assertThat(result.get()).as("the answer, used").isInstanceOf(QueryResult.Ok.class);
+        assertThat(stillInterrupted).as("the interrupt kept").isTrue();
+        assertThat(lines).as("no line for a used answer").isEmpty();
+        assertThat(attempt()).usingRecursiveComparison().ignoringFields("elapsed").as("its attempt, recorded")
+                .isEqualTo(new CallAttempt("synthetic", OPERATION, "pipeline", "read", CallAttempt.Outcome.SUCCESS,
+                        200, null, Duration.ZERO, 1, true));
+    }
+
+    @Test
+    @DisplayName("An answered failure whose thread is interrupted as it is read writes no line and records no attempt")
+    void an_answered_failure_on_an_interrupted_thread_should_write_no_line_and_record_no_attempt() {
+        WIREMOCK.stubFor(get(urlPathEqualTo(PATH)).willReturn(okJson("{\"id\": 1}")));
+        final AtomicReference<QueryResult<JsonNode>> result = new AtomicReference<>();
+        final AtomicBoolean stillInterrupted = new AtomicBoolean();
+
+        final List<ILoggingEvent> lines = transportLines(() -> {
+            try {
+                result.set(http.get(OPERATION, http.uri(PATH), TYPE, SUBMITTER, node -> {
+                    Thread.currentThread().interrupt();
+                    throw new UnreadableAnswerException();
+                }));
+            } finally {
+                stillInterrupted.set(Thread.interrupted());
+            }
+        });
+
+        assertThat(result.get()).as("the result, classified as before").isEqualTo(new QueryResult.Unreadable<>());
+        assertThat(stillInterrupted).as("the interrupt kept").isTrue();
+        assertThat(lines).as("no failure line for a failed call on an interrupted thread, answered or not")
+                .isEmpty();
+        verifyNoInteractions(observer);
+    }
+
+    @Test
     void an_uninterrupted_failed_status_should_write_one_line_and_record_its_attempt() {
         WIREMOCK.stubFor(get(urlPathEqualTo(PATH)).willReturn(aResponse().withStatus(503)));
 
