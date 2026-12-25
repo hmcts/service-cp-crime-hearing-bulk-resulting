@@ -256,7 +256,8 @@ ATTENDANCE_SENT with a defendant, or SHARE_SENT, past its deadline with no outco
   waited most of its allowance on the slot lock has only the rest for its later statements. A move
   stalled between two statements has its session ended by the server (SQLSTATE `25P03`), and that,
   like a lock or statement timeout or a deadlock, is a lost move (rolled back, `false`), classified
-  by SQLSTATE as `RunFence` classifies it. Its safety does not rest on those bounds: the CAS on `claim_token` and
+  by the first SQLSTATE as `RunFence` classifies it (`55P03`, `57014`, `40P01`, `25P03`; any other
+  failure propagates). Its safety does not rest on those bounds: the CAS on `claim_token` and
   `claim_deadline_at > t` (004's write fence) loses whenever the claim's processing deadline has
   passed. It never runs under 006's run lease or cutoff (it does not set
   `bulkresulting.run_cutoff`, so V5's trigger is never queued for it). One transaction, lock order

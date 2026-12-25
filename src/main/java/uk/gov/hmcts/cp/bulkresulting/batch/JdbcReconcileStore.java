@@ -16,8 +16,6 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
-import org.springframework.dao.PessimisticLockingFailureException;
-import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -65,8 +63,11 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     private static final String SLOT_COLUMN = "inflight_slot";
     /** The one slot a move frees. */
     private static final int ONE_SLOT = 1;
-    /** The server ended the move's session for idling in its transaction past the idle limit. */
-    private static final String IDLE_LIMIT_MET = "25P03";
+    /**
+     * The SQLSTATEs that end the move as lost, as {@code RunFence} reads them: lock not available, statement
+     * timeout, deadlock, and the server ending the session at the idle limit.
+     */
+    private static final Set<String> LOST_TO_A_BOUND = Set.of("55P03", "57014", "40P01", "25P03");
     private static final String BUDGET = "budgetMillis";
     private static final String WAIT = "waitMillis";
     private static final String NOT_SHARED_UNVERIFIED = "h.status = 'NOT_SHARED' AND h.give_up_check = 'UNVERIFIED'";
@@ -229,21 +230,20 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                 }
                 return applied;
             }));
-        } catch (final PessimisticLockingFailureException | QueryTimeoutException outOfTime) {
-            moved = lostToABound(row);
         } catch (final DataAccessException | TransactionException failure) {
-            if (!IDLE_LIMIT_MET.equals(RunFence.sqlState(failure))) {
+            final String sqlState = RunFence.sqlState(failure);
+            if (sqlState == null || !LOST_TO_A_BOUND.contains(sqlState)) {
                 throw failure;
             }
-            moved = lostToABound(row);
+            moved = lostToABound(row, sqlState);
         }
         return moved;
     }
 
-    /** A lock, statement or idle bound ended the move: rolled back, so lost. */
-    private static boolean lostToABound(final HearingRowRef row) {
-        LOGGER.info("Move to UNCONFIRMED not made: hearing={}, a lock, statement or idle bound ended the move;"
-                + " the transaction was rolled back", row.hearingId());
+    /** A lock, statement or idle bound, or a deadlock, ended the move: rolled back, so lost. */
+    private static boolean lostToABound(final HearingRowRef row, final String sqlState) {
+        LOGGER.info("Move to UNCONFIRMED not made: hearing={}, sqlState={}, a lock, statement or idle bound or a"
+                + " deadlock ended the move; the transaction was rolled back", row.hearingId(), sqlState);
         return false;
     }
 

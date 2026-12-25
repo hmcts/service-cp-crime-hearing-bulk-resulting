@@ -993,7 +993,7 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   `ExpiredWaitIT`'s own stores take the same template. `./gradlew test --tests '*ExpiredWaitIT' --tests
   '*ReconcileWiringIT' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`: 30 tests, 0
   failed; Checkstyle and PMD (main and test) clean.
-- [ ] T094e [US1] Red then green: the move's catch classifies by SQLSTATE, as `RunFence` does (55P03 lock
+- [x] T094e [US1] Red then green: the move's catch classifies by SQLSTATE, as `RunFence` does (55P03 lock
   not available, 57014 statement timeout, 40P01 deadlock, 25P03 idle limit), not by Spring exception type:
   spring-jdbc 7.1 maps 55P03 to `UncategorizedSQLException`, which the present catch misses. A unit or IT
   case per SQLSTATE; any other SQLSTATE still propagates.
@@ -1007,6 +1007,12 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   but was: org.springframework.jdbc.UncategorizedSQLException …", and the propagation case, "[40001 (in a
   lock failure's type) is not one of the four] Expecting actual: null and: … to refer to the same object";
   25P03 already passes since T094b. Checkstyle and PMD (test) clean.
+  Green (red `e5b7e58`): one catch of `DataAccessException | TransactionException`; its first SQLSTATE
+  (`RunFence.sqlState`) in {55P03, 57014, 40P01, 25P03} is a lost move, logged once with the SQLSTATE and
+  the hearing id; anything else, a failure with no SQLSTATE included, propagates. plan.md, Expired waits,
+  names the four. `./gradlew test --tests '*JdbcReconcileStoreMoveTest' --tests '*ExpiredWaitIT'
+  checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`: 32 tests, 0 failed; Checkstyle and
+  PMD (main and test) clean.
 - [ ] T094f [US1] Tests: in the deadlock case, the test's holding session sets a long `deadlock_timeout`, so
   the move is always the victim.
 - [ ] T094g [US1] Tests: `ExpiredWaitIT`'s SC-001 bounds no longer rely on about 0.5 s of wall-clock slack:
