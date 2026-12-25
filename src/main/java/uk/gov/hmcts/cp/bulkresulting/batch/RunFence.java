@@ -179,8 +179,12 @@ public class RunFence {
      * The SQLSTATE of the change's first failure: where the rollback after it failed too (the server
      * ended the session, so the rollback meets a closed connection, {@code 08003}), the failure the
      * rollback overrode is read first; else the first {@link SQLException} in the cause chain, or null.
+     * Also read by the move to UNCONFIRMED ({@code JdbcReconcileStore}), which classifies as the fence does.
+     *
+     * @param failure the failure
+     * @return its first SQLSTATE, or null
      */
-    private static String sqlState(final Throwable failure) {
+    /* default */ static String sqlState(final Throwable failure) {
         String sqlState = null;
         if (failure instanceof TransactionSystemException system && system.getApplicationException() != null) {
             sqlState = firstSqlState(system.getApplicationException());

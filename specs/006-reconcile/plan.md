@@ -249,9 +249,20 @@ ATTENDANCE_SENT with a defendant, or SHARE_SENT, past its deadline with no outco
   `boolean moveToUnconfirmed(HearingRowRef row, int rowVersion, UUID claimToken)`, called by 004
   on UNCONFIRM. 004 calls the port directly, outside `JdbcHearingRows.underClaim`
   (`PipelineWorker.expiredWait`), and the port carries no bounds, so 006's adapter opens and bounds
-  its own transaction: `lock_timeout` and `statement_timeout` set by the server from the row's
-  `claim_deadline_at − clock_timestamp()` (as 004's `underClaim` bounds its claimed work), with no
-  004 change. Its safety does not rest on those bounds: the CAS on `claim_token` and
+  its own transaction, as 004 plan.md's Transaction bounds name it, with no 004 change: its first
+  statement sets `idle_in_transaction_session_timeout` to 004's idle limit (`pipeline.idle-limit`),
+  and before each statement `lock_timeout` and `statement_timeout` are set again by the server to
+  what is left of the row's `claim_deadline_at − clock_timestamp()` (at least 1 ms), so a move that
+  waited most of its allowance on the slot lock has only the rest for its later statements. One
+  difference from 004's items (2) and (4), deliberate: the allowance runs to `claim_deadline_at`
+  throughout, before and after the CAS, with none of 004's write reserve on either side (006 is not
+  given it; the CAS itself compares with `claim_deadline_at`). So a CAS won close to the deadline leaves
+  the slot release only what is left of it (at least 1 ms); a release ended there is rolled back with
+  the CAS, and the move is lost as below, its claim left to expire. A move
+  stalled between two statements has its session ended by the server (SQLSTATE `25P03`), and that,
+  like a lock or statement timeout or a deadlock, is a lost move (rolled back, `false`), classified
+  by the first SQLSTATE as `RunFence` classifies it (`55P03`, `57014`, `40P01`, `25P03`; any other
+  failure propagates). Its safety does not rest on those bounds: the CAS on `claim_token` and
   `claim_deadline_at > t` (004's write fence) loses whenever the claim's processing deadline has
   passed. It never runs under 006's run lease or cutoff (it does not set
   `bulkresulting.run_cutoff`, so V5's trigger is never queued for it). One transaction, lock order
@@ -274,8 +285,8 @@ ATTENDANCE_SENT with a defendant, or SHARE_SENT, past its deadline with no outco
 
 It makes no observer call. Once it returns `true` (committed), 004 calls
 `PipelineObserver.movedToUnconfirmed`. On `false` 004 handles it as any lost write (004 plan,
-Compare-and-set): it releases only its own claim and ends the run; the row is judged afresh on its
-next claim.
+Compare-and-set): it ends the run without releasing its claim, which expires; the row is judged
+afresh on its next claim.
 
 004 ships `WaitAgainExpiredWaitRule` (always WAIT) and `UnreachableUnconfirmedMove` (throws if
 called), both `@ConditionalOnMissingBean`. 006's two beans make both defaults step aside; they stay

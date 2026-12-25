@@ -16,6 +16,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PollGate;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.HearingRecordReader;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileDecider;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileObserver;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileRunner;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileStore;
@@ -24,11 +25,13 @@ import uk.gov.hmcts.cp.bulkresulting.scheduling.JdbcRunLock;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.ReconcileScheduler;
 
 /**
- * 006's beans (006 tasks.md, T021): the start-up check of reconcile's settings, hearing's record read
- * as the submitter, the lease, the fence, the store, the decisions, one run and its firing. The firing
- * runs on reconcile's own one-thread task scheduler, through the scheduling {@code PipelineConfiguration}
- * enables. No setting turns reconcile off. The settings check and the task scheduler are nested
- * configurations of their own, so that each can be started alone.
+ * 006's beans (006 tasks.md, T021 and T027): the start-up check of reconcile's settings, hearing's
+ * record read as the submitter, the lease, the fence, the store, the decisions, one run and its firing;
+ * and the beans behind 004's {@code ExpiredWaitRule} and {@code UnconfirmedMove} ports, so that 004's
+ * defaults step aside together. The firing runs on reconcile's own one-thread task scheduler, through
+ * the scheduling {@code PipelineConfiguration} enables. No setting turns reconcile off. The settings
+ * check and the task scheduler are nested configurations of their own, so that each can be started
+ * alone.
  */
 @Configuration(proxyBeanMethods = false)
 @Import({ReconcileConfiguration.Settings.class, ReconcileConfiguration.Scheduling.class})
@@ -98,18 +101,46 @@ public class ReconcileConfiguration {
     }
 
     /**
-     * Reconcile's store over the batch tables.
+     * The transaction the move to UNCONFIRMED opens: always a new one ({@code PROPAGATION_REQUIRES_NEW}),
+     * at {@code READ COMMITTED}, as the fence's, so the move never joins a transaction its caller has
+     * open: {@code true} means committed, and a lost move never marks its caller's transaction
+     * rollback-only.
      *
-     * @param jdbcClient the JDBC client
-     * @param reconcile  006's settings
-     * @param pipeline   004's settings, for the event wait
+     * @param transactionManager the transaction manager
+     * @return the template
+     */
+    public static TransactionTemplate moveTransactions(final PlatformTransactionManager transactionManager) {
+        final TransactionTemplate transactions = new TransactionTemplate(transactionManager);
+        transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        return transactions;
+    }
+
+    /**
+     * 006's expired-wait rule behind 004's port, unconditionally: 004's default steps aside.
+     *
+     * @return the rule
+     */
+    @Bean
+    public ReconcileExpiredWaitRule reconcileExpiredWaitRule() {
+        return new ReconcileExpiredWaitRule();
+    }
+
+    /**
+     * Reconcile's store over the batch tables, also 004's {@code UnconfirmedMove}, unconditionally: its
+     * declared type names both ports, so 004's default move steps aside with 004's default rule.
+     *
+     * @param jdbcClient         the JDBC client
+     * @param transactionManager the transaction manager
+     * @param reconcile          006's settings
+     * @param pipeline           004's settings, for the event wait and the idle limit
      * @return the store
      */
     @Bean
-    public ReconcileStore reconcileStore(final JdbcClient jdbcClient, final ReconcileProperties reconcile,
-                                         final PipelineProperties pipeline) {
-        return new JdbcReconcileStore(jdbcClient, reconcile.giveUpBudget(), pipeline.eventWait(),
-                reconcile.verificationPeriod());
+    public JdbcReconcileStore reconcileStore(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager,
+                                         final ReconcileProperties reconcile, final PipelineProperties pipeline) {
+        return new JdbcReconcileStore(jdbcClient, moveTransactions(transactionManager), reconcile.giveUpBudget(),
+                pipeline.eventWait(), reconcile.verificationPeriod(), pipeline.idleLimit());
     }
 
     /**

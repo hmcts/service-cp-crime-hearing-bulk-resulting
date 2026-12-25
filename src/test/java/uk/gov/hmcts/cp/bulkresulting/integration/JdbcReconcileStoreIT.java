@@ -20,7 +20,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -80,7 +82,9 @@ class JdbcReconcileStoreIT {
                 + "currentSchema=" + SCHEMA;
         final DataSource dataSource = new DriverManagerDataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword());
         client = JdbcClient.create(dataSource);
-        store = new JdbcReconcileStore(JdbcClient.create(dataSource), BUDGET, EVENT_WAIT, PERIOD);
+        store = new JdbcReconcileStore(JdbcClient.create(dataSource),
+                new TransactionTemplate(new DataSourceTransactionManager(dataSource)), BUDGET, EVENT_WAIT, PERIOD,
+                Duration.ofSeconds(1));
     }
 
     @BeforeEach

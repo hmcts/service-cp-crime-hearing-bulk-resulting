@@ -10,7 +10,8 @@
  * {@code NoOpReconcileObserver}, which 007's bean replaces; the lease port {@code RunLock} and its
  * {@code RunLease}; the store port {@code ReconcileStore} with its candidates ({@code UnconfirmedRow},
  * {@code GiveUpCheckRow}, {@code TakenSlot}); the read port {@code HearingRecordReader} and its
- * {@code ReadOutcome}; {@code ReconcileDecider} and its {@code RowDecision}; and {@code ReconcileRunner},
+ * {@code ReadOutcome}; {@code ReconcileDecider} and its {@code RowDecision}; {@code ReconcileExpiredWaitRule}, 004's
+ * {@code ExpiredWaitRule}; and {@code ReconcileRunner},
  * one run's passes, admission and outcome, with {@code RunCutOffException} and
  * {@code RunFailedException} for a fenced change cut off or failed. The rest of the rules and the
  * run's changes land with 006's tasks (specs/006-reconcile/tasks.md).</p>
