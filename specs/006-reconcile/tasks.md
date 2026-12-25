@@ -962,6 +962,13 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
 - [ ] T094k Full build: `./gradlew build -Dtest.noFailFast=true` green after the merge of PR #44's second
   review fixes and the tasks above, recorded with the commit, the test count and the JaCoCo figures from a
   report regenerated on that commit.
+- [x] T094l Fix: the merge of PR #44's branch (`453222c`) left `JdbcReconcileStore` with two `BULK_ID` and two
+  `HEARING_ID` constants (the move's parameter names and the run core's column names), so `compileJava`
+  failed at `f07856a` ("variable BULK_ID is already defined in class JdbcReconcileStore"). Done first, as no
+  other task can run before it compiles. As built: the move's two are `BULK_ID_PARAM` and `HEARING_ID_PARAM`;
+  no behaviour changed, no red run (`./gradlew test --tests '*ExpiredWaitIT' --tests '*JdbcReconcileStoreIT'
+  --tests '*ReconcileSearchIT' --tests '*ReconcileWiringIT' checkstyleMain pmdMain -Dtest.noFailFast=true`):
+  34 tests, 0 failed; Checkstyle and PMD (main) clean.
 
 ## Dependencies and execution order
 

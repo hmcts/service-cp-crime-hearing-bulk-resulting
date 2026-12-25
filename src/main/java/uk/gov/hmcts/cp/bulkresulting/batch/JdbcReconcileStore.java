@@ -56,8 +56,8 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
 public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(JdbcReconcileStore.class);
-    private static final String BULK_ID = "bulkId";
-    private static final String HEARING_ID = "hearingId";
+    private static final String BULK_ID_PARAM = "bulkId";
+    private static final String HEARING_ID_PARAM = "hearingId";
     private static final String TOKEN = "token";
     private static final String SLOT = "slot";
     private static final String SLOT_COLUMN = "inflight_slot";
@@ -226,7 +226,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
 
     /** Steps 1 to 4 in the caller's transaction; false when lost. */
     private boolean move(final HearingRowRef row, final int rowVersion, final UUID claimToken) {
-        final Map<String, Object> keys = Map.of(BULK_ID, row.bulkId(), HEARING_ID, row.hearingId());
+        final Map<String, Object> keys = Map.of(BULK_ID_PARAM, row.bulkId(), HEARING_ID_PARAM, row.hearingId());
         final List<HeldSlot> read = jdbcClient.sql("""
                         SELECT h.inflight_slot,
                                set_config('lock_timeout', a.allowed, true),
