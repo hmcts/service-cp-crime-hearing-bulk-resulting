@@ -18,7 +18,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
@@ -762,6 +768,45 @@ class ReconcileSettleIT {
 
         assertUnchanged(hearing, null);
         assertThat(batchRow(BULK)).containsEntry(STATUS, "IN_PROGRESS").containsEntry(DONE, 0);
+    }
+
+    @Test
+    @DisplayName("Timing: a settling write takes its row lock before it reads its decision time, so one that waited "
+            + "on the row decides on the time it got it")
+    void a_settling_write_should_read_its_time_after_the_row_lock() throws Exception {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, CONFLICT_PENDING, SETTLED);
+        final CountDownLatch locked = new CountDownLatch(1);
+        try (ExecutorService holder = Executors.newSingleThreadExecutor()) {
+            // Another writer holds the row for 4 s, having parked it again so the settle delay ends 2 s in.
+            final Future<?> held = holder.submit(() -> new TransactionTemplate(transactionManager)
+                    .executeWithoutResult(status -> {
+                        client.sql("""
+                                        UPDATE bulk_resulting_hearing
+                                        SET last_unconfirmed_at = clock_timestamp() - :wait * interval '1 millisecond'
+                                                                  + interval '2 seconds'
+                                        WHERE hearing_id = :h""")
+                                .param("wait", EVENT_WAIT.toMillis()).param("h", hearing).update();
+                        locked.countDown();
+                        final long until = System.nanoTime() + Duration.ofSeconds(4).toNanos();
+                        while (until - System.nanoTime() > 0) {
+                            LockSupport.parkNanos(until - System.nanoTime());
+                        }
+                    }));
+
+            final boolean written = settleDirectly(store, hearing, new RowDecision.Conflict(), () -> {
+                try {
+                    assertThat(locked.await(10, TimeUnit.SECONDS)).as("the other writer holds the row").isTrue();
+                } catch (final InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                }
+            });
+            held.get(10, TimeUnit.SECONDS);
+
+            assertThat(written).as("decided once the row lock was got, after the settle delay").isTrue();
+            assertThat(row(hearing).get(STATUS)).isEqualTo("CONFLICT");
+        }
     }
 
     @Test

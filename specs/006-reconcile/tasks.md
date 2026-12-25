@@ -1202,6 +1202,13 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
 - [ ] T096d [US2] Red then green: `settled()` locks the row before it reads `t` in the UPDATE, as
   data-model.md, Timing, says and `moveToUnconfirmed` does; or, if the order cannot change without a cost,
   a comment and plan.md say why US2's lower-bound check is safe and that User Stories 3 and 4 lock first.
+  Red: `ReconcileSettleIT.a_settling_write_should_read_its_time_after_the_row_lock`: another writer holds the
+  CONFLICT_PENDING row for 4 s, having parked it again (its `last_unconfirmed_at` set so the settle delay ends
+  2 s after it took the lock, `row_version` kept); a CONFLICT settle called directly meanwhile waits on the
+  row, and must decide on the time it got the lock (after the delay) and write CONFLICT. Red (`./gradlew test
+  --tests '*ReconcileSettleIT*read_its_time_after_the_row_lock*' -Dtest.noFailFast=true`): 1 test, 1 failed:
+  "[decided once the row lock was got, after the settle delay] Expecting value to be true but was false" (t
+  read by the UPDATE's CTE before its wait on the row). Checkstyle and PMD (test) clean.
 - [ ] T096e [US2] Red then green: `RowDecision.Settle` refuses NOT_SHARED and any status it may not settle
   to, and `NotEligible` refuses a failure code other than those it may carry (an
   `IllegalArgumentException` from the record's constructor).
