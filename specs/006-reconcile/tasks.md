@@ -794,6 +794,13 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   read pool closed with `shutdown()`, so an abandoned read ends by its own read timeout and records its real
   outcome; (c) in 006's configuration only, a `CallObserver` wrapper that drops attempts ended on an
   interrupted `reconcile-read-` thread, which removes the false attempt but not 004's WARN line.
+  Red (`./gradlew test --tests '*PipelineQueryHttpTest' --tests '*ReconcileHearingReaderTest'
+  checkstyleTest pmdTest -Dtest.noFailFast=true`): 48 tests, 3 failed, every one an assertion failure: "[no
+  failure line for a call interrupted as its caller stops] Expecting empty but was: [[WARN] Dependency
+  synthetic query failed: Unavailable[detail=failure=reset] after 212 ms]", the same for a call on a thread
+  already interrupted ("… after 0 ms"), and "[no 004 or 006 line for a read abandoned as the run ends]
+  Expecting empty but was: [[WARN] Dependency hearing query failed: Unavailable[detail=failure=reset] after
+  107 ms]"; Checkstyle and PMD (test) clean.
 - [x] T092h Tests: `ReconcileShutdownIT` no longer releases the read from `ClosingSignal.stop()`, so it fails
   if `stop()` cannot wake the wait; `ReconcileRunnerTest` 405 to 420 fails without the `left <= 0` guard
   (each shown by a reverted mutation where it passes as written).
