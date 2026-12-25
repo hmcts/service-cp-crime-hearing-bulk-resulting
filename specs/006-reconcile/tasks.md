@@ -1068,9 +1068,14 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   without releasing its claim, which expires, and the row is judged afresh on its next claim (plan.md,
   Expired waits); the same row now names the move's transaction (a new one, read committed) and its bounds
   and lost SQLSTATEs as T094b, T094d and T094e built them. Docs only, no run.
-- [ ] T094k Full build: `./gradlew build -Dtest.noFailFast=true` green after the merge of PR #44's second
+- [x] T094k Full build: `./gradlew build -Dtest.noFailFast=true` green after the merge of PR #44's second
   review fixes and the tasks above, recorded with the commit, the test count and the JaCoCo figures from a
   report regenerated on that commit.
+  As built: on `d559810` (after the merge `453222c`, its compile fix T094l, T094a to T094j),
+  `./gradlew build -Dtest.noFailFast=true` exit 0 (BUILD SUCCESSFUL in 8m 27s): 2876 tests, 0 failed, 0
+  skipped; Checkstyle and PMD (main and test) clean; the coverage check passed. JaCoCo report regenerated on
+  `d559810` from that build's data (`./gradlew jacocoTestReport -x test`): line 99.25% (5817 of 5861), branch
+  95.92% (2536 of 2644). No flaky retry was needed.
 - [x] T094l Fix: the merge of PR #44's branch (`453222c`) left `JdbcReconcileStore` with two `BULK_ID` and two
   `HEARING_ID` constants (the move's parameter names and the run core's column names), so `compileJava`
   failed at `f07856a` ("variable BULK_ID is already defined in class JdbcReconcileStore"). Done first, as no
