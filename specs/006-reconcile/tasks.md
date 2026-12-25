@@ -1023,9 +1023,22 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   `40P01` dropped from the move's lost SQLSTATEs: the deadlock case failed, "java.util.concurrent.
   ExecutionException: org.springframework.dao.PessimisticLockingFailureException: … FOR UPDATE]; ERROR:
   deadlock detected", the move's own statement the victim.
-- [ ] T094g [US1] Tests: `ExpiredWaitIT`'s SC-001 bounds no longer rely on about 0.5 s of wall-clock slack:
+- [x] T094g [US1] Tests: `ExpiredWaitIT`'s SC-001 bounds no longer rely on about 0.5 s of wall-clock slack:
   assert on database timestamps on both sides of `next_attempt_at`, or widen the bounds with the reason
   stated. No bound is loosened beyond what SC-001 allows.
+  As written: on the database clock alone, no bound widened. For a save or a share, t
+  (`last_unconfirmed_at`) is at or after the send's `next_attempt_at` (read by the suite's watched move just
+  before it), and t less (`next_attempt_at` − event wait), the send's record time, which is written before
+  the send, is under the scaled 70 s (3.5 s); for an attendance, t is at or after the repeat's
+  `next_attempt_at`, and t less `step_started_at` (the first send's record time, before the send) is under
+  the scaled 130 s (6.5 s). The WireMock and instance clocks are no longer read for SC-001. As written
+  (`./gradlew test --tests '*ExpiredWaitIT' checkstyleTest pmdTest -Dtest.noFailFast=true`): 27 tests, 0
+  failed; Checkstyle and PMD (test) clean. Mutations (not committed, reverted from a copy): the move's t
+  600 ms late (`clock_timestamp() + interval '600 milliseconds'`): 27 tests, 3 failed, the save and the share
+  "[within SC-001's 70 s of the send, scaled, on the database clock] Expecting actual: 3.686973S to be less
+  than: 3.5S" (3.643397S for the share), the attendance "… Expecting actual: 6.706723S …"; t 4 s early: 27
+  tests, 5 failed, the save, the share and the attendance on "moved only once the wait ran out" (or "the
+  repeat's wait"), and the two deadline-guard cases.
 - [ ] T094h [US1] Red then green: a move that finds its slot not locked (`slotLocked` false) writes one log
   line (no bulkId, no personal data), so a corrupt row that loops is seen.
 - [ ] T094i [US1] Tests: `ExpiredWaitIT.seed` and `ReconcileSearchIT` no longer set `recheck_passed_at` with a

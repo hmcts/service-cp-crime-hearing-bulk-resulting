@@ -304,7 +304,7 @@ class ExpiredWaitIT {
         return jdbc.sql("""
                         SELECT status, step, row_version, inflight_slot, claim_owner, claim_token, claim_expires_at,
                                claim_deadline_at, next_attempt_at, first_unconfirmed_at, last_unconfirmed_at, updated_at,
-                               command_correlation_id
+                               command_correlation_id, step_started_at
                         FROM bulk_resulting_hearing WHERE hearing_id = :h""")
                 .param("h", hearing).query().singleRow();
     }
@@ -323,11 +323,6 @@ class ExpiredWaitIT {
 
     private static List<String> idsSent() {
         return commandsSent().stream().map(request -> request.getHeader(CORRELATION)).toList();
-    }
-
-    private static Instant firstSent(final String correlationId) {
-        return commandsSent().stream().filter(request -> correlationId.equals(request.getHeader(CORRELATION)))
-                .findFirst().orElseThrow().getLoggedDate().toInstant();
     }
 
     /** A timestamp column, as the row map gives it. */
@@ -357,6 +352,19 @@ class ExpiredWaitIT {
                 .isAfter(move.updatedBefore());
         assertThat(observer.unconfirmed).as("movedToUnconfirmed once per committed move").hasSize(1);
         assertThat(observer.unconfirmed.getFirst().change().hearingId()).isEqualTo(hearing);
+    }
+
+    /**
+     * SC-001 for a save or a share, on the database clock alone: t (last_unconfirmed_at) is at or after the
+     * send's next_attempt_at, and within the scaled 70 s of the send's record (next_attempt_at less the event
+     * wait, written before the send), so the bound is never met by a gap between two clocks.
+     */
+    private void assertWithinTheBoundOfItsSend() {
+        final Instant moved = instant(moved().get("last_unconfirmed_at"));
+        final Instant due = moves.getFirst().dueBefore();
+        assertThat(moved).as("moved only once the wait ran out").isAfterOrEqualTo(due);
+        assertThat(Duration.between(due.minus(EVENT_WAIT), moved))
+                .as("within SC-001's 70 s of the send, scaled, on the database clock").isLessThan(SAVE_OR_SHARE_BOUND);
     }
 
     private void assertNoFurtherCommand(final PipelinePoller poller) throws InterruptedException {
@@ -391,8 +399,7 @@ class ExpiredWaitIT {
 
             assertMovedOnce("DRAFT_SENT");
             assertThat(idsSent()).as("the save sent once").containsExactly(PipelineRows.saveId(hearing));
-            assertThat(Duration.between(firstSent(PipelineRows.saveId(hearing)), observer.unconfirmed.getFirst().at()))
-                    .as("within SC-001's 70 s, scaled").isLessThan(SAVE_OR_SHARE_BOUND);
+            assertWithinTheBoundOfItsSend();
             assertNoFurtherCommand(poller);
             assertNoRunCutoffNorLease();
         }
@@ -406,8 +413,7 @@ class ExpiredWaitIT {
 
             assertMovedOnce("SHARE_SENT");
             assertThat(idsSent()).as("the share sent once").containsExactly(PipelineRows.shareId(hearing));
-            assertThat(Duration.between(firstSent(PipelineRows.shareId(hearing)), observer.unconfirmed.getFirst().at()))
-                    .as("within SC-001's 70 s, scaled").isLessThan(SAVE_OR_SHARE_BOUND);
+            assertWithinTheBoundOfItsSend();
             assertNoFurtherCommand(poller);
             assertNoRunCutoffNorLease();
         }
@@ -450,8 +456,12 @@ class ExpiredWaitIT {
             assertThat(sent.get(1).getBodyAsString()).as("the same value").isEqualTo(sent.get(0).getBodyAsString());
             assertThat(sent.get(1).getUrl()).isEqualTo(sent.get(0).getUrl());
             assertThat(observer.repeats).as("one repeat").hasValue(1);
-            assertThat(Duration.between(firstSent(id), observer.unconfirmed.getFirst().at()))
-                    .as("within SC-001's 130 s from the first send, scaled").isLessThan(ATTENDANCE_BOUND);
+            final Map<String, Object> row = moved();
+            final Instant moved = instant(row.get("last_unconfirmed_at"));
+            assertThat(moved).as("moved only once the repeat's wait ran out").isAfterOrEqualTo(moves.getFirst().dueBefore());
+            assertThat(Duration.between(instant(row.get("step_started_at")), moved))
+                    .as("within SC-001's 130 s of the first send, scaled; both on the database clock, from the first"
+                            + " send's record (step_started_at, before the send) to t").isLessThan(ATTENDANCE_BOUND);
             assertNoFurtherCommand(poller);
             assertNoRunCutoffNorLease();
         }
@@ -917,8 +927,11 @@ class ExpiredWaitIT {
     private record Unconfirmed(StatusChange change, Instant at) {
     }
 
-    /** One call of the move: the version the worker held, the row's updated_at just before, and the answer. */
-    private record MoveCall(int rowVersion, Instant updatedBefore, boolean moved) {
+    /**
+     * One call of the move: the version the worker held, the row's updated_at and next_attempt_at (the last
+     * send's record time plus the event wait, on the database clock) just before, and the answer.
+     */
+    private record MoveCall(int rowVersion, Instant updatedBefore, Instant dueBefore, boolean moved) {
     }
 
     /** 004's hook, recording the moves, repeats, uncertain sends and lost writes. */
@@ -961,10 +974,12 @@ class ExpiredWaitIT {
 
         @Override
         public boolean moveToUnconfirmed(final HearingRowRef row, final int rowVersion, final UUID claimToken) {
-            final Instant before = jdbc.sql("SELECT updated_at FROM bulk_resulting_hearing WHERE hearing_id = :h")
-                    .param("h", row.hearingId()).query(OffsetDateTime.class).single().toInstant();
+            final Map<String, Object> before = jdbc.sql("""
+                            SELECT updated_at, next_attempt_at FROM bulk_resulting_hearing WHERE hearing_id = :h""")
+                    .param("h", row.hearingId()).query().singleRow();
             final boolean moved = store.moveToUnconfirmed(row, rowVersion, claimToken);
-            moves.add(new MoveCall(rowVersion, before, moved));
+            moves.add(new MoveCall(rowVersion, instant(before.get("updated_at")), instant(before.get("next_attempt_at")),
+                    moved));
             return moved;
         }
     }
