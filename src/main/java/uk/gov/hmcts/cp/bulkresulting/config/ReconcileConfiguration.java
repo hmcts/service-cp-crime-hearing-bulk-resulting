@@ -101,6 +101,16 @@ public class ReconcileConfiguration {
     }
 
     /**
+     * The transaction the move to UNCONFIRMED opens.
+     *
+     * @param transactionManager the transaction manager
+     * @return the template
+     */
+    public static TransactionTemplate moveTransactions(final PlatformTransactionManager transactionManager) {
+        return new TransactionTemplate(transactionManager);
+    }
+
+    /**
      * 006's expired-wait rule behind 004's port, unconditionally: 004's default steps aside.
      *
      * @return the rule
@@ -123,7 +133,7 @@ public class ReconcileConfiguration {
     @Bean
     public JdbcReconcileStore reconcileStore(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager,
                                          final ReconcileProperties reconcile, final PipelineProperties pipeline) {
-        return new JdbcReconcileStore(jdbcClient, new TransactionTemplate(transactionManager), reconcile.giveUpBudget(),
+        return new JdbcReconcileStore(jdbcClient, moveTransactions(transactionManager), reconcile.giveUpBudget(),
                 pipeline.eventWait(), reconcile.verificationPeriod(), pipeline.idleLimit());
     }
 

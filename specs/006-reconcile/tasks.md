@@ -980,6 +980,14 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   `PROPAGATION_REQUIRES_NEW` with `ISOLATION_READ_COMMITTED`, as the fence's is, so `true` always means
   committed and a lost move cannot mark a caller's transaction rollback-only. A case run inside an outer
   transaction shows it.
+  Red: two cases in `ExpiredWaitIT` on the context's store, each inside a caller's
+  `TransactionTemplate`: a committed move stays committed when the caller rolls back, and a lost move
+  (a stale version) leaves the caller free to commit. Seam: `ReconcileConfiguration.moveTransactions`, the
+  template the store's bean is given, still a plain one. Red (`./gradlew test --tests '*ExpiredWaitIT'
+  -Dtest.noFailFast=true`): 27 tests, 2 failed: "[true means committed, in a transaction of its own]
+  expected: "UNCONFIRMED" but was: "IN_PROGRESS"" and "[the caller's transaction commits] Expecting code not
+  to raise a throwable but caught "org.springframework.transaction.UnexpectedRollbackException: Transaction
+  rolled back because it has been marked as rollback-only"".
 - [ ] T094e [US1] Red then green: the move's catch classifies by SQLSTATE, as `RunFence` does (55P03 lock
   not available, 57014 statement timeout, 40P01 deadlock, 25P03 idle limit), not by Spring exception type:
   spring-jdbc 7.1 maps 55P03 to `UncategorizedSQLException`, which the present catch misses. A unit or IT

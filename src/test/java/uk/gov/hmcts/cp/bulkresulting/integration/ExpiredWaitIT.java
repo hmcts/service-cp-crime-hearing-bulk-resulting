@@ -8,6 +8,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.BULK;
@@ -138,6 +139,9 @@ class ExpiredWaitIT {
 
     @Autowired
     private ReadStep readStep;
+
+    @Autowired
+    private JdbcReconcileStore contextStore;
 
     private final UUID hearing = UUID.randomUUID();
     private final RecordingObserver observer = new RecordingObserver();
@@ -846,6 +850,51 @@ class ExpiredWaitIT {
             assertThat(moved).as("the move committed").isTrue();
             assertThat(jdbc.sql("SELECT count(*) FROM bulk_inflight WHERE hearing_id IS NOT NULL").query(Integer.class)
                     .single()).as("no slot touched").isEqualTo(taken);
+        }
+    }
+
+    @Nested
+    @DisplayName("The move's own transaction, called inside a caller's transaction")
+    class OwnTransaction {
+
+        private PipelineRow claimed() {
+            seed("DRAFT_SENT", "command_correlation_id = '" + PipelineRows.saveId(hearing) + "'");
+            final List<PipelineRow> claimed = rows(DEADLINE).claim("expired-wait-it", 1, Set.of(BULK));
+            assertThat(claimed).hasSize(1);
+            return claimed.getFirst();
+        }
+
+        @Test
+        void a_committed_move_should_stay_committed_when_the_callers_transaction_rolls_back() {
+            final PipelineRow row = claimed();
+            final AtomicInteger answers = new AtomicInteger();
+
+            new TransactionTemplate(transactionManager).executeWithoutResult(outer -> {
+                if (contextStore.moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken())) {
+                    answers.incrementAndGet();
+                }
+                outer.setRollbackOnly();
+            });
+
+            assertThat(answers).as("the move answered true").hasValue(1);
+            assertThat(status()).as("true means committed, in a transaction of its own").isEqualTo(UNCONFIRMED);
+            assertThat(holdsSlot()).as("the slot free").isFalse();
+        }
+
+        @Test
+        void a_lost_move_should_not_mark_the_callers_transaction_rollback_only() {
+            final PipelineRow row = claimed();
+            final Map<String, Object> before = moved();
+            final AtomicInteger answers = new AtomicInteger();
+
+            assertThatCode(() -> new TransactionTemplate(transactionManager).executeWithoutResult(outer -> {
+                if (!contextStore.moveToUnconfirmed(row.ref(), row.rowVersion() - 1, row.claimToken())) {
+                    answers.incrementAndGet();
+                }
+            })).as("the caller's transaction commits").doesNotThrowAnyException();
+
+            assertThat(answers).as("the move answered false").hasValue(1);
+            assertThat(moved()).as("nothing written").isEqualTo(before);
         }
     }
 
