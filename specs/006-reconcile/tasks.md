@@ -851,6 +851,11 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   killed); the second failed `BulkJourneyIT`'s context load on a Postgres "Read timed out" (2 tests), which
   then passed alone (`./gradlew test --tests '*BulkJourneyIT' -Dtest.noFailFast=true`: 2 tests, 0 failed)
   and in the third build. No test was changed for either.
+  After T092g (red `cb891d4`, green `6f75865`): on `6f75865`, `./gradlew build -Dtest.noFailFast=true`
+  exit 0 (BUILD SUCCESSFUL in 7m 9s): 2823 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test)
+  clean; the coverage check passed. JaCoCo report regenerated on `6f75865` from that build's data
+  (`./gradlew jacocoTestReport -x test`): line 99.22% (5735 of 5780), branch 95.86% (2502 of 2610). No
+  flaky retry was needed.
 
 ## Dependencies and execution order
 
