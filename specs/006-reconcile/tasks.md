@@ -1051,9 +1051,17 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   personal data); the move is still lost as before. `./gradlew test --tests '*ExpiredWaitIT' --tests
   '*JdbcReconcileStoreMoveTest' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`: 33
   tests, 0 failed; Checkstyle and PMD (main and test) clean.
-- [ ] T094i [US1] Tests: `ExpiredWaitIT.seed` and `ReconcileSearchIT` no longer set `recheck_passed_at` with a
+- [x] T094i [US1] Tests: `ExpiredWaitIT.seed` and `ReconcileSearchIT` no longer set `recheck_passed_at` with a
   "re-check passed" comment (removed elsewhere by PR #45), unless a case needs it, with the reason stated;
   `ReconcileSearchIT`'s case that hides another hearing also asserts `OTHER_HEARING` is still listed.
+  As written: `ExpiredWaitIT.seed` seeds only the step and the case's own columns (its Javadoc no longer
+  says the re-check passed), and `ReconcileSearchIT`'s seeding no longer sets `recheck_passed_at`; no case
+  needs it, as 004 never reads it (FR-045). `ReconcileSearchIT` also asserts, once the hearing is hidden,
+  that `OTHER_HEARING` is still listed for the submitter. As written (`./gradlew test --tests
+  '*ExpiredWaitIT' --tests '*ReconcileSearchIT' checkstyleTest pmdTest -Dtest.noFailFast=true`): 29 tests,
+  0 failed; Checkstyle and PMD (test) clean. Mutation (not committed, reverted from a copy):
+  `BatchStateRepository.inFlight` hiding every searched hearing once any is in flight: `ReconcileSearchIT`
+  1 test, 1 failed, "[the other hearing still listed] Expecting ListN: [] to contain: …".
 - [ ] T094j Docs: `slice-seams.md` no longer says 004 "releases only its own claim"; it says a lost move
   leaves 004's claim to expire, as plan.md does.
 - [ ] T094k Full build: `./gradlew build -Dtest.noFailFast=true` green after the merge of PR #44's second

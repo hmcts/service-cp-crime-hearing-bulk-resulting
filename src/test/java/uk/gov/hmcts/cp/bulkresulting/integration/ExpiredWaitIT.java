@@ -257,10 +257,9 @@ class ExpiredWaitIT {
         return instance(DEADLINE, new ReconcileExpiredWaitRule());
     }
 
-    /** Re-seeds the suite's hearing at the step its next command starts from, its re-check passed. */
+    /** Re-seeds the suite's hearing at the step its next command starts from. */
     private void seed(final String step, final String extra) {
-        PipelineRows.row(jdbc, hearing, IN_PROGRESS, step,
-                "recheck_passed_at = now()" + (extra.isEmpty() ? "" : ", " + extra));
+        PipelineRows.row(jdbc, hearing, IN_PROGRESS, step, extra);
     }
 
     private void seedForSave(final String extra) {
