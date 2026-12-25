@@ -648,6 +648,27 @@ class ExpiredWaitIT {
         }
 
         @Test
+        void a_processing_deadline_passed_while_the_move_waits_on_its_slot_should_be_lost() throws Exception {
+            final PipelineRow row = claimed();
+            final Future<Boolean> move;
+            try (SessionLock holder = new SessionLock(SessionLock.SLOT_LOCK)) {
+                move = moveWaitingOnALock(row);
+                holder.awaitTheMoveWaitingOn("bulk_inflight");
+                holder.commitAfter("UPDATE bulk_resulting_hearing SET claim_deadline_at = clock_timestamp()"
+                        + " WHERE hearing_id = ?");
+            }
+
+            assertThat(move.get(AT_MOST.toSeconds(), TimeUnit.SECONDS)).as("lost: D, set after the move's transaction"
+                    + " began and before it got the slot, had passed at t = clock_timestamp()").isFalse();
+            final Map<String, Object> after = moved();
+            assertThat(after.get("status")).as("nothing written").isEqualTo(IN_PROGRESS);
+            assertThat(after.get("row_version")).isEqualTo(row.rowVersion());
+            assertThat(after.get("claim_token")).as("004's own claim, left to expire").isEqualTo(row.claimToken());
+            assertThat(after.get("first_unconfirmed_at")).isNull();
+            assertThat(holdsSlot()).as("slot held").isTrue();
+        }
+
+        @Test
         void a_move_chosen_as_a_deadlock_victim_should_be_lost() throws Exception {
             final PipelineRow row = claimed();
             final Map<String, Object> before = moved();

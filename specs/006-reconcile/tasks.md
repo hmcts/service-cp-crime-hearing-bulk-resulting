@@ -960,12 +960,22 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 24 tests, 0 failed; Checkstyle and PMD (main and
   test) clean; and with `--tests '*JdbcReconcileStoreIT' --tests '*RunFenceIT' --tests '*ReconcileWiringIT'
   --tests '*ReconcileSearchIT'`, 58 tests, 0 failed.
-- [ ] T094c [US1] Tests: the deadline guard can fail. In `ExpiredWaitIT`, follow the existing case that holds
+- [x] T094c [US1] Tests: the deadline guard can fail. In `ExpiredWaitIT`, follow the existing case that holds
   the slot lock and moves the deadline: a long deadline, hold the slot lock, move `claim_deadline_at` to a
   moment after the move's transaction start but before release, then release; the move must lose on
   `claim_deadline_at > clock_timestamp()`. Record that `now()` in place of `clock_timestamp()`, and dropping
   `claim_deadline_at > t.t`, each fail the new case (mutations, reverted). The row-lock case and the
   already-past case stay.
+  As written: `a_processing_deadline_passed_while_the_move_waits_on_its_slot_should_be_lost`, with the
+  60 s deadline: the test's session holds the slot, the move waits on it, the session sets
+  `claim_deadline_at = clock_timestamp()` (after the move's transaction began) and commits, releasing the
+  slot; the move must be lost with nothing written, 004's claim and the slot kept. As written
+  (`./gradlew test --tests '*ExpiredWaitIT' checkstyleTest pmdTest -Dtest.noFailFast=true`): 25 tests, 0
+  failed; Checkstyle and PMD (test) clean. Mutations (not committed, reverted from a copy): `now()` in
+  place of `clock_timestamp()` in the compare-and-set's `t`: 25 tests, 1 failed, the new case, "[lost: D,
+  set after the move's transaction began and before it got the slot, had passed at t = clock_timestamp()]
+  Expecting value to be false but was true"; `AND h.claim_deadline_at > t.t` dropped: 25 tests, 2 failed,
+  the new case (the same message) and the already-past case ("Expecting value to be false but was true").
 - [ ] T094d [US1] Red then green: the move's `TransactionTemplate` (`ReconcileConfiguration`) is
   `PROPAGATION_REQUIRES_NEW` with `ISOLATION_READ_COMMITTED`, as the fence's is, so `true` always means
   committed and a lost move cannot mark a caller's transaction rollback-only. A case run inside an outer
