@@ -56,7 +56,9 @@ import org.slf4j.LoggerFactory;
  * task scheduler's {@code shutdownNow()} as it closes, the only interrupter) ends the same way, CUT_OFF,
  * with the interrupt kept. A row whose batch template is not a JSON array (no line count)
  * is read but never decided: it is left unchanged, counted as carried forward, and named in one ERROR
- * line a run by its batch reference and the column, as 003 FR-028 names a corrupted batch.
+ * line a run by its batch reference and the column, as 003 FR-028 names a corrupted batch. A read is
+ * counted as failed or refused before its decision; a refused read of a row parked
+ * ALL_TARGETS_SHARED_PENDING is counted as failed, as FR-012 makes it a failed read for that park.
  * {@link ReconcileObserver#runFinished} is called exactly once.</p>
  *
  * <p>Built so far (006 tasks.md, T019): the passes, admission and outcome. Not built yet: pass 2's
@@ -231,7 +233,9 @@ public class ReconcileRunner {
     /** Acts on a read returned in time; one returned at or after the cutoff is counted only as carried forward. */
     private void act(final RunLease lease, final Tally tally, final UnconfirmedRow row, final ReadOutcome outcome) {
         cutOffIfPassed(lease);
-        if (outcome instanceof ReadOutcome.Failed) {
+        // FR-012: on an ALL_TARGETS_SHARED_PENDING park a refused read is a failed read, and counted as one.
+        if (outcome instanceof ReadOutcome.Failed
+                || outcome instanceof ReadOutcome.Refused && row.park() == Park.ALL_TARGETS_SHARED_PENDING) {
             tally.readsFailed++;
         } else if (outcome instanceof ReadOutcome.Refused) {
             tally.readsRefused++;

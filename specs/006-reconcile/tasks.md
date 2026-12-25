@@ -1145,7 +1145,7 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
 
 User Story 2's settling, as reviewed. Line numbers are as of the review; find the code by content.
 
-- [ ] T096a [US2] Red then green: a refused read (401 or 403) of a row parked ALL_TARGETS_SHARED_PENDING is
+- [x] T096a [US2] Red then green: a refused read (401 or 403) of a row parked ALL_TARGETS_SHARED_PENDING is
   counted in `readsFailed`, not `readsRefused`, as FR-012 and consumed-apis.md say ("a failed read" for this
   park). `ReconcileSettleIT`'s pin of `readsRefused == 1` for that case becomes `readsFailed == 1` and
   `readsRefused == 0`: the spec asks for it, so this makes the expectation match FR-012 and loosens nothing.
@@ -1157,6 +1157,11 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   '*ReconcileSettleIT*all_targets_shared_pending_should_wait*' -Dtest.noFailFast=true`): 2 tests, 2 failed:
   the unit case "expected: RunCounts[… readsFailed=1, readsRefused=2] but was: RunCounts[… readsFailed=0,
   readsRefused=3]", the IT "[FR-012: a refused read on this park is a failed read] expected: 1 but was: 0".
+  Green (red `f32eb51`): `ReconcileRunner.act` counts a `Refused` read of a row parked
+  ALL_TARGETS_SHARED_PENDING in `readsFailed`, any other `Refused` in `readsRefused`; the cutoff check still
+  comes first, before any counting. `./gradlew test --tests '*ReconcileRunnerTest' --tests
+  '*ReconcileSettleIT' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`: 64 tests, 0
+  failed; Checkstyle and PMD (main and test) clean.
 - [ ] T096b [US2] Tests: the template line count reaches the decider. `ReconcileDeciderTest`: a batch with a
   three-line template whose own shared line is index 2 settles SUCCESS; a SUCCESS case where another
   sharer's line comes first; `ReconcileSettleIT`: a two-line template (not `'[{}]'`). Record that passing a
