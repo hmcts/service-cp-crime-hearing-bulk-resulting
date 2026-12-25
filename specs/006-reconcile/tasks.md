@@ -1141,6 +1141,41 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   jacocoTestReport -x test`): line 99.25% (5817 of 5861), branch 95.92% (2536 of 2644); the move's catch
   (`sqlState == null || …`) now has no missed branch. No flaky retry was needed.
 
+## Phase 14: Review of PR #48 (24 Dec 2026)
+
+User Story 2's settling, as reviewed. Line numbers are as of the review; find the code by content.
+
+- [ ] T096a [US2] Red then green: a refused read (401 or 403) of a row parked ALL_TARGETS_SHARED_PENDING is
+  counted in `readsFailed`, not `readsRefused`, as FR-012 and consumed-apis.md say ("a failed read" for this
+  park). `ReconcileSettleIT`'s pin of `readsRefused == 1` for that case becomes `readsFailed == 1` and
+  `readsRefused == 0`: the spec asks for it, so this makes the expectation match FR-012 and loosens nothing.
+  A refusal on any other park is still counted in `readsRefused`.
+- [ ] T096b [US2] Tests: the template line count reaches the decider. `ReconcileDeciderTest`: a batch with a
+  three-line template whose own shared line is index 2 settles SUCCESS; a SUCCESS case where another
+  sharer's line comes first; `ReconcileSettleIT`: a two-line template (not `'[{}]'`). Record that passing a
+  constant `1`, or `row.attempt()`, to `isThisBatchs` fails the new cases (mutations, reverted).
+- [ ] T096c [US2] Tests: the write clauses can fail. `ReconcileSettleIT`: a settled hearing that holds a
+  `bulk_inflight` row has its slot freed (dropping the free, `heldSlot=false`, fails it); a parked row settled
+  SUCCESS has `failure_detail` cleared; a `failure_code` changed away from CONFLICT_PENDING between the read
+  and the write leaves the row as it is (dropping that guard fails it). Mutations recorded, reverted.
+- [ ] T096d [US2] Red then green: `settled()` locks the row before it reads `t` in the UPDATE, as
+  data-model.md, Timing, says and `moveToUnconfirmed` does; or, if the order cannot change without a cost,
+  a comment and plan.md say why US2's lower-bound check is safe and that User Stories 3 and 4 lock first.
+- [ ] T096e [US2] Red then green: `RowDecision.Settle` refuses NOT_SHARED and any status it may not settle
+  to, and `NotEligible` refuses a failure code other than those it may carry (an
+  `IllegalArgumentException` from the record's constructor).
+- [ ] T096f [US2] Red then green: a row settled NOT_ELIGIBLE from a CONFLICT_PENDING park: decide whether 005's
+  `failure_detail` is kept or cleared, by what the spec and data-model say (if neither says, keep today's
+  behaviour, record it as an open point for the team), and pin it.
+- [ ] T096g [US2] Tests: `ReconcileSettleIT` has a summer hearing date (British Summer Time, where London is
+  not UTC) for the store round trip of the shared day.
+- [ ] T096h Open point, not built here: `HearingReadClient.date` parses the first 10 characters, so
+  `2026-12-01garbage` reads as a date; consumed-apis.md asks for a failed read. It predates this PR (run
+  core, PR #44). Recorded for a follow-up; no change on this branch.
+- [ ] T096i Full build: `./gradlew build -Dtest.noFailFast=true` green after the merge of User Story 1's
+  review fixes and the tasks above, recorded with the commit, the test count and the JaCoCo figures from a
+  report regenerated on that commit.
+
 ## Dependencies and execution order
 
 - Phase 1 first (T001 before any code). T002 and T003 in parallel.
