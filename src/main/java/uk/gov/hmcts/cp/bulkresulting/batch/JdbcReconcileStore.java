@@ -310,17 +310,27 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                 .list();
     }
 
-    /** Locks the row's slot, matched on its number and its holder; a row with none has nothing to lock. */
+    /**
+     * Locks the row's slot, matched on its number and its holder; a row with none has nothing to lock. A
+     * slot the row records but does not hold is logged once (the hearing id and the slot number, never the
+     * batch id), so a row left like that, which loses every move, is seen.
+     */
     private boolean slotLocked(final Map<String, Object> keys, final Integer slot, final OffsetDateTime deadline) {
+        boolean locked = true;
         if (slot != null) {
             allow(deadline);
+            locked = !jdbcClient.sql("""
+                            SELECT token_id FROM bulk_inflight
+                            WHERE token_id = :slot AND hearing_id = :hearingId AND bulk_id = :bulkId
+                            FOR UPDATE""")
+                    .params(keys).param(SLOT, slot)
+                    .query(Integer.class).list().isEmpty();
+            if (!locked) {
+                LOGGER.warn("Move to UNCONFIRMED not made: hearing={}, slot={}, the slot the row records is not held"
+                        + " by it; nothing written", keys.get(HEARING_ID_PARAM), slot);
+            }
         }
-        return slot == null || !jdbcClient.sql("""
-                        SELECT token_id FROM bulk_inflight
-                        WHERE token_id = :slot AND hearing_id = :hearingId AND bulk_id = :bulkId
-                        FOR UPDATE""")
-                .params(keys).param(SLOT, slot)
-                .query(Integer.class).list().isEmpty();
+        return locked;
     }
 
     /** Locks the row and checks that the slot it records is still the one read. */

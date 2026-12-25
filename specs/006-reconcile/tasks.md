@@ -1039,13 +1039,18 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   than: 3.5S" (3.643397S for the share), the attendance "… Expecting actual: 6.706723S …"; t 4 s early: 27
   tests, 5 failed, the save, the share and the attendance on "moved only once the wait ran out" (or "the
   repeat's wait"), and the two deadline-guard cases.
-- [ ] T094h [US1] Red then green: a move that finds its slot not locked (`slotLocked` false) writes one log
+- [x] T094h [US1] Red then green: a move that finds its slot not locked (`slotLocked` false) writes one log
   line (no bulkId, no personal data), so a corrupt row that loops is seen.
   Red: `a_row_whose_slot_is_not_held_by_it_should_write_one_line_with_no_batch_id` in `ExpiredWaitIT`: the
   row's slot freed under it, the move must write exactly one line naming the slot as not held, with the
   hearing id and never the batch id (`CapturedLogs`). Red (`./gradlew test --tests
   '*ExpiredWaitIT*not_held*' -Dtest.noFailFast=true`): 1 test, 1 failed: "[one line for a row whose slot is
   not held by it] Expected size: 1 but was: 0 in: []". Checkstyle and PMD (test) clean.
+  Green (red `1b35bf4`): the slot lock that finds nothing writes one WARN line, "Move to UNCONFIRMED not
+  made: hearing=…, slot=…, the slot the row records is not held by it; nothing written" (no batch id, no
+  personal data); the move is still lost as before. `./gradlew test --tests '*ExpiredWaitIT' --tests
+  '*JdbcReconcileStoreMoveTest' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`: 33
+  tests, 0 failed; Checkstyle and PMD (main and test) clean.
 - [ ] T094i [US1] Tests: `ExpiredWaitIT.seed` and `ReconcileSearchIT` no longer set `recheck_passed_at` with a
   "re-check passed" comment (removed elsewhere by PR #45), unless a case needs it, with the reason stated;
   `ReconcileSearchIT`'s case that hides another hearing also asserts `OTHER_HEARING` is still listed.
