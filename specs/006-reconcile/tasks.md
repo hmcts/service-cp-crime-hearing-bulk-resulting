@@ -1062,8 +1062,12 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   0 failed; Checkstyle and PMD (test) clean. Mutation (not committed, reverted from a copy):
   `BatchStateRepository.inFlight` hiding every searched hearing once any is in flight: `ReconcileSearchIT`
   1 test, 1 failed, "[the other hearing still listed] Expecting ListN: [] to contain: …".
-- [ ] T094j Docs: `slice-seams.md` no longer says 004 "releases only its own claim"; it says a lost move
+- [x] T094j Docs: `slice-seams.md` no longer says 004 "releases only its own claim"; it says a lost move
   leaves 004's claim to expire, as plan.md does.
+  As built: the move's row in `slice-seams.md` says that on `false` 004 ends its run as on any lost write,
+  without releasing its claim, which expires, and the row is judged afresh on its next claim (plan.md,
+  Expired waits); the same row now names the move's transaction (a new one, read committed) and its bounds
+  and lost SQLSTATEs as T094b, T094d and T094e built them. Docs only, no run.
 - [ ] T094k Full build: `./gradlew build -Dtest.noFailFast=true` green after the merge of PR #44's second
   review fixes and the tasks above, recorded with the commit, the test count and the JaCoCo figures from a
   report regenerated on that commit.
