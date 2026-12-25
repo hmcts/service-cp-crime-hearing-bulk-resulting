@@ -74,6 +74,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     private final Duration giveUpBudget;
     private final Duration eventWait;
     private final Duration verificationPeriod;
+    private final Duration idleLimit;
 
     /**
      * Creates the store.
@@ -83,14 +84,17 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
      * @param giveUpBudget       reconcile's give-up budget
      * @param eventWait          004's event wait: the settle delay
      * @param verificationPeriod how long an unverified give-up is checked
+     * @param idleLimit          004's idle limit: the move's {@code idle_in_transaction_session_timeout}
      */
     public JdbcReconcileStore(final JdbcClient jdbcClient, final TransactionTemplate transactions,
-                              final Duration giveUpBudget, final Duration eventWait, final Duration verificationPeriod) {
+                              final Duration giveUpBudget, final Duration eventWait, final Duration verificationPeriod,
+                              final Duration idleLimit) {
         this.jdbcClient = jdbcClient;
         this.transactions = transactions;
         this.giveUpBudget = giveUpBudget;
         this.eventWait = eventWait;
         this.verificationPeriod = verificationPeriod;
+        this.idleLimit = idleLimit;
     }
 
     @Override
@@ -243,6 +247,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
         if (!read.isEmpty()) {
             final Integer slot = read.getFirst().slot();
             if (slotLocked(keys, slot) && rowLockedWithSlot(keys, slot)) {
+                pauseAt(PausePoint.AFTER_ROW_LOCK);
                 applied = jdbcClient.sql("""
                                 WITH t AS MATERIALIZED (SELECT clock_timestamp() AS t)
                                 UPDATE bulk_resulting_hearing h
@@ -297,6 +302,23 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
         if (freed != ONE_SLOT) {
             throw new IllegalStateException("A slot release changed " + freed + " rows");
         }
+    }
+
+    /** The points of the move at which a test may pause it. */
+    public enum PausePoint {
+        /** After the slot and the row are locked, before the compare-and-set. */
+        AFTER_ROW_LOCK
+    }
+
+    /**
+     * A test-only pause point: does nothing here, and nothing in the service overrides it, as
+     * {@code RunFence.pauseAt}. A suite's subclass overrides it to stall the move between two of its
+     * statements. It is given the point only.
+     *
+     * @param point where the move is
+     */
+    protected void pauseAt(final PausePoint point) {
+        // No pause in the service: only a test's subclass stalls here.
     }
 
     /** The slot a row records, or none. */

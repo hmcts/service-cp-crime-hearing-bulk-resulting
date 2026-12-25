@@ -117,14 +117,14 @@ public class ReconcileConfiguration {
      * @param jdbcClient         the JDBC client
      * @param transactionManager the transaction manager
      * @param reconcile          006's settings
-     * @param pipeline           004's settings, for the event wait
+     * @param pipeline           004's settings, for the event wait and the idle limit
      * @return the store
      */
     @Bean
     public JdbcReconcileStore reconcileStore(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager,
                                          final ReconcileProperties reconcile, final PipelineProperties pipeline) {
         return new JdbcReconcileStore(jdbcClient, new TransactionTemplate(transactionManager), reconcile.giveUpBudget(),
-                pipeline.eventWait(), reconcile.verificationPeriod());
+                pipeline.eventWait(), reconcile.verificationPeriod(), pipeline.idleLimit());
     }
 
     /**

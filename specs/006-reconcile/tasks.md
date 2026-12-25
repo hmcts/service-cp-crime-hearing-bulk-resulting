@@ -923,13 +923,27 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
 
 User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the review; find the code by content.
 
-- [ ] T094a [US1] Red: `{test}/integration/ExpiredWaitIT.java`: the move meets 004's transaction bounds (004
+- [x] T094a [US1] Red: `{test}/integration/ExpiredWaitIT.java`: the move meets 004's transaction bounds (004
   plan.md, which names 006's `UnconfirmedMove` among them): `idle_in_transaction_session_timeout` is set,
   and `lock_timeout` and `statement_timeout` are set again from the processing deadline before each
   statement, so a move that waited most of its allowance on the slot lock gets only what is left for its
   later statements, not a fresh allowance. Cases: a move that waits on the slot lock then meets a later
   statement held past the deadline ends `false` within the deadline, not deadline plus a fresh allowance;
   the move's session has the idle limit set. Compile-safe seams only, so the red run is a failing assertion.
+  As written: three cases in `ExpiredWaitIT`'s compare-and-set group. The idle limit and the bound: a
+  trigger notes, at the move's compare-and-set, `idle_in_transaction_session_timeout`, `lock_timeout` and
+  what is left of D, with the move paused 600 ms (under a 2 s idle limit) once it holds the slot and the
+  row; the idle limit must be 004's and `lock_timeout` within 150 ms of what is left. The slot wait: a 6 s
+  deadline, the slot and the row each held by a session of the test, the slot released 2 s before D; the
+  move must end lost by D + 1.5 s on the database clock, not near D + 4 s. The idle pause (25P03): the move
+  paused 1.5 s under a 500 ms idle limit must be lost with nothing written and the slot held. Seams: the
+  store's `idleLimit` constructor argument (004's `pipeline.idle-limit`, wired by `ReconcileConfiguration`,
+  not yet used) and a test-only `pauseAt(PausePoint.AFTER_ROW_LOCK)`, as `RunFence.pauseAt`; `SessionLock`'s
+  close does nothing the second time. Red (`./gradlew test --tests '*ExpiredWaitIT' -Dtest.noFailFast=true`):
+  24 tests, 3 failed: "[004's idle limit, set in the move's transaction] expected: "2s" but was: "0"",
+  "[the row lock's wait ended by D, not 2 s before D plus a fresh allowance of the whole 6 s] Expecting
+  value to be true but was false" and "[lost: the server ended the idle session (25P03)] Expecting value to
+  be false but was true".
 - [ ] T094b [US1] Green: `JdbcReconcileStore`'s move sets the idle limit and recomputes the allowance
   before each statement, as 004's transactions do. A 25P03 (idle limit met) is a lost move, answered as
   `RunFence` classifies it; say so in plan.md, Expired waits, and pin it if it can be reached in a test.

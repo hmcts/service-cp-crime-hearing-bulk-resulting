@@ -83,7 +83,8 @@ class JdbcReconcileStoreIT {
         final DataSource dataSource = new DriverManagerDataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword());
         client = JdbcClient.create(dataSource);
         store = new JdbcReconcileStore(JdbcClient.create(dataSource),
-                new TransactionTemplate(new DataSourceTransactionManager(dataSource)), BUDGET, EVENT_WAIT, PERIOD);
+                new TransactionTemplate(new DataSourceTransactionManager(dataSource)), BUDGET, EVENT_WAIT, PERIOD,
+                Duration.ofSeconds(1));
     }
 
     @BeforeEach

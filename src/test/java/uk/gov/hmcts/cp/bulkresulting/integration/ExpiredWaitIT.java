@@ -202,6 +202,9 @@ class ExpiredWaitIT {
         jdbc.sql("DROP FUNCTION IF EXISTS expired_wait_it_skip_release()").update();
         jdbc.sql("DROP TRIGGER IF EXISTS expired_wait_it_slow_move ON bulk_resulting_hearing").update();
         jdbc.sql("DROP FUNCTION IF EXISTS expired_wait_it_slow_move()").update();
+        jdbc.sql("DROP TRIGGER IF EXISTS expired_wait_it_bounds ON bulk_resulting_hearing").update();
+        jdbc.sql("DROP FUNCTION IF EXISTS expired_wait_it_note_bounds()").update();
+        jdbc.sql("DROP TABLE IF EXISTS expired_wait_it_bounds").update();
         jdbc.sql("DELETE FROM bulk_job_lock").update();
     }
 
@@ -209,7 +212,23 @@ class ExpiredWaitIT {
 
     private JdbcReconcileStore store() {
         return new JdbcReconcileStore(jdbc, new TransactionTemplate(transactionManager), Duration.ofMinutes(30),
-                EVENT_WAIT, Duration.ofHours(24));
+                EVENT_WAIT, Duration.ofHours(24), IDLE);
+    }
+
+    /** The move with the given idle limit, pausing for the given time once it holds the slot and the row. */
+    private JdbcReconcileStore pausingStore(final Duration idleLimit, final Duration pause) {
+        return new JdbcReconcileStore(jdbc, new TransactionTemplate(transactionManager), Duration.ofMinutes(30),
+                EVENT_WAIT, Duration.ofHours(24), idleLimit) {
+            @Override
+            protected void pauseAt(final PausePoint point) {
+                try {
+                    TimeUnit.MILLISECONDS.sleep(pause.toMillis());
+                } catch (final InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("The test's pause was interrupted", interrupted);
+                }
+            }
+        };
     }
 
     private JdbcHearingRows rows(final Duration deadline) {
@@ -696,6 +715,87 @@ class ExpiredWaitIT {
             assertThat(holdsSlot()).isTrue();
         }
 
+        /** Notes, at the move's compare-and-set, its idle limit, its lock_timeout and the time left to D. */
+        private void noteTheBoundsAtTheCompareAndSet() {
+            jdbc.sql("CREATE TABLE expired_wait_it_bounds (idle TEXT, lock_ms BIGINT, left_ms BIGINT)").update();
+            jdbc.sql("""
+                            CREATE OR REPLACE FUNCTION expired_wait_it_note_bounds() RETURNS trigger AS $$
+                            BEGIN
+                                IF NEW.status = 'UNCONFIRMED' THEN
+                                    INSERT INTO expired_wait_it_bounds (idle, lock_ms, left_ms)
+                                    VALUES (current_setting('idle_in_transaction_session_timeout'),
+                                            (SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'),
+                                            floor(extract(epoch FROM OLD.claim_deadline_at - clock_timestamp())
+                                                  * 1000)::bigint);
+                                END IF;
+                                RETURN NEW;
+                            END $$ LANGUAGE plpgsql""").update();
+            jdbc.sql("""
+                            CREATE TRIGGER expired_wait_it_bounds BEFORE UPDATE ON bulk_resulting_hearing
+                            FOR EACH ROW EXECUTE FUNCTION expired_wait_it_note_bounds()""").update();
+        }
+
+        @Test
+        void the_move_should_set_the_idle_limit_and_bound_each_statement_from_what_is_left_of_the_deadline() {
+            final PipelineRow row = claimed();
+            noteTheBoundsAtTheCompareAndSet();
+
+            final boolean moved = pausingStore(Duration.ofSeconds(2), Duration.ofMillis(600))
+                    .moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken());
+
+            assertThat(moved).as("the move committed").isTrue();
+            final Map<String, Object> bounds = jdbc.sql("SELECT idle, lock_ms, left_ms FROM expired_wait_it_bounds")
+                    .query().singleRow();
+            assertThat(bounds.get("idle")).as("004's idle limit, set in the move's transaction").isEqualTo("2s");
+            final long lockMillis = ((Number) bounds.get("lock_ms")).longValue();
+            final long leftMillis = ((Number) bounds.get("left_ms")).longValue();
+            assertThat(lockMillis).as("lock_timeout at the compare-and-set: what was left of D just before it, not"
+                    + " the allowance of the move's first statement, 600 ms earlier").isPositive()
+                    .isBetween(leftMillis - 1, leftMillis + 150);
+        }
+
+        @Test
+        void a_move_that_waited_on_its_slot_should_have_only_what_is_left_for_the_row_lock() throws Exception {
+            final PipelineRow row = claimed(Duration.ofSeconds(6));
+            final Future<Boolean> move;
+            final boolean endedByTheDeadline;
+            try (SessionLock rowHolder = new SessionLock(SessionLock.ROW_LOCK);
+                 SessionLock slotHolder = new SessionLock(SessionLock.SLOT_LOCK)) {
+                move = moveWaitingOnALock(row);
+                slotHolder.awaitTheMoveWaitingOn("bulk_inflight");
+                await().atMost(AT_MOST).until(() -> jdbc.sql("""
+                                SELECT clock_timestamp() >= claim_deadline_at - interval '2 seconds'
+                                FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", hearing)
+                        .query(Boolean.class).single());
+                slotHolder.close();
+                assertThat(move.get(AT_MOST.toSeconds(), TimeUnit.SECONDS)).as("lost").isFalse();
+                endedByTheDeadline = jdbc.sql("""
+                                SELECT clock_timestamp() < claim_deadline_at + interval '1500 milliseconds'
+                                FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", hearing)
+                        .query(Boolean.class).single();
+            }
+
+            assertThat(endedByTheDeadline).as("the row lock's wait ended by D, not 2 s before D plus a fresh"
+                    + " allowance of the whole 6 s").isTrue();
+            final Map<String, Object> after = moved();
+            assertThat(after.get("status")).as("nothing written").isEqualTo(IN_PROGRESS);
+            assertThat(after.get("row_version")).isEqualTo(row.rowVersion());
+            assertThat(holdsSlot()).as("slot held").isTrue();
+        }
+
+        @Test
+        void a_move_idle_past_the_idle_limit_between_statements_should_be_lost() {
+            final PipelineRow row = claimed();
+            final Map<String, Object> before = moved();
+
+            final boolean moved = pausingStore(IDLE, Duration.ofMillis(1500))
+                    .moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken());
+
+            assertThat(moved).as("lost: the server ended the idle session (25P03)").isFalse();
+            assertThat(moved()).as("nothing written").isEqualTo(before);
+            assertThat(holdsSlot()).as("slot held").isTrue();
+        }
+
         @Test
         void a_row_whose_slot_changed_should_be_lost() {
             final PipelineRow row = claimed();
@@ -836,10 +936,13 @@ class ExpiredWaitIT {
             connection.commit();
         }
 
+        /** Rolls back and closes the session, releasing its locks; a second close does nothing. */
         @Override
         public void close() throws SQLException {
-            connection.rollback();
-            connection.close();
+            if (!connection.isClosed()) {
+                connection.rollback();
+                connection.close();
+            }
         }
     }
 
