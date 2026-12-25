@@ -1013,8 +1013,16 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   names the four. `./gradlew test --tests '*JdbcReconcileStoreMoveTest' --tests '*ExpiredWaitIT'
   checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`: 32 tests, 0 failed; Checkstyle and
   PMD (main and test) clean.
-- [ ] T094f [US1] Tests: in the deadlock case, the test's holding session sets a long `deadlock_timeout`, so
+- [x] T094f [US1] Tests: in the deadlock case, the test's holding session sets a long `deadlock_timeout`, so
   the move is always the victim.
+  As written: `SessionLock.deferItsDeadlockCheck()` runs `SET LOCAL deadlock_timeout = '60s'` in the
+  holder's transaction before the move starts (the suite's database user may set it; `LOCAL`, so the pooled
+  session keeps nothing after the rollback), well past the move's 1 s, so the move's check finds the cycle
+  first. As written (`./gradlew test --tests '*ExpiredWaitIT' checkstyleTest pmdTest -Dtest.noFailFast=true`):
+  27 tests, 0 failed; Checkstyle and PMD (test) clean. Mutation (not committed, reverted from a copy):
+  `40P01` dropped from the move's lost SQLSTATEs: the deadlock case failed, "java.util.concurrent.
+  ExecutionException: org.springframework.dao.PessimisticLockingFailureException: … FOR UPDATE]; ERROR:
+  deadlock detected", the move's own statement the victim.
 - [ ] T094g [US1] Tests: `ExpiredWaitIT`'s SC-001 bounds no longer rely on about 0.5 s of wall-clock slack:
   assert on database timestamps on both sides of `next_attempt_at`, or widen the bounds with the reason
   stated. No bound is loosened beyond what SC-001 allows.

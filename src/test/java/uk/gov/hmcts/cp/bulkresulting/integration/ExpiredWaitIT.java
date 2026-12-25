@@ -679,6 +679,7 @@ class ExpiredWaitIT {
             final Map<String, Object> before = moved();
             final Future<Boolean> move;
             try (SessionLock holder = new SessionLock(SessionLock.ROW_LOCK)) {
+                holder.deferItsDeadlockCheck();
                 move = moveWaitingOnALock(row);
                 holder.awaitTheMoveWaitingOn("bulk_resulting_hearing");
                 holder.take(SessionLock.SLOT_LOCK);
@@ -987,6 +988,16 @@ class ExpiredWaitIT {
             try (PreparedStatement statement = connection.prepareStatement(lock)) {
                 statement.setObject(1, hearing);
                 statement.executeQuery().close();
+            }
+        }
+
+        /**
+         * Sets the holder's own {@code deadlock_timeout} to 60 s for its transaction, well past the move's 1 s,
+         * so that in a deadlock the move's check always runs first and the move is always the victim.
+         */
+        void deferItsDeadlockCheck() throws SQLException {
+            try (PreparedStatement statement = connection.prepareStatement("SET LOCAL deadlock_timeout = '60s'")) {
+                statement.execute();
             }
         }
 
