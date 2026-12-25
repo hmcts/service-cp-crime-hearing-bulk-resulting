@@ -868,6 +868,11 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   clean; the coverage check passed. JaCoCo report regenerated on `6f75865` from that build's data
   (`./gradlew jacocoTestReport -x test`): line 99.22% (5735 of 5780), branch 95.86% (2502 of 2610). No
   flaky retry was needed.
+  After the guard's pins (`13ef696`, docs `9381ca1`): on `9381ca1`, `./gradlew build
+  -Dtest.noFailFast=true` exit 0 (BUILD SUCCESSFUL in 7m 39s): 2825 tests, 0 failed, 0 skipped; Checkstyle
+  and PMD (main and test) clean; the coverage check passed. JaCoCo report regenerated on `9381ca1` from that
+  build's data (`./gradlew jacocoTestReport -x test`): line 99.22% (5735 of 5780), branch 95.86% (2502 of
+  2610). No flaky retry was needed.
 
 ## Dependencies and execution order
 
