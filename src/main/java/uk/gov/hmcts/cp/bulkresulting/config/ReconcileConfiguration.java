@@ -101,13 +101,19 @@ public class ReconcileConfiguration {
     }
 
     /**
-     * The transaction the move to UNCONFIRMED opens.
+     * The transaction the move to UNCONFIRMED opens: always a new one ({@code PROPAGATION_REQUIRES_NEW}),
+     * at {@code READ COMMITTED}, as the fence's, so the move never joins a transaction its caller has
+     * open: {@code true} means committed, and a lost move never marks its caller's transaction
+     * rollback-only.
      *
      * @param transactionManager the transaction manager
      * @return the template
      */
     public static TransactionTemplate moveTransactions(final PlatformTransactionManager transactionManager) {
-        return new TransactionTemplate(transactionManager);
+        final TransactionTemplate transactions = new TransactionTemplate(transactionManager);
+        transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        return transactions;
     }
 
     /**

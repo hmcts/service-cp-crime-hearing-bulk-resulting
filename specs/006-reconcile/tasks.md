@@ -976,7 +976,7 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   set after the move's transaction began and before it got the slot, had passed at t = clock_timestamp()]
   Expecting value to be false but was true"; `AND h.claim_deadline_at > t.t` dropped: 25 tests, 2 failed,
   the new case (the same message) and the already-past case ("Expecting value to be false but was true").
-- [ ] T094d [US1] Red then green: the move's `TransactionTemplate` (`ReconcileConfiguration`) is
+- [x] T094d [US1] Red then green: the move's `TransactionTemplate` (`ReconcileConfiguration`) is
   `PROPAGATION_REQUIRES_NEW` with `ISOLATION_READ_COMMITTED`, as the fence's is, so `true` always means
   committed and a lost move cannot mark a caller's transaction rollback-only. A case run inside an outer
   transaction shows it.
@@ -988,6 +988,11 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   expected: "UNCONFIRMED" but was: "IN_PROGRESS"" and "[the caller's transaction commits] Expecting code not
   to raise a throwable but caught "org.springframework.transaction.UnexpectedRollbackException: Transaction
   rolled back because it has been marked as rollback-only"".
+  Green (red `0c4c9dc`): `moveTransactions` sets `PROPAGATION_REQUIRES_NEW` and `ISOLATION_READ_COMMITTED`;
+  004 calls the move outside any transaction (`PipelineWorker.expiredWait`), so nothing of 004 changes;
+  `ExpiredWaitIT`'s own stores take the same template. `./gradlew test --tests '*ExpiredWaitIT' --tests
+  '*ReconcileWiringIT' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`: 30 tests, 0
+  failed; Checkstyle and PMD (main and test) clean.
 - [ ] T094e [US1] Red then green: the move's catch classifies by SQLSTATE, as `RunFence` does (55P03 lock
   not available, 57014 statement timeout, 40P01 deadlock, 25P03 idle limit), not by Spring exception type:
   spring-jdbc 7.1 maps 55P03 to `UncategorizedSQLException`, which the present catch misses. A unit or IT
