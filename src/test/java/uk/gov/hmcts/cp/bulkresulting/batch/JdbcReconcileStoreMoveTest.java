@@ -15,6 +15,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.SQLExceptionSubclassTranslator;
@@ -26,9 +27,10 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRowRef;
  * The move to UNCONFIRMED's answer to a database failure, classified by its first SQLSTATE as
  * {@link RunFence} classifies (006 plan.md, Expired waits): a lock not available ({@code 55P03}), a
  * statement timeout ({@code 57014}), a deadlock ({@code 40P01}) or the idle limit ({@code 25P03}) is a
- * lost move; any other failure propagates. Each failure is as {@code JdbcTemplate} gives it in spring-jdbc
- * 7.1 with no {@code sql-error-codes.xml} (as here): translated by {@link SQLExceptionSubclassTranslator},
- * else an {@link UncategorizedSQLException}, as {@code 55P03} and {@code 25P03} are.
+ * lost move; any other failure, one with no SQLSTATE included, propagates. Each failure is as
+ * {@code JdbcTemplate} gives it in spring-jdbc 7.1 with no {@code sql-error-codes.xml} (as here):
+ * translated by {@link SQLExceptionSubclassTranslator}, else an {@link UncategorizedSQLException}, as
+ * {@code 55P03} and {@code 25P03} are.
  */
 class JdbcReconcileStoreMoveTest {
 
@@ -118,6 +120,24 @@ class JdbcReconcileStoreMoveTest {
 
             assertThat(catchThrowable(() -> failingWith(serialisation).moveToUnconfirmed(ROW, 3, UUID.randomUUID())))
                     .as("40001 (in a lock failure's type) is not one of the four").isSameAs(serialisation);
+        }
+
+        @Test
+        @DisplayName("A database failure with no SQLSTATE in its cause chain propagates")
+        void moveToUnconfirmed_dataAccessFailureWithNoSqlState_should_propagate() {
+            final DataAccessException noConnection = new CannotGetJdbcConnectionException("synthetic");
+
+            assertThat(catchThrowable(() -> failingWith(noConnection).moveToUnconfirmed(ROW, 3, UUID.randomUUID())))
+                    .as("no SQLSTATE: not a lost move").isSameAs(noConnection);
+        }
+
+        @Test
+        @DisplayName("A transaction failure with no SQLSTATE in its cause chain propagates")
+        void moveToUnconfirmed_transactionFailureWithNoSqlState_should_propagate() {
+            final TransactionSystemException commitFailed = new TransactionSystemException("synthetic");
+
+            assertThat(catchThrowable(() -> failingWith(commitFailed).moveToUnconfirmed(ROW, 3, UUID.randomUUID())))
+                    .as("no SQLSTATE: not a lost move").isSameAs(commitFailed);
         }
     }
 }

@@ -1089,6 +1089,17 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   dropped or loosened; no behaviour changed, no red run. As written (`./gradlew test --tests
   '*JdbcReconcileStoreMoveTest' checkstyleTest pmdTest -Dtest.noFailFast=true`): 6 tests, 0 failed;
   Checkstyle and PMD (test) clean.
+- [x] T094n Tests: a move failure with no SQLSTATE propagates, as T094e built it (the `sqlState == null`
+  arm), so a change that answered such a failure as a lost move fails the suite. As written: two cases in
+  `JdbcReconcileStoreMoveTest`'s propagating group, a `CannotGetJdbcConnectionException` and a
+  `TransactionSystemException` with no `SQLException` in the cause chain, each asserted to come back as the
+  same failure. Mutation (not committed, reverted from a copy): a null SQLSTATE answered as lost (`sqlState
+  != null && !LOST_TO_A_BOUND.contains(sqlState)` as the rethrow condition): `./gradlew test --tests
+  '*JdbcReconcileStoreMoveTest' -Dtest.noFailFast=true`, 8 tests, 2 failed, both new cases, "[no SQLSTATE:
+  not a lost move] Expecting actual: null and: org.springframework.jdbc.CannotGetJdbcConnectionException:
+  synthetic …" (and "… org.springframework.transaction.TransactionSystemException: synthetic …"). As
+  written (`./gradlew test --tests '*JdbcReconcileStoreMoveTest' --tests '*ExpiredWaitIT' checkstyleTest
+  pmdTest -Dtest.noFailFast=true`): 36 tests, 0 failed; Checkstyle and PMD (test) clean.
 
 ## Dependencies and execution order
 
