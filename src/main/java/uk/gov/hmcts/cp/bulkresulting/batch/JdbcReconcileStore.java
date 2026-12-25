@@ -197,13 +197,17 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
 
     /**
      * 004's move of a claimed row whose wait ran out to UNCONFIRMED (006 plan.md, Expired waits, steps
-     * 1 to 4; FR-003). 004 calls it outside any transaction of its own, so it opens one and bounds it as
-     * 004's transactions under a claim are bounded (004 plan, Transaction bounds): its first statement
-     * sets {@code idle_in_transaction_session_timeout} to 004's idle limit, and before each statement
-     * {@code lock_timeout} and {@code statement_timeout} are set by the server to what is left of the
-     * row's processing deadline, {@code claim_deadline_at - clock_timestamp()} (at least 1 ms), so a wait
-     * on one statement is never given again to the next, and a move stalled between two statements has
-     * its session ended by the server. Its safety does not rest on those bounds but on the
+     * 1 to 4; FR-003). 004 calls it outside any transaction of its own, so it opens one and bounds it at
+     * each boundary as 004's transactions under a claim are (004 plan, Transaction bounds, items 1 and 2):
+     * its first statement sets {@code idle_in_transaction_session_timeout} to 004's idle limit, and before
+     * each statement {@code lock_timeout} and {@code statement_timeout} are set by the server to what is
+     * left of the row's processing deadline, {@code claim_deadline_at - clock_timestamp()} (at least 1 ms),
+     * so a wait on one statement is never given again to the next, and a move stalled between two
+     * statements has its session ended by the server. One difference from 004, deliberate: the allowance
+     * runs to the processing deadline throughout, before and after the compare-and-set, with none of 004's
+     * write reserve on either side (006 is not given it). So a compare-and-set won close to the deadline
+     * leaves the slot release only what is left of it (at least 1 ms); a release ended there is rolled back
+     * with the compare-and-set and the move is lost, as below. Its safety does not rest on those bounds but on the
      * compare-and-set, which loses once the processing deadline has passed. It locks the row's slot,
      * then the row, and only then reads {@code t = clock_timestamp()}, so a wait on either lock is never
      * counted as claim time. It never runs under a reconcile run's lease or cutoff: it sets no
@@ -298,7 +302,8 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     /**
      * Sets {@code lock_timeout} and {@code statement_timeout} for the next statement to what is left of
      * the processing deadline, computed by the server from {@code clock_timestamp()} (at least 1 ms), so
-     * time spent waiting on an earlier statement is never given again (004 plan, Transaction bounds).
+     * time spent waiting on an earlier statement is never given again (004 plan, Transaction bounds, item
+     * 2), with no write reserve before or after the compare-and-set (see {@link #moveToUnconfirmed}).
      */
     private void allow(final OffsetDateTime deadline) {
         jdbcClient.sql("""

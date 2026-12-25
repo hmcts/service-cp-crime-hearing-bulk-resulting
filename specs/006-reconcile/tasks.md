@@ -1100,6 +1100,13 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   synthetic …" (and "… org.springframework.transaction.TransactionSystemException: synthetic …"). As
   written (`./gradlew test --tests '*JdbcReconcileStoreMoveTest' --tests '*ExpiredWaitIT' checkstyleTest
   pmdTest -Dtest.noFailFast=true`): 36 tests, 0 failed; Checkstyle and PMD (test) clean.
+- [x] T094o Docs: the move's bounds are stated as built, not as parity with 004. plan.md (Expired waits),
+  `slice-seams.md` and the move's Javadoc say it is bounded at each boundary as 004's Transaction bounds
+  items (1) and (2) say, with one deliberate difference: the allowance runs to `claim_deadline_at`
+  throughout, before and after the CAS, with none of 004's write reserve (as T094b built it), so a CAS won
+  close to the deadline leaves the slot release only what is left of it (at least 1 ms), and a release ended
+  there rolls the CAS back as a lost move, the claim left to expire. No behaviour changed; docs and Javadoc
+  only, no red run (`./gradlew checkstyleMain pmdMain`: clean).
 
 ## Dependencies and execution order
 
