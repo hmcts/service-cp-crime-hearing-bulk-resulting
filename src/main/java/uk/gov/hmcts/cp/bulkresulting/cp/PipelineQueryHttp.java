@@ -31,7 +31,10 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
  *
  * <p>A 2xx is read into what the step needs (anything missing or malformed is unreadable); 401 and
  * 403 are refused; 408, 429, 5xx and every transport failure are unavailable; any other status is
- * rejected. Logs the dependency, status and elapsed time of a failed call, never an id or a body.</p>
+ * rejected. Logs the dependency, status and elapsed time of a failed call, never an id or a body.
+ * A call whose thread is interrupted when it fails (abandoned by its caller, as 006's reconcile read
+ * pool interrupts a read still open as a run ends) is classified the same, but writes no line and tells
+ * the call hook nothing, its interrupt flag left set.</p>
  */
 final class PipelineQueryHttp {
 
@@ -134,13 +137,18 @@ final class PipelineQueryHttp {
             result = new QueryResult.Unavailable<>(transport(transportFailure));
         }
         final Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
-        if (!(result instanceof QueryResult.Ok)) {
-            LOGGER.warn("Dependency {} query failed: {} after {} ms", dependency, result, elapsed.toMillis());
+        final boolean failed = !(result instanceof QueryResult.Ok);
+        // A failed call whose thread is interrupted was abandoned by its caller (006's read pool closed as a
+        // run ends): it says nothing about the dependency, so no line and no attempt; the flag stays set.
+        if (!failed || !Thread.currentThread().isInterrupted()) {
+            if (failed) {
+                LOGGER.warn("Dependency {} query failed: {} after {} ms", dependency, result, elapsed.toMillis());
+            }
+            final Integer status = answered.isEmpty() ? null : answered.getFirst();
+            observer.attemptEnded(CallAttempts.attempt(dependency, operation, step, status,
+                    result instanceof QueryResult.Unreadable, result instanceof QueryResult.Unavailable<T> unavailable
+                            ? unavailable.detail() : null, elapsed));
         }
-        final Integer status = answered.isEmpty() ? null : answered.getFirst();
-        observer.attemptEnded(CallAttempts.attempt(dependency, operation, step, status,
-                result instanceof QueryResult.Unreadable, result instanceof QueryResult.Unavailable<T> unavailable
-                        ? unavailable.detail() : null, elapsed));
         return result;
     }
 

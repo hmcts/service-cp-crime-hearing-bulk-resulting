@@ -781,26 +781,37 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   asserted, no assertion changed). Green (`./gradlew test --tests '*ReconcileRunnerTest' --tests
   '*ReconcileShutdownIT' --tests '*ReconcileSchedulerTest' checkstyleMain checkstyleTest pmdMain pmdTest
   -Dtest.noFailFast=true`): 40 + 1 + 12 tests, 0 failed; Checkstyle and PMD (main and test) clean.
-- [ ] T092g A cut-off or stopped read records no false hearing failure: no "Dependency hearing query failed …
+- [x] T092g A cut-off or stopped read records no false hearing failure: no "Dependency hearing query failed …
   reset" line and no unavailable `attemptEnded` from 004's `PipelineQueryHttp` (133 to 143) for a read 006
   abandoned. No 004 class changes: if this needs one, or needs T079's `shutdownNow()` pin changed, it is an
   open point, not built.
-  Open, not built: it needs a 004 class change or T079's pin changed. The false lines come from the
-  interrupt the read pool's `shutdownNow()` gives an abandoned read as the run ends (T079 pins it): the JDK
-  client fails the call and 004's `PipelineQueryHttp.get` logs its WARN line and calls `attemptEnded` as
-  unavailable before 006 sees anything; `ReconcileHearingReader` (package `cp`) builds that caller itself.
-  Options: (a) a 004 change, `PipelineQueryHttp` writing no line and no attempt for a call whose thread is
-  interrupted, as `ReconcileHearingReader` already does for its own line (T081); (b) T079's pin changed, the
-  read pool closed with `shutdown()`, so an abandoned read ends by its own read timeout and records its real
-  outcome; (c) in 006's configuration only, a `CallObserver` wrapper that drops attempts ended on an
-  interrupted `reconcile-read-` thread, which removes the false attempt but not 004's WARN line.
+  As built (dev team decision, 25 Dec 2026: option (a); a 004 class change approved for this task): the
+  false lines came from the interrupt the read pool's `shutdownNow()` gives an abandoned read as the run
+  ends (T079's pin, unchanged): the JDK client failed the call and 004's `PipelineQueryHttp.get` logged its
+  WARN line and called `attemptEnded` as unavailable before 006 saw anything. `PipelineQueryHttp.get` now
+  writes no line and calls no `attemptEnded` for a failed call whose thread is interrupted (the rule
+  `ReconcileHearingReader` already applies to its own line, T081); it returns the same `QueryResult` as
+  before and leaves the interrupt flag set. An uninterrupted failure still logs once and records its
+  attempt; a used answer still records its attempt. New `{test}/cp/PipelineQueryHttpTest.java`: a call
+  interrupted while its answer is delayed and a call on a thread already interrupted (each
+  `Unavailable`, the flag kept, no line, no call to the hook), and pins of an uninterrupted 503 and reset
+  (one WARN line, one attempt each) and a used answer (one attempt, no line). `ReconcileHearingReaderTest`
+  gains `a_read_abandoned_at_run_end_should_record_no_attempt_and_write_no_004_line` (the read on a
+  one-thread pool closed with `shutdownNow()` while hearing has not answered: a failed read, no 004 or 006
+  line, no call to the hook; then a real 503: one line of each and one attempt). Docs: 004 plan.md (source
+  tree, `PipelineQueryHttp`; Hooks, `attemptEnded`), 006 plan.md (Logging, Technical context) and
+  contracts/consumed-apis.md, 007 contracts/hook-calls.md (`attemptEnded` row) name the rule; 004's
+  spec.md says nothing of the transport's line (FR-043 limits only its fields).
   Red (`./gradlew test --tests '*PipelineQueryHttpTest' --tests '*ReconcileHearingReaderTest'
   checkstyleTest pmdTest -Dtest.noFailFast=true`): 48 tests, 3 failed, every one an assertion failure: "[no
   failure line for a call interrupted as its caller stops] Expecting empty but was: [[WARN] Dependency
   synthetic query failed: Unavailable[detail=failure=reset] after 212 ms]", the same for a call on a thread
   already interrupted ("… after 0 ms"), and "[no 004 or 006 line for a read abandoned as the run ends]
   Expecting empty but was: [[WARN] Dependency hearing query failed: Unavailable[detail=failure=reset] after
-  107 ms]"; Checkstyle and PMD (test) clean.
+  107 ms]"; Checkstyle and PMD (test) clean (`cb891d4`). Green (`./gradlew test --tests
+  '*PipelineQueryHttpTest' --tests '*ReconcileHearingReaderTest' --tests '*HearingReadClientTest'
+  checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 5 + 43 + 48 tests, 0 failed;
+  Checkstyle and PMD (main and test) clean.
 - [x] T092h Tests: `ReconcileShutdownIT` no longer releases the read from `ClosingSignal.stop()`, so it fails
   if `stop()` cannot wake the wait; `ReconcileRunnerTest` 405 to 420 fails without the `left <= 0` guard
   (each shown by a reverted mutation where it passes as written).
@@ -930,5 +941,5 @@ Settled after review, 23 Dec 2026 (by 004's spec, not a new decision): a share a
 (UNREADABLE_RESPONSE) by 004's edge cases and FR-034, and parked ALL_TARGETS_SHARED_PENDING by 005's
 applier; T013b is corrected in place to say so (T083; pinned by `ReadStepIT` and `SharedReadIT`).
 
-Open after Phase 12: T092g (false hearing failure lines for reads 006 abandons), which needs a 004 class
-change or T079's `shutdownNow()` pin changed; its options are on the task.
+Open after Phase 12: none. T092g closed by option (a) (dev team decision, 25 Dec 2026), a 004 class change
+to `PipelineQueryHttp` approved for that task; T079's `shutdownNow()` pin stands.

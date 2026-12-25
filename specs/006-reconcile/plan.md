@@ -49,7 +49,8 @@ Approach in one line per part:
 **Primary Dependencies**: Spring Boot 4.1 (scheduling, JDBC, Flyway); 004's `cp.HearingReadClient`
 (implements `pipeline.port.HearingQueries` over the package-private `cp.PipelineQueryHttp`, a Spring
 `RestClient` on the JDK HTTP client), reused as a second instance of reconcile's own, built through
-its public constructor with reconcile's timeouts, so no 004 class changes; cp-auth-rules-filter 1.0.7
+its public constructor with reconcile's timeouts, so no 004 class changes beyond the two Logging names
+(T013b's and T092g's); cp-auth-rules-filter 1.0.7
 (unchanged; reconcile has no inbound request). No new library.
 **Storage**: PostgreSQL 15 or later; Flyway **V5** (`V5__reconcile.sql`, see
 [data-model.md](data-model.md)). V2 to V4 are 003 to 005's.
@@ -395,9 +396,13 @@ names a corrupted batch, so the stuck row is seen and support can repair the bat
 A failed or refused read is logged once by 004's shared `cp.PipelineQueryHttp` (its WARN
 `Dependency hearing query failed` line, kept as it is, as 005 plan.md accepts for its 207 read), and
 `ReconcileHearingReader` adds 006's own `hearing read failed` line with the reconcile fields; the
-run line counts it. No 004 class changes, but one: T013b's `HearingReadClient.shareLines` reads a
+run line counts it. No 004 class changes, but two: T013b's `HearingReadClient.shareLines` reads a
 missing or null `resultLines` as unreadable, so 004's read step ends such a row TECHNICAL_FAILURE
-(UNREADABLE_RESPONSE) with no back-off. The call hook (`CallObserver`) tags reconcile's reads
+(UNREADABLE_RESPONSE) with no back-off; and T092g's (dev team decision, 25 Dec 2026: option (a)):
+`PipelineQueryHttp.get` writes no line and calls no `attemptEnded` for a failed call whose thread is
+interrupted, as the read pool's `shutdownNow()` interrupts a read still open as a run ends, so a read
+006 abandons records no false hearing failure; its result and the interrupt flag are unchanged, and an
+uninterrupted failure still logs once and records its attempt. The call hook (`CallObserver`) tags reconcile's reads
 with 004's step `read` (`HearingReadClient.STEP`); the tag stays `read` (dev team decision, 23 Dec 2026: no 004 change; 007 may tell reconcile's reads apart by operation).
 
 ### Testing

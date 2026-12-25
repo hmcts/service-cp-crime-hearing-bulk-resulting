@@ -115,7 +115,8 @@ gate; the partly shared day (NOT_ELIGIBLE, PARTLY_SHARED); share ids dropped whe
   transaction is not started for lack of time on the monotonic clock (the row store answers both alike);
   `pollEnded(duration)` after each poll; `waitEndedByDeadline(step, waited)` when the expired-wait
   rule takes the row. `CallObserver.attemptEnded` is called by the command and query clients at the
-  call boundary; the port lands in the first tasks so 007 can stage its call meters on it. Default
+  call boundary (not for a query whose thread is interrupted when it fails, a read its caller abandoned,
+  which also writes no failure line: 006 T092g); the port lands in the first tasks so 007 can stage its call meters on it. Default
   beans: `ReadinessPollGate`, `ConfiguredDispatchGate`, `InactiveOutcomeSource`,
   `NoOpPipelineObserver` and `NoOpCallObserver`. A batch's first start is 007's
   `bulk_resulting.first_started_at` (its V6), set once by 007's `claimed` bean inside the first
@@ -295,7 +296,9 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 │                  PipelineQueryHttp (package-private, the query transport: Spring RestClient
 │                  on the JDK client, timeouts per instance, no retry, returns a QueryResult
 │                  sorted by FR-034's query column, logs a failure once with the dependency,
-│                  status and elapsed time), HearingReadClient on it (get.hearing, draft v2,
+│                  status and elapsed time; a call whose thread is interrupted when it
+│                  fails, abandoned by its caller, writes no line and no attempt, 006
+│                  T092g), HearingReadClient on it (get.hearing, draft v2,
 │                  share result v2; get.hearing's path, media type and answer mapping are 003's
 │                  HearingClient's, extended with the fields 004 reads),
 │                  hearing/DraftAnswerParser (moved from 002's HearingDraftClient, shared),
