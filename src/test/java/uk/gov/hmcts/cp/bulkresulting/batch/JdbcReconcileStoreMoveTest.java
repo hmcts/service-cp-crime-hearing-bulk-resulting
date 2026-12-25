@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.UncategorizedSQLException;
@@ -61,46 +62,62 @@ class JdbcReconcileStoreMoveTest {
         return moved.get();
     }
 
-    @Test
-    @DisplayName("55P03 (lock not available), which spring-jdbc 7.1 leaves uncategorised, is a lost move")
-    void a_lock_not_available_should_be_lost() {
-        final DataAccessException failure = translated("55P03");
+    @Nested
+    @DisplayName("A lock, statement or idle bound, or a deadlock: a lost move")
+    class LostMove {
 
-        assertThat(failure).as("as spring-jdbc 7.1 gives it").isInstanceOf(UncategorizedSQLException.class);
-        assertThat(answer(failure)).isFalse();
+        @Test
+        @DisplayName("55P03 (lock not available), which spring-jdbc 7.1 leaves uncategorised, is a lost move")
+        void moveToUnconfirmed_lockNotAvailable_should_be_lost() {
+            final DataAccessException failure = translated("55P03");
+
+            assertThat(failure).as("as spring-jdbc 7.1 gives it").isInstanceOf(UncategorizedSQLException.class);
+            assertThat(answer(failure)).isFalse();
+        }
+
+        @Test
+        @DisplayName("57014 (statement timeout) is a lost move")
+        void moveToUnconfirmed_statementTimeout_should_be_lost() {
+            assertThat(answer(translated("57014"))).isFalse();
+        }
+
+        @Test
+        @DisplayName("40P01 (deadlock) is a lost move")
+        void moveToUnconfirmed_deadlock_should_be_lost() {
+            assertThat(answer(translated("40P01"))).isFalse();
+        }
+
+        @Test
+        @DisplayName("25P03 (idle limit), read from the failure a failed rollback overrode, is a lost move")
+        void moveToUnconfirmed_idleLimitMet_should_be_lost() {
+            final TransactionSystemException rollbackFailed = new TransactionSystemException("rollback failed",
+                    sqlState("08003"));
+            rollbackFailed.initApplicationException(translated("25P03"));
+
+            assertThat(answer(rollbackFailed)).isFalse();
+        }
     }
 
-    @Test
-    @DisplayName("57014 (statement timeout) is a lost move")
-    void a_statement_timeout_should_be_lost() {
-        assertThat(answer(translated("57014"))).isFalse();
-    }
+    @Nested
+    @DisplayName("Any other failure: propagates unchanged")
+    class Propagated {
 
-    @Test
-    @DisplayName("40P01 (deadlock) is a lost move")
-    void a_deadlock_should_be_lost() {
-        assertThat(answer(translated("40P01"))).isFalse();
-    }
+        @Test
+        @DisplayName("23505 (unique violation) propagates")
+        void moveToUnconfirmed_uniqueViolation_should_propagate() {
+            final DataAccessException duplicate = translated("23505");
 
-    @Test
-    @DisplayName("25P03 (idle limit), read from the failure a failed rollback overrode, is a lost move")
-    void the_idle_limit_met_should_be_lost() {
-        final TransactionSystemException rollbackFailed = new TransactionSystemException("rollback failed",
-                sqlState("08003"));
-        rollbackFailed.initApplicationException(translated("25P03"));
+            assertThatThrownBy(() -> failingWith(duplicate).moveToUnconfirmed(ROW, 3, UUID.randomUUID()))
+                    .isSameAs(duplicate);
+        }
 
-        assertThat(answer(rollbackFailed)).isFalse();
-    }
+        @Test
+        @DisplayName("40001 (serialisation failure) propagates, even in a lock failure's type")
+        void moveToUnconfirmed_serialisationFailure_should_propagate() {
+            final DataAccessException serialisation = translated("40001");
 
-    @Test
-    @DisplayName("Any other SQLSTATE propagates, even in a lock failure's type")
-    void any_other_sql_state_should_propagate() {
-        final DataAccessException duplicate = translated("23505");
-        final DataAccessException serialisation = translated("40001");
-
-        assertThatThrownBy(() -> failingWith(duplicate).moveToUnconfirmed(ROW, 3, UUID.randomUUID()))
-                .isSameAs(duplicate);
-        assertThat(catchThrowable(() -> failingWith(serialisation).moveToUnconfirmed(ROW, 3, UUID.randomUUID())))
-                .as("40001 (in a lock failure's type) is not one of the four").isSameAs(serialisation);
+            assertThat(catchThrowable(() -> failingWith(serialisation).moveToUnconfirmed(ROW, 3, UUID.randomUUID())))
+                    .as("40001 (in a lock failure's type) is not one of the four").isSameAs(serialisation);
+        }
     }
 }

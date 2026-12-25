@@ -1083,6 +1083,12 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   no behaviour changed, no red run (`./gradlew test --tests '*ExpiredWaitIT' --tests '*JdbcReconcileStoreIT'
   --tests '*ReconcileSearchIT' --tests '*ReconcileWiringIT' checkstyleMain pmdMain -Dtest.noFailFast=true`):
   34 tests, 0 failed; Checkstyle and PMD (main) clean.
+- [x] T094m Tests: `JdbcReconcileStoreMoveTest` follows the suite's conventions: methods named
+  `{action}_{scenario}_should_{expectation}`, the lost and the propagating cases grouped in `@Nested` classes
+  with a `@DisplayName` each, and the two propagating SQLSTATEs (23505, 40001) in separate methods. No case
+  dropped or loosened; no behaviour changed, no red run. As written (`./gradlew test --tests
+  '*JdbcReconcileStoreMoveTest' checkstyleTest pmdTest -Dtest.noFailFast=true`): 6 tests, 0 failed;
+  Checkstyle and PMD (test) clean.
 
 ## Dependencies and execution order
 
