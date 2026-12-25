@@ -176,8 +176,9 @@ public class ReconcileConfiguration {
          * Reconcile's task scheduler: one platform thread of its own, as 005's sweep scheduler. Not a
          * default candidate, so Spring Boot's scheduler stays in place for every other scheduled task (the
          * pipeline poller among them) and only reconcile's firing, naming it, runs here. Stopped with the
-         * context: its closed event stops a run under way between rows, and the scheduler's stop waits for
-         * that run, whose lease is released before the connection pool closes.
+         * context: its closed event stops a run under way, waking a wait on a read still unanswered, and the
+         * scheduler's stop waits for that run, which ends promptly, so its lease is released before the
+         * connection pool closes.
          *
          * @return the scheduler
          */

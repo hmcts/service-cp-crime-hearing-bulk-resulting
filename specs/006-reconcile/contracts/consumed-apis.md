@@ -12,7 +12,8 @@ Reconcile sends **no command** and consumes **no event**. It makes two `GET` rea
 Both reads go through 004's `cp.HearingReadClient` (`shareResult` and `draft` of the
 `pipeline.port.HearingQueries` port it implements), an instance of reconcile's own built through its
 public constructor with reconcile's connect timeout (2 s) and read timeout (10 s); it makes each call
-through the package-private `cp.PipelineQueryHttp`. No 004 class changes, and reconcile's instance
+through the package-private `cp.PipelineQueryHttp`. No 004 class changes but T013b's and T092g's (plan.md,
+Logging: a read abandoned as a run ends writes no 004 line and no attempt), and reconcile's instance
 is not a `HearingQueries` bean. **One attempt**: the client has no in-process retry, and the next
 run reads again. At most 10 reads in flight. The client returns a `pipeline.QueryResult` (`Ok`,
 `Refused`, `Unavailable`, `Rejected`, `Unreadable`; `CallResult` is 004's result for commands only):
