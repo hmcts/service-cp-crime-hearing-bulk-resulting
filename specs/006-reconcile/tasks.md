@@ -1218,6 +1218,11 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
 - [ ] T096e [US2] Red then green: `RowDecision.Settle` refuses NOT_SHARED and any status it may not settle
   to, and `NotEligible` refuses a failure code other than those it may carry (an
   `IllegalArgumentException` from the record's constructor).
+  Red: `RowDecisionTest` (new, plain unit): `Settle` accepts SUCCESS and SHARED_ELSEWHERE and refuses
+  NOT_SHARED and a null status; `NotEligible` accepts NOT_PERMITTED and refuses OUTCOME_NOT_CONFIRMED,
+  UNATTRIBUTED and null, each refusal an `IllegalArgumentException` naming the value. Red (`./gradlew
+  checkstyleTest pmdTest test --tests '*RowDecisionTest' -Dtest.noFailFast=true`): 5 tests, 3 failed, each
+  "Expecting code to raise a throwable."; Checkstyle and PMD (test) clean.
 - [ ] T096f [US2] Red then green: a row settled NOT_ELIGIBLE from a CONFLICT_PENDING park: decide whether 005's
   `failure_detail` is kept or cleared, by what the spec and data-model say (if neither says, keep today's
   behaviour, record it as an open point for the team), and pin it.
