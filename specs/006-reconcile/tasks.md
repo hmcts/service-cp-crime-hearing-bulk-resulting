@@ -1228,9 +1228,19 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   naming the value (no personal data). `./gradlew test --tests '*RowDecisionTest' --tests
   '*ReconcileDeciderTest' --tests '*ReconcileRunnerTest' --tests '*ReconcileSettleIT' checkstyleMain pmdMain
   -Dtest.noFailFast=true`: 93 tests, 0 failed; Checkstyle and PMD (main) clean.
-- [ ] T096f [US2] Red then green: a row settled NOT_ELIGIBLE from a CONFLICT_PENDING park: decide whether 005's
+- [x] T096f [US2] Red then green: a row settled NOT_ELIGIBLE from a CONFLICT_PENDING park: decide whether 005's
   `failure_detail` is kept or cleared, by what the spec and data-model say (if neither says, keep today's
   behaviour, record it as an open point for the team), and pin it.
+  As decided: neither spec.md (FR-012) nor data-model.md (Statuses and codes written: "NOT_ELIGIBLE |
+  NOT_PERMITTED") says whether the detail is kept, and plan.md's row for a refused read on a CONFLICT_PENDING
+  row names only the status and code, so today's behaviour is kept: 005's `failure_detail` stays, and the
+  open point is recorded below for the team. Pinned in `ReconcileSettleIT`'s sc 6 case: the CONFLICT_PENDING
+  row refused 401 keeps "synthetic park detail", the unparked row refused 403 has none; the store's `settle`
+  Javadoc says so. No behaviour changed, so no red run: a pin. As written (`./gradlew test --tests
+  '*ReconcileSettleIT' checkstyleTest pmdTest -Dtest.noFailFast=true`): 23 tests, 0 failed; Checkstyle and
+  PMD (test) clean. Mutation (not committed, reverted from a copy): `failure_detail = NULL` added to
+  NOT_ELIGIBLE's SET: 23 tests, 1 failed, sc 6, "[005's detail kept from the CONFLICT_PENDING park] expected:
+  \"synthetic park detail\" but was: null".
 - [ ] T096g [US2] Tests: `ReconcileSettleIT` has a summer hearing date (British Summer Time, where London is
   not UTC) for the store round trip of the shared day.
 - [ ] T096h Open point, not built here: `HearingReadClient.date` parses the first 10 characters, so
@@ -1328,6 +1338,11 @@ Settled after review, 23 Dec 2026 (by 004's spec, not a new decision): a share a
 `resultLines`, unreadable since F1, is settled by 004's read step as any unreadable 2xx, TECHNICAL_FAILURE
 (UNREADABLE_RESPONSE) by 004's edge cases and FR-034, and parked ALL_TARGETS_SHARED_PENDING by 005's
 applier; T013b is corrected in place to say so (T083; pinned by `ReadStepIT` and `SharedReadIT`).
+
+Open after Phase 14 (for the team): a row parked CONFLICT_PENDING and settled NOT_ELIGIBLE (NOT_PERMITTED) on
+a refused read keeps 005's `failure_detail`, as built before the review; neither spec.md nor data-model.md says
+whether it should be kept or cleared (T096f pins today's behaviour). `HearingReadClient.date` reads the first
+10 characters of a date (T096h), a follow-up outside this branch.
 
 Open after Phase 12: none. T092g closed by option (a) (dev team decision, 25 Dec 2026), a 004 class change
 to `PipelineQueryHttp` approved for that task; T079's `shutdownNow()` pin stands.

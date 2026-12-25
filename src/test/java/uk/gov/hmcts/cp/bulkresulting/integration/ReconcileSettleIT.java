@@ -507,6 +507,10 @@ class ReconcileSettleIT {
         assertUnchanged(unreadable, CONFLICT_PENDING);
         assertSettled(refused, "NOT_ELIGIBLE", "NOT_PERMITTED", null);
         assertSettled(refusedConflict, "NOT_ELIGIBLE", "NOT_PERMITTED", null);
+        // Neither the spec nor data-model.md says; today's behaviour, kept and pinned: 005's detail stays.
+        assertThat(row(refusedConflict).get(FAILURE_DETAIL)).as("005's detail kept from the CONFLICT_PENDING park")
+                .isEqualTo(PARK_DETAIL);
+        assertThat(row(refused).get(FAILURE_DETAIL)).as("no detail on a row not parked").isNull();
         assertThat(counts.readsFailed()).isEqualTo(2);
         assertThat(counts.readsRefused()).isEqualTo(2);
         assertThat(counts.settledByStatus()).containsExactly(Map.entry("NOT_ELIGIBLE", 2));

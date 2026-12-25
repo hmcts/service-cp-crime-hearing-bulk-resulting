@@ -221,7 +221,8 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
      * CONFLICT also re-checks the CONFLICT_PENDING park and the settle delay ({@code t >= L + eventWait}),
      * NOT_ELIGIBLE that the row is not parked ALL_TARGETS_SHARED_PENDING. SUCCESS and SHARED_ELSEWHERE
      * clear the failure and record the sharer and shared time given; CONFLICT clears the code and keeps
-     * 005's detail; NOT_ELIGIBLE records NOT_PERMITTED. Every write sets {@code updated_at = now()} and
+     * 005's detail; NOT_ELIGIBLE records NOT_PERMITTED and keeps any detail (from a CONFLICT_PENDING park, 005's;
+     * neither the spec nor data-model.md says, so today's behaviour is kept, 006 tasks.md T096f). Every write sets {@code updated_at = now()} and
      * {@code row_version + 1}; then the slot is freed and the batch rolled up (004 FR-014) in the same
      * transaction. A lost compare-and-set writes nothing.</p>
      */
