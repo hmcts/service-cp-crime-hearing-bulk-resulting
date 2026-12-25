@@ -17,8 +17,9 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLock;
  * Fires reconcile's runs (006 plan.md, Run, lock and fence; FR-005): at a fixed rate of
  * {@code bulkresulting.reconcile.interval}, first after one interval, on reconcile's own one-thread task
  * scheduler ({@link #TASK_SCHEDULER}). A firing runs only while 004's poll
- * gate is open and its own context is not closing; that context's closed event stops a run under way
- * between rows. It never asks 004's dispatch gate: reconcile sends no command, so it keeps settling,
+ * gate is open and its own context is not closing; that context's closed event stops a run under way,
+ * a wait on a read still unanswered included, so the run ends promptly and the scheduler's stop waits only
+ * for that. It never asks 004's dispatch gate: reconcile sends no command, so it keeps settling,
  * giving up and freeing slots while dispatch is off. A firing that cannot take the lease is skipped; a
  * lease taken is released however the run ends: a failed release is thrown after a run that ended, and
  * after a run that threw is logged once and added to the run's failure, which is thrown on.
@@ -101,7 +102,8 @@ public class ReconcileScheduler implements ApplicationListener<ContextClosedEven
     }
 
     /**
-     * Its own context closing: no firing starts after it, and a run under way stops between rows. Another
+     * Its own context closing: no firing starts after it, and a run under way stops, waking a wait on a read
+     * still unanswered. Another
      * context's closed event (a child's, a parent's) changes nothing.
      *
      * @param event the closed event

@@ -749,6 +749,398 @@ assertion.
   told `NoOpPipelineObserver` in place of the store's hook fails the hook case ("Expecting actual: [] to
   contain exactly …").
 
+## Phase 12: Second review of PR #44 (24 Dec 2026)
+
+**Goal**: a run that is stopped, interrupted or out of time ends CUT_OFF promptly, releases its lease
+while the pool is open, and records no false hearing failure; plan.md 134 to 137 holds at any setting.
+
+- [x] T092a Red: `{test}/reconcile/ReconcileRunnerTest.java` and `{test}/integration/ReconcileShutdownIT.java`:
+  `stop()` called while a read is still unanswered (the read released only after the run has ended, never
+  from `stop()` itself) ends the run promptly CUT_OFF (reason STOPPED), well before the read timeout or the
+  cutoff; the lease is released before the scheduler's pool closes. `stopping` is checked at the start of
+  each pass and in the read worker before it calls the reader.
+  As built: `ReconcileRunnerTest` gains five cases: stopped from another thread while the first of two reads
+  is unanswered (the read answers only when interrupted or after 10 s): CUT_OFF in under 5 s, no decision,
+  the open read and the unread row carried forward; a runner stopped before its run starts no pass (the store
+  never asked); stopped during pass 2's query, pass 3's rows are never loaded and pass 4 never starts;
+  stopped during the last row's decision, pass 4 never starts; stopped inside the worker's own admission
+  check, the reader is never called. `ReconcileShutdownIT` no longer has a lifecycle bean that answers the
+  read: the read waits until `runFinished` is called (or its worker is interrupted), and the close must
+  return in under 5 s, the lease released while the pool is open. Red (`./gradlew test --tests
+  '*ReconcileRunnerTest' --tests '*ReconcileShutdownIT' -Dtest.noFailFast=true`): 33 tests, 6 failed, every
+  one an assertion failure: "[the run ended soon after the stop, not when the read came back] Expecting
+  actual: 10.008S to be less than: 5S"; "[the close, well before the read timeout and the cutoff] Expecting
+  actual: 10.04S to be less than: 5S" (the run interrupted at the phase timeout and thrown as "The
+  reconcile run was interrupted"); three "[the run's outcome] expected: CUT_OFF but was: COMPLETED" (stopped
+  before the run, during pass 2, during the last decision); "[rows read after the stop] Expecting empty but
+  was: [a0000000-…-000000000001]" (`e5f836d`).
+- [x] T092b Green: `stop()` wakes a run waiting on a read (cancel its open futures, or `reads.shutdownNow()`,
+  or wait in short slices checking `stopping`); `ReconcileConfiguration`'s Javadoc and plan.md 134 to 137
+  ("the scheduler's stop waits for that run…") hold.
+  As built: the run waits on a read in slices of at most 100 ms, looking for a stop before each; the time
+  left shrinks by each slice waited and never stays above what the monotonic clock shows, and the
+  `left <= 0` guard at the top of each slice is the wait's only way out at the cutoff. Each pass starts by
+  looking for a stop, and a read's worker makes no read once the run is stopped (its row carried forward).
+  `stop()` itself only sets the flag: no read is cancelled or interrupted from it, and the read pool is still
+  closed with `shutdownNow()` as the run ends (T079). A checked read failure is wrapped in a helper, as PMD
+  forbids building it inside the wait's loop. The Javadocs of `ReconcileRunner`, `ReconcileScheduler` and
+  `ReconcileConfiguration.Scheduling` and plan.md (Run, lock and fence) say the stop wakes the wait. Green
+  (`./gradlew test --tests '*ReconcileRunnerTest' --tests '*ReconcileShutdownIT' --tests
+  '*ReconcileSchedulerTest' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 32 + 1 +
+  12 tests, 0 failed; Checkstyle and PMD (main and test) clean.
+- [x] T092c Red then green: an interrupt while waiting on a read ends the run CUT_OFF with the interrupt flag
+  kept, not FAILED (`ReconcileRunner` 258 to 260); `ReconcileRunnerTest` 628 to 645, which pins FAILED, is
+  changed to expect CUT_OFF, as this review asks.
+  As built: the case is renamed `an_interrupted_wait_should_end_the_run_cut_off_and_keep_the_interrupt` and
+  expects nothing thrown, the interrupt kept and `runFinished(CUT_OFF)` with both open reads carried forward,
+  in place of the `IllegalStateException` and FAILED; the review of PR #44 asks for this change (the only
+  interrupter is the task scheduler's `shutdownNow()` at close), so it is not a loosening. Red (`./gradlew
+  test --tests '*ReconcileRunnerTest' -Dtest.noFailFast=true`): 32 tests, 1 failed, this case,
+  `AssertionFailedError` "[nothing thrown: the run was stopped, not failed] expected: null but was:
+  java.lang.IllegalStateException: The reconcile run was interrupted" (`4e2bf65`). Green: an
+  `InterruptedException` in the wait re-sets the interrupt and throws `RunCutOffException(STOPPED)`; the
+  Javadocs of `ReconcileRunner`, `RunOutcome.CUT_OFF` and `RunCutOffException` say so (`./gradlew test --tests
+  '*ReconcileRunnerTest' --tests '*ReconcileShutdownIT' --tests '*ReconcileSchedulerTest' checkstyleMain
+  checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 32 + 1 + 12 tests, 0 failed; Checkstyle and PMD
+  (main and test) clean.
+- [x] T092d Red then green: a read that throws after the cutoff, or after `stop()`, is checked against the
+  cutoff and `stopping` before the `ExecutionException` branch, and ends CUT_OFF, not FAILED.
+  As built: two `ReconcileRunnerTest` cases, a read that throws an `IllegalStateException` once the run's
+  thread is waiting on it, having first moved the clock past the cutoff, or having first stopped the
+  runner: nothing thrown, no decision, `runFinished(CUT_OFF)` with the row carried forward. Red (`./gradlew
+  test --tests '*ReconcileRunnerTest' -Dtest.noFailFast=true`): 34 tests, 2 failed, both
+  `AssertionFailedError` "[nothing thrown: the read ended after the cutoff] expected: null but was:
+  java.lang.IllegalStateException: synthetic" and the same after the stop (`e9869b9`). Green: the wait's
+  `ExecutionException` branch looks first for the cutoff passed and for a stop, each ending the run CUT_OFF,
+  and only then throws the read's failure on (`./gradlew test --tests '*ReconcileRunnerTest' checkstyleMain
+  checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 34 tests, 0 failed; Checkstyle and PMD (main and
+  test) clean.
+- [x] T092e Red then green: `act()` checks the cutoff before counting `readsFailed` or `readsRefused`, so a late
+  read is counted only as carried forward.
+  As built: two `ReconcileRunnerTest` cases, a read answering `Failed("status=503")` or `Refused(403)` while
+  the run's thread waits on it, having first moved the clock past the cutoff: CUT_OFF, no decision, counts
+  with the row carried forward and no failed or refused read. Red (`./gradlew test --tests
+  '*ReconcileRunnerTest' -Dtest.noFailFast=true`): 36 tests, 2 failed, both `AssertionFailedError` "[the
+  late read counted only as carried forward] expected: RunCounts[… carriedForward=1, … readsFailed=0,
+  readsRefused=0] but was: RunCounts[… carriedForward=1, … readsFailed=1, readsRefused=0]" (and
+  `readsRefused=1` for the refused read) (`e6f71ac`). Green: `act()` looks for the cutoff passed first, then
+  counts the failed or refused read (`./gradlew test --tests '*ReconcileRunnerTest' checkstyleMain
+  checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 36 tests, 0 failed; Checkstyle and PMD (main and
+  test) clean.
+- [x] T092f Red then green, or Docs: a run whose worker found no time, or whose store query returned after the
+  cutoff, ends CUT_OFF; or, if that changes an outcome another task pins, `RunOutcome.COMPLETED`'s Javadoc
+  says so instead.
+  As built (built, not documented instead: no other task pins COMPLETED for either case; the pinned
+  COMPLETED cases, a run whose own admission finds too little time for one more read before the cutoff,
+  T018's, stand): `a_read_whose_worker_starts_after_the_cutoff_should_never_call_the_reader` now expects
+  `runFinished(CUT_OFF)` and pass 4 never started, in place of any outcome (an exact expectation); four new
+  cases, each store query (the taken slots, the reserved checks, the UNCONFIRMED rows, the further checks)
+  answering after moving the clock past the cutoff: CUT_OFF, no change, read or later query, the work it
+  returned carried forward. Red (`./gradlew test --tests '*ReconcileRunnerTest' -Dtest.noFailFast=true`): 40
+  tests, 5 failed, every one an assertion failure: Mockito's `NeverWantedButInvoked` "store.giveUpChecks(…,
+  50)" for the worker case and "[the run's outcome] expected: CUT_OFF but was: COMPLETED" for each query
+  (`0d977b2`). Correction: at `0d977b2` the further checks' case failed on Mockito's strict stubbing (pass 2's
+  query had no stub of its own), not on its assertion; the green commit stubs pass 2's query with no checks,
+  and the same red command, run on that test source against `0d977b2`'s production code, gives 40 tests, 5
+  failed, the four query cases each "[the run's outcome] expected: CUT_OFF but was: COMPLETED" and the
+  worker case `NeverWantedButInvoked`. Green: each pass looks for the cutoff passed once its store query has
+  returned (pass 1 and 3 inside the `try` whose `finally` counts what was loaded, pass 2 and 4 after counting
+  their checks); a read whose worker made no read ends the run CUT_OFF (NO_TIME_LEFT) in place of carrying
+  that row and going on; `RunOutcome.COMPLETED`'s Javadoc says a run whose own admission finds too little
+  time for one more read before the cutoff completes, and `CUT_OFF`'s and `ReconcileRunner`'s say the rest.
+  The fake clock of `the_cutoff_passing_before_the_wait_for_a_read_should_end_the_run_cut_off` (T090) counted
+  the run thread's readings and showed the cutoff passed from the second; pass 1 now reads the clock first,
+  so it shows the cutoff passed once the read's worker has started (same outcome, no decision and the counts
+  asserted, no assertion changed). Green (`./gradlew test --tests '*ReconcileRunnerTest' --tests
+  '*ReconcileShutdownIT' --tests '*ReconcileSchedulerTest' checkstyleMain checkstyleTest pmdMain pmdTest
+  -Dtest.noFailFast=true`): 40 + 1 + 12 tests, 0 failed; Checkstyle and PMD (main and test) clean.
+- [x] T092g A cut-off or stopped read records no false hearing failure: no "Dependency hearing query failed …
+  reset" line and no unavailable `attemptEnded` from 004's `PipelineQueryHttp` (133 to 143) for a read 006
+  abandoned. No 004 class changes: if this needs one, or needs T079's `shutdownNow()` pin changed, it is an
+  open point, not built.
+  As built (dev team decision, 25 Dec 2026: option (a); a 004 class change approved for this task): the
+  false lines came from the interrupt the read pool's `shutdownNow()` gives an abandoned read as the run
+  ends (T079's pin, unchanged): the JDK client failed the call and 004's `PipelineQueryHttp.get` logged its
+  WARN line and called `attemptEnded` as unavailable before 006 saw anything. `PipelineQueryHttp.get` now
+  writes no line and calls no `attemptEnded` for a failed call whose thread is interrupted (the rule
+  `ReconcileHearingReader` already applies to its own line, T081); it returns the same `QueryResult` as
+  before and leaves the interrupt flag set. An uninterrupted failure still logs once and records its
+  attempt; a used answer still records its attempt. New `{test}/cp/PipelineQueryHttpTest.java`: a call
+  interrupted while its answer is delayed and a call on a thread already interrupted (each
+  `Unavailable`, the flag kept, no line, no call to the hook), and pins of an uninterrupted 503 and reset
+  (one WARN line, one attempt each) and a used answer (one attempt, no line). `ReconcileHearingReaderTest`
+  gains `a_read_abandoned_at_run_end_should_record_no_attempt_and_write_no_004_line` (the read on a
+  one-thread pool closed with `shutdownNow()` while hearing has not answered: a failed read, no 004 or 006
+  line, no call to the hook; then a real 503: one line of each and one attempt). Docs: 004 plan.md (source
+  tree, `PipelineQueryHttp`; Hooks, `attemptEnded`), 006 plan.md (Logging, Technical context) and
+  contracts/consumed-apis.md, 007 contracts/hook-calls.md (`attemptEnded` row) name the rule; 004's
+  spec.md says nothing of the transport's line (FR-043 limits only its fields).
+  Red (`./gradlew test --tests '*PipelineQueryHttpTest' --tests '*ReconcileHearingReaderTest'
+  checkstyleTest pmdTest -Dtest.noFailFast=true`): 48 tests, 3 failed, every one an assertion failure: "[no
+  failure line for a call interrupted as its caller stops] Expecting empty but was: [[WARN] Dependency
+  synthetic query failed: Unavailable[detail=failure=reset] after 212 ms]", the same for a call on a thread
+  already interrupted ("… after 0 ms"), and "[no 004 or 006 line for a read abandoned as the run ends]
+  Expecting empty but was: [[WARN] Dependency hearing query failed: Unavailable[detail=failure=reset] after
+  107 ms]"; Checkstyle and PMD (test) clean (`cb891d4`). Green (`./gradlew test --tests
+  '*PipelineQueryHttpTest' --tests '*ReconcileHearingReaderTest' --tests '*HearingReadClientTest'
+  checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 5 + 43 + 48 tests, 0 failed;
+  Checkstyle and PMD (main and test) clean.
+  Pins of the guard's two halves (`13ef696`, no production change): a used answer whose read function
+  interrupts its thread still records one SUCCESS attempt (status 200) and writes no line, the flag kept;
+  an unreadable 2xx whose read function interrupts its thread writes no line and records no attempt, the
+  same rule as a call with no answer (option (a) applies to every failed result, answered or not, as
+  `ReconcileHearingReader`'s own line does; the Javadoc and 004 plan.md say so). As written (`./gradlew test
+  --tests '*PipelineQueryHttpTest' checkstyleTest pmdTest -Dtest.noFailFast=true`): 7 tests, 0 failed;
+  Checkstyle and PMD (test) clean. Mutations (not committed, reverted with `git checkout`): the guard
+  without its `!failed ||` half: 7 tests, 1 failed, the used answer's case, "Wanted but not invoked:
+  callObserver.attemptEnded(…) Actually, there were zero interactions with this mock."; the guard narrowed
+  to a call with no answer (`!failed || !(answered.isEmpty() && …isInterrupted())`): 7 tests, 1 failed, the
+  answered failure's case, "Expecting empty but was: [[WARN] Dependency synthetic query failed:
+  Unreadable[] after 16 ms]".
+- [x] T092h Tests: `ReconcileShutdownIT` no longer releases the read from `ClosingSignal.stop()`, so it fails
+  if `stop()` cannot wake the wait; `ReconcileRunnerTest` 405 to 420 fails without the `left <= 0` guard
+  (each shown by a reverted mutation where it passes as written).
+  As built: `ReconcileShutdownIT`'s read waits for `runFinished` since T092a (no lifecycle bean answers it).
+  `the_cutoff_passing_before_the_wait_for_a_read_should_end_the_run_cut_off`'s read now answers only when
+  interrupted or after 10 s, and the run must end in under 5 s (its display name says CUT_OFF at once);
+  with a read that answered at once the wait's later checks reached the same outcome, so the guard was not
+  shown. As written (`./gradlew test --tests '*ReconcileRunnerTest' --tests '*ReconcileShutdownIT'
+  checkstyleTest pmdTest -Dtest.noFailFast=true`): 40 + 1 tests, 0 failed; Checkstyle and PMD (test) clean.
+  Mutations (not committed, reverted with `git checkout`): the wait's `left <= 0` guard removed: 40 tests, 3
+  failed, this case "[no wait on the read once the cutoff has passed] Expecting actual: 10.004S to be less
+  than: 5S", and T069's never-returning reader and T079's interrupted read, each "[the run's outcome]
+  expected: CUT_OFF but was: COMPLETED"; the wait's look for a stop removed: 41 tests, 2 failed, "[the run
+  ended soon after the stop, not when the read came back] Expecting actual: 10.008S to be less than: 5S" and
+  `ReconcileShutdownIT`'s "[the close, well before the read timeout and the cutoff] Expecting actual: 10.02S
+  to be less than: 5S".
+- [x] T092i Docs: `RunLease`'s `@param acquiredNanos` says the monotonic time read before the acquire
+  statement; `ReconcileRunner` 36 to 37 no longer says no read is open during a change. Sonar's code smells
+  on this PR that need no decision: the repeated `bulk_id` and `hearing_id` literals in
+  `JdbcReconcileStore` as constants, and its single-line text block as a plain string.
+  As built: `RunLease`'s `@param acquiredNanos` says the monotonic time read just before the acquiring
+  statement, so the local cutoff errs early; `ReconcileRunner`'s Javadoc says reads of later rows may be open
+  on the read pool while the run's thread makes a change, with no remote call inside a fenced change, and that
+  a read whose worker finds no time ends the run CUT_OFF; `JdbcReconcileStore` names `bulk_id` and
+  `hearing_id` once each as constants and `NOT_SHARED_UNVERIFIED` is a plain string of the same value. No
+  behaviour changed, no red run (`./gradlew test --tests '*JdbcReconcileStoreIT' --tests
+  '*ReconcileRunnerTest' --tests '*JdbcRunLockIT' checkstyleMain checkstyleTest pmdMain pmdTest
+  -Dtest.noFailFast=true`): 9 + 40 + 10 tests, 0 failed; Checkstyle and PMD (main and test) clean.
+- [x] T092j Full build: `./gradlew build -Dtest.noFailFast=true` green, recorded with the commit, the test
+  count and the JaCoCo figures from a report regenerated on that commit.
+  As built: on `b7ad35f`, `./gradlew build -Dtest.noFailFast=true` exit 0 three times (7m 53s, 7m 3s, 7m):
+  2817 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test) clean; the coverage check passed.
+  JaCoCo report regenerated on `b7ad35f` from the third build's data (`./gradlew jacocoTestReport -x test`):
+  line 99.22% (5733 of 5778), branch 95.85% (2496 of 2604). Two separate `jacocoTestReport` runs, which ran
+  the suite again, met the machine's load and changed nothing: the first hung with Hikari "Connection
+  refused" to its Testcontainers Postgres and no test finishing for 17 minutes (stopped, its test executor
+  killed); the second failed `BulkJourneyIT`'s context load on a Postgres "Read timed out" (2 tests), which
+  then passed alone (`./gradlew test --tests '*BulkJourneyIT' -Dtest.noFailFast=true`: 2 tests, 0 failed)
+  and in the third build. No test was changed for either.
+  After T092g (red `cb891d4`, green `6f75865`): on `6f75865`, `./gradlew build -Dtest.noFailFast=true`
+  exit 0 (BUILD SUCCESSFUL in 7m 9s): 2823 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test)
+  clean; the coverage check passed. JaCoCo report regenerated on `6f75865` from that build's data
+  (`./gradlew jacocoTestReport -x test`): line 99.22% (5735 of 5780), branch 95.86% (2502 of 2610). No
+  flaky retry was needed.
+  After the guard's pins (`13ef696`, docs `9381ca1`): on `9381ca1`, `./gradlew build
+  -Dtest.noFailFast=true` exit 0 (BUILD SUCCESSFUL in 7m 39s): 2825 tests, 0 failed, 0 skipped; Checkstyle
+  and PMD (main and test) clean; the coverage check passed. JaCoCo report regenerated on `9381ca1` from that
+  build's data (`./gradlew jacocoTestReport -x test`): line 99.22% (5735 of 5780), branch 95.86% (2502 of
+  2610). No flaky retry was needed.
+
+## Phase 13: Review of PR #46 (24 Dec 2026)
+
+User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the review; find the code by content.
+
+- [x] T094a [US1] Red: `{test}/integration/ExpiredWaitIT.java`: the move meets 004's transaction bounds (004
+  plan.md, which names 006's `UnconfirmedMove` among them): `idle_in_transaction_session_timeout` is set,
+  and `lock_timeout` and `statement_timeout` are set again from the processing deadline before each
+  statement, so a move that waited most of its allowance on the slot lock gets only what is left for its
+  later statements, not a fresh allowance. Cases: a move that waits on the slot lock then meets a later
+  statement held past the deadline ends `false` within the deadline, not deadline plus a fresh allowance;
+  the move's session has the idle limit set. Compile-safe seams only, so the red run is a failing assertion.
+  As written: three cases in `ExpiredWaitIT`'s compare-and-set group. The idle limit and the bound: a
+  trigger notes, at the move's compare-and-set, `idle_in_transaction_session_timeout`, `lock_timeout` and
+  what is left of D, with the move paused 600 ms (under a 2 s idle limit) once it holds the slot and the
+  row; the idle limit must be 004's and `lock_timeout` within 150 ms of what is left. The slot wait: a 6 s
+  deadline, the slot and the row each held by a session of the test, the slot released 2 s before D; the
+  move must end lost by D + 1.5 s on the database clock, not near D + 4 s. The idle pause (25P03): the move
+  paused 1.5 s under a 500 ms idle limit must be lost with nothing written and the slot held. Seams: the
+  store's `idleLimit` constructor argument (004's `pipeline.idle-limit`, wired by `ReconcileConfiguration`,
+  not yet used) and a test-only `pauseAt(PausePoint.AFTER_ROW_LOCK)`, as `RunFence.pauseAt`; `SessionLock`'s
+  close does nothing the second time. Red (`./gradlew test --tests '*ExpiredWaitIT' -Dtest.noFailFast=true`):
+  24 tests, 3 failed: "[004's idle limit, set in the move's transaction] expected: "2s" but was: "0"",
+  "[the row lock's wait ended by D, not 2 s before D plus a fresh allowance of the whole 6 s] Expecting
+  value to be true but was false" and "[lost: the server ended the idle session (25P03)] Expecting value to
+  be false but was true".
+- [x] T094b [US1] Green: `JdbcReconcileStore`'s move sets the idle limit and recomputes the allowance
+  before each statement, as 004's transactions do. A 25P03 (idle limit met) is a lost move, answered as
+  `RunFence` classifies it; say so in plan.md, Expired waits, and pin it if it can be reached in a test.
+  As built (red `4adde81`): the move's first read also reads `claim_deadline_at` and sets
+  `idle_in_transaction_session_timeout` to 004's idle limit; before the slot lock, the row lock, the
+  compare-and-set and the slot release, one `set_config` sets `lock_timeout` and `statement_timeout` to
+  `GREATEST(1 ms, claim_deadline_at − clock_timestamp())`, as before but each time afresh (to D throughout,
+  with no write reserve: the move has always run to D, and 006 is not given 004's reserve). A failure whose
+  first SQLSTATE (`RunFence.sqlState`, now package-private) is `25P03` is a lost move, as are the lock and
+  statement bounds and a deadlock caught before; any other failure still propagates. Reached in a test: the
+  server ends the session and the rollback then meets a closed connection, so the failure is a
+  `TransactionSystemException` whose application exception carries `25P03`, read first as `RunFence` reads
+  it. plan.md, Expired waits, says so. Green (`./gradlew test --tests '*ExpiredWaitIT' checkstyleMain
+  checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 24 tests, 0 failed; Checkstyle and PMD (main and
+  test) clean; and with `--tests '*JdbcReconcileStoreIT' --tests '*RunFenceIT' --tests '*ReconcileWiringIT'
+  --tests '*ReconcileSearchIT'`, 58 tests, 0 failed.
+- [x] T094c [US1] Tests: the deadline guard can fail. In `ExpiredWaitIT`, follow the existing case that holds
+  the slot lock and moves the deadline: a long deadline, hold the slot lock, move `claim_deadline_at` to a
+  moment after the move's transaction start but before release, then release; the move must lose on
+  `claim_deadline_at > clock_timestamp()`. Record that `now()` in place of `clock_timestamp()`, and dropping
+  `claim_deadline_at > t.t`, each fail the new case (mutations, reverted). The row-lock case and the
+  already-past case stay.
+  As written: `a_processing_deadline_passed_while_the_move_waits_on_its_slot_should_be_lost`, with the
+  60 s deadline: the test's session holds the slot, the move waits on it, the session sets
+  `claim_deadline_at = clock_timestamp()` (after the move's transaction began) and commits, releasing the
+  slot; the move must be lost with nothing written, 004's claim and the slot kept. As written
+  (`./gradlew test --tests '*ExpiredWaitIT' checkstyleTest pmdTest -Dtest.noFailFast=true`): 25 tests, 0
+  failed; Checkstyle and PMD (test) clean. Mutations (not committed, reverted from a copy): `now()` in
+  place of `clock_timestamp()` in the compare-and-set's `t`: 25 tests, 1 failed, the new case, "[lost: D,
+  set after the move's transaction began and before it got the slot, had passed at t = clock_timestamp()]
+  Expecting value to be false but was true"; `AND h.claim_deadline_at > t.t` dropped: 25 tests, 2 failed,
+  the new case (the same message) and the already-past case ("Expecting value to be false but was true").
+- [x] T094d [US1] Red then green: the move's `TransactionTemplate` (`ReconcileConfiguration`) is
+  `PROPAGATION_REQUIRES_NEW` with `ISOLATION_READ_COMMITTED`, as the fence's is, so `true` always means
+  committed and a lost move cannot mark a caller's transaction rollback-only. A case run inside an outer
+  transaction shows it.
+  Red: two cases in `ExpiredWaitIT` on the context's store, each inside a caller's
+  `TransactionTemplate`: a committed move stays committed when the caller rolls back, and a lost move
+  (a stale version) leaves the caller free to commit. Seam: `ReconcileConfiguration.moveTransactions`, the
+  template the store's bean is given, still a plain one. Red (`./gradlew test --tests '*ExpiredWaitIT'
+  -Dtest.noFailFast=true`): 27 tests, 2 failed: "[true means committed, in a transaction of its own]
+  expected: "UNCONFIRMED" but was: "IN_PROGRESS"" and "[the caller's transaction commits] Expecting code not
+  to raise a throwable but caught "org.springframework.transaction.UnexpectedRollbackException: Transaction
+  rolled back because it has been marked as rollback-only"".
+  Green (red `0c4c9dc`): `moveTransactions` sets `PROPAGATION_REQUIRES_NEW` and `ISOLATION_READ_COMMITTED`;
+  004 calls the move outside any transaction (`PipelineWorker.expiredWait`), so nothing of 004 changes;
+  `ExpiredWaitIT`'s own stores take the same template. `./gradlew test --tests '*ExpiredWaitIT' --tests
+  '*ReconcileWiringIT' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`: 30 tests, 0
+  failed; Checkstyle and PMD (main and test) clean.
+- [x] T094e [US1] Red then green: the move's catch classifies by SQLSTATE, as `RunFence` does (55P03 lock
+  not available, 57014 statement timeout, 40P01 deadlock, 25P03 idle limit), not by Spring exception type:
+  spring-jdbc 7.1 maps 55P03 to `UncategorizedSQLException`, which the present catch misses. A unit or IT
+  case per SQLSTATE; any other SQLSTATE still propagates.
+  Red: `JdbcReconcileStoreMoveTest` (unit, the move's template mocked to throw), each failure as
+  `JdbcTemplate` gives it in spring-jdbc 7.1 with no `sql-error-codes.xml` (`SQLExceptionSubclassTranslator`,
+  else `UncategorizedSQLException`): 55P03 (`UncategorizedSQLException`), 57014 (`QueryTimeoutException`),
+  40P01 (`PessimisticLockingFailureException`) and 25P03 (the application exception of a failed rollback's
+  `TransactionSystemException`) each lost with no failure escaping; 23505 and 40001 (a
+  `CannotAcquireLockException`) propagate. Red (`./gradlew test --tests '*JdbcReconcileStoreMoveTest'
+  -Dtest.noFailFast=true`): 5 tests, 2 failed: the 55P03 case, "[no failure escapes the move] expected: null
+  but was: org.springframework.jdbc.UncategorizedSQLException …", and the propagation case, "[40001 (in a
+  lock failure's type) is not one of the four] Expecting actual: null and: … to refer to the same object";
+  25P03 already passes since T094b. Checkstyle and PMD (test) clean.
+  Green (red `e5b7e58`): one catch of `DataAccessException | TransactionException`; its first SQLSTATE
+  (`RunFence.sqlState`) in {55P03, 57014, 40P01, 25P03} is a lost move, logged once with the SQLSTATE and
+  the hearing id; anything else, a failure with no SQLSTATE included, propagates. plan.md, Expired waits,
+  names the four. `./gradlew test --tests '*JdbcReconcileStoreMoveTest' --tests '*ExpiredWaitIT'
+  checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`: 32 tests, 0 failed; Checkstyle and
+  PMD (main and test) clean.
+- [x] T094f [US1] Tests: in the deadlock case, the test's holding session sets a long `deadlock_timeout`, so
+  the move is always the victim.
+  As written: `SessionLock.deferItsDeadlockCheck()` runs `SET LOCAL deadlock_timeout = '60s'` in the
+  holder's transaction before the move starts (the suite's database user may set it; `LOCAL`, so the pooled
+  session keeps nothing after the rollback), well past the move's 1 s, so the move's check finds the cycle
+  first. As written (`./gradlew test --tests '*ExpiredWaitIT' checkstyleTest pmdTest -Dtest.noFailFast=true`):
+  27 tests, 0 failed; Checkstyle and PMD (test) clean. Mutation (not committed, reverted from a copy):
+  `40P01` dropped from the move's lost SQLSTATEs: the deadlock case failed, "java.util.concurrent.
+  ExecutionException: org.springframework.dao.PessimisticLockingFailureException: … FOR UPDATE]; ERROR:
+  deadlock detected", the move's own statement the victim.
+- [x] T094g [US1] Tests: `ExpiredWaitIT`'s SC-001 bounds no longer rely on about 0.5 s of wall-clock slack:
+  assert on database timestamps on both sides of `next_attempt_at`, or widen the bounds with the reason
+  stated. No bound is loosened beyond what SC-001 allows.
+  As written: on the database clock alone, no bound widened. For a save or a share, t
+  (`last_unconfirmed_at`) is at or after the send's `next_attempt_at` (read by the suite's watched move just
+  before it), and t less (`next_attempt_at` − event wait), the send's record time, which is written before
+  the send, is under the scaled 70 s (3.5 s); for an attendance, t is at or after the repeat's
+  `next_attempt_at`, and t less `step_started_at` (the first send's record time, before the send) is under
+  the scaled 130 s (6.5 s). The WireMock and instance clocks are no longer read for SC-001. As written
+  (`./gradlew test --tests '*ExpiredWaitIT' checkstyleTest pmdTest -Dtest.noFailFast=true`): 27 tests, 0
+  failed; Checkstyle and PMD (test) clean. Mutations (not committed, reverted from a copy): the move's t
+  600 ms late (`clock_timestamp() + interval '600 milliseconds'`): 27 tests, 3 failed, the save and the share
+  "[within SC-001's 70 s of the send, scaled, on the database clock] Expecting actual: 3.686973S to be less
+  than: 3.5S" (3.643397S for the share), the attendance "… Expecting actual: 6.706723S …"; t 4 s early: 27
+  tests, 5 failed, the save, the share and the attendance on "moved only once the wait ran out" (or "the
+  repeat's wait"), and the two deadline-guard cases.
+- [x] T094h [US1] Red then green: a move that finds its slot not locked (`slotLocked` false) writes one log
+  line (no bulkId, no personal data), so a corrupt row that loops is seen.
+  Red: `a_row_whose_slot_is_not_held_by_it_should_write_one_line_with_no_batch_id` in `ExpiredWaitIT`: the
+  row's slot freed under it, the move must write exactly one line naming the slot as not held, with the
+  hearing id and never the batch id (`CapturedLogs`). Red (`./gradlew test --tests
+  '*ExpiredWaitIT*not_held*' -Dtest.noFailFast=true`): 1 test, 1 failed: "[one line for a row whose slot is
+  not held by it] Expected size: 1 but was: 0 in: []". Checkstyle and PMD (test) clean.
+  Green (red `1b35bf4`): the slot lock that finds nothing writes one WARN line, "Move to UNCONFIRMED not
+  made: hearing=…, slot=…, the slot the row records is not held by it; nothing written" (no batch id, no
+  personal data); the move is still lost as before. `./gradlew test --tests '*ExpiredWaitIT' --tests
+  '*JdbcReconcileStoreMoveTest' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`: 33
+  tests, 0 failed; Checkstyle and PMD (main and test) clean.
+- [x] T094i [US1] Tests: `ExpiredWaitIT.seed` and `ReconcileSearchIT` no longer set `recheck_passed_at` with a
+  "re-check passed" comment (removed elsewhere by PR #45), unless a case needs it, with the reason stated;
+  `ReconcileSearchIT`'s case that hides another hearing also asserts `OTHER_HEARING` is still listed.
+  As written: `ExpiredWaitIT.seed` seeds only the step and the case's own columns (its Javadoc no longer
+  says the re-check passed), and `ReconcileSearchIT`'s seeding no longer sets `recheck_passed_at`; no case
+  needs it, as 004 never reads it (FR-045). `ReconcileSearchIT` also asserts, once the hearing is hidden,
+  that `OTHER_HEARING` is still listed for the submitter. As written (`./gradlew test --tests
+  '*ExpiredWaitIT' --tests '*ReconcileSearchIT' checkstyleTest pmdTest -Dtest.noFailFast=true`): 29 tests,
+  0 failed; Checkstyle and PMD (test) clean. Mutation (not committed, reverted from a copy):
+  `BatchStateRepository.inFlight` hiding every searched hearing once any is in flight: `ReconcileSearchIT`
+  1 test, 1 failed, "[the other hearing still listed] Expecting ListN: [] to contain: …".
+- [x] T094j Docs: `slice-seams.md` no longer says 004 "releases only its own claim"; it says a lost move
+  leaves 004's claim to expire, as plan.md does.
+  As built: the move's row in `slice-seams.md` says that on `false` 004 ends its run as on any lost write,
+  without releasing its claim, which expires, and the row is judged afresh on its next claim (plan.md,
+  Expired waits); the same row now names the move's transaction (a new one, read committed) and its bounds
+  and lost SQLSTATEs as T094b, T094d and T094e built them. Docs only, no run.
+- [x] T094k Full build: `./gradlew build -Dtest.noFailFast=true` green after the merge of PR #44's second
+  review fixes and the tasks above, recorded with the commit, the test count and the JaCoCo figures from a
+  report regenerated on that commit.
+  As built: on `d559810` (after the merge `453222c`, its compile fix T094l, T094a to T094j),
+  `./gradlew build -Dtest.noFailFast=true` exit 0 (BUILD SUCCESSFUL in 8m 27s): 2876 tests, 0 failed, 0
+  skipped; Checkstyle and PMD (main and test) clean; the coverage check passed. JaCoCo report regenerated on
+  `d559810` from that build's data (`./gradlew jacocoTestReport -x test`): line 99.25% (5817 of 5861), branch
+  95.92% (2536 of 2644). No flaky retry was needed.
+- [x] T094l Fix: the merge of PR #44's branch (`453222c`) left `JdbcReconcileStore` with two `BULK_ID` and two
+  `HEARING_ID` constants (the move's parameter names and the run core's column names), so `compileJava`
+  failed at `f07856a` ("variable BULK_ID is already defined in class JdbcReconcileStore"). Done first, as no
+  other task can run before it compiles. As built: the move's two are `BULK_ID_PARAM` and `HEARING_ID_PARAM`;
+  no behaviour changed, no red run (`./gradlew test --tests '*ExpiredWaitIT' --tests '*JdbcReconcileStoreIT'
+  --tests '*ReconcileSearchIT' --tests '*ReconcileWiringIT' checkstyleMain pmdMain -Dtest.noFailFast=true`):
+  34 tests, 0 failed; Checkstyle and PMD (main) clean.
+- [x] T094m Tests: `JdbcReconcileStoreMoveTest` follows the suite's conventions: methods named
+  `{action}_{scenario}_should_{expectation}`, the lost and the propagating cases grouped in `@Nested` classes
+  with a `@DisplayName` each, and the two propagating SQLSTATEs (23505, 40001) in separate methods. No case
+  dropped or loosened; no behaviour changed, no red run. As written (`./gradlew test --tests
+  '*JdbcReconcileStoreMoveTest' checkstyleTest pmdTest -Dtest.noFailFast=true`): 6 tests, 0 failed;
+  Checkstyle and PMD (test) clean.
+- [x] T094n Tests: a move failure with no SQLSTATE propagates, as T094e built it (the `sqlState == null`
+  arm), so a change that answered such a failure as a lost move fails the suite. As written: two cases in
+  `JdbcReconcileStoreMoveTest`'s propagating group, a `CannotGetJdbcConnectionException` and a
+  `TransactionSystemException` with no `SQLException` in the cause chain, each asserted to come back as the
+  same failure. Mutation (not committed, reverted from a copy): a null SQLSTATE answered as lost (`sqlState
+  != null && !LOST_TO_A_BOUND.contains(sqlState)` as the rethrow condition): `./gradlew test --tests
+  '*JdbcReconcileStoreMoveTest' -Dtest.noFailFast=true`, 8 tests, 2 failed, both new cases, "[no SQLSTATE:
+  not a lost move] Expecting actual: null and: org.springframework.jdbc.CannotGetJdbcConnectionException:
+  synthetic …" (and "… org.springframework.transaction.TransactionSystemException: synthetic …"). As
+  written (`./gradlew test --tests '*JdbcReconcileStoreMoveTest' --tests '*ExpiredWaitIT' checkstyleTest
+  pmdTest -Dtest.noFailFast=true`): 36 tests, 0 failed; Checkstyle and PMD (test) clean.
+- [x] T094o Docs: the move's bounds are stated as built, not as parity with 004. plan.md (Expired waits),
+  `slice-seams.md` and the move's Javadoc say it is bounded at each boundary as 004's Transaction bounds
+  items (1) and (2) say, with one deliberate difference: the allowance runs to `claim_deadline_at`
+  throughout, before and after the CAS, with none of 004's write reserve (as T094b built it), so a CAS won
+  close to the deadline leaves the slot release only what is left of it (at least 1 ms), and a release ended
+  there rolls the CAS back as a lost move, the claim left to expire. No behaviour changed; docs and Javadoc
+  only, no red run (`./gradlew checkstyleMain pmdMain`: clean).
+- [x] T094p Full build after T094m to T094o: on `886f71d`, `./gradlew build -Dtest.noFailFast=true` exit 0
+  (BUILD SUCCESSFUL in 8m 13s): 2879 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test) clean;
+  the coverage check passed. JaCoCo report regenerated on `886f71d` from that build's data (`./gradlew
+  jacocoTestReport -x test`): line 99.25% (5817 of 5861), branch 95.92% (2536 of 2644); the move's catch
+  (`sqlState == null || …`) now has no missed branch. No flaky retry was needed.
+
 ## Dependencies and execution order
 
 - Phase 1 first (T001 before any code). T002 and T003 in parallel.
@@ -838,4 +1230,5 @@ Settled after review, 23 Dec 2026 (by 004's spec, not a new decision): a share a
 (UNREADABLE_RESPONSE) by 004's edge cases and FR-034, and parked ALL_TARGETS_SHARED_PENDING by 005's
 applier; T013b is corrected in place to say so (T083; pinned by `ReadStepIT` and `SharedReadIT`).
 
-No other open point remains.
+Open after Phase 12: none. T092g closed by option (a) (dev team decision, 25 Dec 2026), a 004 class change
+to `PipelineQueryHttp` approved for that task; T079's `shutdownNow()` pin stands.

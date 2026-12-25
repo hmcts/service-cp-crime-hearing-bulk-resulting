@@ -156,7 +156,7 @@ class ReconcileSearchIT {
         jdbc.sql("""
                         UPDATE bulk_resulting_hearing
                            SET status = 'IN_PROGRESS', step = 'DRAFT_SENT', version_read = 0,
-                               read_targets = CAST(:targets AS jsonb), recheck_passed_at = now(),
+                               read_targets = CAST(:targets AS jsonb),
                                command_correlation_id = :id, step_started_at = now() - interval '61 seconds',
                                next_attempt_at = now() - interval '1 second'
                          WHERE bulk_id = :b AND hearing_id = :h""")
@@ -178,6 +178,7 @@ class ReconcileSearchIT {
 
         assertThat(listedFor(SUBMITTER)).as("hidden from the submitter").doesNotContain(HEARING.toString());
         assertThat(listedFor(OTHER_USER)).as("hidden from another user").doesNotContain(HEARING.toString());
+        assertThat(listedFor(SUBMITTER)).as("the other hearing still listed").contains(OTHER_HEARING.toString());
 
         final UUID second = UUID.randomUUID();
         final HttpResponse<String> response = submit(second, List.of(HEARING, OTHER_HEARING));

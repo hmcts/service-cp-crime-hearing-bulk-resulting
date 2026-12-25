@@ -49,7 +49,8 @@ Approach in one line per part:
 **Primary Dependencies**: Spring Boot 4.1 (scheduling, JDBC, Flyway); 004's `cp.HearingReadClient`
 (implements `pipeline.port.HearingQueries` over the package-private `cp.PipelineQueryHttp`, a Spring
 `RestClient` on the JDK HTTP client), reused as a second instance of reconcile's own, built through
-its public constructor with reconcile's timeouts, so no 004 class changes; cp-auth-rules-filter 1.0.7
+its public constructor with reconcile's timeouts, so no 004 class changes beyond the two Logging names
+(T013b's and T092g's); cp-auth-rules-filter 1.0.7
 (unchanged; reconcile has no inbound request). No new library.
 **Storage**: PostgreSQL 15 or later; Flyway **V5** (`V5__reconcile.sql`, see
 [data-model.md](data-model.md)). V2 to V4 are 003 to 005's.
@@ -133,8 +134,9 @@ decided evidence; 006's land with 006. Records are never deleted to repair an ea
   own one-thread task scheduler (`reconcileTaskScheduler`, not a default candidate, as 005's
   `outcomeEventSweepScheduler`; neither Spring Boot's scheduler, which 004's `PipelinePoller` uses, nor
   005's), stopped with the context (dev team decision, 24 Dec 2026): the context's own closed event
-  stops a run under way between rows, the scheduler's stop waits for it, and its lease is released
-  before the connection pool closes. A failed release is never swallowed (constitution Principle IV):
+  stops a run under way (each pass, row and read's worker looks for the stop first, and a wait on a read
+  still unanswered wakes within a 100 ms slice), the scheduler's stop waits for it, which ends promptly
+  at any read timeout or cutoff, and its lease is released before the connection pool closes. A failed release is never swallowed (constitution Principle IV):
   after a run that ended it is thrown, and the task scheduler records it; after a run that threw it is
   logged once and added to the run's own failure as suppressed, which is thrown on, so it never hides it
   (dev team decision, 24 Dec 2026; the lease lapses at its `lock_until` either way). It fires only while 004's `PollGate` port is open (the
@@ -247,9 +249,20 @@ ATTENDANCE_SENT with a defendant, or SHARE_SENT, past its deadline with no outco
   `boolean moveToUnconfirmed(HearingRowRef row, int rowVersion, UUID claimToken)`, called by 004
   on UNCONFIRM. 004 calls the port directly, outside `JdbcHearingRows.underClaim`
   (`PipelineWorker.expiredWait`), and the port carries no bounds, so 006's adapter opens and bounds
-  its own transaction: `lock_timeout` and `statement_timeout` set by the server from the row's
-  `claim_deadline_at − clock_timestamp()` (as 004's `underClaim` bounds its claimed work), with no
-  004 change. Its safety does not rest on those bounds: the CAS on `claim_token` and
+  its own transaction, as 004 plan.md's Transaction bounds name it, with no 004 change: its first
+  statement sets `idle_in_transaction_session_timeout` to 004's idle limit (`pipeline.idle-limit`),
+  and before each statement `lock_timeout` and `statement_timeout` are set again by the server to
+  what is left of the row's `claim_deadline_at − clock_timestamp()` (at least 1 ms), so a move that
+  waited most of its allowance on the slot lock has only the rest for its later statements. One
+  difference from 004's items (2) and (4), deliberate: the allowance runs to `claim_deadline_at`
+  throughout, before and after the CAS, with none of 004's write reserve on either side (006 is not
+  given it; the CAS itself compares with `claim_deadline_at`). So a CAS won close to the deadline leaves
+  the slot release only what is left of it (at least 1 ms); a release ended there is rolled back with
+  the CAS, and the move is lost as below, its claim left to expire. A move
+  stalled between two statements has its session ended by the server (SQLSTATE `25P03`), and that,
+  like a lock or statement timeout or a deadlock, is a lost move (rolled back, `false`), classified
+  by the first SQLSTATE as `RunFence` classifies it (`55P03`, `57014`, `40P01`, `25P03`; any other
+  failure propagates). Its safety does not rest on those bounds: the CAS on `claim_token` and
   `claim_deadline_at > t` (004's write fence) loses whenever the claim's processing deadline has
   passed. It never runs under 006's run lease or cutoff (it does not set
   `bulkresulting.run_cutoff`, so V5's trigger is never queued for it). One transaction, lock order
@@ -394,9 +407,13 @@ names a corrupted batch, so the stuck row is seen and support can repair the bat
 A failed or refused read is logged once by 004's shared `cp.PipelineQueryHttp` (its WARN
 `Dependency hearing query failed` line, kept as it is, as 005 plan.md accepts for its 207 read), and
 `ReconcileHearingReader` adds 006's own `hearing read failed` line with the reconcile fields; the
-run line counts it. No 004 class changes, but one: T013b's `HearingReadClient.shareLines` reads a
+run line counts it. No 004 class changes, but two: T013b's `HearingReadClient.shareLines` reads a
 missing or null `resultLines` as unreadable, so 004's read step ends such a row TECHNICAL_FAILURE
-(UNREADABLE_RESPONSE) with no back-off. The call hook (`CallObserver`) tags reconcile's reads
+(UNREADABLE_RESPONSE) with no back-off; and T092g's (dev team decision, 25 Dec 2026: option (a)):
+`PipelineQueryHttp.get` writes no line and calls no `attemptEnded` for a failed call whose thread is
+interrupted, as the read pool's `shutdownNow()` interrupts a read still open as a run ends, so a read
+006 abandons records no false hearing failure; its result and the interrupt flag are unchanged, and an
+uninterrupted failure still logs once and records its attempt. The call hook (`CallObserver`) tags reconcile's reads
 with 004's step `read` (`HearingReadClient.STEP`); the tag stays `read` (dev team decision, 23 Dec 2026: no 004 change; 007 may tell reconcile's reads apart by operation).
 
 ### Testing
