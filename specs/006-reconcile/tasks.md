@@ -1257,9 +1257,19 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   As recorded: confirmed in `cp/HearingReadClient.date` (`LocalDate.parse(text.substring(0, DATE_LENGTH))`
   for `sharedDate` and the sitting day); `cp` is not changed on this branch. Listed under Open points below for
   a follow-up. Docs only, no run.
-- [ ] T096i Full build: `./gradlew build -Dtest.noFailFast=true` green after the merge of User Story 1's
+- [x] T096i Full build: `./gradlew build -Dtest.noFailFast=true` green after the merge of User Story 1's
   review fixes and the tasks above, recorded with the commit, the test count and the JaCoCo figures from a
   report regenerated on that commit.
+  As built: first, the merge `a16eaf2`'s tests were run on `6118360` before any task (`./gradlew test --tests
+  '*Reconcile*' --tests '*ExpiredWaitIT' --tests '*JdbcReconcileStore*' -Dtest.noFailFast=true`): 268 tests,
+  0 failed, so the merge broke nothing and no merge-fix task was needed. Then on `07bc56a` (after T096a to
+  T096h), `./gradlew build -Dtest.noFailFast=true`: the first build failed only in `SearchLabelIT` (17 of 2933,
+  each "Failed to load ApplicationContext", Flyway "The connection attempt failed" reaching its Testcontainers
+  Postgres on the loaded machine); that class alone then passed (17 tests, 0 failed), and the full build run
+  once more exit 0 (BUILD SUCCESSFUL in 8m 21s): 2933 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and
+  test) clean; the coverage check passed. JaCoCo report regenerated on `07bc56a` from that build's data
+  (`./gradlew jacocoTestReport -x test`): line 99.40% (5917 of 5953), branch 96.07% (2589 of 2695). No test
+  was changed for the retry.
 
 ## Dependencies and execution order
 
