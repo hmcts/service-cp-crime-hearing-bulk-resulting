@@ -200,6 +200,11 @@ class ReconcileSettleIT {
 
     /** A batch on the day with the template given (a JSON array, one element a template line). */
     private static void batch(final UUID bulkId, final UUID submitter, final String template) {
+        batch(bulkId, submitter, template, DAY);
+    }
+
+    /** A batch on the hearing day given, with the template given. */
+    private static void batch(final UUID bulkId, final UUID submitter, final String template, final String day) {
         client.sql("""
                         INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
                                                     hearing_date, template, attendance_type, court_clerk, status,
@@ -207,7 +212,7 @@ class ReconcileSettleIT {
                         VALUES (:b, :u, 'hash', :c, CAST(:d AS date), CAST(:d AS date), CAST(:t AS jsonb),
                                 'NOT_PRESENT', CAST('{"firstName": "Synthetic"}' AS jsonb), 'IN_PROGRESS', 1,
                                 'enforce')""")
-                .param("b", bulkId).param("u", submitter).param("c", COURT).param("d", DAY).param("t", template)
+                .param("b", bulkId).param("u", submitter).param("c", COURT).param("d", day).param("t", template)
                 .update();
     }
 
@@ -269,12 +274,22 @@ class ReconcileSettleIT {
     }
 
     private static String sharePath(final UUID hearing) {
-        return "/hearing-query-api/query/api/rest/hearing/hearings/" + hearing + "/" + DAY + "/share-results";
+        return sharePath(hearing, DAY);
+    }
+
+    private static String sharePath(final UUID hearing, final String day) {
+        return "/hearing-query-api/query/api/rest/hearing/hearings/" + hearing + "/" + day + "/share-results";
     }
 
     /** Hearing's share result for the hearing, answered only to the submitter given. */
     private static void share(final UUID hearing, final UUID submitter, final int status, final String body) {
-        WIREMOCK.stubFor(get(urlPathEqualTo(sharePath(hearing)))
+        share(hearing, DAY, submitter, status, body);
+    }
+
+    /** Hearing's share result for the hearing on the day given, answered only to the submitter given. */
+    private static void share(final UUID hearing, final String day, final UUID submitter, final int status,
+                              final String body) {
+        WIREMOCK.stubFor(get(urlPathEqualTo(sharePath(hearing, day)))
                 .withHeader("Accept", equalTo(SHARE_TYPE))
                 .withHeader("CJSCPPUID", equalTo(submitter.toString()))
                 .willReturn(aResponse().withStatus(status).withHeader("Content-Type", "application/json")
@@ -387,6 +402,28 @@ class ReconcileSettleIT {
 
         assertSettled(hearing, "SUCCESS", null, SUBMITTER);
         assertThat(sharedAt(hearing)).isEqualTo(DAY_START);
+        assertThat(counts.settledByStatus()).containsExactly(Map.entry("SUCCESS", 1));
+    }
+
+    @Test
+    @DisplayName("US2 sc 1: a summer hearing day (British Summer Time): read on that day, and shared_at stored as the "
+            + "start of the day in Europe/London, 23:00 UTC the day before")
+    void a_summer_day_should_be_stored_as_the_start_of_the_london_day() {
+        final String summer = "2026-07-15";
+        batch(BULK, SUBMITTER, "[{}]", summer);
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+        share(hearing, summer, SUBMITTER, 200, resultLines(
+                """
+                {"resultLineId": "%s", "offenceId": "%s", "sharedDate": "%s"}"""
+                        .formatted(ResultLineIds.lineId(BULK, hearing, O1, 0), O1, summer),
+                """
+                {"resultLineId": "%s", "offenceId": "%s", "sharedDate": "%s"}"""
+                        .formatted(ResultLineIds.lineId(BULK, hearing, O2, 0), O2, summer)));
+
+        final RunCounts counts = run();
+
+        assertSettled(hearing, "SUCCESS", null, SUBMITTER);
+        assertThat(sharedAt(hearing)).as("midnight in London in summer").isEqualTo(Instant.parse("2026-07-14T23:00:00Z"));
         assertThat(counts.settledByStatus()).containsExactly(Map.entry("SUCCESS", 1));
     }
 

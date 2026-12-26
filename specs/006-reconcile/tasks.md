@@ -1241,8 +1241,16 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   PMD (test) clean. Mutation (not committed, reverted from a copy): `failure_detail = NULL` added to
   NOT_ELIGIBLE's SET: 23 tests, 1 failed, sc 6, "[005's detail kept from the CONFLICT_PENDING park] expected:
   \"synthetic park detail\" but was: null".
-- [ ] T096g [US2] Tests: `ReconcileSettleIT` has a summer hearing date (British Summer Time, where London is
+- [x] T096g [US2] Tests: `ReconcileSettleIT` has a summer hearing date (British Summer Time, where London is
   not UTC) for the store round trip of the shared day.
+  As written: `a_summer_day_should_be_stored_as_the_start_of_the_london_day`: a batch on 2026-07-15, its row
+  read on that day (the share stub answers only that path) with this batch's lines shared that day on both
+  offences: SUCCESS, `shared_at` read back as 2026-07-14T23:00:00Z. The seeding helpers take a day, every
+  other case still on 1 December. As written (`./gradlew test --tests '*ReconcileSettleIT' checkstyleTest
+  pmdTest -Dtest.noFailFast=true`): 24 tests, 0 failed; Checkstyle and PMD (test) clean. Mutation (not
+  committed, reverted from a copy): the decider's day start in UTC, not Europe/London: 24 tests, 1 failed,
+  the summer case, "[midnight in London in summer] expected: 2026-07-14T23:00:00Z but was:
+  2026-07-15T00:00:00Z" (every 1 December case still passed).
 - [ ] T096h Open point, not built here: `HearingReadClient.date` parses the first 10 characters, so
   `2026-12-01garbage` reads as a date; consumed-apis.md asks for a failed read. It predates this PR (run
   core, PR #44). Recorded for a follow-up; no change on this branch.
