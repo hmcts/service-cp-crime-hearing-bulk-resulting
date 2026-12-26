@@ -1251,9 +1251,12 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   committed, reverted from a copy): the decider's day start in UTC, not Europe/London: 24 tests, 1 failed,
   the summer case, "[midnight in London in summer] expected: 2026-07-14T23:00:00Z but was:
   2026-07-15T00:00:00Z" (every 1 December case still passed).
-- [ ] T096h Open point, not built here: `HearingReadClient.date` parses the first 10 characters, so
+- [x] T096h Open point, not built here: `HearingReadClient.date` parses the first 10 characters, so
   `2026-12-01garbage` reads as a date; consumed-apis.md asks for a failed read. It predates this PR (run
   core, PR #44). Recorded for a follow-up; no change on this branch.
+  As recorded: confirmed in `cp/HearingReadClient.date` (`LocalDate.parse(text.substring(0, DATE_LENGTH))`
+  for `sharedDate` and the sitting day); `cp` is not changed on this branch. Listed under Open points below for
+  a follow-up. Docs only, no run.
 - [ ] T096i Full build: `./gradlew build -Dtest.noFailFast=true` green after the merge of User Story 1's
   review fixes and the tasks above, recorded with the commit, the test count and the JaCoCo figures from a
   report regenerated on that commit.
