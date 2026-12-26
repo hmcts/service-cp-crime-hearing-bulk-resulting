@@ -123,10 +123,10 @@ UNCONFIRMED row stays hidden with no way to settle or give up.
 **Goal**: each run settles UNCONFIRMED rows from `get-share-result-v2`, as the submitter, with 004's
 shared-day rule (FR-011 to FR-015). **Independent test**: `ReconcileSettleIT`.
 
-- [ ] T029 [P] [US2] Red: `{test}/reconcile/ReconcileDeciderTest.java` group `Settle` (data-model.md, Settling (a)–(c) and "–"; FR-012, FR-013). The decider judges the raw `ShareLines` itself with `SharedDayRule.judge` over the row's target offence ids and `ResultLineIds.isThisBatchs` (template line count from the row): SHARED (this batch's, others'), PARTLY_SHARED, NOT_SHARED, an empty line list (NOT_SHARED), a shared line for an offence outside the targets ignored. Then: SHARED with this batch's line → `Settle(SUCCESS, sharedBy = batch created_by, sharedAt = start of ownSharedOn, Europe/London)` before or after the settle delay; SHARED with none → `Settle(SHARED_ELSEWHERE, sharer, start of sharedOn)`, each null when absent; CONFLICT_PENDING with NOT_SHARED or PARTLY_SHARED → `Conflict` only once `settleDelayPassed`, else `Unchanged`; ALL_TARGETS_SHARED_PENDING with PARTLY_SHARED or NOT_SHARED → `Unchanged` (never CONFLICT, never resumed); PARTLY_SHARED on an unparked row → `Unchanged` before `D`; `Refused` → `NotEligible(NOT_PERMITTED)` except on ALL_TARGETS_SHARED_PENDING, where it is a failed read; `Failed` → `Unchanged` before `D`. Seams: none beyond T018's. Red: every case fails on "expected Settle … but was Unchanged". T077's no-line-count case (`Unchanged`) is also recorded failing under a decider that settles regardless of the count (a mutation, reverted; T091).
-- [ ] T030 [US2] Green: `ReconcileDecider` settle rules (pure; the give-up, resume and check branches still answer `Unchanged`). Green: T029's group.
-- [ ] T031 [US2] Red: `{test}/integration/ReconcileSettleIT.java` (Testcontainers + WireMock; the runner called directly with a lease from `JdbcRunLock`; US2 scenarios 1 to 6; FR-014, FR-015; quickstart table rows with `age=5`). Seeded UNCONFIRMED rows with two target offences, some parked CONFLICT_PENDING or ALL_TARGETS_SHARED_PENDING, share-result stubs shared on both, one or neither: statuses, `failure_code`, `shared_by` / `shared_at` as T029, `updated_at = now()` on every status change, `row_version` + 1, no slot held, the batch rolled up COMPLETED, PARTIAL or FAILED by 004's roll-up when its last row settles (US2 sc 5); a row changed by SQL between read and write (T014's `ReconcileHearingReader.pauseAt` hook point) is left as the other writer left it and judged again next run; every hearing call carries the batch's `created_by` (WireMock verify); no `POST` reached any stub; a final row is never changed (FR-015); a run with dispatch `off` settles (plan.md, `ReconcileWiringIT` case). Seams: `ReconcileStore.settle(RunLease, UnconfirmedRow, RowDecision)` stub returning `false`. Red: "expected SUCCESS but was UNCONFIRMED".
-- [ ] T032 [US2] Green: `JdbcReconcileStore.settle` inside `RunFence`: lock order lease row → batch → row CAS (`row_version`, `status = 'UNCONFIRMED'`, the settle-delay predicate on `t` for CONFLICT) → the final status → `BatchRollup.rollUp` in the same transaction (FR-014; NOT_ELIGIBLE, CONFLICT, SUCCESS, SHARED_ELSEWHERE); a lost CAS rolls back and is dropped. Runner pass 3 calls it. Green: `./gradlew test --tests '*ReconcileSettleIT' --tests '*ReconcileDeciderTest' --tests '*ReconcileRunnerTest'`.
+- [x] T029 [P] [US2] Red: `{test}/reconcile/ReconcileDeciderTest.java` group `Settle` (data-model.md, Settling (a)–(c) and "–"; FR-012, FR-013). The decider judges the raw `ShareLines` itself with `SharedDayRule.judge` over the row's target offence ids and `ResultLineIds.isThisBatchs` (template line count from the row): SHARED (this batch's, others'), PARTLY_SHARED, NOT_SHARED, an empty line list (NOT_SHARED), a shared line for an offence outside the targets ignored. Then: SHARED with this batch's line → `Settle(SUCCESS, sharedBy = batch created_by, sharedAt = start of ownSharedOn, Europe/London)` before or after the settle delay; SHARED with none → `Settle(SHARED_ELSEWHERE, sharer, start of sharedOn)`, each null when absent; CONFLICT_PENDING with NOT_SHARED or PARTLY_SHARED → `Conflict` only once `settleDelayPassed`, else `Unchanged`; ALL_TARGETS_SHARED_PENDING with PARTLY_SHARED or NOT_SHARED → `Unchanged` (never CONFLICT, never resumed); PARTLY_SHARED on an unparked row → `Unchanged` before `D`; `Refused` → `NotEligible(NOT_PERMITTED)` except on ALL_TARGETS_SHARED_PENDING, where it is a failed read; `Failed` → `Unchanged` before `D`. Seams: none beyond T018's. Red: every case fails on "expected Settle … but was Unchanged". T077's no-line-count case (`Unchanged`) is also recorded failing under a decider that settles regardless of the count (a mutation, reverted; T091). As built: the group is `ReconcileDeciderTest.Settle` (16 cases) over two target offences and a one-line template, before the give-up deadline; it adds a SUCCESS dated in summer time (the start of 15 July 2026 in Europe/London, 23:00 UTC the day before), SUCCESS from either park, a line id of this batch's form for a template line beyond the count (not this batch's), and a draft answer handed in as the share read (refused with `IllegalArgumentException`). Red (`./gradlew test --tests '*ReconcileDeciderTest' -Dtest.noFailFast=true`): 17 tests, 11 failed, every one an assertion failure: "expected: Settle[status=SUCCESS, …] but was: Unchanged[]" (4), "expected: Settle[status=SHARED_ELSEWHERE, …] but was: Unchanged[]" (4), "expected: NotEligible[failureCode=NOT_PERMITTED] but was: Unchanged[]", "expected: Conflict[] but was: Unchanged[]" and "Expecting code to raise a throwable" (the draft answer); the six `Unchanged` cases pass, as every decision is `Unchanged` today (`63a57e9`).
+- [x] T030 [US2] Green: `ReconcileDecider` settle rules (pure; the give-up, resume and check branches still answer `Unchanged`). Green: T029's group. As built: the share read is matched in an exhaustive switch over `ReadOutcome`; a `DraftAnswer` handed in as the share read throws `IllegalArgumentException`; `shared_at` is the start of the day in Europe/London, as 004 and 005 write it. Green (`./gradlew test --tests '*ReconcileDeciderTest' checkstyleMain pmdMain -Dtest.noFailFast=true`): 17 tests, 0 failed; Checkstyle and PMD (main) clean. T091's mutation (the null-count guard dropped and a null count read as 0, reverted): 17 tests, 1 failed, "[A row whose batch template gives no line count …] expected: Unchanged[] but was: Settle[status=SHARED_ELSEWHERE, …]".
+- [x] T031 [US2] Red: `{test}/integration/ReconcileSettleIT.java` (Testcontainers + WireMock; the runner called directly with a lease from `JdbcRunLock`; US2 scenarios 1 to 6; FR-014, FR-015; quickstart table rows with `age=5`). Seeded UNCONFIRMED rows with two target offences, some parked CONFLICT_PENDING or ALL_TARGETS_SHARED_PENDING, share-result stubs shared on both, one or neither: statuses, `failure_code`, `shared_by` / `shared_at` as T029, `updated_at = now()` on every status change, `row_version` + 1, no slot held, the batch rolled up COMPLETED, PARTIAL or FAILED by 004's roll-up when its last row settles (US2 sc 5); a row changed by SQL between read and write (T014's `ReconcileHearingReader.pauseAt` hook point) is left as the other writer left it and judged again next run; every hearing call carries the batch's `created_by` (WireMock verify); no `POST` reached any stub; a final row is never changed (FR-015); a run with dispatch `off` settles (plan.md, `ReconcileWiringIT` case). Seams: `ReconcileStore.settle(RunLease, UnconfirmedRow, RowDecision)` stub returning `false`. Red: "expected SUCCESS but was UNCONFIRMED". As built: `ReconcileSettleIT` has no Spring context (one schema migrated by Flyway from V1, as `JdbcReconcileStoreIT`); its runner is the real one over `JdbcRunLock`, `RunFence`, `JdbcReconcileStore`, `ReconcileDecider` and a `ReconcileHearingReader` whose `pauseAt` runs the case's change once between a read and its write; each run asserts it completed and that no `POST` reached any stub. Eleven cases: US2 scenarios 1 to 5 (scenario 1 also before the settle delay; scenario 5 over four batches ending PARTIAL, FAILED, COMPLETED with an earlier SUCCESS row, and one still IN_PROGRESS); scenario 6 twice (503 and an unreadable `resultLines` unchanged and counted, 401 and 403 NOT_ELIGIBLE (NOT_PERMITTED), a CONFLICT_PENDING row included; and two batches with different submitters, each read as its own); a row changed between read and write (left as the other writer left it, carried forward, settled CONFLICT on the next run); the CONFLICT write's settle-delay re-check (a park made again since the read, `row_version` unchanged, wins); the NOT_ELIGIBLE write's park re-check (parked ALL_TARGETS_SHARED_PENDING since the read, `row_version` unchanged, left); and FR-015 (a NOT_SHARED row neither read nor changed; a row made SUCCESS between read and write kept). A CONFLICT keeps 005's `failure_detail`; NOT_ELIGIBLE's detail is not asserted. `ReconcileWiringIT` gains the dispatch `off` case: one `fire()` settles a seeded row SUCCESS and the batch COMPLETED. `ReconcileRunnerTest` gains five cases for pass 3's write (each settling decision written in the store's order and counted by status in `settledByStatus`; a lost write carried forward; no write for `Unchanged`; a write cut off or failed ends the run `CUT_OFF` or `FAILED` with that row and the rest carried forward); its case of a decision with no write yet now uses `Resume`, since `Conflict` is now written, and also asserts no settle call. Further seams: `JdbcReconcileStore` takes the `RunFence` and 004's `PipelineObserver` (for the roll-up) in its constructor, wired in `ReconcileConfiguration`; `ExpiredWaitIT` and `JdbcReconcileStoreIT` build it with a fence and `NoOpPipelineObserver`, no assertion changed (PMD reports the two new fields unused until T032). Red (`./gradlew test --tests '*ReconcileSettleIT' --tests '*ReconcileRunnerTest' --tests '*ReconcileWiringIT' -Dtest.noFailFast=true`): 47 tests, 13 failed, every one an assertion failure: "[status] expected: \"SUCCESS\" / \"SHARED_ELSEWHERE\" / \"CONFLICT\" / \"NOT_ELIGIBLE\" but was: \"UNCONFIRMED\"" (6), "[judged again] expected: \"CONFLICT\" but was: \"UNCONFIRMED\"", "Expecting map … [\"status\"=\"IN_PROGRESS\" (expected: \"PARTIAL\")]", "[settled while dispatch is off] expected: \"SUCCESS\" but was: \"UNCONFIRMED\"", "expected: CUT_OFF but was: COMPLETED", "expected: FAILED but was: COMPLETED" and Mockito's "Wanted but not invoked: store.settle(…)" (2); the three re-check and FR-015 cases pass, as nothing is written yet (`fe7956a`).
+- [x] T032 [US2] Green: `JdbcReconcileStore.settle` inside `RunFence`: lock order lease row → batch → row CAS (`row_version`, `status = 'UNCONFIRMED'`, the settle-delay predicate on `t` for CONFLICT) → the final status → `BatchRollup.rollUp` in the same transaction (FR-014; NOT_ELIGIBLE, CONFLICT, SUCCESS, SHARED_ELSEWHERE); a lost CAS rolls back and is dropped. Runner pass 3 calls it. Green: `./gradlew test --tests '*ReconcileSettleIT' --tests '*ReconcileDeciderTest' --tests '*ReconcileRunnerTest'`. As built: `settle` runs one change inside `RunFence` and maps `Fenced.CutOff` to `RunCutOffException` (the reason's name) and `Fenced.Failed` to `RunFailedException` (the SQLSTATE). In the change: `BatchLocks.lockBatch`, `BatchLocks.lockSlot` (an UNCONFIRMED row records no slot), then one `UPDATE … FROM (SELECT clock_timestamp()) t` on `row_version` and `status = 'UNCONFIRMED'`; CONFLICT adds `failure_code = 'CONFLICT_PENDING'` and `t >= COALESCE(last_unconfirmed_at, updated_at) + eventWait`, NOT_ELIGIBLE adds `failure_code IS DISTINCT FROM 'ALL_TARGETS_SHARED_PENDING'`. SUCCESS and SHARED_ELSEWHERE write `failure_code` and `failure_detail` NULL and the decision's `shared_by` and `shared_at`; CONFLICT writes `failure_code` NULL and keeps `failure_detail`; NOT_ELIGIBLE writes NOT_PERMITTED and keeps `failure_detail`. Each sets `updated_at = now()` and `row_version + 1`; once applied, `BatchRollup.freeSlotAndRollUp` in the same transaction with 004's `PipelineObserver`. Pass 3 writes `Settle`, `Conflict` and `NotEligible` through `settle`, counted in `RunCounts.settledByStatus` by the status written (SUCCESS, SHARED_ELSEWHERE, CONFLICT, NOT_ELIGIBLE) or carried forward when lost. Added pin (green on first run): `ReconcileSettleIT`'s row made final by a status change that keeps its version is not changed. Green (`./gradlew test --tests '*ReconcileSettleIT' --tests '*ReconcileDeciderTest' --tests '*ReconcileRunnerTest' --tests '*ReconcileWiringIT' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 65 tests, 0 failed (12 + 17 + 32 + 4); Checkstyle and PMD (main and test) clean. Mutations (`./gradlew test --tests '*ReconcileSettleIT' -Dtest.noFailFast=true`, each reverted, each failing exactly one case): the settle delay re-check widened by a day fails the CONFLICT re-check; the park guard dropped fails the NOT_ELIGIBLE re-check; `status = 'UNCONFIRMED'` dropped fails the new pin ("[\"status\"=\"SHARED_ELSEWHERE\" (expected: \"NOT_SHARED\")]").
 
 **Checkpoint**: UNCONFIRMED rows that hearing shows shared, refused or conflicting are settled;
 the rest wait.
@@ -720,6 +720,34 @@ assertion.
   The JaCoCo report regenerated on the same commit (`./gradlew jacocoTestReport -Dtest.noFailFast=true`,
   which reran the suite: 2905 tests, 0 failed): line 99.25 % (5920 of 5965), branch 95.91 % (2601 of
   2712). No flaky retry was needed.
+- [x] T095 Full build of User Story 2 (T029 to T032). On `877dd5b`, `./gradlew build -Dtest.noFailFast=true`
+  exit 0 (BUILD SUCCESSFUL in 7m 35s): 2876 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test)
+  clean; the coverage check passed. The count is below T094's 2905 because PR #45, merged in at `37cbd42`,
+  removed 004's access re-check and its suites (`PermissionSweepIT`, `AccessRecheckTest` and cases in
+  others); User Story 2 adds 34. The JaCoCo report regenerated on the same commit (`./gradlew
+  jacocoTestReport -Dtest.noFailFast=true`, which reran the suite: 2876 tests, 0 failed): line 99.30 %
+  (5851 of 5892), branch 95.81 % (2559 of 2671). No flaky retry was needed. 005's `BulkJourneyIT` is
+  unchanged (T054 switches its dispatch).
+- [x] T096 [US2] Pins on T032's settle, dev team decision, 24 Dec 2026 (`{test}/integration/ReconcileSettleIT.java`;
+  expected green, as each pins built behaviour; each mutation below reverted). The store's `settle` is called
+  directly under a lease from `JdbcRunLock`: the lease taken over before the change (`locked_by` changed) is
+  `RunCutOffException` "Reconcile change cut off: LEASE_LOST"; a change the database refuses (a test trigger
+  raising `P0001` on the row's update) is `RunFailedException` "Reconcile change failed: sqlState=P0001";
+  in both the row and the batch are unchanged. Also: SHARED_ELSEWHERE from shared lines naming no sharer
+  (a run) writes `shared_by` NULL and `shared_at` the day; a `Settle` with no sharer or shared time writes
+  both NULL (the store's null guard on the shared time is defensive, as the decider always gives a shared
+  day, and says so); `Unchanged` and `Resume` are refused with `IllegalArgumentException` before any
+  change, nothing written; each applied settle tells 004's `PipelineObserver.batchRolledUp` once with the
+  roll-ups before and after (a batch's last row COMPLETED; a batch with a row still waiting stays
+  IN_PROGRESS, its done count 0 to 1, so it is told too, as 004 tells the hook of any roll-up change), and a
+  lost settle tells it nothing (`fb0ef7b`). Pins (`./gradlew test --tests '*ReconcileSettleIT'
+  checkstyleTest pmdTest -Dtest.noFailFast=true`): 18 tests, 0 failed; Checkstyle and PMD (test) clean.
+  Mutations (`./gradlew test --tests '*ReconcileSettleIT' -Dtest.noFailFast=true`, each failing exactly
+  one case): `Fenced.CutOff` mapped to `false` fails the lost lease ("Expecting code to raise a
+  throwable"); `Fenced.Failed` mapped to `false` fails the refused change (the same message); the null
+  guard on the shared time dropped fails the settle with none (`NullPointerException: instant`); the roll-up
+  told `NoOpPipelineObserver` in place of the store's hook fails the hook case ("Expecting actual: [] to
+  contain exactly …").
 
 ## Phase 12: Second review of PR #44 (24 Dec 2026)
 
@@ -1113,6 +1141,136 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   jacocoTestReport -x test`): line 99.25% (5817 of 5861), branch 95.92% (2536 of 2644); the move's catch
   (`sqlState == null || …`) now has no missed branch. No flaky retry was needed.
 
+## Phase 14: Review of PR #48 (24 Dec 2026)
+
+User Story 2's settling, as reviewed. Line numbers are as of the review; find the code by content.
+
+- [x] T096a [US2] Red then green: a refused read (401 or 403) of a row parked ALL_TARGETS_SHARED_PENDING is
+  counted in `readsFailed`, not `readsRefused`, as FR-012 and consumed-apis.md say ("a failed read" for this
+  park). `ReconcileSettleIT`'s pin of `readsRefused == 1` for that case becomes `readsFailed == 1` and
+  `readsRefused == 0`: the spec asks for it, so this makes the expectation match FR-012 and loosens nothing.
+  A refusal on any other park is still counted in `readsRefused`.
+  Red: `ReconcileRunnerTest.a_refused_read_on_all_targets_shared_pending_should_be_counted_as_failed` (three
+  rows refused 403, parked ALL_TARGETS_SHARED_PENDING, CONFLICT_PENDING and not parked: one failed, two
+  refused), and `ReconcileSettleIT`'s sc 4 pin now `readsFailed == 1`, `readsRefused == 0`. Red (`./gradlew
+  test --tests '*ReconcileRunnerTest*refused_read_on_all_targets*' --tests
+  '*ReconcileSettleIT*all_targets_shared_pending_should_wait*' -Dtest.noFailFast=true`): 2 tests, 2 failed:
+  the unit case "expected: RunCounts[… readsFailed=1, readsRefused=2] but was: RunCounts[… readsFailed=0,
+  readsRefused=3]", the IT "[FR-012: a refused read on this park is a failed read] expected: 1 but was: 0".
+  Green (red `f32eb51`): `ReconcileRunner.act` counts a `Refused` read of a row parked
+  ALL_TARGETS_SHARED_PENDING in `readsFailed`, any other `Refused` in `readsRefused`; the cutoff check still
+  comes first, before any counting. `./gradlew test --tests '*ReconcileRunnerTest' --tests
+  '*ReconcileSettleIT' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`: 64 tests, 0
+  failed; Checkstyle and PMD (main and test) clean.
+- [x] T096b [US2] Tests: the template line count reaches the decider. `ReconcileDeciderTest`: a batch with a
+  three-line template whose own shared line is index 2 settles SUCCESS; a SUCCESS case where another
+  sharer's line comes first; `ReconcileSettleIT`: a two-line template (not `'[{}]'`). Record that passing a
+  constant `1`, or `row.attempt()`, to `isThisBatchs` fails the new cases (mutations, reverted).
+  As written: `ReconcileDeciderTest` gains `a_line_for_the_last_template_line_should_be_this_batchs` (a
+  three-line template, this batch's line for O1 at template line index 2, another sharer's for O2: SUCCESS)
+  and `success_should_be_decided_when_another_sharers_line_comes_first` (another sharer's line for O1, on a
+  later day, before this batch's for O2: SUCCESS, this batch's own day); `ReconcileSettleIT` gains
+  `a_line_for_the_second_template_line_should_settle_success` (a batch whose template is `[{}, {}]`, this
+  batch's line for O2 at template line index 1, run end to end: SUCCESS). As written (`./gradlew test
+  --tests '*ReconcileDeciderTest' --tests '*ReconcileSettleIT' checkstyleTest pmdTest
+  -Dtest.noFailFast=true`): 38 tests, 0 failed; Checkstyle and PMD (test) clean. Mutations (not committed,
+  reverted from a copy), same command: a constant `1` passed to `isThisBatchs`: 38 tests, 2 failed, the
+  three-line decider case "expected: Settle[status=SUCCESS, …] but was: Settle[status=SHARED_ELSEWHERE, …]"
+  and the two-line IT case "[status] expected: \"SUCCESS\" but was: \"SHARED_ELSEWHERE\""; `row.attempt()`
+  (1 in every fixture) passed instead: 38 tests, the same 2 failed with the same messages. The case where
+  another sharer's line comes first passes under both (its own line is at index 0); it pins that the
+  decision does not depend on which line is first.
+- [x] T096c [US2] Tests: the write clauses can fail. `ReconcileSettleIT`: a settled hearing that holds a
+  `bulk_inflight` row has its slot freed (dropping the free, `heldSlot=false`, fails it); a parked row settled
+  SUCCESS has `failure_detail` cleared; a `failure_code` changed away from CONFLICT_PENDING between the read
+  and the write leaves the row as it is (dropping that guard fails it). Mutations recorded, reverted.
+  As written: three cases in `ReconcileSettleIT`. `a_settled_row_holding_a_slot_should_have_it_freed`: a row
+  not parked whose `bulk_inflight` slot 1 is seeded as held by it, shared on both offences: SUCCESS, no slot
+  taken, the batch COMPLETED. `a_parked_row_settled_success_should_have_its_detail_cleared`: a CONFLICT_PENDING
+  and an ALL_TARGETS_SHARED_PENDING row, each with 005's detail, shared on both offences: SUCCESS, code and
+  `failure_detail` NULL. `a_conflict_write_should_recheck_the_park`: a CONFLICT_PENDING row read not shared,
+  its `failure_code` set NULL between the read and the write with `row_version` kept: left UNCONFIRMED,
+  unparked, version 3, its detail as it was, carried forward. As written (`./gradlew test --tests
+  '*ReconcileSettleIT' checkstyleTest pmdTest -Dtest.noFailFast=true`): 22 tests, 0 failed; Checkstyle and PMD
+  (test) clean. Mutations (not committed, reverted from a copy; `./gradlew test --tests '*ReconcileSettleIT'
+  -Dtest.noFailFast=true`, each 22 tests, 1 failed): `heldSlot` passed as `false`: the slot case, "java.lang.
+  IllegalStateException: A slot release changed 1 rows"; the free dropped (`BatchRollup.rollUp` only): the
+  slot case, "[its slot freed] expected: 0 but was: 1"; `failure_detail = NULL` dropped from SUCCESS and
+  SHARED_ELSEWHERE's SET: the parked-row case, "[005's detail cleared] expected: null but was: \"synthetic
+  park detail\""; CONFLICT's `AND h.failure_code = 'CONFLICT_PENDING'` guard dropped: the park re-check
+  case, "[still UNCONFIRMED] expected: \"UNCONFIRMED\" but was: \"CONFLICT\"".
+- [x] T096d [US2] Red then green: `settled()` locks the row before it reads `t` in the UPDATE, as
+  data-model.md, Timing, says and `moveToUnconfirmed` does; or, if the order cannot change without a cost,
+  a comment and plan.md say why US2's lower-bound check is safe and that User Stories 3 and 4 lock first.
+  Red: `ReconcileSettleIT.a_settling_write_should_read_its_time_after_the_row_lock`: another writer holds the
+  CONFLICT_PENDING row for 4 s, having parked it again (its `last_unconfirmed_at` set so the settle delay ends
+  2 s after it took the lock, `row_version` kept); a CONFLICT settle called directly meanwhile waits on the
+  row, and must decide on the time it got the lock (after the delay) and write CONFLICT. Red (`./gradlew test
+  --tests '*ReconcileSettleIT*read_its_time_after_the_row_lock*' -Dtest.noFailFast=true`): 1 test, 1 failed:
+  "[decided once the row lock was got, after the settle delay] Expecting value to be true but was false" (t
+  read by the UPDATE's CTE before its wait on the row). Checkstyle and PMD (test) clean.
+  Green (red `d4fc9ec`): the order changes at the cost of one statement, so no comment or plan.md note is
+  needed. `JdbcReconcileStore.settled` takes the batch, then any slot, then the row `FOR UPDATE`, and only
+  then runs the compare-and-set whose CTE reads `t`, so `t` is read after any wait on the row, as
+  data-model.md, Timing, says and `moveToUnconfirmed` does; User Stories 3 and 4 reuse the same change.
+  `./gradlew test --tests '*ReconcileSettleIT' --tests '*JdbcReconcileStore*' --tests '*ExpiredWaitIT'
+  checkstyleMain pmdMain -Dtest.noFailFast=true`: 68 tests, 0 failed; Checkstyle and PMD (main) clean.
+- [x] T096e [US2] Red then green: `RowDecision.Settle` refuses NOT_SHARED and any status it may not settle
+  to, and `NotEligible` refuses a failure code other than those it may carry (an
+  `IllegalArgumentException` from the record's constructor).
+  Red: `RowDecisionTest` (new, plain unit): `Settle` accepts SUCCESS and SHARED_ELSEWHERE and refuses
+  NOT_SHARED and a null status; `NotEligible` accepts NOT_PERMITTED and refuses OUTCOME_NOT_CONFIRMED,
+  UNATTRIBUTED and null, each refusal an `IllegalArgumentException` naming the value. Red (`./gradlew
+  checkstyleTest pmdTest test --tests '*RowDecisionTest' -Dtest.noFailFast=true`): 5 tests, 3 failed, each
+  "Expecting code to raise a throwable."; Checkstyle and PMD (test) clean.
+  Green (red `dba66d1`): `RowDecision.Settle`'s compact constructor refuses any status but SUCCESS and
+  SHARED_ELSEWHERE, and `NotEligible`'s any code but NOT_PERMITTED, each with an `IllegalArgumentException`
+  naming the value (no personal data). `./gradlew test --tests '*RowDecisionTest' --tests
+  '*ReconcileDeciderTest' --tests '*ReconcileRunnerTest' --tests '*ReconcileSettleIT' checkstyleMain pmdMain
+  -Dtest.noFailFast=true`: 93 tests, 0 failed; Checkstyle and PMD (main) clean.
+- [x] T096f [US2] Red then green: a row settled NOT_ELIGIBLE from a CONFLICT_PENDING park: decide whether 005's
+  `failure_detail` is kept or cleared, by what the spec and data-model say (if neither says, keep today's
+  behaviour, record it as an open point for the team), and pin it.
+  As decided: neither spec.md (FR-012) nor data-model.md (Statuses and codes written: "NOT_ELIGIBLE |
+  NOT_PERMITTED") says whether the detail is kept, and plan.md's row for a refused read on a CONFLICT_PENDING
+  row names only the status and code, so today's behaviour is kept: 005's `failure_detail` stays, and the
+  open point is recorded below for the team. Pinned in `ReconcileSettleIT`'s sc 6 case: the CONFLICT_PENDING
+  row refused 401 keeps "synthetic park detail", the unparked row refused 403 has none; the store's `settle`
+  Javadoc says so. No behaviour changed, so no red run: a pin. As written (`./gradlew test --tests
+  '*ReconcileSettleIT' checkstyleTest pmdTest -Dtest.noFailFast=true`): 23 tests, 0 failed; Checkstyle and
+  PMD (test) clean. Mutation (not committed, reverted from a copy): `failure_detail = NULL` added to
+  NOT_ELIGIBLE's SET: 23 tests, 1 failed, sc 6, "[005's detail kept from the CONFLICT_PENDING park] expected:
+  \"synthetic park detail\" but was: null".
+- [x] T096g [US2] Tests: `ReconcileSettleIT` has a summer hearing date (British Summer Time, where London is
+  not UTC) for the store round trip of the shared day.
+  As written: `a_summer_day_should_be_stored_as_the_start_of_the_london_day`: a batch on 2026-07-15, its row
+  read on that day (the share stub answers only that path) with this batch's lines shared that day on both
+  offences: SUCCESS, `shared_at` read back as 2026-07-14T23:00:00Z. The seeding helpers take a day, every
+  other case still on 1 December. As written (`./gradlew test --tests '*ReconcileSettleIT' checkstyleTest
+  pmdTest -Dtest.noFailFast=true`): 24 tests, 0 failed; Checkstyle and PMD (test) clean. Mutation (not
+  committed, reverted from a copy): the decider's day start in UTC, not Europe/London: 24 tests, 1 failed,
+  the summer case, "[midnight in London in summer] expected: 2026-07-14T23:00:00Z but was:
+  2026-07-15T00:00:00Z" (every 1 December case still passed).
+- [x] T096h Open point, not built here: `HearingReadClient.date` parses the first 10 characters, so
+  `2026-12-01garbage` reads as a date; consumed-apis.md asks for a failed read. It predates this PR (run
+  core, PR #44). Recorded for a follow-up; no change on this branch.
+  As recorded: confirmed in `cp/HearingReadClient.date` (`LocalDate.parse(text.substring(0, DATE_LENGTH))`
+  for `sharedDate` and the sitting day); `cp` is not changed on this branch. Listed under Open points below for
+  a follow-up. Docs only, no run.
+- [x] T096i Full build: `./gradlew build -Dtest.noFailFast=true` green after the merge of User Story 1's
+  review fixes and the tasks above, recorded with the commit, the test count and the JaCoCo figures from a
+  report regenerated on that commit.
+  As built: first, the merge `a16eaf2`'s tests were run on `6118360` before any task (`./gradlew test --tests
+  '*Reconcile*' --tests '*ExpiredWaitIT' --tests '*JdbcReconcileStore*' -Dtest.noFailFast=true`): 268 tests,
+  0 failed, so the merge broke nothing and no merge-fix task was needed. Then on `07bc56a` (after T096a to
+  T096h), `./gradlew build -Dtest.noFailFast=true`: the first build failed only in `SearchLabelIT` (17 of 2933,
+  each "Failed to load ApplicationContext", Flyway "The connection attempt failed" reaching its Testcontainers
+  Postgres on the loaded machine); that class alone then passed (17 tests, 0 failed), and the full build run
+  once more exit 0 (BUILD SUCCESSFUL in 8m 21s): 2933 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and
+  test) clean; the coverage check passed. JaCoCo report regenerated on `07bc56a` from that build's data
+  (`./gradlew jacocoTestReport -x test`): line 99.40% (5917 of 5953), branch 96.07% (2589 of 2695). No test
+  was changed for the retry.
+
 ## Dependencies and execution order
 
 - Phase 1 first (T001 before any code). T002 and T003 in parallel.
@@ -1201,6 +1359,11 @@ Settled after review, 23 Dec 2026 (by 004's spec, not a new decision): a share a
 `resultLines`, unreadable since F1, is settled by 004's read step as any unreadable 2xx, TECHNICAL_FAILURE
 (UNREADABLE_RESPONSE) by 004's edge cases and FR-034, and parked ALL_TARGETS_SHARED_PENDING by 005's
 applier; T013b is corrected in place to say so (T083; pinned by `ReadStepIT` and `SharedReadIT`).
+
+Open after Phase 14 (for the team): a row parked CONFLICT_PENDING and settled NOT_ELIGIBLE (NOT_PERMITTED) on
+a refused read keeps 005's `failure_detail`, as built before the review; neither spec.md nor data-model.md says
+whether it should be kept or cleared (T096f pins today's behaviour). `HearingReadClient.date` reads the first
+10 characters of a date (T096h), a follow-up outside this branch.
 
 Open after Phase 12: none. T092g closed by option (a) (dev team decision, 25 Dec 2026), a 004 class change
 to `PipelineQueryHttp` approved for that task; T079's `shutdownNow()` pin stands.

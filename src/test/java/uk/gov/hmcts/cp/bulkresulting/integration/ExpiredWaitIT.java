@@ -65,6 +65,7 @@ import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBatches;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcDraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcReconcileStore;
+import uk.gov.hmcts.cp.bulkresulting.batch.RunFence;
 import uk.gov.hmcts.cp.bulkresulting.config.ReconcileConfiguration;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.NotepadDefinitionsClient;
@@ -75,6 +76,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineWorker;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadStep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.TemplatePass;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpCallObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpPipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.ExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.StatusChange;
@@ -218,13 +220,17 @@ class ExpiredWaitIT {
 
     private JdbcReconcileStore store() {
         return new JdbcReconcileStore(jdbc, ReconcileConfiguration.moveTransactions(transactionManager),
-                Duration.ofMinutes(30), EVENT_WAIT, Duration.ofHours(24), IDLE);
+                Duration.ofMinutes(30), EVENT_WAIT, Duration.ofHours(24), IDLE, new RunFence(jdbc,
+                        ReconcileConfiguration.fenceTransactions(transactionManager), System::nanoTime),
+                new NoOpPipelineObserver());
     }
 
     /** The move with the given idle limit, pausing for the given time once it holds the slot and the row. */
     private JdbcReconcileStore pausingStore(final Duration idleLimit, final Duration pause) {
         return new JdbcReconcileStore(jdbc, ReconcileConfiguration.moveTransactions(transactionManager),
-                Duration.ofMinutes(30), EVENT_WAIT, Duration.ofHours(24), idleLimit) {
+                Duration.ofMinutes(30), EVENT_WAIT, Duration.ofHours(24), idleLimit, new RunFence(jdbc,
+                        ReconcileConfiguration.fenceTransactions(transactionManager), System::nanoTime),
+                new NoOpPipelineObserver()) {
             @Override
             protected void pauseAt(final PausePoint point) {
                 try {

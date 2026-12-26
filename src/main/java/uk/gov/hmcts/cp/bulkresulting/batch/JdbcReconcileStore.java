@@ -9,6 +9,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -21,10 +22,14 @@ import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRowRef;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpCheckRow;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.Park;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileStore;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RowDecision;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunCutOffException;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunFailedException;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.TakenSlot;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
@@ -70,6 +75,11 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     private static final Set<String> LOST_TO_A_BOUND = Set.of("55P03", "57014", "40P01", "25P03");
     private static final String BUDGET = "budgetMillis";
     private static final String WAIT = "waitMillis";
+    /** A settling write's compare-and-set: the row as read, still UNCONFIRMED; each decision adds its guard. */
+    private static final String SETTLE_WHERE = """
+             FROM t
+            WHERE h.bulk_id = :bulkId AND h.hearing_id = :hearingId AND h.row_version = :version
+              AND h.status = 'UNCONFIRMED'""";
     private static final String NOT_SHARED_UNVERIFIED = "h.status = 'NOT_SHARED' AND h.give_up_check = 'UNVERIFIED'";
     private static final String BULK_ID = "bulk_id";
     private static final String HEARING_ID = "hearing_id";
@@ -80,6 +90,8 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     private final Duration eventWait;
     private final Duration verificationPeriod;
     private final Duration idleLimit;
+    private final RunFence fence;
+    private final PipelineObserver pipelineObserver;
 
     /**
      * Creates the store.
@@ -90,16 +102,20 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
      * @param eventWait          004's event wait: the settle delay
      * @param verificationPeriod how long an unverified give-up is checked
      * @param idleLimit          004's idle limit: the move's {@code idle_in_transaction_session_timeout}
+     * @param fence              the fence around each change of a run
+     * @param pipelineObserver   004's hook, told of a batch roll-up that changed the batch
      */
     public JdbcReconcileStore(final JdbcClient jdbcClient, final TransactionTemplate transactions,
                               final Duration giveUpBudget, final Duration eventWait, final Duration verificationPeriod,
-                              final Duration idleLimit) {
+                              final Duration idleLimit, final RunFence fence, final PipelineObserver pipelineObserver) {
         this.jdbcClient = jdbcClient;
         this.transactions = transactions;
         this.giveUpBudget = giveUpBudget;
         this.eventWait = eventWait;
         this.verificationPeriod = verificationPeriod;
         this.idleLimit = idleLimit;
+        this.fence = fence;
+        this.pipelineObserver = pipelineObserver;
     }
 
     @Override
@@ -193,6 +209,95 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     @Override
     public boolean freeOrphan(final RunLease lease, final TakenSlot slot) {
         return false;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>One fenced change, in 004's lock order after the fence's lease row: the batch {@code FOR UPDATE},
+     * then any slot held for the row (an UNCONFIRMED row records none), then the row {@code FOR UPDATE}, then
+     * its compare-and-set on {@code row_version} and {@code status = 'UNCONFIRMED'}, with
+     * {@code t = clock_timestamp()} read once, after the row lock (data-model.md, Timing):
+     * CONFLICT also re-checks the CONFLICT_PENDING park and the settle delay ({@code t >= L + eventWait}),
+     * NOT_ELIGIBLE that the row is not parked ALL_TARGETS_SHARED_PENDING. SUCCESS and SHARED_ELSEWHERE
+     * clear the failure and record the sharer and shared time given; CONFLICT clears the code and keeps
+     * 005's detail; NOT_ELIGIBLE records NOT_PERMITTED and keeps any detail (from a CONFLICT_PENDING park, 005's;
+     * neither the spec nor data-model.md says, so today's behaviour is kept, 006 tasks.md T096f). Every write sets {@code updated_at = now()} and
+     * {@code row_version + 1}; then the slot is freed and the batch rolled up (004 FR-014) in the same
+     * transaction. A lost compare-and-set writes nothing.</p>
+     */
+    @Override
+    public boolean settle(final RunLease lease, final UnconfirmedRow row, final RowDecision decision) {
+        final Write write = write(decision);
+        return switch (fence.run(lease, client -> settled(client, row, write))) {
+            case Fenced.Done<Boolean> done -> done.value();
+            case Fenced.CutOff<Boolean> cutOff -> throw new RunCutOffException(cutOff.reason().name());
+            case Fenced.Failed<Boolean> failed -> throw new RunFailedException(failed.sqlState());
+        };
+    }
+
+    /** The statement's SET clause, its extra guard and its values for one settling decision. */
+    // A pattern switch names each variant; CONFLICT carries nothing the write uses.
+    @SuppressWarnings("PMD.UnusedLocalVariable")
+    private Write write(final RowDecision decision) {
+        final Map<String, Object> values = new HashMap<>();
+        return switch (decision) {
+            case RowDecision.Settle settle -> {
+                values.put("status", settle.status().name());
+                values.put("sharedBy", settle.sharedBy());
+                // Defensive: the decider always gives a shared day, but Settle allows none, written as NULL.
+                values.put("sharedAt", settle.sharedAt() == null ? null
+                        : OffsetDateTime.ofInstant(settle.sharedAt(), ZoneOffset.UTC));
+                yield new Write("""
+                        status = :status, failure_code = NULL, failure_detail = NULL,
+                        shared_by = CAST(:sharedBy AS uuid), shared_at = CAST(:sharedAt AS timestamptz)""",
+                        "", values);
+            }
+            case RowDecision.Conflict conflict -> {
+                values.put(WAIT, eventWait.toMillis());
+                yield new Write("status = 'CONFLICT', failure_code = NULL", """
+
+                           AND h.failure_code = 'CONFLICT_PENDING'
+                           AND t.t >= COALESCE(h.last_unconfirmed_at, h.updated_at)
+                                      + :waitMillis * interval '1 millisecond'""", values);
+            }
+            case RowDecision.NotEligible notEligible -> {
+                values.put("code", notEligible.failureCode().name());
+                yield new Write("status = 'NOT_ELIGIBLE', failure_code = :code", """
+
+                           AND h.failure_code IS DISTINCT FROM 'ALL_TARGETS_SHARED_PENDING'""", values);
+            }
+            default -> throw new IllegalArgumentException("Not a settling decision: "
+                    + decision.getClass().getSimpleName());
+        };
+    }
+
+    /** The change inside the fence: locks, the compare-and-set, then the slot and the roll-up; false when lost. */
+    private boolean settled(final JdbcClient client, final UnconfirmedRow row, final Write write) {
+        final UUID bulkId = row.bulkId();
+        final UUID hearingId = row.hearingId();
+        BatchLocks.lockBatch(client, bulkId);
+        final boolean heldSlot = BatchLocks.lockSlot(client, bulkId, hearingId);
+        // The row lock first, so t, read by the UPDATE below, is read after any wait on it (data-model.md, Timing).
+        client.sql("SELECT 1 FROM bulk_resulting_hearing WHERE bulk_id = :bulkId AND hearing_id = :hearingId"
+                        + " FOR UPDATE")
+                .param(BULK_ID_PARAM, bulkId).param(HEARING_ID_PARAM, hearingId).query(Integer.class).optional();
+        JdbcClient.StatementSpec update = client.sql("WITH t AS MATERIALIZED (SELECT clock_timestamp() AS t)"
+                        + " UPDATE bulk_resulting_hearing h SET " + write.set()
+                        + ", updated_at = now(), row_version = h.row_version + 1" + SETTLE_WHERE + write.guard())
+                .param(BULK_ID_PARAM, bulkId).param(HEARING_ID_PARAM, hearingId).param("version", row.rowVersion());
+        for (final Map.Entry<String, Object> value : write.values().entrySet()) {
+            update = update.param(value.getKey(), value.getValue());
+        }
+        final boolean applied = update.update() == 1;
+        if (applied) {
+            BatchRollup.freeSlotAndRollUp(client, bulkId, hearingId, heldSlot, BatchRollup.UNBOUNDED, pipelineObserver);
+        }
+        return applied;
+    }
+
+    /** One settling write: its SET clause, its guard beyond the version and status, and its values. */
+    private record Write(String set, String guard, Map<String, Object> values) {
     }
 
     /**
