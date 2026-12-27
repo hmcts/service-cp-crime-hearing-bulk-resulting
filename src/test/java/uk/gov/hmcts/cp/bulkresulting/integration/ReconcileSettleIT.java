@@ -18,7 +18,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
@@ -64,8 +70,8 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
  * Settling; quickstart.md, the rows with {@code age=5}). Each run is the real runner, called directly with a
  * lease from {@link JdbcRunLock}, over the real store, fence, decider and reader; hearing's share result
  * is stubbed in WireMock for the submitter stored on the batch only. Rows read two target offences and
- * the batch template has one line. No Spring context: one schema migrated by Flyway from V1. Every
- * fixture is synthetic.
+ * the batch template has one line, except where a case gives it two. No Spring context: one schema migrated
+ * by Flyway from V1. Every fixture is synthetic.
  */
 @Testcontainers
 @DisplayName("Settling UNCONFIRMED rows from hearing's record (US2; FR-011 to FR-015)")
@@ -189,14 +195,25 @@ class ReconcileSettleIT {
     // ---------------------------------------------------------------- seeding
 
     private static void batch(final UUID bulkId, final UUID submitter) {
+        batch(bulkId, submitter, "[{}]");
+    }
+
+    /** A batch on the day with the template given (a JSON array, one element a template line). */
+    private static void batch(final UUID bulkId, final UUID submitter, final String template) {
+        batch(bulkId, submitter, template, DAY);
+    }
+
+    /** A batch on the hearing day given, with the template given. */
+    private static void batch(final UUID bulkId, final UUID submitter, final String template, final String day) {
         client.sql("""
                         INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
                                                     hearing_date, template, attendance_type, court_clerk, status,
                                                     hearing_count, template_validation_mode)
-                        VALUES (:b, :u, 'hash', :c, CAST(:d AS date), CAST(:d AS date), CAST('[{}]' AS jsonb),
+                        VALUES (:b, :u, 'hash', :c, CAST(:d AS date), CAST(:d AS date), CAST(:t AS jsonb),
                                 'NOT_PRESENT', CAST('{"firstName": "Synthetic"}' AS jsonb), 'IN_PROGRESS', 1,
                                 'enforce')""")
-                .param("b", bulkId).param("u", submitter).param("c", COURT).param("d", DAY).update();
+                .param("b", bulkId).param("u", submitter).param("c", COURT).param("d", day).param("t", template)
+                .update();
     }
 
     private static void batch(final UUID bulkId) {
@@ -235,9 +252,14 @@ class ReconcileSettleIT {
 
     /** This batch's line for the offence (template line 0), shared on the day. */
     private static String ours(final UUID bulkId, final UUID hearing, final UUID offence) {
+        return ours(bulkId, hearing, offence, 0);
+    }
+
+    /** This batch's line for the offence and the template line given, shared on the day. */
+    private static String ours(final UUID bulkId, final UUID hearing, final UUID offence, final int templateLine) {
         return """
                 {"resultLineId": "%s", "offenceId": "%s", "sharedDate": "%s"}"""
-                .formatted(ResultLineIds.lineId(bulkId, hearing, offence, 0), offence, DAY);
+                .formatted(ResultLineIds.lineId(bulkId, hearing, offence, templateLine), offence, DAY);
     }
 
     /** Another sharer's line for the offence, shared on the day. */
@@ -252,12 +274,22 @@ class ReconcileSettleIT {
     }
 
     private static String sharePath(final UUID hearing) {
-        return "/hearing-query-api/query/api/rest/hearing/hearings/" + hearing + "/" + DAY + "/share-results";
+        return sharePath(hearing, DAY);
+    }
+
+    private static String sharePath(final UUID hearing, final String day) {
+        return "/hearing-query-api/query/api/rest/hearing/hearings/" + hearing + "/" + day + "/share-results";
     }
 
     /** Hearing's share result for the hearing, answered only to the submitter given. */
     private static void share(final UUID hearing, final UUID submitter, final int status, final String body) {
-        WIREMOCK.stubFor(get(urlPathEqualTo(sharePath(hearing)))
+        share(hearing, DAY, submitter, status, body);
+    }
+
+    /** Hearing's share result for the hearing on the day given, answered only to the submitter given. */
+    private static void share(final UUID hearing, final String day, final UUID submitter, final int status,
+                              final String body) {
+        WIREMOCK.stubFor(get(urlPathEqualTo(sharePath(hearing, day)))
                 .withHeader("Accept", equalTo(SHARE_TYPE))
                 .withHeader("CJSCPPUID", equalTo(submitter.toString()))
                 .willReturn(aResponse().withStatus(status).withHeader("Content-Type", "application/json")
@@ -271,7 +303,7 @@ class ReconcileSettleIT {
     /** A store over the suite's schema and fence that tells the given 004 hook of each roll-up. */
     private static JdbcReconcileStore storeTelling(final PipelineObserver pipelineObserver) {
         return new JdbcReconcileStore(client, new TransactionTemplate(transactionManager), BUDGET, EVENT_WAIT,
-                SETTINGS.verificationPeriod(), fence, pipelineObserver);
+                SETTINGS.verificationPeriod(), Duration.ofSeconds(30), fence, pipelineObserver);
     }
 
     // ---------------------------------------------------------------- running and reading
@@ -359,6 +391,43 @@ class ReconcileSettleIT {
     }
 
     @Test
+    @DisplayName("US2 sc 1: a two-line template: this batch's line for its second template line is its own, so the "
+            + "day settles SUCCESS")
+    void a_line_for_the_second_template_line_should_settle_success() {
+        batch(BULK, SUBMITTER, "[{}, {}]");
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+        share(hearing, resultLines(clerks(O1), ours(BULK, hearing, O2, 1)));
+
+        final RunCounts counts = run();
+
+        assertSettled(hearing, "SUCCESS", null, SUBMITTER);
+        assertThat(sharedAt(hearing)).isEqualTo(DAY_START);
+        assertThat(counts.settledByStatus()).containsExactly(Map.entry("SUCCESS", 1));
+    }
+
+    @Test
+    @DisplayName("US2 sc 1: a summer hearing day (British Summer Time): read on that day, and shared_at stored as the "
+            + "start of the day in Europe/London, 23:00 UTC the day before")
+    void a_summer_day_should_be_stored_as_the_start_of_the_london_day() {
+        final String summer = "2026-07-15";
+        batch(BULK, SUBMITTER, "[{}]", summer);
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+        share(hearing, summer, SUBMITTER, 200, resultLines(
+                """
+                {"resultLineId": "%s", "offenceId": "%s", "sharedDate": "%s"}"""
+                        .formatted(ResultLineIds.lineId(BULK, hearing, O1, 0), O1, summer),
+                """
+                {"resultLineId": "%s", "offenceId": "%s", "sharedDate": "%s"}"""
+                        .formatted(ResultLineIds.lineId(BULK, hearing, O2, 0), O2, summer)));
+
+        final RunCounts counts = run();
+
+        assertSettled(hearing, "SUCCESS", null, SUBMITTER);
+        assertThat(sharedAt(hearing)).as("midnight in London in summer").isEqualTo(Instant.parse("2026-07-14T23:00:00Z"));
+        assertThat(counts.settledByStatus()).containsExactly(Map.entry("SUCCESS", 1));
+    }
+
+    @Test
     @DisplayName("US2 sc 2: shared on both offences, none of the lines this batch's: SHARED_ELSEWHERE, the sharer "
             + "and the day")
     void shared_by_another_should_settle_shared_elsewhere() {
@@ -420,7 +489,8 @@ class ReconcileSettleIT {
         assertUnchanged(refused, ALL_TARGETS_SHARED_PENDING);
         assertSettled(shared, "SUCCESS", null, SUBMITTER);
         assertThat(counts.settledByStatus()).containsExactly(Map.entry("SUCCESS", 1));
-        assertThat(counts.readsRefused()).isEqualTo(1);
+        assertThat(counts.readsFailed()).as("FR-012: a refused read on this park is a failed read").isEqualTo(1);
+        assertThat(counts.readsRefused()).isZero();
     }
 
     @Test
@@ -474,6 +544,10 @@ class ReconcileSettleIT {
         assertUnchanged(unreadable, CONFLICT_PENDING);
         assertSettled(refused, "NOT_ELIGIBLE", "NOT_PERMITTED", null);
         assertSettled(refusedConflict, "NOT_ELIGIBLE", "NOT_PERMITTED", null);
+        // Neither the spec nor data-model.md says; today's behaviour, kept and pinned: 005's detail stays.
+        assertThat(row(refusedConflict).get(FAILURE_DETAIL)).as("005's detail kept from the CONFLICT_PENDING park")
+                .isEqualTo(PARK_DETAIL);
+        assertThat(row(refused).get(FAILURE_DETAIL)).as("no detail on a row not parked").isNull();
         assertThat(counts.readsFailed()).isEqualTo(2);
         assertThat(counts.readsRefused()).isEqualTo(2);
         assertThat(counts.settledByStatus()).containsExactly(Map.entry("NOT_ELIGIBLE", 2));
@@ -545,6 +619,60 @@ class ReconcileSettleIT {
         assertThat(row(hearing).get(STATUS)).isEqualTo(STILL_UNCONFIRMED);
         assertThat(row(hearing).get(ROW_VERSION)).isEqualTo(3);
         assertThat(counts.carriedForward()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("A CONFLICT write re-checks the park: a row no longer parked CONFLICT_PENDING since the read, its "
+            + "version kept, is left as it is")
+    void a_conflict_write_should_recheck_the_park() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, CONFLICT_PENDING, SETTLED);
+        share(hearing, resultLines());
+        BETWEEN_READ_AND_WRITE.set(() -> client.sql("""
+                        UPDATE bulk_resulting_hearing SET failure_code = NULL WHERE hearing_id = :h""")
+                .param("h", hearing).update());
+
+        final RunCounts counts = run();
+
+        assertUnchanged(hearing, null);
+        assertThat(row(hearing).get(FAILURE_DETAIL)).as("detail as it was").isEqualTo(PARK_DETAIL);
+        assertThat(counts.settledByStatus()).isEmpty();
+        assertThat(counts.carriedForward()).as("the lost write carried forward").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("FR-014: a settled row that holds a slot has it freed in the same change")
+    void a_settled_row_holding_a_slot_should_have_it_freed() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+        client.sql("""
+                        UPDATE bulk_inflight SET bulk_id = :b, hearing_id = :h, taken_at = now() - interval '10 minutes'
+                        WHERE token_id = 1""").param("b", BULK).param("h", hearing).update();
+        share(hearing, resultLines(ours(BULK, hearing, O1), ours(BULK, hearing, O2)));
+
+        final RunCounts counts = run();
+
+        assertSettled(hearing, "SUCCESS", null, SUBMITTER);
+        assertThat(slotsTaken()).as("its slot freed").isZero();
+        assertThat(batchRow(BULK)).containsEntry(STATUS, "COMPLETED").containsEntry(DONE, 1);
+        assertThat(counts.settledByStatus()).containsExactly(Map.entry("SUCCESS", 1));
+    }
+
+    @Test
+    @DisplayName("US2 sc 1: a parked row settled SUCCESS has its park and 005's detail cleared, from either park")
+    void a_parked_row_settled_success_should_have_its_detail_cleared() {
+        batch(BULK);
+        final UUID conflict = unconfirmed(BULK, CONFLICT_PENDING, SETTLED);
+        final UUID allTargets = unconfirmed(BULK, ALL_TARGETS_SHARED_PENDING, SETTLED);
+        share(conflict, resultLines(ours(BULK, conflict, O1), ours(BULK, conflict, O2)));
+        share(allTargets, resultLines(ours(BULK, allTargets, O1), ours(BULK, allTargets, O2)));
+
+        run();
+
+        for (final UUID hearing : List.of(conflict, allTargets)) {
+            assertSettled(hearing, "SUCCESS", null, SUBMITTER);
+            assertThat(row(hearing).get(FAILURE_DETAIL)).as("005's detail cleared").isNull();
+        }
     }
 
     @Test
@@ -681,6 +809,45 @@ class ReconcileSettleIT {
 
         assertUnchanged(hearing, null);
         assertThat(batchRow(BULK)).containsEntry(STATUS, "IN_PROGRESS").containsEntry(DONE, 0);
+    }
+
+    @Test
+    @DisplayName("Timing: a settling write takes its row lock before it reads its decision time, so one that waited "
+            + "on the row decides on the time it got it")
+    void a_settling_write_should_read_its_time_after_the_row_lock() throws Exception {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, CONFLICT_PENDING, SETTLED);
+        final CountDownLatch locked = new CountDownLatch(1);
+        try (ExecutorService holder = Executors.newSingleThreadExecutor()) {
+            // Another writer holds the row for 4 s, having parked it again so the settle delay ends 2 s in.
+            final Future<?> held = holder.submit(() -> new TransactionTemplate(transactionManager)
+                    .executeWithoutResult(status -> {
+                        client.sql("""
+                                        UPDATE bulk_resulting_hearing
+                                        SET last_unconfirmed_at = clock_timestamp() - :wait * interval '1 millisecond'
+                                                                  + interval '2 seconds'
+                                        WHERE hearing_id = :h""")
+                                .param("wait", EVENT_WAIT.toMillis()).param("h", hearing).update();
+                        locked.countDown();
+                        final long until = System.nanoTime() + Duration.ofSeconds(4).toNanos();
+                        while (until - System.nanoTime() > 0) {
+                            LockSupport.parkNanos(until - System.nanoTime());
+                        }
+                    }));
+
+            final boolean written = settleDirectly(store, hearing, new RowDecision.Conflict(), () -> {
+                try {
+                    assertThat(locked.await(10, TimeUnit.SECONDS)).as("the other writer holds the row").isTrue();
+                } catch (final InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                }
+            });
+            held.get(10, TimeUnit.SECONDS);
+
+            assertThat(written).as("decided once the row lock was got, after the settle delay").isTrue();
+            assertThat(row(hearing).get(STATUS)).isEqualTo("CONFLICT");
+        }
     }
 
     @Test

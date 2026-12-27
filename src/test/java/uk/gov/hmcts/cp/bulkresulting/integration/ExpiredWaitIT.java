@@ -8,6 +8,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.BULK;
@@ -83,6 +84,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileObserver;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.PipelinePoller;
+import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
@@ -141,6 +143,9 @@ class ExpiredWaitIT {
 
     @Autowired
     private ReadStep readStep;
+
+    @Autowired
+    private JdbcReconcileStore contextStore;
 
     private final UUID hearing = UUID.randomUUID();
     private final RecordingObserver observer = new RecordingObserver();
@@ -205,16 +210,37 @@ class ExpiredWaitIT {
         jdbc.sql("DROP FUNCTION IF EXISTS expired_wait_it_skip_release()").update();
         jdbc.sql("DROP TRIGGER IF EXISTS expired_wait_it_slow_move ON bulk_resulting_hearing").update();
         jdbc.sql("DROP FUNCTION IF EXISTS expired_wait_it_slow_move()").update();
+        jdbc.sql("DROP TRIGGER IF EXISTS expired_wait_it_bounds ON bulk_resulting_hearing").update();
+        jdbc.sql("DROP FUNCTION IF EXISTS expired_wait_it_note_bounds()").update();
+        jdbc.sql("DROP TABLE IF EXISTS expired_wait_it_bounds").update();
         jdbc.sql("DELETE FROM bulk_job_lock").update();
     }
 
     // ---- set-up ----
 
     private JdbcReconcileStore store() {
-        return new JdbcReconcileStore(jdbc, new TransactionTemplate(transactionManager), Duration.ofMinutes(30),
-                EVENT_WAIT, Duration.ofHours(24), new RunFence(jdbc,
+        return new JdbcReconcileStore(jdbc, ReconcileConfiguration.moveTransactions(transactionManager),
+                Duration.ofMinutes(30), EVENT_WAIT, Duration.ofHours(24), IDLE, new RunFence(jdbc,
                         ReconcileConfiguration.fenceTransactions(transactionManager), System::nanoTime),
                 new NoOpPipelineObserver());
+    }
+
+    /** The move with the given idle limit, pausing for the given time once it holds the slot and the row. */
+    private JdbcReconcileStore pausingStore(final Duration idleLimit, final Duration pause) {
+        return new JdbcReconcileStore(jdbc, ReconcileConfiguration.moveTransactions(transactionManager),
+                Duration.ofMinutes(30), EVENT_WAIT, Duration.ofHours(24), idleLimit, new RunFence(jdbc,
+                        ReconcileConfiguration.fenceTransactions(transactionManager), System::nanoTime),
+                new NoOpPipelineObserver()) {
+            @Override
+            protected void pauseAt(final PausePoint point) {
+                try {
+                    TimeUnit.MILLISECONDS.sleep(pause.toMillis());
+                } catch (final InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("The test's pause was interrupted", interrupted);
+                }
+            }
+        };
     }
 
     private JdbcHearingRows rows(final Duration deadline) {
@@ -237,10 +263,9 @@ class ExpiredWaitIT {
         return instance(DEADLINE, new ReconcileExpiredWaitRule());
     }
 
-    /** Re-seeds the suite's hearing at the step its next command starts from, its re-check passed. */
+    /** Re-seeds the suite's hearing at the step its next command starts from. */
     private void seed(final String step, final String extra) {
-        PipelineRows.row(jdbc, hearing, IN_PROGRESS, step,
-                "recheck_passed_at = now()" + (extra.isEmpty() ? "" : ", " + extra));
+        PipelineRows.row(jdbc, hearing, IN_PROGRESS, step, extra);
     }
 
     private void seedForSave(final String extra) {
@@ -285,7 +310,7 @@ class ExpiredWaitIT {
         return jdbc.sql("""
                         SELECT status, step, row_version, inflight_slot, claim_owner, claim_token, claim_expires_at,
                                claim_deadline_at, next_attempt_at, first_unconfirmed_at, last_unconfirmed_at, updated_at,
-                               command_correlation_id
+                               command_correlation_id, step_started_at
                         FROM bulk_resulting_hearing WHERE hearing_id = :h""")
                 .param("h", hearing).query().singleRow();
     }
@@ -304,11 +329,6 @@ class ExpiredWaitIT {
 
     private static List<String> idsSent() {
         return commandsSent().stream().map(request -> request.getHeader(CORRELATION)).toList();
-    }
-
-    private static Instant firstSent(final String correlationId) {
-        return commandsSent().stream().filter(request -> correlationId.equals(request.getHeader(CORRELATION)))
-                .findFirst().orElseThrow().getLoggedDate().toInstant();
     }
 
     /** A timestamp column, as the row map gives it. */
@@ -338,6 +358,19 @@ class ExpiredWaitIT {
                 .isAfter(move.updatedBefore());
         assertThat(observer.unconfirmed).as("movedToUnconfirmed once per committed move").hasSize(1);
         assertThat(observer.unconfirmed.getFirst().change().hearingId()).isEqualTo(hearing);
+    }
+
+    /**
+     * SC-001 for a save or a share, on the database clock alone: t (last_unconfirmed_at) is at or after the
+     * send's next_attempt_at, and within the scaled 70 s of the send's record (next_attempt_at less the event
+     * wait, written before the send), so the bound is never met by a gap between two clocks.
+     */
+    private void assertWithinTheBoundOfItsSend() {
+        final Instant moved = instant(moved().get("last_unconfirmed_at"));
+        final Instant due = moves.getFirst().dueBefore();
+        assertThat(moved).as("moved only once the wait ran out").isAfterOrEqualTo(due);
+        assertThat(Duration.between(due.minus(EVENT_WAIT), moved))
+                .as("within SC-001's 70 s of the send, scaled, on the database clock").isLessThan(SAVE_OR_SHARE_BOUND);
     }
 
     private void assertNoFurtherCommand(final PipelinePoller poller) throws InterruptedException {
@@ -372,8 +405,7 @@ class ExpiredWaitIT {
 
             assertMovedOnce("DRAFT_SENT");
             assertThat(idsSent()).as("the save sent once").containsExactly(PipelineRows.saveId(hearing));
-            assertThat(Duration.between(firstSent(PipelineRows.saveId(hearing)), observer.unconfirmed.getFirst().at()))
-                    .as("within SC-001's 70 s, scaled").isLessThan(SAVE_OR_SHARE_BOUND);
+            assertWithinTheBoundOfItsSend();
             assertNoFurtherCommand(poller);
             assertNoRunCutoffNorLease();
         }
@@ -387,8 +419,7 @@ class ExpiredWaitIT {
 
             assertMovedOnce("SHARE_SENT");
             assertThat(idsSent()).as("the share sent once").containsExactly(PipelineRows.shareId(hearing));
-            assertThat(Duration.between(firstSent(PipelineRows.shareId(hearing)), observer.unconfirmed.getFirst().at()))
-                    .as("within SC-001's 70 s, scaled").isLessThan(SAVE_OR_SHARE_BOUND);
+            assertWithinTheBoundOfItsSend();
             assertNoFurtherCommand(poller);
             assertNoRunCutoffNorLease();
         }
@@ -431,8 +462,12 @@ class ExpiredWaitIT {
             assertThat(sent.get(1).getBodyAsString()).as("the same value").isEqualTo(sent.get(0).getBodyAsString());
             assertThat(sent.get(1).getUrl()).isEqualTo(sent.get(0).getUrl());
             assertThat(observer.repeats).as("one repeat").hasValue(1);
-            assertThat(Duration.between(firstSent(id), observer.unconfirmed.getFirst().at()))
-                    .as("within SC-001's 130 s from the first send, scaled").isLessThan(ATTENDANCE_BOUND);
+            final Map<String, Object> row = moved();
+            final Instant moved = instant(row.get("last_unconfirmed_at"));
+            assertThat(moved).as("moved only once the repeat's wait ran out").isAfterOrEqualTo(moves.getFirst().dueBefore());
+            assertThat(Duration.between(instant(row.get("step_started_at")), moved))
+                    .as("within SC-001's 130 s of the first send, scaled; both on the database clock, from the first"
+                            + " send's record (step_started_at, before the send) to t").isLessThan(ATTENDANCE_BOUND);
             assertNoFurtherCommand(poller);
             assertNoRunCutoffNorLease();
         }
@@ -634,11 +669,33 @@ class ExpiredWaitIT {
         }
 
         @Test
+        void a_processing_deadline_passed_while_the_move_waits_on_its_slot_should_be_lost() throws Exception {
+            final PipelineRow row = claimed();
+            final Future<Boolean> move;
+            try (SessionLock holder = new SessionLock(SessionLock.SLOT_LOCK)) {
+                move = moveWaitingOnALock(row);
+                holder.awaitTheMoveWaitingOn("bulk_inflight");
+                holder.commitAfter("UPDATE bulk_resulting_hearing SET claim_deadline_at = clock_timestamp()"
+                        + " WHERE hearing_id = ?");
+            }
+
+            assertThat(move.get(AT_MOST.toSeconds(), TimeUnit.SECONDS)).as("lost: D, set after the move's transaction"
+                    + " began and before it got the slot, had passed at t = clock_timestamp()").isFalse();
+            final Map<String, Object> after = moved();
+            assertThat(after.get("status")).as("nothing written").isEqualTo(IN_PROGRESS);
+            assertThat(after.get("row_version")).isEqualTo(row.rowVersion());
+            assertThat(after.get("claim_token")).as("004's own claim, left to expire").isEqualTo(row.claimToken());
+            assertThat(after.get("first_unconfirmed_at")).isNull();
+            assertThat(holdsSlot()).as("slot held").isTrue();
+        }
+
+        @Test
         void a_move_chosen_as_a_deadlock_victim_should_be_lost() throws Exception {
             final PipelineRow row = claimed();
             final Map<String, Object> before = moved();
             final Future<Boolean> move;
             try (SessionLock holder = new SessionLock(SessionLock.ROW_LOCK)) {
+                holder.deferItsDeadlockCheck();
                 move = moveWaitingOnALock(row);
                 holder.awaitTheMoveWaitingOn("bulk_resulting_hearing");
                 holder.take(SessionLock.SLOT_LOCK);
@@ -701,6 +758,88 @@ class ExpiredWaitIT {
             assertThat(holdsSlot()).isTrue();
         }
 
+        /** Notes, at the move's compare-and-set, its idle limit, its lock_timeout and the time left to D. */
+        private void noteTheBoundsAtTheCompareAndSet() {
+            jdbc.sql("CREATE TABLE expired_wait_it_bounds (idle TEXT, lock_ms BIGINT, left_ms BIGINT)").update();
+            jdbc.sql("""
+                            CREATE OR REPLACE FUNCTION expired_wait_it_note_bounds() RETURNS trigger AS $$
+                            BEGIN
+                                IF NEW.status = 'UNCONFIRMED' THEN
+                                    INSERT INTO expired_wait_it_bounds (idle, lock_ms, left_ms)
+                                    VALUES (current_setting('idle_in_transaction_session_timeout'),
+                                            (SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'),
+                                            floor(extract(epoch FROM OLD.claim_deadline_at - clock_timestamp())
+                                                  * 1000)::bigint);
+                                END IF;
+                                RETURN NEW;
+                            END $$ LANGUAGE plpgsql""").update();
+            jdbc.sql("""
+                            CREATE TRIGGER expired_wait_it_bounds BEFORE UPDATE ON bulk_resulting_hearing
+                            FOR EACH ROW EXECUTE FUNCTION expired_wait_it_note_bounds()""").update();
+        }
+
+        @Test
+        void the_move_should_set_the_idle_limit_and_bound_each_statement_from_what_is_left_of_the_deadline() {
+            final PipelineRow row = claimed();
+            noteTheBoundsAtTheCompareAndSet();
+
+            final boolean moved = pausingStore(Duration.ofSeconds(2), Duration.ofMillis(600))
+                    .moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken());
+
+            assertThat(moved).as("the move committed").isTrue();
+            final Map<String, Object> bounds = jdbc.sql("SELECT idle, lock_ms, left_ms FROM expired_wait_it_bounds")
+                    .query().singleRow();
+            assertThat(bounds.get("idle")).as("004's idle limit, set in the move's transaction").isEqualTo("2s");
+            final long lockMillis = ((Number) bounds.get("lock_ms")).longValue();
+            final long leftMillis = ((Number) bounds.get("left_ms")).longValue();
+            assertThat(lockMillis).as("lock_timeout at the compare-and-set: what was left of D just before it, not"
+                    + " the allowance of the move's first statement, 600 ms earlier").isPositive()
+                    .isBetween(leftMillis - 1, leftMillis + 150);
+        }
+
+        @Test
+        void a_move_that_waited_on_its_slot_should_have_only_what_is_left_for_the_row_lock() throws Exception {
+            final PipelineRow row = claimed(Duration.ofSeconds(6));
+            final Future<Boolean> move;
+            final boolean endedByTheDeadline;
+            try (SessionLock rowHolder = new SessionLock(SessionLock.ROW_LOCK);
+                 SessionLock slotHolder = new SessionLock(SessionLock.SLOT_LOCK)) {
+                move = moveWaitingOnALock(row);
+                slotHolder.awaitTheMoveWaitingOn("bulk_inflight");
+                await().atMost(AT_MOST).until(() -> jdbc.sql("""
+                                SELECT clock_timestamp() >= claim_deadline_at - interval '2 seconds'
+                                FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", hearing)
+                        .query(Boolean.class).single());
+                slotHolder.close();
+                rowHolder.awaitTheMoveWaitingOn("bulk_resulting_hearing");
+                assertThat(move.get(AT_MOST.toSeconds(), TimeUnit.SECONDS)).as("lost").isFalse();
+                endedByTheDeadline = jdbc.sql("""
+                                SELECT clock_timestamp() < claim_deadline_at + interval '1500 milliseconds'
+                                FROM bulk_resulting_hearing WHERE hearing_id = :h""").param("h", hearing)
+                        .query(Boolean.class).single();
+            }
+
+            assertThat(endedByTheDeadline).as("the row lock's wait ended by D, not 2 s before D plus a fresh"
+                    + " allowance of the whole 6 s").isTrue();
+            final Map<String, Object> after = moved();
+            assertThat(after.get("status")).as("nothing written").isEqualTo(IN_PROGRESS);
+            assertThat(after.get("row_version")).isEqualTo(row.rowVersion());
+            assertThat(holdsSlot()).as("slot held").isTrue();
+        }
+
+        @Test
+        void a_move_idle_past_the_idle_limit_between_statements_should_be_lost() {
+            final PipelineRow row = claimed();
+            final Map<String, Object> before = moved();
+
+            final boolean moved = pausingStore(IDLE, Duration.ofMillis(1500))
+                    .moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken());
+
+            assertThat(moved).as("lost: the server ended the idle session (25P03)").isFalse();
+            assertThat(moved()).as("nothing written").isEqualTo(before);
+            assertThat(holdsSlot()).as("slot held").isTrue();
+        }
+
         @Test
         void a_row_whose_slot_changed_should_be_lost() {
             final PipelineRow row = claimed();
@@ -711,6 +850,22 @@ class ExpiredWaitIT {
             assertThat(store().moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken())).isFalse();
 
             assertThat(moved()).as("nothing written").isEqualTo(before);
+        }
+
+        @Test
+        void a_row_whose_slot_is_not_held_by_it_should_write_one_line_with_no_batch_id() {
+            final PipelineRow row = claimed();
+            jdbc.sql("UPDATE bulk_inflight SET bulk_id = NULL, hearing_id = NULL, taken_at = NULL WHERE hearing_id = :h")
+                    .param("h", hearing).update();
+
+            final List<String> lines = CapturedLogs.during(
+                    () -> store().moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken()));
+
+            final List<String> notHeld = lines.stream().filter(line -> line.contains("slot")
+                    && line.contains("not held")).toList();
+            assertThat(notHeld).as("one line for a row whose slot is not held by it").hasSize(1);
+            assertThat(notHeld.getFirst()).as("the hearing named, never the batch").contains(hearing.toString())
+                    .doesNotContain(BULK.toString());
         }
 
         @Test
@@ -732,6 +887,51 @@ class ExpiredWaitIT {
         }
     }
 
+    @Nested
+    @DisplayName("The move's own transaction, called inside a caller's transaction")
+    class OwnTransaction {
+
+        private PipelineRow claimed() {
+            seed("DRAFT_SENT", "command_correlation_id = '" + PipelineRows.saveId(hearing) + "'");
+            final List<PipelineRow> claimed = rows(DEADLINE).claim("expired-wait-it", 1, Set.of(BULK));
+            assertThat(claimed).hasSize(1);
+            return claimed.getFirst();
+        }
+
+        @Test
+        void a_committed_move_should_stay_committed_when_the_callers_transaction_rolls_back() {
+            final PipelineRow row = claimed();
+            final AtomicInteger answers = new AtomicInteger();
+
+            new TransactionTemplate(transactionManager).executeWithoutResult(outer -> {
+                if (contextStore.moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken())) {
+                    answers.incrementAndGet();
+                }
+                outer.setRollbackOnly();
+            });
+
+            assertThat(answers).as("the move answered true").hasValue(1);
+            assertThat(status()).as("true means committed, in a transaction of its own").isEqualTo(UNCONFIRMED);
+            assertThat(holdsSlot()).as("the slot free").isFalse();
+        }
+
+        @Test
+        void a_lost_move_should_not_mark_the_callers_transaction_rollback_only() {
+            final PipelineRow row = claimed();
+            final Map<String, Object> before = moved();
+            final AtomicInteger answers = new AtomicInteger();
+
+            assertThatCode(() -> new TransactionTemplate(transactionManager).executeWithoutResult(outer -> {
+                if (!contextStore.moveToUnconfirmed(row.ref(), row.rowVersion() - 1, row.claimToken())) {
+                    answers.incrementAndGet();
+                }
+            })).as("the caller's transaction commits").doesNotThrowAnyException();
+
+            assertThat(answers).as("the move answered false").hasValue(1);
+            assertThat(moved()).as("nothing written").isEqualTo(before);
+        }
+    }
+
     @Test
     @DisplayName("The move makes no reconcile observer call: the store is given none")
     void the_move_should_have_no_reconcile_observer() {
@@ -749,8 +949,11 @@ class ExpiredWaitIT {
     private record Unconfirmed(StatusChange change, Instant at) {
     }
 
-    /** One call of the move: the version the worker held, the row's updated_at just before, and the answer. */
-    private record MoveCall(int rowVersion, Instant updatedBefore, boolean moved) {
+    /**
+     * One call of the move: the version the worker held, the row's updated_at and next_attempt_at (the last
+     * send's record time plus the event wait, on the database clock) just before, and the answer.
+     */
+    private record MoveCall(int rowVersion, Instant updatedBefore, Instant dueBefore, boolean moved) {
     }
 
     /** 004's hook, recording the moves, repeats, uncertain sends and lost writes. */
@@ -793,10 +996,12 @@ class ExpiredWaitIT {
 
         @Override
         public boolean moveToUnconfirmed(final HearingRowRef row, final int rowVersion, final UUID claimToken) {
-            final Instant before = jdbc.sql("SELECT updated_at FROM bulk_resulting_hearing WHERE hearing_id = :h")
-                    .param("h", row.hearingId()).query(OffsetDateTime.class).single().toInstant();
+            final Map<String, Object> before = jdbc.sql("""
+                            SELECT updated_at, next_attempt_at FROM bulk_resulting_hearing WHERE hearing_id = :h""")
+                    .param("h", row.hearingId()).query().singleRow();
             final boolean moved = store.moveToUnconfirmed(row, rowVersion, claimToken);
-            moves.add(new MoveCall(rowVersion, before, moved));
+            moves.add(new MoveCall(rowVersion, instant(before.get("updated_at")), instant(before.get("next_attempt_at")),
+                    moved));
             return moved;
         }
     }
@@ -823,6 +1028,16 @@ class ExpiredWaitIT {
             }
         }
 
+        /**
+         * Sets the holder's own {@code deadlock_timeout} to 60 s for its transaction, well past the move's 1 s,
+         * so that in a deadlock the move's check always runs first and the move is always the victim.
+         */
+        void deferItsDeadlockCheck() throws SQLException {
+            try (PreparedStatement statement = connection.prepareStatement("SET LOCAL deadlock_timeout = '60s'")) {
+                statement.execute();
+            }
+        }
+
         /** Waits until another session waits on a lock in its locking read of the table. */
         void awaitTheMoveWaitingOn(final String table) {
             await().atMost(AT_MOST).until(() -> jdbc.sql("""
@@ -841,10 +1056,13 @@ class ExpiredWaitIT {
             connection.commit();
         }
 
+        /** Rolls back and closes the session, releasing its locks; a second close does nothing. */
         @Override
         public void close() throws SQLException {
-            connection.rollback();
-            connection.close();
+            if (!connection.isClosed()) {
+                connection.rollback();
+                connection.close();
+            }
         }
     }
 

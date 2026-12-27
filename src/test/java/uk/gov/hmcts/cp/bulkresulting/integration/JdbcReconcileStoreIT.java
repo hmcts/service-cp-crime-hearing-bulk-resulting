@@ -87,7 +87,7 @@ class JdbcReconcileStoreIT {
         client = JdbcClient.create(dataSource);
         final DataSourceTransactionManager transactionManager = new DataSourceTransactionManager(dataSource);
         store = new JdbcReconcileStore(JdbcClient.create(dataSource), new TransactionTemplate(transactionManager), BUDGET,
-                EVENT_WAIT, PERIOD, new RunFence(JdbcClient.create(dataSource),
+                EVENT_WAIT, PERIOD, Duration.ofSeconds(1), new RunFence(JdbcClient.create(dataSource),
                         ReconcileConfiguration.fenceTransactions(transactionManager), System::nanoTime),
                 new NoOpPipelineObserver());
     }

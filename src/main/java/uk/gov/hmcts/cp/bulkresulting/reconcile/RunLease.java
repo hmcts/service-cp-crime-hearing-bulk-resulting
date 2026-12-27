@@ -14,7 +14,8 @@ import java.util.UUID;
  * @param lockUntil     when it lapses ({@code lockedAt + lockAtMostFor})
  * @param lockedBy      {@code <host>/<runId>}
  * @param runMargin     the cutoff's distance before {@code lockUntil}
- * @param acquiredNanos the monotonic clock ({@code System.nanoTime()}) when the lease was returned
+ * @param acquiredNanos the monotonic clock ({@code System.nanoTime()}) read just before the acquiring
+ *                      statement, so the local cutoff errs early
  */
 public record RunLease(Instant lockedAt, Instant lockUntil, String lockedBy, Duration runMargin, long acquiredNanos) {
 

@@ -90,6 +90,8 @@ class ReconcileGiveUpIT {
     private static final String SCHEMA = "reconcile_give_up";
     private static final Duration EVENT_WAIT = Duration.ofSeconds(60);
     private static final Duration BUDGET = Duration.ofMinutes(30);
+    /** 004's idle limit for the move's transaction; the give-up writes run through the fence. */
+    private static final Duration IDLE_LIMIT = Duration.ofSeconds(30);
     private static final ReconcileSettings SETTINGS = new ReconcileSettings(Duration.ofMinutes(5), BUDGET,
             Duration.ofSeconds(255), Duration.ofSeconds(30), Duration.ofSeconds(30), Duration.ofSeconds(2),
             Duration.ofSeconds(10), 1, 10, 50, Duration.ofHours(24), EVENT_WAIT);
@@ -239,7 +241,7 @@ class ReconcileGiveUpIT {
 
     private static Rig rig(final ReconcileSettings settings) {
         final JdbcReconcileStore store = new JdbcReconcileStore(client, new TransactionTemplate(transactionManager),
-                settings.giveUpBudget(), settings.eventWait(), settings.verificationPeriod(), fence,
+                settings.giveUpBudget(), settings.eventWait(), settings.verificationPeriod(), IDLE_LIMIT, fence,
                 new NoOpPipelineObserver());
         final JdbcRunLock lock = new JdbcRunLock(client, settings.lockAtMostFor(), settings.lockAtLeastFor(),
                 settings.runMargin(), "give-up-it", CLOCK);
@@ -1049,7 +1051,7 @@ class ReconcileGiveUpIT {
                 Duration.ofSeconds(2), "give-up-it", System::nanoTime);
         final RunLease lease = lock.acquire().orElseThrow();
         final JdbcReconcileStore store = new JdbcReconcileStore(client, new TransactionTemplate(transactionManager),
-                SETTINGS.giveUpBudget(), SETTINGS.eventWait(), SETTINGS.verificationPeriod(),
+                SETTINGS.giveUpBudget(), SETTINGS.eventWait(), SETTINGS.verificationPeriod(), IDLE_LIMIT,
                 new LateCommitFence(lease.cutoffNanos()), new NoOpPipelineObserver());
         try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
             assertThatThrownBy(() -> named.write().write(store, lease)).as(named.name())

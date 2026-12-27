@@ -20,11 +20,26 @@ public sealed interface RowDecision permits RowDecision.Unchanged, RowDecision.S
     /**
      * Settled as shared: SUCCESS or SHARED_ELSEWHERE (FR-013 (a), (b)).
      *
-     * @param status   the status written
+     * @param status   the status written: SUCCESS or SHARED_ELSEWHERE
      * @param sharedBy the sharer recorded, or null
      * @param sharedAt the shared time recorded, or null
      */
     record Settle(ReconcileStatus status, UUID sharedBy, Instant sharedAt) implements RowDecision {
+
+        /**
+         * Refuses a status a settle as shared may not write.
+         *
+         * @param status   the status written
+         * @param sharedBy the sharer recorded, or null
+         * @param sharedAt the shared time recorded, or null
+         * @throws IllegalArgumentException when the status is neither SUCCESS nor SHARED_ELSEWHERE
+         */
+        public Settle {
+            if (status != ReconcileStatus.SUCCESS && status != ReconcileStatus.SHARED_ELSEWHERE) {
+                throw new IllegalArgumentException("A settle as shared writes SUCCESS or SHARED_ELSEWHERE, not "
+                        + status);
+            }
+        }
     }
 
     /** A CONFLICT_PENDING park settled as CONFLICT (FR-013 (c)). */
@@ -34,9 +49,21 @@ public sealed interface RowDecision permits RowDecision.Unchanged, RowDecision.S
     /**
      * A refused read: NOT_ELIGIBLE (FR-012).
      *
-     * @param failureCode the failure code written
+     * @param failureCode the failure code written: NOT_PERMITTED
      */
     record NotEligible(ReconcileFailureCode failureCode) implements RowDecision {
+
+        /**
+         * Refuses a failure code NOT_ELIGIBLE may not carry.
+         *
+         * @param failureCode the failure code written
+         * @throws IllegalArgumentException when the code is not NOT_PERMITTED
+         */
+        public NotEligible {
+            if (failureCode != ReconcileFailureCode.NOT_PERMITTED) {
+                throw new IllegalArgumentException("NOT_ELIGIBLE carries NOT_PERMITTED, not " + failureCode);
+            }
+        }
     }
 
     /**

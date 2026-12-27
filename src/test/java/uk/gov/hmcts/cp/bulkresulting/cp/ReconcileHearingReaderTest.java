@@ -8,6 +8,12 @@ import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -24,6 +30,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
@@ -37,6 +45,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ShareLine;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpCallObserver;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.CallObserver;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.Park;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReadOutcome;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
@@ -72,6 +81,7 @@ class ReconcileHearingReaderTest {
     private static final String DRAFT_TYPE = "application/vnd.hearing.get-draft-result-v2+json";
     private static final String BODY_MARKER = "synthetic-body-marker";
     private static final String READ_FAILED = "hearing read failed";
+    private static final Duration PATIENCE = Duration.ofSeconds(10);
     private static final WireMockServer WIREMOCK = new WireMockServer(Loopback.wireMockOptions());
 
     private ReconcileHearingReader reader;
@@ -368,6 +378,51 @@ class ReconcileHearingReaderTest {
             assertThat(stillInterrupted).as("the interrupt kept").isTrue();
             assertThat(quiet).as("no 006 line for a read interrupted at run end").isEmpty();
             assertThat(real).as("one 006 line for a real failure").hasSize(1);
+        }
+
+        @Test
+        @DisplayName("A read abandoned as a run ends records no attempt and writes no 004 line; a real failure does")
+        void a_read_abandoned_at_run_end_should_record_no_attempt_and_write_no_004_line() {
+            WIREMOCK.stubFor(get(urlPathEqualTo(SHARE_PATH)).willReturn(okJson("{\"resultLines\": []}")
+                    .withFixedDelay(3_000)));
+            final CallObserver observer = mock(CallObserver.class);
+            final ReconcileHearingReader observed = new ReconcileHearingReader(Loopback.baseUrl(WIREMOCK),
+                    Duration.ofSeconds(2), Duration.ofSeconds(5), observer);
+            final AtomicReference<ReadOutcome> abandoned = new AtomicReference<>();
+
+            final List<ILoggingEvent> quiet;
+            try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+                quiet = transportAndReadLines(() -> {
+                    pool.execute(() -> abandoned.set(observed.readShare(row(null))));
+                    await().atMost(PATIENCE)
+                            .until(() -> !WIREMOCK.findAll(getRequestedFor(urlPathEqualTo(SHARE_PATH))).isEmpty());
+                    // As the run's read pool ends: the read still waiting for hearing is interrupted.
+                    pool.shutdownNow();
+                    await().atMost(PATIENCE).until(pool::isTerminated);
+                });
+            }
+
+            assertThat(abandoned.get()).as("the abandoned read").isInstanceOf(ReadOutcome.Failed.class);
+            assertThat(quiet).as("no 004 or 006 line for a read abandoned as the run ends").isEmpty();
+            verifyNoInteractions(observer);
+
+            WIREMOCK.resetAll();
+            status(SHARE_PATH, 503);
+            final List<ILoggingEvent> real = transportAndReadLines(() -> observed.readShare(row(null)));
+
+            assertThat(real.stream().map(ILoggingEvent::getLoggerName).toList()).as("one line of each for a real failure")
+                    .containsExactlyInAnyOrder(PipelineQueryHttp.class.getName(), ReconcileHearingReader.class.getName());
+            verify(observer, times(1)).attemptEnded(any());
+        }
+
+        private List<ILoggingEvent> transportAndReadLines(final Runnable reads) {
+            try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+                reads.run();
+                return capture.quietEvents().stream()
+                        .filter(event -> event.getLoggerName().equals(ReconcileHearingReader.class.getName())
+                                || event.getLoggerName().equals(PipelineQueryHttp.class.getName()))
+                        .toList();
+            }
         }
 
         @Test

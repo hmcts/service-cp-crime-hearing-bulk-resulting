@@ -29,7 +29,8 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.ReadOutcome;
  * failed}, with the batch (its {@code batchRef} where the bulkId is withheld), the hearing, the
  * operation, the status or failure kind and the elapsed time in the MDC, never a body or a user id;
  * 004's client writes its own line too. A read interrupted as the run ends (its thread interrupted)
- * writes no line of 006's: the run abandons it, and it says nothing about hearing.</p>
+ * writes no line, neither 006's nor 004's, and 004's client tells the call hook nothing: the run abandons
+ * it, and it says nothing about hearing.</p>
  */
 public class ReconcileHearingReader implements HearingRecordReader {
 

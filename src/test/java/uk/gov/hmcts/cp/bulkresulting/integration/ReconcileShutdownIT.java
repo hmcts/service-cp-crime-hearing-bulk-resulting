@@ -3,6 +3,7 @@ package uk.gov.hmcts.cp.bulkresulting.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -31,7 +32,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.DisposableBean;
-import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -58,8 +58,9 @@ import uk.gov.hmcts.cp.bulkresulting.scheduling.ReconcileScheduler;
 
 /**
  * Reconcile's firing as the service closes (006 plan.md, Run, lock and fence): runs fire on reconcile's
- * own one-thread scheduler; closing the context mid-run stops the runner between rows (no new read or
- * change starts), the close waits for it, and the lease is released before the connection pool closes.
+ * own one-thread scheduler; closing the context mid-run stops the runner (no new read or change starts),
+ * waking its wait on a read still unanswered, the close waits for it, and the lease is released before the
+ * connection pool closes. The read is answered only after the run has ended, never by the close itself.
  * A small context of its own: reconcile's scheduler configuration, the real {@link ReconcileScheduler}
  * and {@link ReconcileRunner}, and fakes for the lease, the store, the reads and the pool. No database.
  * Every fixture is synthetic.
@@ -84,13 +85,17 @@ class ReconcileShutdownIT {
 
     @Test
     @Timeout(60)
-    @DisplayName("Closed mid-run: the run stops between rows, the close waits, and the lease is released before the pool closes")
-    void closing_the_context_mid_run_should_stop_between_rows_and_release_before_the_pool_closes() throws Exception {
+    @DisplayName("Closed with a read unanswered: the run stops promptly, the close waits, and the lease is released before the pool closes")
+    void closing_the_context_with_a_read_unanswered_should_stop_promptly_and_release_before_the_pool_closes() throws Exception {
         final Fakes fakes = new Fakes();
         FAKES.set(fakes);
         final List<UnconfirmedRow> rows = List.of(row(1), row(2), row(3));
         when(fakes.store.unconfirmed()).thenReturn(rows);
         when(fakes.decider.decide(any(), any())).thenReturn(new RowDecision.Unchanged());
+        doAnswer(call -> {
+            fakes.runEnded.countDown();
+            return null;
+        }).when(fakes.observer).runFinished(any(), any(), any(), any(), any());
         // Closed on the closer's thread mid-run; the resource's own close then does nothing.
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
              ExecutorService closer = Executors.newSingleThreadExecutor()) {
@@ -99,8 +104,13 @@ class ReconcileShutdownIT {
             context.register(Shutdown.class);
             context.refresh();
             assertThat(fakes.reading.await(PATIENCE.toSeconds(), TimeUnit.SECONDS)).as("the first read started").isTrue();
+            final long started = System.nanoTime();
             final Future<?> closed = closer.submit(context::close);
             closed.get(PATIENCE.toSeconds(), TimeUnit.SECONDS);
+            final Duration took = Duration.ofNanos(System.nanoTime() - started);
+
+            assertThat(took).as("the close, well before the read timeout and the cutoff")
+                    .isLessThan(Duration.ofSeconds(5));
 
             assertThat(fakes.notYetReleased.get()).as("the close returned only after the lease was released")
                     .isFalse();
@@ -122,7 +132,7 @@ class ReconcileShutdownIT {
         private final ReconcileDecider decider = mock(ReconcileDecider.class);
         private final ReconcileObserver observer = mock(ReconcileObserver.class);
         private final CountDownLatch reading = new CountDownLatch(1);
-        private final CountDownLatch closing = new CountDownLatch(1);
+        private final CountDownLatch runEnded = new CountDownLatch(1);
         private final List<UUID> read = Collections.synchronizedList(new ArrayList<>());
         private final AtomicReference<String> firedOn = new AtomicReference<>();
         private final AtomicInteger releases = new AtomicInteger();
@@ -151,11 +161,6 @@ class ReconcileShutdownIT {
         @Bean
         ReconcileScheduler reconcileScheduler(final ReconcileRunner runner) {
             return new ReconcileScheduler(new OneLease(FAKES.get()), runner, () -> true);
-        }
-
-        @Bean
-        ClosingSignal closingSignal() {
-            return new ClosingSignal(FAKES.get());
         }
 
         @Bean
@@ -195,7 +200,10 @@ class ReconcileShutdownIT {
         }
     }
 
-    /** The first read waits until the context has begun to close; later reads answer at once. */
+    /**
+     * The first read waits until the run has ended (or its worker is interrupted); later reads answer at
+     * once. Nothing the close does answers it.
+     */
     private static final class WaitingReader implements HearingRecordReader {
 
         private final Fakes fakes;
@@ -209,7 +217,7 @@ class ReconcileShutdownIT {
             fakes.read.add(row.hearingId());
             fakes.reading.countDown();
             try {
-                fakes.closing.await(PATIENCE.toSeconds(), TimeUnit.SECONDS);
+                fakes.runEnded.await(PATIENCE.toSeconds(), TimeUnit.SECONDS);
             } catch (final InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
             }
@@ -219,36 +227,6 @@ class ReconcileShutdownIT {
         @Override
         public ReadOutcome readDraft(final HearingReadKey row) {
             throw new AssertionError("no draft read in this run");
-        }
-    }
-
-    /**
-     * Signals that the context's closed event has been handled by every listener: lifecycle beans stop
-     * after that event, this one in the first group, beside the task scheduler.
-     */
-    private static final class ClosingSignal implements SmartLifecycle {
-
-        private final Fakes fakes;
-        private volatile boolean running;
-
-        private ClosingSignal(final Fakes fakes) {
-            this.fakes = fakes;
-        }
-
-        @Override
-        public void start() {
-            running = true;
-        }
-
-        @Override
-        public void stop() {
-            running = false;
-            fakes.closing.countDown();
-        }
-
-        @Override
-        public boolean isRunning() {
-            return running;
         }
     }
 

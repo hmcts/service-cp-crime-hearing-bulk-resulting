@@ -102,6 +102,22 @@ public class ReconcileConfiguration {
     }
 
     /**
+     * The transaction the move to UNCONFIRMED opens: always a new one ({@code PROPAGATION_REQUIRES_NEW}),
+     * at {@code READ COMMITTED}, as the fence's, so the move never joins a transaction its caller has
+     * open: {@code true} means committed, and a lost move never marks its caller's transaction
+     * rollback-only.
+     *
+     * @param transactionManager the transaction manager
+     * @return the template
+     */
+    public static TransactionTemplate moveTransactions(final PlatformTransactionManager transactionManager) {
+        final TransactionTemplate transactions = new TransactionTemplate(transactionManager);
+        transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        return transactions;
+    }
+
+    /**
      * 006's expired-wait rule behind 004's port, unconditionally: 004's default steps aside.
      *
      * @return the rule
@@ -118,7 +134,7 @@ public class ReconcileConfiguration {
      * @param jdbcClient         the JDBC client
      * @param transactionManager the transaction manager
      * @param reconcile          006's settings
-     * @param pipeline           004's settings, for the event wait
+     * @param pipeline           004's settings, for the event wait and the idle limit
      * @param fence              the fence around each of the run's changes
      * @param pipelineObserver   004's hook, told of a batch roll-up
      * @return the store
@@ -127,8 +143,8 @@ public class ReconcileConfiguration {
     public JdbcReconcileStore reconcileStore(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager,
                                          final ReconcileProperties reconcile, final PipelineProperties pipeline,
                                          final RunFence fence, final PipelineObserver pipelineObserver) {
-        return new JdbcReconcileStore(jdbcClient, new TransactionTemplate(transactionManager), reconcile.giveUpBudget(),
-                pipeline.eventWait(), reconcile.verificationPeriod(), fence, pipelineObserver);
+        return new JdbcReconcileStore(jdbcClient, moveTransactions(transactionManager), reconcile.giveUpBudget(),
+                pipeline.eventWait(), reconcile.verificationPeriod(), pipeline.idleLimit(), fence, pipelineObserver);
     }
 
     /**
@@ -180,8 +196,9 @@ public class ReconcileConfiguration {
          * Reconcile's task scheduler: one platform thread of its own, as 005's sweep scheduler. Not a
          * default candidate, so Spring Boot's scheduler stays in place for every other scheduled task (the
          * pipeline poller among them) and only reconcile's firing, naming it, runs here. Stopped with the
-         * context: its closed event stops a run under way between rows, and the scheduler's stop waits for
-         * that run, whose lease is released before the connection pool closes.
+         * context: its closed event stops a run under way, waking a wait on a read still unanswered, and the
+         * scheduler's stop waits for that run, which ends promptly, so its lease is released before the
+         * connection pool closes.
          *
          * @return the scheduler
          */
