@@ -673,7 +673,8 @@ class ReconcileDeciderTest {
     @DisplayName("SaveResend (FR-017a)")
     class SaveResend {
 
-        private static final UUID O1 = UUID.fromString("f0000000-0000-4000-8000-000000000f01");
+        /** One of the two target offences the candidate read. */
+        private static final UUID O1 = UUID.fromString("f0000000-0000-4000-8000-000000000e01");
         private static final LocalDate DAY = LocalDate.parse("2026-12-01");
         private static final int READ = 3;
         private static final ReconcileDecider DECIDER = new ReconcileDecider();

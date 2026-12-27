@@ -1115,6 +1115,7 @@ class ReconcileRunnerTest {
             final List<UnconfirmedRow> rows = rows(3);
             when(store.unconfirmed()).thenReturn(rows);
             when(reader.readShare(any())).thenReturn(NO_LINES);
+            when(decider.needsDraft(any(), any())).thenReturn(false);
             when(decider.needsDraft(rows.get(1), NO_LINES)).thenReturn(true);
             when(reader.readDraft(rows.get(1))).thenReturn(ownDraft);
             when(decider.decide(rows.get(1), NO_LINES, ownDraft)).thenReturn(new RowDecision.Unchanged());

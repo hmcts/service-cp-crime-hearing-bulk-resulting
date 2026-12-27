@@ -872,7 +872,7 @@ class ReconcileSettleIT {
         assertThatThrownBy(() -> settleDirectly(store, hearing, new RowDecision.Unchanged(), () -> {}))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Not a settling decision: Unchanged");
-        assertThatThrownBy(() -> settleDirectly(store, hearing, new RowDecision.Resume(Step.SHARE_SENT), () -> {}))
+        assertThatThrownBy(() -> settleDirectly(store, hearing, new RowDecision.Resume(Step.ATTENDANCE_SENT), () -> {}))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Not a settling decision: Resume");
 
