@@ -8,11 +8,12 @@ import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 
 /**
  * The values a settling decision may carry (006 data-model.md, Statuses and codes written): a settle as
- * shared is SUCCESS or SHARED_ELSEWHERE only, and NOT_ELIGIBLE carries NOT_PERMITTED only. Every fixture is
- * synthetic.
+ * shared is SUCCESS or SHARED_ELSEWHERE only, NOT_ELIGIBLE carries NOT_PERMITTED only, and a resume sets
+ * ATTENDANCE_SENT or DRAFT_SAVED only. Every fixture is synthetic.
  */
 @DisplayName("Settling decisions' values")
 class RowDecisionTest {
@@ -73,6 +74,35 @@ class RowDecisionTest {
             assertThatThrownBy(() -> new RowDecision.NotEligible(null))
                     .isExactlyInstanceOf(IllegalArgumentException.class)
                     .hasMessage("NOT_ELIGIBLE carries NOT_PERMITTED, not null");
+        }
+    }
+
+    @Nested
+    @DisplayName("Resume (FR-017)")
+    class Resume {
+
+        @Test
+        @DisplayName("ATTENDANCE_SENT and DRAFT_SAVED are accepted")
+        void construct_with_a_resume_step_should_be_accepted() {
+            assertThat(new RowDecision.Resume(Step.ATTENDANCE_SENT).step()).isEqualTo(Step.ATTENDANCE_SENT);
+            assertThat(new RowDecision.Resume(Step.DRAFT_SAVED).step()).isEqualTo(Step.DRAFT_SAVED);
+        }
+
+        @Test
+        @DisplayName("Any other step, or none, is refused: a save resend goes to READ by its own decision")
+        void construct_with_any_other_step_should_be_refused() {
+            assertThatThrownBy(() -> new RowDecision.Resume(Step.READ))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("A resume sets ATTENDANCE_SENT or DRAFT_SAVED, not READ");
+            assertThatThrownBy(() -> new RowDecision.Resume(Step.SHARE_SENT))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("A resume sets ATTENDANCE_SENT or DRAFT_SAVED, not SHARE_SENT");
+            assertThatThrownBy(() -> new RowDecision.Resume(Step.DRAFT_SENT))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("A resume sets ATTENDANCE_SENT or DRAFT_SAVED, not DRAFT_SENT");
+            assertThatThrownBy(() -> new RowDecision.Resume(null))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("A resume sets ATTENDANCE_SENT or DRAFT_SAVED, not null");
         }
     }
 }

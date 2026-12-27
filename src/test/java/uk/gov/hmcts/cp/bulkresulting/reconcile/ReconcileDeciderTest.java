@@ -488,4 +488,339 @@ class ReconcileDeciderTest {
                     .hasMessage("A draft answer is not a share read");
         }
     }
+
+    /**
+     * The draft read and the resume of a candidate stopped past its save (data-model.md, When each read is made,
+     * Resume; FR-011, FR-016, FR-017, FR-018; US4 scenarios 1, 2, 3, 7 to 9), over two target offences and a
+     * one-line template, the version read 3.
+     */
+    @Nested
+    @DisplayName("Resume (FR-016, FR-017, FR-018)")
+    class Resume {
+
+        private static final UUID O1 = UUID.fromString("f0000000-0000-4000-8000-000000000e01");
+        private static final UUID O2 = UUID.fromString("f0000000-0000-4000-8000-000000000e02");
+        private static final UUID D1 = UUID.fromString("d0000000-0000-4000-8000-000000000e01");
+        private static final UUID D2 = UUID.fromString("d0000000-0000-4000-8000-000000000e02");
+        private static final UUID CLERK = UUID.fromString("bbbbbbbb-bbbb-4bbb-8bbb-000000000e01");
+        private static final UUID CLERK_LINE = UUID.fromString("aaaaaaaa-aaaa-4aaa-8aaa-000000000e01");
+        private static final LocalDate DAY = LocalDate.parse("2026-12-01");
+        private static final int READ = 3;
+        private static final ReconcileDecider DECIDER = new ReconcileDecider();
+        private static final RowDecision UNCHANGED = new RowDecision.Unchanged();
+        private static final ReadOutcome NOT_SHARED = new ReadOutcome.ShareLines(List.of());
+        private static final ReadOutcome OURS_AT_NEXT = draft(new HearingDraft.Versioned(READ + 1));
+
+        /** A candidate stopped past its save: not parked, never resumed, delay passed, budget left, owned. */
+        private static Candidate candidate(final Step step, final List<UUID> confirmed) {
+            return new Candidate(step, confirmed, Park.NONE, null, true, false, true, READ, 1);
+        }
+
+        private static ReadOutcome draft(final HearingDraft draft) {
+            return new ReadOutcome.DraftAnswer(draft);
+        }
+
+        private static ShareLine own(final UUID offenceId) {
+            return new ShareLine(ResultLineIds.lineId(BULK, HEARING, offenceId, 0), offenceId, DAY, SUBMITTER);
+        }
+
+        @Test
+        @DisplayName("A candidate stopped past its save whose day reads not shared has its draft read")
+        void a_candidate_past_its_save_not_shared_should_have_its_draft_read() {
+            assertThat(DECIDER.needsDraft(candidate(Step.ATTENDANCE_SENT, List.of(D1)).row(), NOT_SHARED))
+                    .as("at attendance").isTrue();
+            assertThat(DECIDER.needsDraft(candidate(Step.SHARE_SENT, List.of(D1, D2)).row(), NOT_SHARED))
+                    .as("at its share").isTrue();
+            assertThat(DECIDER.needsDraft(candidate(Step.DRAFT_SAVED, List.of()).row(), NOT_SHARED))
+                    .as("at its saved draft").isTrue();
+        }
+
+        @Test
+        @DisplayName("No draft read after a share read that is shared, partly shared, failed or refused")
+        void no_draft_read_unless_the_share_read_showed_not_shared() {
+            final UnconfirmedRow row = candidate(Step.ATTENDANCE_SENT, List.of(D1)).row();
+
+            assertThat(DECIDER.needsDraft(row, new ReadOutcome.ShareLines(List.of(own(O1), own(O2)))))
+                    .as("shared").isFalse();
+            assertThat(DECIDER.needsDraft(row, new ReadOutcome.ShareLines(List.of(own(O1))))).as("partly shared")
+                    .isFalse();
+            assertThat(DECIDER.needsDraft(row, new ReadOutcome.ShareLines(List.of(
+                    new ShareLine(CLERK_LINE, O1, DAY, CLERK))))).as("partly shared by another").isFalse();
+            assertThat(DECIDER.needsDraft(row, new ReadOutcome.Failed("status=503"))).as("failed").isFalse();
+            assertThat(DECIDER.needsDraft(row, new ReadOutcome.Refused(403))).as("refused").isFalse();
+        }
+
+        @Test
+        @DisplayName("No draft read for a row that is no candidate: parked, resumed, in its settle delay, its budget "
+                + "ended, no ownership record, no version read or no template line count")
+        void no_draft_read_for_a_row_that_is_no_candidate() {
+            final Candidate base = candidate(Step.ATTENDANCE_SENT, List.of(D1));
+
+            assertThat(DECIDER.needsDraft(base.park(Park.CONFLICT_PENDING).row(), NOT_SHARED)).as("CONFLICT_PENDING")
+                    .isFalse();
+            assertThat(DECIDER.needsDraft(base.park(Park.ALL_TARGETS_SHARED_PENDING).row(), NOT_SHARED))
+                    .as("ALL_TARGETS_SHARED_PENDING").isFalse();
+            assertThat(DECIDER.needsDraft(base.resumed(THEN).row(), NOT_SHARED)).as("resumed once").isFalse();
+            assertThat(DECIDER.needsDraft(base.delayPassed(false).row(), NOT_SHARED)).as("in its settle delay")
+                    .isFalse();
+            assertThat(DECIDER.needsDraft(base.budgetEnded(true).row(), NOT_SHARED)).as("budget ended").isFalse();
+            assertThat(DECIDER.needsDraft(base.owned(false).row(), NOT_SHARED)).as("no ownership record").isFalse();
+            assertThat(DECIDER.needsDraft(base.versionRead(null).row(), NOT_SHARED)).as("no version read").isFalse();
+            assertThat(DECIDER.needsDraft(base.templateLines(null).row(), NOT_SHARED)).as("no template line count")
+                    .isFalse();
+        }
+
+        @Test
+        @DisplayName("Sc 2: stopped at attendance for its second defendant, the first confirmed: resumed at "
+                + "ATTENDANCE_SENT with no defendant awaited")
+        void a_row_with_a_confirmed_defendant_should_resume_at_attendance() {
+            assertThat(DECIDER.decide(candidate(Step.ATTENDANCE_SENT, List.of(D1)).row(), NOT_SHARED, OURS_AT_NEXT))
+                    .isEqualTo(new RowDecision.Resume(Step.ATTENDANCE_SENT));
+        }
+
+        @Test
+        @DisplayName("Sc 3: stopped at its share, every defendant confirmed: resumed at ATTENDANCE_SENT, so only the "
+                + "share is sent")
+        void a_row_stopped_at_its_share_should_resume_at_attendance() {
+            assertThat(DECIDER.decide(candidate(Step.SHARE_SENT, List.of(D1, D2)).row(), NOT_SHARED, OURS_AT_NEXT))
+                    .isEqualTo(new RowDecision.Resume(Step.ATTENDANCE_SENT));
+        }
+
+        @Test
+        @DisplayName("Stopped at attendance for its first defendant, none confirmed: resumed at DRAFT_SAVED")
+        void a_row_with_no_confirmed_defendant_should_resume_at_the_saved_draft() {
+            assertThat(DECIDER.decide(candidate(Step.ATTENDANCE_SENT, List.of()).row(), NOT_SHARED, OURS_AT_NEXT))
+                    .isEqualTo(new RowDecision.Resume(Step.DRAFT_SAVED));
+        }
+
+        @Test
+        @DisplayName("Sc 8: no draft, a draft at another version or not bulk's, or no ownership record: not resumed")
+        void a_draft_that_is_not_this_batchs_at_the_version_written_should_not_resume() {
+            final UnconfirmedRow row = candidate(Step.ATTENDANCE_SENT, List.of(D1)).row();
+
+            assertThat(DECIDER.decide(row, NOT_SHARED, draft(new HearingDraft.None(READ + 1)))).as("no draft")
+                    .isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(row, NOT_SHARED, draft(new HearingDraft.Versioned(READ + 2))))
+                    .as("a later version").isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(row, NOT_SHARED, draft(new HearingDraft.Versioned(READ))))
+                    .as("the version read").isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(row, NOT_SHARED, draft(new HearingDraft.NotBulks()))).as("not bulk's")
+                    .isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(candidate(Step.ATTENDANCE_SENT, List.of(D1)).owned(false).row(), NOT_SHARED,
+                    OURS_AT_NEXT)).as("no ownership record").isEqualTo(UNCHANGED);
+        }
+
+        @Test
+        @DisplayName("Sc 7 and 9: resumed once already, parked, or its budget ended: never resumed")
+        void a_row_resumed_parked_or_out_of_budget_should_never_resume() {
+            final Candidate base = candidate(Step.ATTENDANCE_SENT, List.of(D1));
+
+            assertThat(DECIDER.decide(base.resumed(THEN).row(), NOT_SHARED, OURS_AT_NEXT)).as("resumed once")
+                    .isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(base.park(Park.CONFLICT_PENDING).row(), NOT_SHARED, OURS_AT_NEXT))
+                    .as("CONFLICT_PENDING, in its settle delay").isNotInstanceOf(RowDecision.Resume.class);
+            assertThat(DECIDER.decide(base.park(Park.ALL_TARGETS_SHARED_PENDING).row(), NOT_SHARED, OURS_AT_NEXT))
+                    .as("ALL_TARGETS_SHARED_PENDING").isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(base.budgetEnded(true).row(), NOT_SHARED, OURS_AT_NEXT)).as("budget ended")
+                    .isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(base.delayPassed(false).row(), NOT_SHARED, OURS_AT_NEXT))
+                    .as("in its settle delay").isEqualTo(UNCHANGED);
+        }
+
+        @Test
+        @DisplayName("Sc 8: a partly shared day never resumes a row, whatever its draft")
+        void a_partly_shared_day_should_never_resume() {
+            assertThat(DECIDER.decide(candidate(Step.ATTENDANCE_SENT, List.of(D1)).row(),
+                    new ReadOutcome.ShareLines(List.of(own(O1))), OURS_AT_NEXT)).isEqualTo(UNCHANGED);
+        }
+
+        @Test
+        @DisplayName("A shared day settles as the share read alone decides it, whatever the draft")
+        void a_shared_day_should_settle_from_the_share_read() {
+            final UnconfirmedRow row = candidate(Step.ATTENDANCE_SENT, List.of(D1)).row();
+            final ReadOutcome shared = new ReadOutcome.ShareLines(List.of(own(O1), own(O2)));
+
+            assertThat(DECIDER.decide(row, shared, OURS_AT_NEXT)).isEqualTo(DECIDER.decide(row, shared))
+                    .isInstanceOf(RowDecision.Settle.class);
+        }
+
+        @Test
+        @DisplayName("A refused draft read: NOT_ELIGIBLE (NOT_PERMITTED); a failed one leaves the row unchanged")
+        void a_refused_draft_read_should_be_not_eligible_and_a_failed_one_unchanged() {
+            final UnconfirmedRow row = candidate(Step.ATTENDANCE_SENT, List.of(D1)).row();
+
+            assertThat(DECIDER.decide(row, NOT_SHARED, new ReadOutcome.Refused(401)))
+                    .isEqualTo(new RowDecision.NotEligible(ReconcileFailureCode.NOT_PERMITTED));
+            assertThat(DECIDER.decide(row, NOT_SHARED, new ReadOutcome.Failed("failure=timeout"))).isEqualTo(UNCHANGED);
+        }
+
+        @Test
+        @DisplayName("A share answer is no draft read: refused")
+        void a_share_answer_should_be_refused_as_a_draft_read() {
+            final UnconfirmedRow row = candidate(Step.ATTENDANCE_SENT, List.of(D1)).row();
+
+            assertThatThrownBy(() -> DECIDER.decide(row, NOT_SHARED, NOT_SHARED))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessage("A share answer is not a draft read");
+        }
+    }
+
+    /**
+     * The draft read and the save resend of a candidate stopped at its save (data-model.md, When each read is made,
+     * Save resend; FR-011, FR-016, FR-017a, FR-020; US4 scenarios 4, 5, 7 to 9), over two target offences and a
+     * one-line template, the version read 3.
+     */
+    @Nested
+    @DisplayName("SaveResend (FR-017a)")
+    class SaveResend {
+
+        private static final UUID O1 = UUID.fromString("f0000000-0000-4000-8000-000000000f01");
+        private static final LocalDate DAY = LocalDate.parse("2026-12-01");
+        private static final int READ = 3;
+        private static final ReconcileDecider DECIDER = new ReconcileDecider();
+        private static final RowDecision UNCHANGED = new RowDecision.Unchanged();
+        private static final RowDecision RESEND = new RowDecision.SaveResend();
+        private static final ReadOutcome NOT_SHARED = new ReadOutcome.ShareLines(List.of());
+
+        /** A candidate stopped at its save: not parked, never resumed, delay passed, budget left, no record. */
+        private static Candidate candidate() {
+            return new Candidate(Step.DRAFT_SENT, List.of(), Park.NONE, null, true, false, false, READ, 1);
+        }
+
+        private static ReadOutcome draft(final HearingDraft draft) {
+            return new ReadOutcome.DraftAnswer(draft);
+        }
+
+        @Test
+        @DisplayName("A candidate stopped at its save, with no ownership record, has its draft read when its day reads "
+                + "not shared, and not when partly shared")
+        void a_candidate_at_its_save_should_have_its_draft_read_only_when_not_shared() {
+            assertThat(DECIDER.needsDraft(candidate().row(), NOT_SHARED)).as("not shared").isTrue();
+            assertThat(DECIDER.needsDraft(candidate().row(), new ReadOutcome.ShareLines(List.of(new ShareLine(
+                    ResultLineIds.lineId(BULK, HEARING, O1, 0), O1, DAY, SUBMITTER))))).as("partly shared").isFalse();
+        }
+
+        @Test
+        @DisplayName("No draft read at the save for a row that is no candidate: parked, resumed, in its settle delay or "
+                + "its budget ended")
+        void no_draft_read_at_the_save_for_a_row_that_is_no_candidate() {
+            assertThat(DECIDER.needsDraft(candidate().park(Park.CONFLICT_PENDING).row(), NOT_SHARED)).as("parked")
+                    .isFalse();
+            assertThat(DECIDER.needsDraft(candidate().resumed(THEN).row(), NOT_SHARED)).as("resumed").isFalse();
+            assertThat(DECIDER.needsDraft(candidate().delayPassed(false).row(), NOT_SHARED)).as("settle delay")
+                    .isFalse();
+            assertThat(DECIDER.needsDraft(candidate().budgetEnded(true).row(), NOT_SHARED)).as("budget").isFalse();
+        }
+
+        @Test
+        @DisplayName("Sc 4: hearing's draft still at the version read (a draft, or none at that version): save resend")
+        void a_draft_still_at_the_version_read_should_resend_the_save() {
+            assertThat(DECIDER.decide(candidate().row(), NOT_SHARED, draft(new HearingDraft.Versioned(READ))))
+                    .as("a draft at the version read").isEqualTo(RESEND);
+            assertThat(DECIDER.decide(candidate().row(), NOT_SHARED, draft(new HearingDraft.None(READ))))
+                    .as("no draft, the day's version the version read").isEqualTo(RESEND);
+        }
+
+        @Test
+        @DisplayName("Sc 4: the targets answer (version 0) with the version read 0: save resend")
+        void the_targets_answer_with_version_read_zero_should_resend_the_save() {
+            assertThat(DECIDER.decide(candidate().versionRead(0).row(), NOT_SHARED, draft(new HearingDraft.None(0))))
+                    .isEqualTo(RESEND);
+        }
+
+        @Test
+        @DisplayName("Sc 5: a draft at the version read plus one with no confirmation: not resumed (given up at D)")
+        void a_draft_at_the_next_version_should_not_resend_the_save() {
+            assertThat(DECIDER.decide(candidate().row(), NOT_SHARED, draft(new HearingDraft.Versioned(READ + 1))))
+                    .isEqualTo(UNCHANGED);
+        }
+
+        @Test
+        @DisplayName("Sc 8: another writer's draft, or a draft at neither the version read nor the next: not resumed")
+        void another_writers_draft_or_another_version_should_not_resend_the_save() {
+            assertThat(DECIDER.decide(candidate().row(), NOT_SHARED, draft(new HearingDraft.NotBulks())))
+                    .as("another writer's").isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(candidate().row(), NOT_SHARED, draft(new HearingDraft.Versioned(READ + 2))))
+                    .as("a later version").isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(candidate().row(), NOT_SHARED, draft(new HearingDraft.None(READ + 1))))
+                    .as("no draft at the next version").isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(candidate().row(), NOT_SHARED, draft(new HearingDraft.Versioned(READ - 1))))
+                    .as("an earlier version").isEqualTo(UNCHANGED);
+        }
+
+        @Test
+        @DisplayName("Sc 7 and 9: resumed once already, parked, in its settle delay or its budget ended: never resent")
+        void a_row_resumed_parked_or_out_of_budget_should_never_resend() {
+            final ReadOutcome atRead = draft(new HearingDraft.Versioned(READ));
+
+            assertThat(DECIDER.decide(candidate().resumed(THEN).row(), NOT_SHARED, atRead)).as("resumed")
+                    .isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(candidate().park(Park.ALL_TARGETS_SHARED_PENDING).row(), NOT_SHARED, atRead))
+                    .as("parked").isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(candidate().budgetEnded(true).row(), NOT_SHARED, atRead)).as("budget")
+                    .isEqualTo(UNCHANGED);
+            assertThat(DECIDER.decide(candidate().delayPassed(false).row(), NOT_SHARED, atRead)).as("settle delay")
+                    .isEqualTo(UNCHANGED);
+        }
+    }
+
+    /**
+     * A row for the resume groups, each value changed by a copy.
+     *
+     * @param step          the step the row stopped at
+     * @param confirmed     the confirmed defendants
+     * @param park          the park
+     * @param resumedAt     when resumed, or null
+     * @param delayPassed   the settle-delay flag
+     * @param budgetEnded   the budget flag
+     * @param owned         the ownership flag
+     * @param versionRead   the version read, or null
+     * @param templateLines the template line count, or null
+     */
+    private record Candidate(Step step, List<UUID> confirmed, Park park, Instant resumedAt, boolean delayPassed,
+                             boolean budgetEnded, boolean owned, Integer versionRead, Integer templateLines) {
+
+        private static final Set<UUID> TARGETS = Set.of(UUID.fromString("f0000000-0000-4000-8000-000000000e01"),
+                UUID.fromString("f0000000-0000-4000-8000-000000000e02"));
+
+        private UnconfirmedRow row() {
+            return new UnconfirmedRow(BULK, null, HEARING, 5, step, 1, versionRead, TARGETS, confirmed,
+                    step == Step.SHARE_SENT, null, park, null, resumedAt, THEN, THEN, SUBMITTER,
+                    LocalDate.parse("2026-12-01"), templateLines, owned, delayPassed, budgetEnded, false);
+        }
+
+        private Candidate park(final Park value) {
+            return new Candidate(step, confirmed, value, resumedAt, delayPassed, budgetEnded, owned, versionRead,
+                    templateLines);
+        }
+
+        private Candidate resumed(final Instant value) {
+            return new Candidate(step, confirmed, park, value, delayPassed, budgetEnded, owned, versionRead,
+                    templateLines);
+        }
+
+        private Candidate delayPassed(final boolean value) {
+            return new Candidate(step, confirmed, park, resumedAt, value, budgetEnded, owned, versionRead,
+                    templateLines);
+        }
+
+        private Candidate budgetEnded(final boolean value) {
+            return new Candidate(step, confirmed, park, resumedAt, delayPassed, value, owned, versionRead,
+                    templateLines);
+        }
+
+        private Candidate owned(final boolean value) {
+            return new Candidate(step, confirmed, park, resumedAt, delayPassed, budgetEnded, value, versionRead,
+                    templateLines);
+        }
+
+        private Candidate versionRead(final Integer value) {
+            return new Candidate(step, confirmed, park, resumedAt, delayPassed, budgetEnded, owned, value,
+                    templateLines);
+        }
+
+        private Candidate templateLines(final Integer value) {
+            return new Candidate(step, confirmed, park, resumedAt, delayPassed, budgetEnded, owned, versionRead,
+                    value);
+        }
+    }
 }

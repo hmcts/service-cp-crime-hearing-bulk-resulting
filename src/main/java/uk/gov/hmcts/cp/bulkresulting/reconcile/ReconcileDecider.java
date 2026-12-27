@@ -66,6 +66,32 @@ public class ReconcileDecider {
     }
 
     /**
+     * The decision for a resume or save-resend candidate from its share read and then its draft read
+     * (006 data-model.md, Resume and Save resend; FR-016, FR-017, FR-017a).
+     *
+     * @param row   the row
+     * @param share the share read
+     * @param draft the draft read
+     * @return the decision
+     */
+    public RowDecision decide(final UnconfirmedRow row, final ReadOutcome share, final ReadOutcome draft) {
+        return new RowDecision.Unchanged();
+    }
+
+    /**
+     * Whether a row's share read calls for its draft read (006 data-model.md, When each read is made;
+     * FR-011): only for a resume or save-resend candidate whose share read succeeded showing the day not
+     * shared (never partly shared).
+     *
+     * @param row   the row
+     * @param share the share read
+     * @return true when the draft is to be read
+     */
+    public boolean needsDraft(final UnconfirmedRow row, final ReadOutcome share) {
+        return false;
+    }
+
+    /**
      * The result of a check of an unverified NOT_SHARED give-up (data-model.md, Give-up check states;
      * FR-021a), always a {@link RowDecision.CheckOutcome}: the day shared with one of this batch's lines is
      * CORRECTED, with the submitter as the sharer and the start of this batch's latest shared day in

@@ -482,6 +482,16 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
         return false;
     }
 
+    @Override
+    public boolean resume(final RunLease lease, final UnconfirmedRow row, final RowDecision.Resume decision) {
+        return false;
+    }
+
+    @Override
+    public boolean resendSave(final RunLease lease, final UnconfirmedRow row) {
+        return false;
+    }
+
     /**
      * {@inheritDoc}
      *
