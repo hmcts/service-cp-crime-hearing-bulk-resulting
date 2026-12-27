@@ -804,6 +804,26 @@ assertion.
   coverage check passed. The JaCoCo report (`./gradlew jacocoTestReport`, which ran the suite again on
   `e36980d`, green): line 99.40 % (6014 of 6050), branch 96.02 % (2653 of 2763); in `ReconcileRunner` the
   lost-expiry branch and the no-check-outcome guard are covered. No flaky retry was needed.
+- [x] T098a [US3] Merge of User Story 2's branch (`dde2b99`, carrying PR #44's second-review fixes and the
+  reviews of PRs #46 and #48) at `deea565`. Conflicts in `JdbcReconcileStore` and `ReconcileRunner` were
+  resolved by keeping User Story 3's passes and shared read window and adding the merged rules to them:
+  each pass looks for a stop first; a store query that returns at or after the cutoff ends the run CUT_OFF
+  with what it loaded carried forward; a read whose worker found no time ends the run CUT_OFF; the window
+  waits in slices and checks the cutoff before it counts a read; FR-012's refused-as-failed count applies to
+  an UNCONFIRMED row parked ALL_TARGETS_SHARED_PENDING, not to a give-up check. In `JdbcReconcileStore`,
+  `BULK_ID` and `HEARING_ID` are the column names and User Story 3's parameter and log-field uses take
+  `BULK_ID_PARAM` and `HEARING_ID_PARAM` (git merged those lines without a conflict, with the wrong
+  meaning); `ReconcileGiveUpIT` passes the move's idle limit. Red on the merge before its fix (`./gradlew test
+  --tests '*Reconcile*' --tests '*ExpiredWaitIT' --tests '*JdbcReconcileStore*' --tests '*PipelineQueryHttp*'
+  -Dtest.noFailFast=true`): 336 tests, 2 failed, "The reserved checks' query returning after the cutoff" and
+  "The further checks' query returning after the cutoff", each expecting the loaded checks carried forward
+  but "carriedForward=0": the checks pass cut off on its empty expiry list before counting them. Fixed in the
+  merge: the checks pass carries forward every check it loaded when the query returned at or after the
+  cutoff. Green (`--tests '*ReconcileRunnerTest' --tests '*ReconcileGiveUpIT'`): 73 tests, 0 failed. Full
+  build on `deea565`: `./gradlew build -Dtest.noFailFast=true` exit 0: 2985 tests, 0 failed, 0 skipped;
+  Checkstyle and PMD (main and test) clean; the coverage check passed. JaCoCo report regenerated on
+  `deea565` from that build's data (`./gradlew jacocoTestReport -x test`): line 99.43% (6079 of 6114), branch
+  96.02% (2680 of 2791). No flaky retry was needed.
 
 ## Phase 12: Second review of PR #44 (24 Dec 2026)
 
