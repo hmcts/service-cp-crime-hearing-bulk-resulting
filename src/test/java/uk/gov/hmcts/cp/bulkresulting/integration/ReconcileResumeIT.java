@@ -12,17 +12,32 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -54,10 +69,12 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileObserver;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileRunner;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RowDecision;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunCounts;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunCutOffException;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLock;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunOutcome;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
+import uk.gov.hmcts.cp.bulkresulting.scheduling.JdbcRunLock;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.PipelinePoller;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineInvariants;
@@ -103,6 +120,7 @@ class ReconcileResumeIT {
     /** First and last UNCONFIRMED this long ago: past the 60 s settle delay, within the 30-minute budget. */
     private static final String SETTLED = "interval '5 minutes'";
     private static final AtomicReference<RunCounts> FINISHED = new AtomicReference<>();
+    private static final Duration AT_MOST = Duration.ofSeconds(20);
 
     @Container
     @ServiceConnection
@@ -130,6 +148,8 @@ class ReconcileResumeIT {
     private ReconcileProperties reconcile;
     @Autowired
     private PipelineProperties pipeline;
+    @Autowired
+    private DataSource dataSource;
 
     /** Replaces the no-op default: keeps the counts of the last run. */
     @TestConfiguration(proxyBeanMethods = false)
@@ -796,6 +816,27 @@ class ReconcileResumeIT {
             assertThat(slotsHeld()).as("slots 1 to 5 only").isEqualTo(5);
             PipelineInvariants.check(jdbc, 5);
         }
+
+        @Test
+        @DisplayName("The lowest free slot locked by another transaction (004's claim): skipped, the next taken at once")
+        void a_free_slot_locked_by_another_transaction_should_be_skipped_without_waiting() throws Exception {
+            final UUID hearing = stoppedAtSecondAttendance();
+            final UnconfirmedRow read = candidate(hearing);
+            final RunLease lease = shortLock(Duration.ofSeconds(30)).acquire().orElseThrow();
+            try (ExecutorService worker = Executors.newSingleThreadExecutor();
+                 SessionLock claim = new SessionLock(SessionLock.SLOT_LOCK, 1)) {
+                final Future<Boolean> resumed = worker.submit(() -> store.resume(lease, read,
+                        new RowDecision.Resume(Step.ATTENDANCE_SENT)));
+
+                assertThat(resumed.get(10, TimeUnit.SECONDS)).as("resumed at once, not waiting on slot 1").isTrue();
+                assertThat(row(hearing).get(SLOT)).as("slot 2, on the row").isEqualTo(2);
+                assertThat(row(hearing).get("held_slot")).as("and on the slot").isEqualTo(2);
+                assertThat(slotFree(1)).as("slot 1 left free").isTrue();
+                claim.close();
+            } finally {
+                jdbc.sql("DELETE FROM bulk_job_lock").update();
+            }
+        }
     }
 
     // ---------------------------------------------------------------- the store's compare-and-set
@@ -944,6 +985,109 @@ class ReconcileResumeIT {
 
             assertThat(row(first).get("held_slot")).isEqualTo(1).isEqualTo(row(first).get(SLOT));
             assertThat(row(second).get("held_slot")).isEqualTo(2).isEqualTo(row(second).get(SLOT));
+        }
+    }
+
+    // ---------------------------------------------------------------- per-statement bounds
+
+    @Nested
+    @DisplayName("Each statement of a resume has only what is left before the run's cutoff (004 plan, Transaction bounds)")
+    class Bounds {
+
+        @Test
+        @DisplayName("A resume that waited on its row has only what is left for 005's record: cut off at the cutoff,"
+                + " nothing written and no slot taken")
+        void a_resume_that_waited_on_its_row_should_have_only_what_is_left_for_the_record() throws Exception {
+            final UUID hearing = stoppedAtSecondAttendance();
+            final UnconfirmedRow read = candidate(hearing);
+            final RunLease lease = shortLock(Duration.ofSeconds(10)).acquire().orElseThrow();
+            final OffsetDateTime cutoff = OffsetDateTime.ofInstant(lease.cutoff(), ZoneOffset.UTC);
+            final boolean endedByTheCutoff;
+            try (ExecutorService worker = Executors.newSingleThreadExecutor();
+                 SessionLock rowHolder = new SessionLock(SessionLock.ROW_LOCK, hearing);
+                 SessionLock recordHolder = new SessionLock(SessionLock.RECORD_LOCK, hearing)) {
+                final Future<Boolean> resumed = worker.submit(() -> store.resume(lease, read,
+                        new RowDecision.Resume(Step.ATTENDANCE_SENT)));
+                awaitAWaitOn("bulk_resulting_hearing", "FOR UPDATE");
+                // The row held until 5 s before the cutoff: without each statement's own allowance, the record's
+                // wait would be given the fence's whole first allowance again (about 8 s), ending 3 s past it.
+                await().atMost(AT_MOST).until(() -> jdbc.sql(
+                                "SELECT clock_timestamp() >= CAST(:c AS timestamptz) - interval '5 seconds'")
+                        .param("c", cutoff).query(Boolean.class).single());
+                rowHolder.close();
+                awaitAWaitOn("bulk_draft_owner", "FOR SHARE");
+
+                assertThatThrownBy(() -> resumed.get(AT_MOST.toSeconds(), TimeUnit.SECONDS))
+                        .as("cut off by the lock_timeout reset before the record's read")
+                        .isInstanceOf(ExecutionException.class)
+                        .cause().isExactlyInstanceOf(RunCutOffException.class)
+                        .hasMessage("Reconcile change cut off: TIMED_OUT");
+                endedByTheCutoff = jdbc.sql(
+                                "SELECT clock_timestamp() < CAST(:c AS timestamptz) + interval '1500 milliseconds'")
+                        .param("c", cutoff).query(Boolean.class).single();
+                recordHolder.close();
+            } finally {
+                jdbc.sql("DELETE FROM bulk_job_lock").update();
+            }
+
+            assertThat(endedByTheCutoff).as("the record's wait ended by the cutoff, not 5 s before it plus the"
+                    + " fence's first allowance").isTrue();
+            assertThat(row(hearing)).containsEntry(STATUS, STILL_UNCONFIRMED).containsEntry(RESUMED, false)
+                    .containsEntry("attempt", 1).containsEntry(SLOT, null).containsEntry("held_slot", null);
+            assertThat(slotsHeld()).as("no slot taken").isZero();
+            assertThat(owners()).as("005's record as it was").isEqualTo(1);
+        }
+    }
+
+    /** A lock with a short lease, its cutoff 2 s before the lease ends. */
+    private JdbcRunLock shortLock(final Duration lockAtMostFor) {
+        return new JdbcRunLock(jdbc, lockAtMostFor, Duration.ofMillis(1), Duration.ofSeconds(2), "resume-it",
+                System::nanoTime);
+    }
+
+    private boolean slotFree(final int slot) {
+        return jdbc.sql("SELECT hearing_id IS NULL FROM bulk_inflight WHERE token_id = :s").param("s", slot)
+                .query(Boolean.class).single();
+    }
+
+    /** Waits until another session waits on a lock in its locking read of the table. */
+    private void awaitAWaitOn(final String table, final String lock) {
+        await().atMost(AT_MOST).until(() -> jdbc.sql("""
+                        SELECT count(*) FROM pg_stat_activity
+                        WHERE pid <> pg_backend_pid() AND wait_event_type = 'Lock'
+                          AND query LIKE '%FROM ' || :table || '%' || :lock || '%'""")
+                .param("table", table).param("lock", lock).query(Integer.class).single() == 1);
+    }
+
+    /** Holds one lock in a session of its own, so that a resume started meanwhile meets it. */
+    private final class SessionLock implements AutoCloseable {
+
+        private static final String SLOT_LOCK = "SELECT 1 FROM bulk_inflight WHERE token_id = ? FOR UPDATE";
+        private static final String ROW_LOCK = "SELECT 1 FROM bulk_resulting_hearing WHERE hearing_id = ? FOR UPDATE";
+        private static final String RECORD_LOCK = "SELECT 1 FROM bulk_draft_owner WHERE hearing_id = ? FOR UPDATE";
+
+        private final Connection connection;
+
+        SessionLock(final String lock, final Object key) throws SQLException {
+            connection = dataSource.getConnection();
+            connection.setAutoCommit(false);
+            try (PreparedStatement statement = connection.prepareStatement(lock)) {
+                statement.setObject(1, key);
+                try (ResultSet locked = statement.executeQuery()) {
+                    if (!locked.next()) {
+                        throw new IllegalStateException("The test's own lock was not taken");
+                    }
+                }
+            }
+        }
+
+        /** Rolls back and closes the session, releasing its lock; a second close does nothing. */
+        @Override
+        public void close() throws SQLException {
+            if (!connection.isClosed()) {
+                connection.rollback();
+                connection.close();
+            }
         }
     }
 }
