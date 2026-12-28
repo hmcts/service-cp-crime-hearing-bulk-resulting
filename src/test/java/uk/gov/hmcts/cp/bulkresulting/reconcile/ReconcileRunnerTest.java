@@ -1172,6 +1172,26 @@ class ReconcileRunnerTest {
         }
 
         @Test
+        @DisplayName("A decision for no unconfirmed row's write (a check outcome) is written nowhere and carried forward")
+        void a_decision_that_is_no_row_write_should_be_carried_forward_unwritten() {
+            final UnconfirmedRow candidate = row(1);
+            when(store.unconfirmed()).thenReturn(List.of(candidate));
+            when(reader.readShare(candidate)).thenReturn(NO_LINES);
+            when(decider.needsDraft(candidate, NO_LINES)).thenReturn(true);
+            when(reader.readDraft(candidate)).thenReturn(ownDraft);
+            when(decider.decide(candidate, NO_LINES, ownDraft))
+                    .thenReturn(new RowDecision.CheckOutcome(GiveUpCheck.VERIFIED, null, null));
+
+            assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+            verify(store, never()).settle(any(), any(), any());
+            verify(store, never()).giveUp(any(), any(), any(), any());
+            verify(store, never()).resume(any(), any(), any());
+            verify(store, never()).resendSave(any(), any());
+            assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(1, 0, 0, 0));
+        }
+
+        @Test
         @DisplayName("A resume cut off stops the run as CUT_OFF; a save resend failed stops it as FAILED")
         void a_resume_cut_off_or_a_save_resend_failed_should_stop_the_run() {
             final UnconfirmedRow candidate = row(1);
