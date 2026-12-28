@@ -43,7 +43,7 @@ class JdbcReconcileStoreMoveTest {
         final TransactionTemplate transactions = mock(TransactionTemplate.class);
         when(transactions.execute(any())).thenThrow(failure);
         return new JdbcReconcileStore(mock(JdbcClient.class), transactions, ANY, ANY, ANY, ANY, mock(RunFence.class),
-                mock(PipelineObserver.class));
+                mock(PipelineObserver.class), 10);
     }
 
     private static SQLException sqlState(final String state) {

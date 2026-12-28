@@ -303,7 +303,7 @@ class ReconcileSettleIT {
     /** A store over the suite's schema and fence that tells the given 004 hook of each roll-up. */
     private static JdbcReconcileStore storeTelling(final PipelineObserver pipelineObserver) {
         return new JdbcReconcileStore(client, new TransactionTemplate(transactionManager), BUDGET, EVENT_WAIT,
-                SETTINGS.verificationPeriod(), Duration.ofSeconds(30), fence, pipelineObserver);
+                SETTINGS.verificationPeriod(), Duration.ofSeconds(30), fence, pipelineObserver, 10);
     }
 
     // ---------------------------------------------------------------- running and reading

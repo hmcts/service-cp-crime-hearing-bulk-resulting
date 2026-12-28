@@ -131,6 +131,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     private final Duration idleLimit;
     private final RunFence fence;
     private final PipelineObserver pipelineObserver;
+    private final int maxHearings;
 
     /**
      * Creates the store.
@@ -143,10 +144,12 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
      * @param idleLimit          004's idle limit: the move's {@code idle_in_transaction_session_timeout}
      * @param fence              the fence around each change of a run
      * @param pipelineObserver   004's hook, told of a batch roll-up that changed the batch
+     * @param maxHearings        this instance's cap: a resume or save resend takes no slot numbered above it
      */
     public JdbcReconcileStore(final JdbcClient jdbcClient, final TransactionTemplate transactions,
                               final Duration giveUpBudget, final Duration eventWait, final Duration verificationPeriod,
-                              final Duration idleLimit, final RunFence fence, final PipelineObserver pipelineObserver) {
+                              final Duration idleLimit, final RunFence fence, final PipelineObserver pipelineObserver,
+                              final int maxHearings) {
         this.jdbcClient = jdbcClient;
         this.transactions = transactions;
         this.giveUpBudget = giveUpBudget;
@@ -155,6 +158,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
         this.idleLimit = idleLimit;
         this.fence = fence;
         this.pipelineObserver = pipelineObserver;
+        this.maxHearings = maxHearings;
     }
 
     @Override
@@ -485,6 +489,15 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     @Override
     public boolean resume(final RunLease lease, final UnconfirmedRow row, final RowDecision.Resume decision) {
         return false;
+    }
+
+    /**
+     * The cap a resume or save resend takes slots under.
+     *
+     * @return this instance's cap
+     */
+    /* default */ int cap() {
+        return maxHearings;
     }
 
     @Override

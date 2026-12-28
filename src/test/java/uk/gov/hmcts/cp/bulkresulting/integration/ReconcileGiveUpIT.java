@@ -242,7 +242,7 @@ class ReconcileGiveUpIT {
     private static Rig rig(final ReconcileSettings settings) {
         final JdbcReconcileStore store = new JdbcReconcileStore(client, new TransactionTemplate(transactionManager),
                 settings.giveUpBudget(), settings.eventWait(), settings.verificationPeriod(), IDLE_LIMIT, fence,
-                new NoOpPipelineObserver());
+                new NoOpPipelineObserver(), 10);
         final JdbcRunLock lock = new JdbcRunLock(client, settings.lockAtMostFor(), settings.lockAtLeastFor(),
                 settings.runMargin(), "give-up-it", CLOCK);
         return new Rig(lock, new ReconcileRunner(store, new AdvancingReader(Loopback.baseUrl(WIREMOCK)),
@@ -1052,7 +1052,7 @@ class ReconcileGiveUpIT {
         final RunLease lease = lock.acquire().orElseThrow();
         final JdbcReconcileStore store = new JdbcReconcileStore(client, new TransactionTemplate(transactionManager),
                 SETTINGS.giveUpBudget(), SETTINGS.eventWait(), SETTINGS.verificationPeriod(), IDLE_LIMIT,
-                new LateCommitFence(lease.cutoffNanos()), new NoOpPipelineObserver());
+                new LateCommitFence(lease.cutoffNanos()), new NoOpPipelineObserver(), 10);
         try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
             assertThatThrownBy(() -> named.write().write(store, lease)).as(named.name())
                     .isExactlyInstanceOf(RunCutOffException.class)
