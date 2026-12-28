@@ -384,8 +384,8 @@ class ReconcileResumeIT {
                     .containsEntry("updated_recently", true)
                     .containsEntry("first_unconfirmed_at", before.get("first_unconfirmed_at"))
                     .containsEntry("last_unconfirmed_at", before.get("last_unconfirmed_at"));
-            assertThat(resumed.get(SLOT)).as("the lowest free slot, on the row").isEqualTo((short) 1);
-            assertThat(resumed.get("held_slot")).as("and on the slot, held by this row").isEqualTo((short) 1);
+            assertThat(resumed.get(SLOT)).as("the lowest free slot, on the row").isEqualTo(1);
+            assertThat(resumed.get("held_slot")).as("and on the slot, held by this row").isEqualTo(1);
             assertThat(resumed.get("taken_at_resume")).as("taken at the decision time").isEqualTo(true);
             assertThat(owners()).as("no ownership record written").isEqualTo(1);
 
@@ -475,7 +475,7 @@ class ReconcileResumeIT {
                                    updated_at = now() - interval '6 minutes' WHERE hearing_id = :h""")
                     .param("h", hearing).update();
             final Object updated = jdbc.sql("SELECT updated_at FROM bulk_resulting_hearing WHERE hearing_id = :h")
-                    .param("h", hearing).query(Object.class).single();
+                    .param("h", hearing).query().singleValue();
 
             run();
 
@@ -528,7 +528,7 @@ class ReconcileResumeIT {
                     .containsEntry("version_read", READ).containsEntry("command_correlation_id", null)
                     .containsEntry("attempts", 0).containsEntry("step_started_at", null).containsEntry(RESUMED, true)
                     .containsEntry("due", true).containsEntry("row_version", 4);
-            assertThat(resent.get(SLOT)).as("a slot, both sides").isEqualTo((short) 1)
+            assertThat(resent.get(SLOT)).as("a slot, both sides").isEqualTo(1)
                     .isEqualTo(resent.get("held_slot"));
             poller.poll();
             assertThat(toHearing(hearing)).as("the save, once").hasSize(1);
@@ -589,6 +589,7 @@ class ReconcileResumeIT {
             run();
             poller.poll();
             assertThat(toHearing(hearing)).as("the save sent again").hasSize(1);
+            WIREMOCK.resetRequests();
             // 005's park on the resend's VERSION "101", as JdbcOutcomeTransactions.park writes it.
             jdbc.sql("UPDATE bulk_inflight SET bulk_id = NULL, hearing_id = NULL, taken_at = NULL WHERE hearing_id = :h")
                     .param("h", hearing).update();
@@ -772,7 +773,7 @@ class ReconcileResumeIT {
 
             WIREMOCK.verify(1, postRequestedFor(urlPathEqualTo(COMMANDS))
                     .withHeader("CPPCLIENTCORRELATIONID", equalTo(id(2, hearing, "att:" + D2))));
-            assertThat(row(hearing).get(SLOT)).as("the slot freed").isEqualTo((short) 3);
+            assertThat(row(hearing).get(SLOT)).as("the slot freed").isEqualTo(3);
         }
 
         @Test
@@ -941,8 +942,8 @@ class ReconcileResumeIT {
             assertThat(resume(firstRead)).isTrue();
             assertThat(resume(secondRead)).isTrue();
 
-            assertThat(row(first).get("held_slot")).isEqualTo((short) 1).isEqualTo(row(first).get(SLOT));
-            assertThat(row(second).get("held_slot")).isEqualTo((short) 2).isEqualTo(row(second).get(SLOT));
+            assertThat(row(first).get("held_slot")).isEqualTo(1).isEqualTo(row(first).get(SLOT));
+            assertThat(row(second).get("held_slot")).isEqualTo(2).isEqualTo(row(second).get(SLOT));
         }
     }
 }
