@@ -63,7 +63,10 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
  * admitted its batch; the pass's move (FR-026a) locks the batch {@code FOR UPDATE}, then its due
  * PENDING rows with no live claim and no slot ({@code SKIP LOCKED}), moves each by compare-and-set to
  * TECHNICAL_FAILURE (TEMPLATE_LINK) with no claim, slot or call, and rolls the batch up, in one
- * transaction.</p>
+ * transaction. A due row whose batch's stored template is not a JSON array, or has a line that is not
+ * an object or a {@code childLineIds} present but not an array (changed after admission or after a
+ * claim), is never claimed: it keeps its status, step, attempt and slot (FR-011), is set aside
+ * for a claim period, and is named in one ERROR line.</p>
  *
  * <p>Resumed attempt ownership (004 FR-028, plan.md; the ownership rule decided 19 Dec 2026, confirmed
  * 22 Dec 2026: only hearing's correlated draft-saved, applied by 005, records ownership). A row 006 resumed past the save
@@ -112,6 +115,7 @@ public class JdbcHearingRows implements HearingRows {
     private static final String ROW_VERSION = "row_version";
     private static final String ATTEMPT = "attempt";
     private static final String STEP = "step";
+    private static final String SLOT = "slot";
     private static final String FENCE = "\n" + """
              WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version
                AND claim_token = :token AND claim_deadline_at > clock_timestamp()""";
@@ -240,7 +244,9 @@ public class JdbcHearingRows implements HearingRows {
 
     /**
      * The stored template's links: each line's {@code lineId} and {@code childLineIds}, as 003 wrote
-     * them; a line id or link that is not a UUID string is a store fault, answered empty.
+     * them; a template that is not a JSON array, a line that is not an object, a link list present but
+     * not an array, or a line id or link that is not a UUID string, is a store fault, answered empty, so
+     * the claim never counts the lines of a template that has none and the save never meets it.
      */
     @Override
     @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
@@ -248,16 +254,19 @@ public class JdbcHearingRows implements HearingRows {
         final String json = inTransaction(() -> jdbcClient.sql(
                         "SELECT template::text FROM bulk_resulting WHERE bulk_id = :bulkId")
                 .param(BULK_ID, bulkId).query(String.class).single());
+        final JsonNode template = MAPPER.readTree(json);
         final List<TemplateLine> lines = new ArrayList<>();
-        final Iterator<JsonNode> each = MAPPER.readTree(json).iterator();
-        boolean readable = true;
+        final Iterator<JsonNode> each = template.iterator();
+        boolean readable = template.isArray();
         while (readable && each.hasNext()) {
             final JsonNode line = each.next();
+            final JsonNode linkList = line.path("childLineIds");
             final List<JsonNode> links = new ArrayList<>();
-            line.path("childLineIds").forEach(links::add);
+            linkList.forEach(links::add);
             final JsonNode lineId = line.path("lineId");
-            final boolean noId = lineId.isMissingNode() || lineId.isNull();
-            readable = links.stream().allMatch(JdbcHearingRows::isUuid) && (noId || isUuid(lineId));
+            final boolean noId = absent(lineId);
+            readable = line.isObject() && (absent(linkList) || linkList.isArray())
+                    && links.stream().allMatch(JdbcHearingRows::isUuid) && (noId || isUuid(lineId));
             if (readable) {
                 lines.add(new TemplateLine(noId ? null : UUID.fromString(lineId.asString()),
                         links.stream().map(link -> UUID.fromString(link.asString())).toList(),
@@ -265,6 +274,10 @@ public class JdbcHearingRows implements HearingRows {
             }
         }
         return readable ? Optional.of(lines) : Optional.empty();
+    }
+
+    private static boolean absent(final JsonNode node) {
+        return node.isMissingNode() || node.isNull();
     }
 
     private static boolean isUuid(final JsonNode node) {
@@ -323,7 +336,13 @@ public class JdbcHearingRows implements HearingRows {
                                    AND (h.step = 'DRAFT_SAVED'
                                         OR h.step = 'ATTENDANCE_SENT' AND h.pending_defendant_id IS NULL) AS resumed,
                                h.row_version, h.version_read, h.step, h.attempt, b.hearing_date,
-                               COALESCE(b.batch_ref, b.bulk_id) AS log_ref
+                               COALESCE(b.batch_ref, b.bulk_id) AS log_ref,
+                               COALESCE(jsonb_typeof(b.template) = 'array', FALSE) AND NOT EXISTS (
+                                   SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(b.template) = 'array'
+                                                                          THEN b.template END) line
+                                   WHERE jsonb_typeof(line) <> 'object'
+                                      OR jsonb_typeof(line -> 'childLineIds') NOT IN ('array', 'null'))
+                                   AS template_readable
                         FROM bulk_resulting_hearing h JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
                         WHERE h.bulk_id = :bulkId AND h.hearing_id = :hearingId""")
                 .param(BULK_ID, ref.bulkId())
@@ -333,16 +352,43 @@ public class JdbcHearingRows implements HearingRows {
                         rs.getBoolean("resumed") ? new Resumed(rs.getInt(ROW_VERSION),
                                 rs.getObject("version_read", Integer.class), Step.valueOf(rs.getString(STEP)),
                                 rs.getInt(ATTEMPT), rs.getObject("hearing_date", LocalDate.class),
-                                rs.getObject(LOG_REF, UUID.class)) : null))
+                                rs.getObject(LOG_REF, UUID.class)) : null,
+                        rs.getBoolean("template_readable"), rs.getObject(LOG_REF, UUID.class), rs.getInt(ROW_VERSION)))
                 .single();
         Optional<PipelineRow> claimed = Optional.empty();
-        if (from.resumed() == null || ownsDraft(ref, from.resumed())) {
+        if (from.templateReadable() && (from.resumed() == null || ownsDraft(ref, from.resumed()))) {
             final Optional<Integer> slot = from.slot().isPresent() ? from.slot() : takeSlot(ref, free);
             claimed = slot.map(token -> claimed(ref, owner, deadlineNanos, token, from));
-        } else {
+        } else if (from.templateReadable()) {
             notOwned(ref, from);
+        } else {
+            setAside(ref, from);
         }
         return claimed;
+    }
+
+    /**
+     * A row whose batch's stored template is not a JSON array, or has a line that is not an object or a
+     * {@code childLineIds} present but not an array (changed after admission or after a claim, by a data
+     * fix or a restore): never claimed and nothing sent. Its status, step, attempt, claim columns
+     * and slot are kept (004 FR-011: a row keeps its slot for its whole pipeline; only a final move
+     * releases it); a compare-and-set on its {@code row_version} sets it aside for a claim period
+     * ({@code next_attempt_at}), so it does not take the claim's places on every poll. Named in one ERROR
+     * line by batch, hearing and column.
+     */
+    private void setAside(final HearingRowRef ref, final ClaimedFrom from) {
+        BatchRollup.exactlyOne(jdbcClient.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET next_attempt_at = clock_timestamp() + :claimMillis * interval '1 millisecond',
+                               row_version = row_version + 1
+                         WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version""")
+                .param("claimMillis", settings.claim().toMillis())
+                .param(BULK_ID, ref.bulkId())
+                .param(HEARING_ID, ref.hearingId())
+                .param(VERSION, from.rowVersion())
+                .update(), "template set-aside");
+        LOGGER.error("Row left unclaimed: the stored batch template is not a JSON array of readable lines: batch={}, "
+                + "hearing={}, column=bulk_resulting.template", from.logRef(), ref.hearingId());
     }
 
     /**
@@ -370,7 +416,7 @@ public class JdbcHearingRows implements HearingRows {
                         SELECT token_id FROM bulk_inflight
                         WHERE token_id = :slot AND bulk_id = :bulkId AND hearing_id = :hearingId
                         FOR UPDATE SKIP LOCKED""")
-                .param("slot", from.slot().get())
+                .param(SLOT, from.slot().get())
                 .param(BULK_ID, ref.bulkId())
                 .param(HEARING_ID, ref.hearingId())
                 .query(Integer.class).optional().isPresent());
@@ -422,14 +468,16 @@ public class JdbcHearingRows implements HearingRows {
                                    AND now() >= h.step_started_at + :budgetMillis * interval '1 millisecond')
                                   AS budget_spent,
                                   b.created_by, b.hearing_date, b.attendance_type, COALESCE(b.batch_ref, b.bulk_id)
-                                  AS log_ref, b.court_centre_id, jsonb_array_length(b.template) AS template_lines,
+                                  AS log_ref, b.court_centre_id,
+                                  CASE WHEN jsonb_typeof(b.template) = 'array' THEN jsonb_array_length(b.template) END
+                                  AS template_lines,
                                   h.claim_deadline_at, CEIL(EXTRACT(EPOCH FROM clock_timestamp() - h.step_started_at)
                                   * 1000)::bigint AS step_age_millis, clock_timestamp() AS claimed_at, h.version_read""")
                 .param("owner", owner)
                 .param(TOKEN, UUID.randomUUID())
                 .param("claimMillis", settings.claim().toMillis())
                 .param("deadlineMillis", settings.processingDeadline().toMillis())
-                .param("slot", token)
+                .param(SLOT, token)
                 .param(BULK_ID, ref.bulkId())
                 .param(HEARING_ID, ref.hearingId())
                 .param(BUDGET, settings.budget().toMillis())
@@ -445,9 +493,12 @@ public class JdbcHearingRows implements HearingRows {
 
     /**
      * A row as found by the claim before it is claimed: its slot, whether PENDING or under an expired
-     * claim, and, for an attempt 006 resumed past the save, what its ownership check needs (else null).
+     * claim, for an attempt 006 resumed past the save what its ownership check needs (else null), whether
+     * its batch's stored template is a JSON array of line objects whose {@code childLineIds}, where
+     * present, is an array, the batch's log reference and the row's version.
      */
-    private record ClaimedFrom(Optional<Integer> slot, boolean pending, boolean expired, Resumed resumed) {
+    private record ClaimedFrom(Optional<Integer> slot, boolean pending, boolean expired, Resumed resumed,
+                               boolean templateReadable, UUID logRef, int rowVersion) {
 
         private ClaimKind kind() {
             final ClaimKind kind;
@@ -479,7 +530,7 @@ public class JdbcHearingRows implements HearingRows {
                         WHERE token_id = :slot AND hearing_id IS NULL""")
                 .param(BULK_ID, ref.bulkId())
                 .param(HEARING_ID, ref.hearingId())
-                .param("slot", token)
+                .param(SLOT, token)
                 .update(), "slot take"));
         return slot;
     }
