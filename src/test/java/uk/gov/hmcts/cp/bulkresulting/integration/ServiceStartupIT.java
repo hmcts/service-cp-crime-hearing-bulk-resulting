@@ -13,6 +13,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
@@ -23,6 +25,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.ApplicationContext;
+import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -30,14 +33,27 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.json.JsonMapper;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcBulkDraftVersions;
+import uk.gov.hmcts.cp.bulkresulting.batch.JdbcReconcileStore;
+import uk.gov.hmcts.cp.bulkresulting.batch.RunFence;
 import uk.gov.hmcts.cp.bulkresulting.config.ReconcileSettingsValidator;
+import uk.gov.hmcts.cp.bulkresulting.cp.ReconcileHearingReader;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingQueries;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.HearingRecordReader;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileDecider;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileRunner;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileStore;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLock;
+import uk.gov.hmcts.cp.bulkresulting.scheduling.JdbcRunLock;
+import uk.gov.hmcts.cp.bulkresulting.scheduling.ReconcileScheduler;
 import uk.gov.hmcts.cp.bulkresulting.search.port.BatchState;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 
 /**
  * The service starts against a real Postgres, reports ready without a user, and serves
  * {@code GET /config} and {@code GET /} through the real authorisation filter; the search reads bulk's
- * own draft versions from the ownership record, and reconcile's settings are checked at start-up.
+ * own draft versions from the ownership record; reconcile's settings are checked at start-up; and
+ * reconcile's beans (006 T021) are wired once each, with its own hearing reader on its own timeouts,
+ * beside 004's one {@code HearingQueries} bean, and its firing registered with the scheduler.
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -99,6 +115,33 @@ class ServiceStartupIT {
     @Test
     void the_search_should_read_bulks_own_draft_versions_from_the_ownership_record() {
         assertThat(batchState).extracting("draftVersions").isInstanceOf(JdbcBulkDraftVersions.class);
+    }
+
+    @Test
+    void reconciles_beans_should_be_wired_once_each_with_its_own_reader() {
+        for (final Class<?> type : List.of(HearingRecordReader.class, RunLock.class, RunFence.class,
+                ReconcileStore.class, ReconcileDecider.class, ReconcileRunner.class, ReconcileScheduler.class,
+                ReconcileSettingsValidator.class)) {
+            assertThat(context.getBeansOfType(type)).as(type.getSimpleName()).hasSize(1);
+        }
+        assertThat(context.getBean(RunLock.class)).isInstanceOf(JdbcRunLock.class);
+        assertThat(context.getBean(ReconcileStore.class)).isInstanceOf(JdbcReconcileStore.class);
+        assertThat(context.getBeansOfType(HearingQueries.class)).as("one HearingQueries bean, 004's")
+                .hasSize(1).allSatisfy((name, queries) -> assertThat(queries).isNotInstanceOf(
+                        ReconcileHearingReader.class));
+        assertThat(context.getBean(HearingRecordReader.class)).isInstanceOf(ReconcileHearingReader.class)
+                .as("the reader's read timeout: reconcile's 10 s, not the pipeline's 15 s")
+                .extracting("client.http.restClient.clientRequestFactory.readTimeout")
+                .isEqualTo(Duration.ofSeconds(10));
+    }
+
+    @Test
+    void reconcile_should_be_fired_by_the_scheduler() {
+        assertThat(context.getBeansOfType(ScheduledTaskHolder.class).values().stream()
+                .flatMap(holder -> holder.getScheduledTasks().stream())
+                .map(task -> task.getTask().getRunnable().toString()))
+                .as("ReconcileScheduler.fire registered with the scheduler")
+                .containsOnlyOnce(ReconcileScheduler.class.getName() + ".fire");
     }
 
     @Test

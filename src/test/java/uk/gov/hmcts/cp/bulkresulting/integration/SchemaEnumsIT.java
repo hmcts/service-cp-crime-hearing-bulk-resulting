@@ -18,6 +18,7 @@ import uk.gov.hmcts.cp.bulkresulting.events.OutcomeEventName;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId.CommandStep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpCheck;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileStatus;
 import uk.gov.hmcts.cp.bulkresulting.submit.AttendanceType;
 import uk.gov.hmcts.cp.bulkresulting.template.TemplateValidationMode;
 
@@ -70,6 +71,12 @@ class SchemaEnumsIT {
         assertThat(QUOTED.matcher(definitions.getFirst()).results().map(result -> result.group(1)).toList())
                 .containsExactlyInAnyOrderElementsOf(Arrays.stream(GiveUpCheck.values()).map(GiveUpCheck::name)
                         .toList());
+    }
+
+    @Test
+    void the_hearing_status_check_should_admit_every_status_reconcile_writes() {
+        assertThat(values("bulk_resulting_hearing_status_check")).containsAll(
+                Arrays.stream(ReconcileStatus.values()).map(ReconcileStatus::name).toList());
     }
 
     @Test

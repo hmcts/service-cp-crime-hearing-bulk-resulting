@@ -19,7 +19,11 @@
  * {@code OutcomeRollup} is the public entry through which 005's outcome events lock the batch and the
  * row's slot, free the slot and roll the batch up in their own applying transaction, by
  * {@code BatchRollup}'s rule and with 004's lock order ({@code BatchLocks}, shared with 004's final move).
- * {@code ReadTargetsJson} is the one parser of a row's {@code read_targets}, used by 004's row store
- * and 005's applying transaction.
+ * {@code ReadTargetsJson} is the one parser of a row's {@code read_targets}, used by 004's row store,
+ * 005's applying transaction and 006's store.
+ *
+ * <p>006: {@code JdbcReconcileStore} implements {@code reconcile.ReconcileStore} (so far its candidate
+ * reads, on the database clock); {@code RunFence} wraps each change of a reconcile run in one transaction
+ * bounded by the run's cutoff and its lease row, answering a {@code Fenced} outcome.</p>
  */
 package uk.gov.hmcts.cp.bulkresulting.batch;

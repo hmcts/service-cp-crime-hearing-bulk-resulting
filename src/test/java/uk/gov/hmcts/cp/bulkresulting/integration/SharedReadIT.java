@@ -35,6 +35,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -365,6 +366,22 @@ class SharedReadIT {
         sentShare(hearing, IN_PROGRESS, "");
         WIREMOCK.stubFor(get(urlPathEqualTo(path(hearing))).willReturn(aResponse().withStatus(200)
                 .withHeader("Content-Type", SHARE_TYPE).withBody("not json")));
+
+        apply207(hearing, "CHANGED");
+
+        readOnceAsTheSubmitter(hearing);
+        assertThat(row(hearing)).containsEntry("status", "UNCONFIRMED").containsEntry("failure_code", PARK)
+                .containsEntry("failure_detail", DETAIL + ";dependency=hearing;kind=unreadable");
+    }
+
+    // 006 T013a/T013b (dev team decision, 23 Dec 2026, F1): a missing or null resultLines is an unreadable
+    // answer, never "not shared"; the applier parks the row as it parks any unreadable 2xx.
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"{}", "{\"resultLines\": null}"})
+    void a_share_answer_with_no_result_lines_should_park_the_row_all_targets_shared_as_unreadable(final String body) {
+        final UUID hearing = UUID.randomUUID();
+        sentShare(hearing, IN_PROGRESS, "");
+        answers(hearing, body);
 
         apply207(hearing, "CHANGED");
 

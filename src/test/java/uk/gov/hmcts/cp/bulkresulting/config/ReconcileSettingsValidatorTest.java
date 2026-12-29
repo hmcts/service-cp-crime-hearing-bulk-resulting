@@ -27,7 +27,7 @@ class ReconcileSettingsValidatorTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withInitializer(new ConfigDataApplicationContextInitializer())
             .withConfiguration(AutoConfigurations.of(ValidationAutoConfiguration.class))
-            .withUserConfiguration(Properties.class, ReconcileConfiguration.class);
+            .withUserConfiguration(Properties.class, ReconcileConfiguration.Settings.class);
 
     @Configuration(proxyBeanMethods = false)
     @EnableConfigurationProperties({ReconcileProperties.class, PipelineProperties.class})

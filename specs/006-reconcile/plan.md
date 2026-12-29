@@ -49,7 +49,8 @@ Approach in one line per part:
 **Primary Dependencies**: Spring Boot 4.1 (scheduling, JDBC, Flyway); 004's `cp.HearingReadClient`
 (implements `pipeline.port.HearingQueries` over the package-private `cp.PipelineQueryHttp`, a Spring
 `RestClient` on the JDK HTTP client), reused as a second instance of reconcile's own, built through
-its public constructor with reconcile's timeouts, so no 004 class changes; cp-auth-rules-filter 1.0.7
+its public constructor with reconcile's timeouts, so no 004 class changes beyond the two Logging names
+(T013b's and T092g's); cp-auth-rules-filter 1.0.7
 (unchanged; reconcile has no inbound request). No new library.
 **Storage**: PostgreSQL 15 or later; Flyway **V5** (`V5__reconcile.sql`, see
 [data-model.md](data-model.md)). V2 to V4 are 003 to 005's.
@@ -129,10 +130,16 @@ decided evidence; 006's land with 006. Records are never deleted to repair an ea
 
 ### Run, lock and fence (FR-005, FR-006, FR-010)
 
-- `ReconcileScheduler` fires at a fixed rate (`interval`), first after one interval, on Spring Boot's
-  own task scheduler (the one `@EnableScheduling` on `config.PipelineConfiguration` gives 004's
-  `PipelinePoller`, whose `@Scheduled` names no scheduler), not on 005's `outcomeEventSweepScheduler`,
-  and only while 004's `PollGate` port is open (the
+- `ReconcileScheduler` fires at a fixed rate (`interval`), first after one interval, on reconcile's
+  own one-thread task scheduler (`reconcileTaskScheduler`, not a default candidate, as 005's
+  `outcomeEventSweepScheduler`; neither Spring Boot's scheduler, which 004's `PipelinePoller` uses, nor
+  005's), stopped with the context (dev team decision, 24 Dec 2026): the context's own closed event
+  stops a run under way (each pass, row and read's worker looks for the stop first, and a wait on a read
+  still unanswered wakes within a 100 ms slice), the scheduler's stop waits for it, which ends promptly
+  at any read timeout or cutoff, and its lease is released before the connection pool closes. A failed release is never swallowed (constitution Principle IV):
+  after a run that ended it is thrown, and the task scheduler records it; after a run that threw it is
+  logged once and added to the run's own failure as suppressed, which is thrown on, so it never hides it
+  (dev team decision, 24 Dec 2026; the lease lapses at its `lock_until` either way). It fires only while 004's `PollGate` port is open (the
   gate 004's poller uses; 007 supplies a replacement bean) and the context is not closing. It does
   **not** consult 004's `DispatchGate`: reconcile sends no command, so it keeps settling, giving up
   and freeing slots while dispatch is off. A firing that cannot acquire the lease is skipped.
@@ -378,11 +385,24 @@ configuration) and the 15-minute notification bound are 007's.
 | `give-up corrected` | INFO | bulkId, hearing id, previous status, new status | `giveUpCorrected` (`late_success`) |
 | `give-up unverified at period end` | WARN | bulkId, hearing id, last step, park (if any) | `giveUpExpired` (`give_up_unverified_expired`) |
 | `hearing read failed` | WARN | bulkId, hearing id, operation, HTTP status or failure kind, elapsed | none (004's `CallObserver` on the client) |
+| `Reconcile row left unchanged: the stored batch template is not a JSON array` | ERROR | `batch` (bulkId, or `batchRef` where 003 FR-033a withholds it), `column` (`bulk_resulting.template`); no stored value | none |
+
+A row whose batch template is not a JSON array (003 FR-028 lets one through; it gives no line count,
+data-model.md, Columns used) is read but never decided, so it is never settled, given up or marked
+NOT_ELIGIBLE and stays UNCONFIRMED: each run that reads it writes the ERROR line above, as 003 FR-028
+names a corrupted batch, so the stuck row is seen and support can repair the batch (dev team decision,
+24 Dec 2026, as the option that changes no decision).
 
 A failed or refused read is logged once by 004's shared `cp.PipelineQueryHttp` (its WARN
 `Dependency hearing query failed` line, kept as it is, as 005 plan.md accepts for its 207 read), and
 `ReconcileHearingReader` adds 006's own `hearing read failed` line with the reconcile fields; the
-run line counts it. No 004 class changes. The call hook (`CallObserver`) tags reconcile's reads
+run line counts it. No 004 class changes, but two: T013b's `HearingReadClient.shareLines` reads a
+missing or null `resultLines` as unreadable, so 004's read step ends such a row TECHNICAL_FAILURE
+(UNREADABLE_RESPONSE) with no back-off; and T092g's (dev team decision, 25 Dec 2026: option (a)):
+`PipelineQueryHttp.get` writes no line and calls no `attemptEnded` for a failed call whose thread is
+interrupted, as the read pool's `shutdownNow()` interrupts a read still open as a run ends, so a read
+006 abandons records no false hearing failure; its result and the interrupt flag are unchanged, and an
+uninterrupted failure still logs once and records its attempt. The call hook (`CallObserver`) tags reconcile's reads
 with 004's step `read` (`HearingReadClient.STEP`); the tag stays `read` (dev team decision, 23 Dec 2026: no 004 change; 007 may tell reconcile's reads apart by operation).
 
 ### Testing
@@ -478,6 +498,8 @@ src/main/java/uk/gov/hmcts/cp/bulkresulting/
 │   ├── RunCounts, RunOutcome      what a run did and how it ended
 │   ├── RunLease, ReadOutcome (sealed: ShareLines(List<ShareLine>), DraftAnswer(HearingDraft), Failed, Refused)
 │   ├── UnconfirmedRow, GiveUpCheckRow   candidate snapshots (row version, step, times, batch submitter, date)
+│   ├── HearingReadKey             what a read needs of a row; both snapshots provide it
+│   ├── RowDecision, ReconcileStatus, ReconcileFailureCode   a row's decision and the values it writes
 │   ├── ReconcileStore, HearingRecordReader, RunLock, ReconcileObserver   ports
 │   └── NoOpReconcileObserver      default for ReconcileObserver, bound by config.ReconcileDefaultsAutoConfiguration
 ├── batch/

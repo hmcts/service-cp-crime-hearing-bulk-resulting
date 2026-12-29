@@ -10,7 +10,8 @@
  * query clients share {@code PipelineQueryHttp}, and the commands go through
  * {@code GuardedCommandClient}, whose write guard sends no body byte once the command's send window has
  * passed; the save's body is {@code DraftBody}'s and the share's {@code ShareBody}'s. The pipeline's clients tell the call hook ({@code pipeline.port.CallObserver}) of every
- * attempt, and default it to {@code pipeline.defaults}' no-op where it is not given. The core never
- * depends on this package.
+ * attempt, and default it to {@code pipeline.defaults}' no-op where it is not given. 006's {@code ReconcileHearingReader} implements {@code reconcile.HearingRecordReader} over its
+ * own {@code HearingReadClient} (reconcile's timeouts), as the batch's submitter; it is not a
+ * {@code HearingQueries} bean. The core never depends on this package.
  */
 package uk.gov.hmcts.cp.bulkresulting.cp;
