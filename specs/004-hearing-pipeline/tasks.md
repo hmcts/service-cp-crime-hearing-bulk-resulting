@@ -320,8 +320,11 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
 - [x] T059f Docs: 004's plan.md (where it names a non-UUID id as unreadable) names a template that is not
   an array, a line that is not an object and a `childLineIds` that is not an array too, and the guarded
   count in the claim and in 005's row read. spec.md is not changed. Done: plan.md's Template pass row.
-- [ ] T059g Full build: `./gradlew build -Dtest.noFailFast=true` green on the merge of main and the tasks
+- [x] T059g Full build: `./gradlew build -Dtest.noFailFast=true` green on the merge of main and the tasks
   above, recorded with the commit, the test count and the JaCoCo figures from a report regenerated on it.
+  Done on `ba84987`: `./gradlew build -Dtest.noFailFast=true` → BUILD SUCCESSFUL (suite, Checkstyle, PMD,
+  coverage gate); `./gradlew jacocoTestReport` on the same commit: 2839 tests, 0 failed, 0 skipped; line
+  5748/5793 (0.992), branch 2514/2624 (0.958).
 
 ## Dependencies and execution order
 
