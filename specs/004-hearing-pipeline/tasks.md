@@ -404,10 +404,11 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   (`./gradlew test --tests '*TemplatePassIT' -Dtest.noFailFast=true`): 35 tests, 1 failed, the new case on
   "claimed again and read, with its slot". Unmutated (`207911b`; same command with `checkstyleTest
   pmdTest`): 35 tests, 0 failed; Checkstyle and PMD clean.
-  Still open (status question, as under T059c and T059i): whether a row whose template stops being
-  readable should move to a final status (for example TECHNICAL_FAILURE, which would release its slot under
-  FR-012) is not decided by 004's or 005's spec; until it is, the row keeps its status and slot and is met
-  again once per claim period, one ERROR line each time, until its template is restored.
+  Kept as built (dev team decision, 29 Dec 2026): a row whose template stops being readable keeps its
+  status and slot and is met again once per claim period, one ERROR line each time, until its template is
+  restored. Still open for the PO or TA: whether such a row should instead move to a final status (for
+  example TECHNICAL_FAILURE, which would release its slot under FR-012), which 004's and 005's specs do not
+  decide.
 - [x] T059r Full build: `./gradlew build -Dtest.noFailFast=true` green on `ca794ae` (T059m to T059q):
   BUILD SUCCESSFUL (suite, Checkstyle, PMD, coverage gate), 2848 tests, 0 failed, 0 skipped;
   `./gradlew jacocoTestReport` on the same commit: line 5756/5801 (0.992), branch 2516/2624 (0.959). A
