@@ -5,7 +5,9 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -20,6 +22,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 
 /**
  * One reconcile run under its lease (006 plan.md, One run and Run, lock and fence; FR-007, FR-011,
@@ -65,7 +68,9 @@ import org.slf4j.LoggerFactory;
  * line a run by its batch reference and the column, as 003 FR-028 names a corrupted batch. A read is
  * counted as failed or refused before its decision; a refused read of a row parked
  * ALL_TARGETS_SHARED_PENDING is counted as failed, as FR-012 makes it a failed read for that park.
- * {@link ReconcileObserver#runFinished} is called exactly once.</p>
+ * {@link ReconcileObserver#runFinished} is called exactly once, after the run's one {@code job run finished} line
+ * (INFO, WARN when failed) with the job ({@code reconcile}), the run's id, how it ended, its start and end and every
+ * count in the MDC for that line only.</p>
  *
  * <p>Built so far (006 tasks.md, T019, T032 and T036): the passes, admission and outcome. Pass 2 and pass 4
  * read each check, decide it ({@link ReconcileDecider#check}) and write it through
@@ -88,6 +93,10 @@ public class ReconcileRunner {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ReconcileRunner.class);
     private static final String NO_TIME_LEFT = "NO_TIME_LEFT";
+    /** The run line's field naming the job (007 telemetry.md). */
+    private static final String JOB = "job";
+    /** The run line's field holding the run's id. */
+    private static final String RUN_ID = "runId";
     private static final String STOPPED = "STOPPED";
     /** The longest single wait on a read before the run looks again for a stop and the time left. */
     private static final long WAIT_SLICE_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
@@ -173,9 +182,50 @@ public class ReconcileRunner {
             reads.shutdownNow();
             // Start is the lease's time on the database clock; end adds the run's monotonic elapsed time.
             final Instant end = lease.lockedAt().plusNanos(nanoTime.getAsLong() - lease.acquiredNanos());
-            observer.runFinished(lease.runId(), outcome, lease.lockedAt(), end, tally.counts());
+            final RunCounts counts = tally.counts();
+            runLine(lease.runId(), outcome, lease.lockedAt(), end, counts);
+            observer.runFinished(lease.runId(), outcome, lease.lockedAt(), end, counts);
         }
         return outcome;
+    }
+
+    /**
+     * The run's one {@code job run finished} line (plan.md, Logging; FR-027): INFO, or WARN when the run failed,
+     * with the job, the run's id, how it ended, its start and end and every count in the MDC for that line only,
+     * each removed in {@code finally} once it is written. Counts and times only: no identifier of a batch, hearing
+     * or user.
+     */
+    private static void runLine(final UUID runId, final RunOutcome outcome, final Instant start, final Instant end,
+                                final RunCounts counts) {
+        final Map<String, String> fields = new LinkedHashMap<>();
+        fields.put(JOB, "reconcile");
+        fields.put(RUN_ID, runId.toString());
+        fields.put("runResult", outcome.name().toLowerCase(Locale.ROOT));
+        fields.put("start", start.toString());
+        fields.put("end", end.toString());
+        fields.put("settled", counts.settledByStatus().toString());
+        fields.put("resumed", Integer.toString(counts.resumed()));
+        fields.put("savesResent", Integer.toString(counts.savesResent()));
+        fields.put("givenUpVerified", Integer.toString(counts.givenUpVerified()));
+        fields.put("givenUpUnverified", Integer.toString(counts.givenUpUnverified()));
+        fields.put("checksMade", Integer.toString(counts.checksMade()));
+        fields.put("verified", Integer.toString(counts.verified()));
+        fields.put("corrected", Integer.toString(counts.corrected()));
+        fields.put("expired", Integer.toString(counts.expired()));
+        fields.put("carriedForward", Integer.toString(counts.carriedForward()));
+        fields.put("slotsFreed", Integer.toString(counts.slotsFreed()));
+        fields.put("readsFailed", Integer.toString(counts.readsFailed()));
+        fields.put("readsRefused", Integer.toString(counts.readsRefused()));
+        try {
+            fields.forEach(MDC::put);
+            if (outcome == RunOutcome.FAILED) {
+                LOGGER.warn("job run finished");
+            } else {
+                LOGGER.info("job run finished");
+            }
+        } finally {
+            fields.keySet().forEach(MDC::remove);
+        }
     }
 
     /** Pass 1. */
