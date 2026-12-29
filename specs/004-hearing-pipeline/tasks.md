@@ -339,9 +339,6 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   the set-aside row ("inflight_slot" and "row_version" unchanged), the PENDING case on "not due again for
   a claim period", and the slot holders' case on the sound row still PENDING (two test names were then
   shortened for PMD and folded into the same commit; no assertion changed).
-- [x] T059k Docs: 004's plan.md (Template pass row) describes the set-aside in place of "left as it was
-  (slot unchanged)" and keeps "no other row is affected" true; the row contract adds the "Template
-  set-aside" transition. spec.md is not changed.
 - [x] T059i [US3] Green: the claim (`JdbcHearingRows`) sets such a row aside: its slot locked with
   `SKIP LOCKED` (busy: the row is left as it was for a later poll), then a compare-and-set on its
   `row_version` setting `next_attempt_at` to `clock_timestamp()` + the claim (2 min), the claim columns
@@ -363,6 +360,12 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   (`./gradlew test --tests '*JdbcOutcomeTransactionsIT' -Dtest.noFailFast=true`): 61 tests, 1 failed, the
   new case on "batch=null". Unmutated (`8e124f2`; same command with `checkstyleTest pmdTest`): 61 tests, 0
   failed; Checkstyle and PMD clean.
+- [x] T059k Docs: 004's plan.md (Template pass row) describes the set-aside in place of "left as it was
+  (slot unchanged)" and keeps "no other row is affected" true; the row contract adds the "Template
+  set-aside" transition. spec.md is not changed.
+- [x] T059l Full build: `./gradlew build -Dtest.noFailFast=true` green on `ab202ba` (T059h to T059k):
+  BUILD SUCCESSFUL (suite, Checkstyle, PMD, coverage gate), 2842 tests, 0 failed, 0 skipped;
+  `./gradlew jacocoTestReport` on the same commit: line 5763/5808 (0.992), branch 2519/2630 (0.958).
 
 ## Dependencies and execution order
 
