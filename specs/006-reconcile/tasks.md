@@ -1289,6 +1289,9 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   Green for T097a to T097c (`./gradlew test --tests '*ExpiredWaitIT' --tests '*JdbcReconcileStore*' --tests
   '*ReconcileSettleIT' --tests '*ReconcileWiringIT' checkstyleMain checkstyleTest pmdMain pmdTest
   -Dtest.noFailFast=true`): 77 tests, 0 failed; Checkstyle and PMD (main and test) clean.
+- [x] T097d Full build: on `efadb1e`, `./gradlew build -Dtest.noFailFast=true` (BUILD SUCCESSFUL): 2937 tests,
+  0 failed, 0 skipped; Checkstyle, PMD (main and test) and the coverage check passed. 004 plan.md, Transaction
+  bounds, then names the move's one exception (docs only).
 
 ## Dependencies and execution order
 
