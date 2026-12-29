@@ -134,7 +134,7 @@ public class ReconcileConfiguration {
      * @param jdbcClient         the JDBC client
      * @param transactionManager the transaction manager
      * @param reconcile          006's settings
-     * @param pipeline           004's settings, for the event wait and the idle limit
+     * @param pipeline           004's settings, for the event wait, the idle limit and the write reserve
      * @param fence              the fence around each of the run's changes
      * @param pipelineObserver   004's hook, told of a batch roll-up
      * @return the store
@@ -144,7 +144,8 @@ public class ReconcileConfiguration {
                                          final ReconcileProperties reconcile, final PipelineProperties pipeline,
                                          final RunFence fence, final PipelineObserver pipelineObserver) {
         return new JdbcReconcileStore(jdbcClient, moveTransactions(transactionManager), reconcile.giveUpBudget(),
-                pipeline.eventWait(), reconcile.verificationPeriod(), pipeline.idleLimit(), fence, pipelineObserver);
+                pipeline.eventWait(), reconcile.verificationPeriod(), pipeline.idleLimit(), pipeline.writeReserve(), fence,
+                pipelineObserver);
     }
 
     /**

@@ -270,12 +270,14 @@ ATTENDANCE_SENT with a defendant, or SHARE_SENT, past its deadline with no outco
   statement sets `idle_in_transaction_session_timeout` to 004's idle limit (`pipeline.idle-limit`),
   and before each statement `lock_timeout` and `statement_timeout` are set again by the server to
   what is left of the row's `claim_deadline_at − clock_timestamp()` (at least 1 ms), so a move that
-  waited most of its allowance on the slot lock has only the rest for its later statements. One
-  difference from 004's items (2) and (4), deliberate: the allowance runs to `claim_deadline_at`
-  throughout, before and after the CAS, with none of 004's write reserve on either side (006 is not
-  given it; the CAS itself compares with `claim_deadline_at`). So a CAS won close to the deadline leaves
-  the slot release only what is left of it (at least 1 ms); a release ended there is rolled back with
-  the CAS, and the move is lost as below, its claim left to expire. A move
+  waited most of its allowance on the slot lock has only the rest for its later statements. Once the
+  CAS is won, the slot release's allowance runs to `claim_deadline_at` plus 004's write reserve
+  (`pipeline.write-reserve`), as 004's items (2) and (4) say, so a CAS won close to the deadline still
+  leaves time for the release; a release ended there is rolled back with the CAS, and the move is lost as
+  below, its claim left to expire. One difference from 004's item (2), deliberate: up to and including
+  the CAS the allowance runs to `claim_deadline_at` itself, not to the deadline less the write reserve.
+  The move need not stop early, because it makes no call to hearing and its CAS checks the deadline
+  itself. A move
   stalled between two statements has its session ended by the server (SQLSTATE `25P03`), and that,
   like a lock or statement timeout or a deadlock, is a lost move (rolled back, `false`), classified
   by the first SQLSTATE as `RunFence` classifies it (`55P03`, `57014`, `40P01`, `25P03`; any other

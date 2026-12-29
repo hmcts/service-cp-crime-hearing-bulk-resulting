@@ -89,7 +89,7 @@ class JdbcReconcileStoreIT {
         client = JdbcClient.create(dataSource);
         final DataSourceTransactionManager transactionManager = new DataSourceTransactionManager(dataSource);
         store = new JdbcReconcileStore(JdbcClient.create(dataSource), new TransactionTemplate(transactionManager), BUDGET,
-                EVENT_WAIT, PERIOD, Duration.ofSeconds(1), new RunFence(JdbcClient.create(dataSource),
+                EVENT_WAIT, PERIOD, Duration.ofSeconds(1), Duration.ofSeconds(5), new RunFence(JdbcClient.create(dataSource),
                         ReconcileConfiguration.fenceTransactions(transactionManager), System::nanoTime),
                 new NoOpPipelineObserver());
     }
@@ -420,7 +420,6 @@ class JdbcReconcileStoreIT {
 
         assertThat(store.checksNeeded(BETWEEN_RUNS)).as("all three now").isEqualTo(3);
     }
-
     // ---------------------------------------------------------------- slots
 
     @Test

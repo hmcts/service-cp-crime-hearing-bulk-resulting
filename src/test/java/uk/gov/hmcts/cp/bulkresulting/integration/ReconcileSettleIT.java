@@ -303,7 +303,7 @@ class ReconcileSettleIT {
     /** A store over the suite's schema and fence that tells the given 004 hook of each roll-up. */
     private static JdbcReconcileStore storeTelling(final PipelineObserver pipelineObserver) {
         return new JdbcReconcileStore(client, new TransactionTemplate(transactionManager), BUDGET, EVENT_WAIT,
-                SETTINGS.verificationPeriod(), Duration.ofSeconds(30), fence, pipelineObserver);
+                SETTINGS.verificationPeriod(), Duration.ofSeconds(30), Duration.ofSeconds(5), fence, pipelineObserver);
     }
 
     // ---------------------------------------------------------------- running and reading
@@ -648,14 +648,13 @@ class ReconcileSettleIT {
         client.sql("""
                         UPDATE bulk_inflight SET bulk_id = :b, hearing_id = :h, taken_at = now() - interval '10 minutes'
                         WHERE token_id = 1""").param("b", BULK).param("h", hearing).update();
-        share(hearing, resultLines(ours(BULK, hearing, O1), ours(BULK, hearing, O2)));
 
-        final RunCounts counts = run();
+        // Called directly: in a whole run, the orphaned-slot pass, which comes first, could free the slot instead.
+        assertThat(settleDirectly(store, hearing, SHARED, () -> {})).as("the settle applied").isTrue();
 
         assertSettled(hearing, "SUCCESS", null, SUBMITTER);
         assertThat(slotsTaken()).as("its slot freed").isZero();
         assertThat(batchRow(BULK)).containsEntry(STATUS, "COMPLETED").containsEntry(DONE, 1);
-        assertThat(counts.settledByStatus()).containsExactly(Map.entry("SUCCESS", 1));
     }
 
     @Test
