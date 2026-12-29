@@ -366,6 +366,48 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
 - [x] T059l Full build: `./gradlew build -Dtest.noFailFast=true` green on `ab202ba` (T059h to T059k):
   BUILD SUCCESSFUL (suite, Checkstyle, PMD, coverage gate), 2842 tests, 0 failed, 0 skipped;
   `./gradlew jacocoTestReport` on the same commit: line 5763/5808 (0.992), branch 2519/2630 (0.958).
+- [x] T059m [US3] Red: `{test}/integration/TemplatePassIT.java`'s `ChangedAfterClaim`: a set-aside row
+  keeps its slot. T059i released the slot of an IN_PROGRESS row still mid-pipeline, against FR-011 (a row
+  keeps its slot for its whole pipeline, waits and back-offs included), FR-012 (a slot is released only on a
+  final move) and User Story 4 scenario 1, so a row with a command sent held no slot and more hearings could
+  be in flight than the cap allows. The five IN_PROGRESS cases now expect the row exactly as it was but
+  `row_version` + 1, not due again for a claim period, its slot still held by it; added: rows at
+  `DRAFT_SENT`, `SHARE_SENT` and a resumed `DRAFT_SAVED` (attempt 2) under an expired claim keep their
+  step, attempt, claim columns, command correlation id and slot, and nothing is sent or re-sent; the slot
+  holders' case now expects each holder met by the first poll only (one "Row left unclaimed" line each
+  across two polls), each keeping its slot, and the sound row left PENDING because every slot is still
+  held (the cap; it replaces T059h's "sound row claimed by the next poll", which needed the slots freed).
+  Red (`6768c73`; `./gradlew test --tests '*TemplatePassIT' -Dtest.noFailFast=true`): 32 tests, 9 failed,
+  each a failing assertion: the five IN_PROGRESS cases and the three step cases on "slot kept (FR-011)"
+  (`inflight_slot` null), the slot holders' case on "set aside, its slot kept (FR-011)".
+- [x] T059n [US3] Green: `JdbcHearingRows`' set-aside is one compare-and-set on `row_version` setting
+  `next_attempt_at` to `clock_timestamp()` + the claim; the claim columns, `inflight_slot` and the slot are
+  not touched, so the slot lock and its busy branch are gone (and with them T059i's untested
+  `setAside=false` branch); a later re-claim of a row under an expired claim is still counted as an
+  expired claim retaken. plan.md's Template pass row and the row contract's "Template set-aside"
+  transition say so. Green (`e528963`; `./gradlew test --tests '*TemplatePassIT' --tests
+  '*JdbcOutcomeTransactionsIT' --tests '*Resumed*' --tests '*Ownership*' --tests '*SlotsIT' checkstyleMain
+  checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 122 tests, 0 failed; Checkstyle and PMD clean.
+- [x] T059o [US3] Red: `ChangedAfterClaim`'s IN_PROGRESS cases add an array template whose line is not an
+  object (`[7]`) and one whose `childLineIds` is a string, changed after the claim: the row is set aside as
+  for a template that is not an array, the poll does not throw and the other batch's row is still claimed.
+  Red (`db1363d`; `./gradlew test --tests '*TemplatePassIT' -Dtest.noFailFast=true`): 34 tests, 2 failed,
+  the two new cases on "set aside" (the row was claimed and read, then backed off).
+- [x] T059p [US3] Green: the claim's `template_readable` also requires every line to be an object whose
+  `childLineIds` is missing, null or an array (one `NOT EXISTS` over `jsonb_array_elements`), the shape
+  checks of the template pass and `JdbcBatches.template` that a template changed after a claim can break;
+  the ERROR line reads "the stored batch template is not a JSON array of readable lines". Green
+  (`256d0c1`; same command as T059n): 124 tests, 0 failed; Checkstyle and PMD clean.
+- [x] T059q Tests: `ChangedAfterClaim`: a set-aside row whose template is restored is claimed again once
+  due, carries on from the step and attempt it kept with its slot, and logs no ERROR line. Mutation
+  (reverted): `template_readable` also requiring `h.row_version = 0` (a set-aside row never readable again)
+  (`./gradlew test --tests '*TemplatePassIT' -Dtest.noFailFast=true`): 35 tests, 1 failed, the new case on
+  "claimed again and read, with its slot". Unmutated (`207911b`; same command with `checkstyleTest
+  pmdTest`): 35 tests, 0 failed; Checkstyle and PMD clean.
+  Still open (status question, as under T059c and T059i): whether a row whose template stops being
+  readable should move to a final status (for example TECHNICAL_FAILURE, which would release its slot under
+  FR-012) is not decided by 004's or 005's spec; until it is, the row keeps its status and slot and is met
+  again once per claim period, one ERROR line each time, until its template is restored.
 
 ## Dependencies and execution order
 
