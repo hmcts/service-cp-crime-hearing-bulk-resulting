@@ -1,7 +1,11 @@
 package uk.gov.hmcts.cp.bulkresulting.integration;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.awaitility.Awaitility.await;
@@ -9,6 +13,7 @@ import static org.awaitility.Awaitility.await;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import java.time.Duration;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -29,6 +34,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.hmcts.cp.bulkresulting.Application;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcReconcileStore;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ResultLineIds;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.UnreachableUnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.WaitAgainExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DispatchGate;
@@ -48,8 +54,8 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
  * outside it, holds exactly one {@link ExpiredWaitRule}, 006's, and one {@link UnconfirmedMove}, 006's
  * store, so neither of 004's defaults is a bean; with 005's outcome source active, dispatch {@code on}
  * starts, which 004's start-up refuses while any of its defaults is in place; and with dispatch
- * {@code off} reconcile's scheduler still takes the lease and runs, sending no command. Every fixture is
- * synthetic.
+ * {@code off} reconcile's scheduler still takes the lease and runs, sending no command, and settles an
+ * UNCONFIRMED row from hearing's record (User Story 2). Every fixture is synthetic.
  */
 @Testcontainers
 @SpringBootTest(properties = {"bulkresulting.events.enabled=true", "spring.artemis.mode=native",
@@ -58,6 +64,13 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 class ReconcileWiringIT {
 
     private static final Duration PATIENCE = Duration.ofSeconds(30);
+    private static final UUID SETTLE_BULK = UUID.fromString("b0000000-0000-4000-8000-000000000d01");
+    private static final UUID SETTLE_HEARING = UUID.fromString("a0000000-0000-4000-8000-000000000d01");
+    private static final UUID SETTLE_SUBMITTER = UUID.fromString("77777777-7777-4777-8777-777777777d01");
+    private static final UUID SETTLE_COURT = UUID.fromString("11111111-1111-4111-8111-111111111d01");
+    private static final UUID SETTLE_CASE = UUID.fromString("ca000000-0000-4000-8000-000000000d01");
+    private static final UUID SETTLE_DEFENDANT = UUID.fromString("d0000000-0000-4000-8000-000000000d01");
+    private static final UUID SETTLE_OFFENCE = UUID.fromString("f0000000-0000-4000-8000-000000000d01");
 
     @Container
     @ServiceConnection
@@ -156,6 +169,47 @@ class ReconcileWiringIT {
                         WHERE name = :name AND locked_at > clock_timestamp() - interval '1 minute'""")
                 .param("name", RunLease.NAME).query(Integer.class).single())
                 .as("the lease taken by this firing").isEqualTo(1);
+        assertThat(WIREMOCK.findAll(postRequestedFor(anyUrl()))).as("no POST to any stub").isEmpty();
+    }
+
+    @Test
+    @DisplayName("With dispatch off, a reconcile run settles an UNCONFIRMED row from hearing's record (US2)")
+    void dispatch_off_should_still_settle_an_unconfirmed_row() {
+        jdbc.sql("DELETE FROM bulk_job_lock").update();
+        jdbc.sql("DELETE FROM bulk_resulting_hearing WHERE bulk_id = :b").param("b", SETTLE_BULK).update();
+        jdbc.sql("DELETE FROM bulk_resulting WHERE bulk_id = :b").param("b", SETTLE_BULK).update();
+        jdbc.sql("""
+                        INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
+                                                    hearing_date, template, attendance_type, court_clerk, status,
+                                                    hearing_count, template_validation_mode)
+                        VALUES (:b, :u, 'hash', :c, DATE '2026-12-01', DATE '2026-12-01', CAST('[{}]' AS jsonb),
+                                'NOT_PRESENT', CAST('{"firstName": "Synthetic"}' AS jsonb), 'IN_PROGRESS', 1,
+                                'enforce')""")
+                .param("b", SETTLE_BULK).param("u", SETTLE_SUBMITTER).param("c", SETTLE_COURT).update();
+        jdbc.sql("""
+                        INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, step, attempt, version_read,
+                                                            read_targets, first_unconfirmed_at, last_unconfirmed_at,
+                                                            row_version)
+                        VALUES (:b, :h, 'UNCONFIRMED', 'SHARE_SENT', 1, 3, CAST(:t AS jsonb),
+                                now() - interval '5 minutes', now() - interval '5 minutes', 3)""")
+                .param("b", SETTLE_BULK).param("h", SETTLE_HEARING).param("t", """
+                        [{"caseId": "%s", "defendants": [{"defendantId": "%s", "offenceIds": ["%s"]}]}]"""
+                        .formatted(SETTLE_CASE, SETTLE_DEFENDANT, SETTLE_OFFENCE)).update();
+        WIREMOCK.stubFor(get(urlPathEqualTo("/hearing-query-api/query/api/rest/hearing/hearings/" + SETTLE_HEARING
+                + "/2026-12-01/share-results")).withHeader("CJSCPPUID", equalTo(SETTLE_SUBMITTER.toString()))
+                .willReturn(okJson("""
+                        {"resultLines": [{"resultLineId": "%s", "offenceId": "%s", "sharedDate": "2026-12-01"}]}"""
+                        .formatted(ResultLineIds.lineId(SETTLE_BULK, SETTLE_HEARING, SETTLE_OFFENCE, 0),
+                                SETTLE_OFFENCE))));
+        assertThat(context.getBean(DispatchGate.class).open()).as("dispatch off").isFalse();
+
+        context.getBean(ReconcileScheduler.class).fire();
+
+        assertThat(jdbc.sql("SELECT status FROM bulk_resulting_hearing WHERE hearing_id = :h")
+                .param("h", SETTLE_HEARING).query(String.class).single()).as("settled while dispatch is off")
+                .isEqualTo("SUCCESS");
+        assertThat(jdbc.sql("SELECT status FROM bulk_resulting WHERE bulk_id = :b").param("b", SETTLE_BULK)
+                .query(String.class).single()).isEqualTo("COMPLETED");
         assertThat(WIREMOCK.findAll(postRequestedFor(anyUrl()))).as("no POST to any stub").isEmpty();
     }
 }

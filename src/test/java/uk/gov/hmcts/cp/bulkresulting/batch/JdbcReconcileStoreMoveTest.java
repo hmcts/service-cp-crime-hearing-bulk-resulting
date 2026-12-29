@@ -22,6 +22,7 @@ import org.springframework.jdbc.support.SQLExceptionSubclassTranslator;
 import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRowRef;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
 
 /**
  * The move to UNCONFIRMED's answer to a database failure, classified by its first SQLSTATE as
@@ -41,7 +42,8 @@ class JdbcReconcileStoreMoveTest {
     private static JdbcReconcileStore failingWith(final RuntimeException failure) {
         final TransactionTemplate transactions = mock(TransactionTemplate.class);
         when(transactions.execute(any())).thenThrow(failure);
-        return new JdbcReconcileStore(mock(JdbcClient.class), transactions, ANY, ANY, ANY, ANY);
+        return new JdbcReconcileStore(mock(JdbcClient.class), transactions, ANY, ANY, ANY, ANY, mock(RunFence.class),
+                mock(PipelineObserver.class));
     }
 
     private static SQLException sqlState(final String state) {
