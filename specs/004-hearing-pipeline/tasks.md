@@ -252,12 +252,14 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   each "Expecting code not to raise a throwable" with PostgreSQL's "cannot get array length of a
   non-array" from the claim. Green (`4d302ac`; same command with `--tests '*TemplatePassTest' --tests
   '*TemplateChecksIT' --tests '*SlotsIT' checkstyleMain pmdMain`): 0 failed; Checkstyle and PMD clean.
-  The claim's count and 005's row read (`JdbcOutcomeTransactions`) are unchanged: neither can now meet
-  such a template, since its rows are never claimed and so never sent a command.
-- [ ] T059a [US3] Docs: T059 credits its decision by role ("dev team decision, 24 Dec 2026", as `CLAUDE.md`
+  The claim's count and 005's row read (`JdbcOutcomeTransactions`) were left unchanged here; both can
+  still meet such a template, since `due()` selects IN_PROGRESS rows whatever their admission and a
+  template changed after a claim (a data fix or a restore) reaches them: T059b and T059c guard both.
+- [x] T059a [US3] Docs: T059 credits its decision by role ("dev team decision, 24 Dec 2026", as `CLAUDE.md`
   asks) and no longer says the claim and 005's row read cannot meet such a template: `due()` selects
   IN_PROGRESS rows whatever their admission, so a template changed after a claim (a data fix or a restore)
-  reaches both.
+  reaches both. Done in this task's commit: T059's last sentence now says the claim and 005's row read
+  can still meet such a template and points to T059b and T059c.
 - [ ] T059b [US3] Red: `{test}/integration/TemplatePassIT.java`: an IN_PROGRESS row whose batch template
   is changed after its claim to an object, a string, a number, `null` and `true` fails only that row, not the
   claim: the other batch's row in the same claim is still claimed and sent its command, the poll does not
