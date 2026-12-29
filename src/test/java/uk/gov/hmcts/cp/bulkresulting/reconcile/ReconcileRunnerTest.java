@@ -1306,7 +1306,7 @@ class ReconcileRunnerTest {
     // ---------------------------------------------------------------- give-ups and their checks (FR-019, FR-021a)
 
     /**
-     * Pass 3's give-up, and passes 2 and 4: the reserved checks sized from the backlog, the expiry of the
+     * Pass 3's give-up, and passes 2 and 4: the reserved checks sized from what the queue needs, the expiry of the
      * give-ups past their verification period before any read, and the further checks with time left (FR-019,
      * FR-021a; US3 scenario 11; plan.md, One run and Reserved checks).
      */
@@ -1314,22 +1314,11 @@ class ReconcileRunnerTest {
     @DisplayName("ReservedChecks (FR-019, FR-021a)")
     class ReservedChecks {
 
-        /** R = 24 h / (5 min + 255 s) = 155 runs, as at the starting values. */
-        private ReconcileSettings defaults() {
-            return withPeriod(Duration.ofHours(24));
-        }
-
-        private ReconcileSettings withPeriod(final Duration verificationPeriod) {
-            return new ReconcileSettings(Duration.ofMinutes(5), Duration.ofMinutes(30), Duration.ofSeconds(255),
-                    Duration.ofSeconds(30), MARGIN, Duration.ofSeconds(2), Duration.ofSeconds(10), 3, PER_RUN,
-                    MAX_PER_RUN, verificationPeriod, Duration.ofSeconds(60));
-        }
-
-        /** The limit pass 2 asks the store for, with N unverified give-ups counted at the run's start. */
-        private int reservedFor(final ReconcileSettings settings, final int unverified) {
+        /** The limit pass 2 asks the store for, when the queue needs the given number of checks. */
+        private int reservedFor(final int needed) {
             clearInvocations(store);
-            when(store.unverifiedCount()).thenReturn(unverified);
-            new ReconcileRunner(store, reader, decider, observer, settings, clock::get).run(lease);
+            when(store.checksNeeded(any())).thenReturn(needed);
+            runner(reader, 3).run(lease);
             final ArgumentCaptor<Integer> limit = ArgumentCaptor.forClass(Integer.class);
             verify(store, times(2)).giveUpChecks(eq(LOCKED_AT), limit.capture());
             return limit.getAllValues().getFirst();
@@ -1342,24 +1331,43 @@ class ReconcileRunnerTest {
         }
 
         @Test
-        @DisplayName("Reserved = min(max, max(perRun, ceil(N / R))), R = 155 at the starting values")
-        void reserved_checks_should_be_sized_from_the_backlog() {
-            assertThat(reservedFor(defaults(), 0)).as("N = 0").isEqualTo(PER_RUN);
-            assertThat(reservedFor(defaults(), 1_550)).as("N = 1,550: 10 a run").isEqualTo(PER_RUN);
-            assertThat(reservedFor(defaults(), 1_551)).as("N = 1,551: 11 a run").isEqualTo(11);
-            assertThat(reservedFor(defaults(), 7_750)).as("N = 7,750, the supported backlog: 50 a run").isEqualTo(50);
-            assertThat(reservedFor(defaults(), 7_751)).as("N = 7,751: the maximum").isEqualTo(MAX_PER_RUN);
-            assertThat(reservedFor(defaults(), 100_000)).as("N = 100,000: the maximum").isEqualTo(MAX_PER_RUN);
+        @DisplayName("Reserved = min(max, max(perRun, needed)), needed as the store works it out")
+        void reserved_checks_should_be_what_the_queue_needs_between_the_least_and_the_most() {
+            assertThat(reservedFor(0)).as("none needed: the least").isEqualTo(PER_RUN);
+            assertThat(reservedFor(PER_RUN)).as("the least needed").isEqualTo(PER_RUN);
+            assertThat(reservedFor(PER_RUN + 1)).as("one more than the least").isEqualTo(PER_RUN + 1);
+            assertThat(reservedFor(MAX_PER_RUN)).as("the most needed").isEqualTo(MAX_PER_RUN);
+            assertThat(reservedFor(MAX_PER_RUN + 1)).as("one more than the most").isEqualTo(MAX_PER_RUN);
+            assertThat(reservedFor(Integer.MAX_VALUE)).as("the largest count").isEqualTo(MAX_PER_RUN);
         }
 
         @Test
-        @DisplayName("R is at least 1: a period of one interval and lease gives R = 1, a shorter one too")
-        void r_should_be_at_least_one() {
-            final Duration oneRun = Duration.ofMinutes(5).plusSeconds(255);
+        @DisplayName("What the queue needs is worked out after the run's expiries, for runs an interval and a lease apart")
+        void checks_needed_should_be_worked_out_after_the_expiries() {
+            when(store.expiredGiveUps()).thenReturn(List.of(expiredCheck(1)));
+            when(store.expire(lease, expiredCheck(1), observer)).thenReturn(true);
 
-            assertThat(reservedFor(withPeriod(oneRun), 37)).as("R = 1").isEqualTo(37);
-            assertThat(reservedFor(withPeriod(oneRun.minusSeconds(1)), 23)).as("R = 0 read as 1").isEqualTo(23);
-            assertThat(reservedFor(withPeriod(oneRun.multipliedBy(2)), 37)).as("R = 2").isEqualTo(19);
+            assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+            final InOrder order = inOrder(store);
+            order.verify(store).expire(lease, expiredCheck(1), observer);
+            order.verify(store).checksNeeded(Duration.ofMinutes(5).plus(MOST));
+            order.verify(store).giveUpChecks(LOCKED_AT, PER_RUN);
+        }
+
+        @Test
+        @DisplayName("An expiry that ends pass 2 leaves the live checks loaded with it carried forward, each once")
+        void live_checks_should_be_carried_forward_when_an_expiry_among_them_stops_the_run() {
+            when(store.giveUpChecks(LOCKED_AT, PER_RUN)).thenReturn(List.of(check(1), expiredCheck(1), check(2),
+                    expiredCheck(2), check(3)));
+            when(store.expire(lease, expiredCheck(1), observer)).thenReturn(true);
+            when(store.expire(lease, expiredCheck(2), observer)).thenThrow(new RunFailedException("23514"));
+
+            assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.FAILED);
+
+            verify(reader, never()).readShare(any());
+            assertThat(finished(RunOutcome.FAILED)).as("one expired; the failed expiry and three live checks carried")
+                    .isEqualTo(new RunCounts(Map.of(), 0, 0, 0, 0, 0, 0, 0, 1, 4, 0, 0, 0));
         }
 
         @Test

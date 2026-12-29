@@ -3,14 +3,13 @@ package uk.gov.hmcts.cp.bulkresulting.events.persistence;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.MDC;
 import uk.gov.hmcts.cp.bulkresulting.events.OutcomeEventName;
 import uk.gov.hmcts.cp.bulkresulting.events.RejectionMapping;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.CommandRef;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
-import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId.CommandStep;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
 
 /**
@@ -24,7 +23,6 @@ final class OutcomeLogLine {
 
     /** The WARN message of an event left in ERROR, one text for every store that writes it (FR-010). */
     /* default */ static final String IN_ERROR = "Kept event in ERROR: event={}, reason={}";
-    private static final String SEPARATOR = ":";
 
     private final Map<String, String> fields = new LinkedHashMap<>();
     private boolean atWarn;
@@ -48,7 +46,7 @@ final class OutcomeLogLine {
     }
 
     /**
-     * The batch, hearing, step, attempt and command reference the correlation id names.
+     * The batch, hearing, step, attempt and command reference ({@link CommandRef}) the correlation id names.
      *
      * @param id   the correlation id
      * @param row  the facts read with the row
@@ -63,31 +61,8 @@ final class OutcomeLogLine {
         put("hearingId", id.hearingId());
         put("step", id.step().token());
         put("attempt", id.attempt());
-        commandRef(id, row).ifPresent(ref -> put("commandRef", ref));
+        CommandRef.from(id, row.batchRef(), row.targets()).ifPresent(ref -> put("commandRef", ref));
         return this;
-    }
-
-    /**
-     * 004's command reference (004 FR-043): the correlation id with the bulkId replaced by the
-     * {@code batchRef} where it is withheld and an attendance's defendant by its position, from 1, among
-     * the defendants the row read. Null where it would be the correlation id as received (a save or a
-     * share of a batch whose bulkId is shown), which FR-025 forbids, or where the position is unknown.
-     */
-    private static Optional<String> commandRef(final CorrelationId id, final RowFacts row) {
-        final String base = String.join(SEPARATOR, (row.batchRef() == null ? id.bulkId() : row.batchRef()).toString(),
-                id.hearingId().toString(), id.hearingDay().toString(), Integer.toString(id.attempt()),
-                id.step().token());
-        Optional<String> ref = Optional.empty();
-        if (id.step() == CommandStep.ATTENDANCE) {
-            final int position = row.targets() == null ? 0
-                    : row.targets().distinctDefendantIds().indexOf(id.defendantId()) + 1;
-            if (position > 0) {
-                ref = Optional.of(base + SEPARATOR + position);
-            }
-        } else if (row.batchRef() != null) {
-            ref = Optional.of(base);
-        }
-        return ref;
     }
 
     /**

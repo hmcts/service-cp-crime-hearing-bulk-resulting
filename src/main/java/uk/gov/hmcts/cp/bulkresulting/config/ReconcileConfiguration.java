@@ -134,7 +134,7 @@ public class ReconcileConfiguration {
      * @param jdbcClient         the JDBC client
      * @param transactionManager the transaction manager
      * @param reconcile          006's settings
-     * @param pipeline           004's settings, for the event wait and the idle limit
+     * @param pipeline           004's settings, for the event wait, the idle limit and the write reserve
      * @param fence              the fence around each of the run's changes
      * @param pipelineObserver   004's hook, told of a batch roll-up
      * @param inflight           004's cap: a resume or save resend takes no slot numbered above it
@@ -146,8 +146,8 @@ public class ReconcileConfiguration {
                                          final RunFence fence, final PipelineObserver pipelineObserver,
                                          final InflightProperties inflight) {
         return new JdbcReconcileStore(jdbcClient, moveTransactions(transactionManager), reconcile.giveUpBudget(),
-                pipeline.eventWait(), reconcile.verificationPeriod(), pipeline.idleLimit(), fence, pipelineObserver,
-                inflight.maxHearings());
+                pipeline.eventWait(), reconcile.verificationPeriod(), pipeline.idleLimit(), pipeline.writeReserve(), fence,
+                pipelineObserver, inflight.maxHearings());
     }
 
     /**

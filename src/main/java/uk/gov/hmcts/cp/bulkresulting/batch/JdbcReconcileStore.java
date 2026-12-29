@@ -22,7 +22,10 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.CommandRef;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRowRef;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
@@ -32,6 +35,7 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.ExpiryEvent;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpCheck;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpCheckRow;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpEvent;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.HearingReadKey;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.Park;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileFailureCode;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileObserver;
@@ -130,6 +134,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     private final Duration eventWait;
     private final Duration verificationPeriod;
     private final Duration idleLimit;
+    private final Duration writeReserve;
     private final RunFence fence;
     private final PipelineObserver pipelineObserver;
     private final int maxHearings;
@@ -143,20 +148,23 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
      * @param eventWait          004's event wait: the settle delay
      * @param verificationPeriod how long an unverified give-up is checked
      * @param idleLimit          004's idle limit: the move's {@code idle_in_transaction_session_timeout}
+     * @param writeReserve       004's write reserve: the time past the processing deadline that the move's slot
+     *                           release may run to, once its compare-and-set is won
      * @param fence              the fence around each change of a run
      * @param pipelineObserver   004's hook, told of a batch roll-up that changed the batch
      * @param maxHearings        this instance's cap: a resume or save resend takes no slot numbered above it
      */
     public JdbcReconcileStore(final JdbcClient jdbcClient, final TransactionTemplate transactions,
                               final Duration giveUpBudget, final Duration eventWait, final Duration verificationPeriod,
-                              final Duration idleLimit, final RunFence fence, final PipelineObserver pipelineObserver,
-                              final int maxHearings) {
+                              final Duration idleLimit, final Duration writeReserve, final RunFence fence,
+                              final PipelineObserver pipelineObserver, final int maxHearings) {
         this.jdbcClient = jdbcClient;
         this.transactions = transactions;
         this.giveUpBudget = giveUpBudget;
         this.eventWait = eventWait;
         this.verificationPeriod = verificationPeriod;
         this.idleLimit = idleLimit;
+        this.writeReserve = writeReserve;
         this.fence = fence;
         this.pipelineObserver = pipelineObserver;
         this.maxHearings = maxHearings;
@@ -236,10 +244,11 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
      * {@inheritDoc}
      *
      * <p>One fenced change, in 004's lock order after the fence's lease row: the batch {@code FOR UPDATE}, then
-     * any slot held for the row (an UNCONFIRMED row records none), then the row's compare-and-set on
-     * {@code row_version} and {@code status = 'UNCONFIRMED'}, with {@code t = clock_timestamp()} read once,
-     * re-checking that {@code D} has passed at {@code t} and the park the decision was made for (SHARED_ELSEWHERE
-     * only from ALL_TARGETS_SHARED_PENDING, NOT_SHARED never from it). It writes the status and code, keeps a park
+     * any slot held for the row (an UNCONFIRMED row records none), then the row {@code FOR UPDATE}, then its
+     * compare-and-set on {@code row_version} and {@code status = 'UNCONFIRMED'}, with
+     * {@code t = clock_timestamp()} read once, after the row lock (data-model.md, Timing), re-checking that
+     * {@code D} has passed at {@code t} and the park the decision was made for (SHARED_ELSEWHERE only from
+     * ALL_TARGETS_SHARED_PENDING, NOT_SHARED never from it). It writes the status and code, keeps a park
      * in {@code failure_detail}, clears the sharer, sets {@code given_up_at = t}, and, for NOT_SHARED, the check
      * state and {@code give_up_checked_at = t} (an UNATTRIBUTED give-up has neither); then the slot is freed, the
      * batch rolled up and the hook told, in the same transaction. No draft-ownership record is written. The WARN
@@ -251,12 +260,12 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
         final boolean given = done(fence.run(lease, client -> givenUp(client, row, decision, observer)));
         if (given) {
             final Map<String, Object> fields = batchFields(row.bulkRef(), row.hearingId());
-            fields.put(STEP_FIELD, row.step());
+            fields.put(STEP_FIELD, stepToken(row.step()));
             fields.put("attempt", row.attempt());
             fields.put("toStatus", decision.status());
             fields.put("failureCode", decision.failureCode());
-            fields.put("park", parkName(row.park()));
-            fields.put("verified", decision.check() == null ? null : decision.check() == GiveUpCheck.VERIFIED);
+            fields.put("parkingReason", parkName(row.park()));
+            fields.put("giveUpVerified", decision.check() == null ? null : decision.check() == GiveUpCheck.VERIFIED);
             log(true, "hearing given up", fields);
         }
         return given;
@@ -267,6 +276,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                             final ReconcileObserver observer) {
         BatchLocks.lockBatch(client, row.bulkId());
         final boolean heldSlot = BatchLocks.lockSlot(client, row.bulkId(), row.hearingId());
+        BatchLocks.lockRow(client, row.bulkId(), row.hearingId());
         final String parkGuard = decision.status() == ReconcileStatus.SHARED_ELSEWHERE
                 ? "h.failure_code = 'ALL_TARGETS_SHARED_PENDING'"
                 : "h.failure_code IS DISTINCT FROM 'ALL_TARGETS_SHARED_PENDING'";
@@ -296,7 +306,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
             observer.hearingGivenUp(new GiveUpEvent(row.bulkRef(), row.hearingId(), row.step(), row.attempt(),
                     decision.status().name(), decision.failureCode().name(), parkName(row.park()),
                     decision.check() == null ? null : decision.check() == GiveUpCheck.VERIFIED,
-                    sentCommand(row.step(), row.commandCorrelationId()), false));
+                    sentCommand(client, row, row.step(), row.commandCorrelationId()), false));
         }
         return applied;
     }
@@ -304,28 +314,34 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     /**
      * {@inheritDoc}
      *
-     * <p>One fenced change: the compare-and-set on {@code row_version}, {@code status = 'NOT_SHARED'} and
-     * {@code give_up_check = 'UNVERIFIED'}, writing {@code give_up_checked_at = t} and VERIFIED when the check
-     * verified the give-up; the status, and so {@code updated_at}, is unchanged. No hook call and no line.</p>
+     * <p>One fenced change: the row {@code FOR UPDATE}, then the compare-and-set on {@code row_version},
+     * {@code status = 'NOT_SHARED'} and {@code give_up_check = 'UNVERIFIED'}, writing
+     * {@code give_up_checked_at = t}, read after the row lock, and VERIFIED when the check verified the
+     * give-up; the status, and so {@code updated_at}, is unchanged. No hook call and no line.</p>
      */
     @Override
     public boolean recordCheck(final RunLease lease, final GiveUpCheckRow row, final RowDecision.CheckOutcome decision,
                                final ReconcileObserver observer) {
-        return done(fence.run(lease, client -> client.sql(WITH_T + """
-                        UPDATE bulk_resulting_hearing h
-                           SET give_up_check = COALESCE(CAST(:check AS text), h.give_up_check), give_up_checked_at = t.t,
-                               row_version = h.row_version + 1""" + CHECK_WHERE)
-                .param(BULK_ID_PARAM, row.bulkId()).param(HEARING_ID_PARAM, row.hearingId()).param(VERSION, row.rowVersion())
-                .param("check", decision.check() == null ? null : decision.check().name())
-                .update() == 1));
+        return done(fence.run(lease, client -> {
+            BatchLocks.lockRow(client, row.bulkId(), row.hearingId());
+            return client.sql(WITH_T + """
+                            UPDATE bulk_resulting_hearing h
+                               SET give_up_check = COALESCE(CAST(:check AS text), h.give_up_check), give_up_checked_at = t.t,
+                                   row_version = h.row_version + 1""" + CHECK_WHERE)
+                    .param(BULK_ID_PARAM, row.bulkId()).param(HEARING_ID_PARAM, row.hearingId())
+                    .param(VERSION, row.rowVersion())
+                    .param("check", decision.check() == null ? null : decision.check().name())
+                    .update() == 1;
+        }));
     }
 
     /**
      * {@inheritDoc}
      *
      * <p>One fenced change: the batch {@code FOR UPDATE}, then any slot held for the row (a NOT_SHARED row records
-     * none), then the compare-and-set on {@code row_version}, {@code status = 'NOT_SHARED'} and
-     * {@code give_up_check = 'UNVERIFIED'}: SUCCESS, the failure cleared, the sharer and shared time given,
+     * none), then the row {@code FOR UPDATE}, then the compare-and-set on {@code row_version},
+     * {@code status = 'NOT_SHARED'} and {@code give_up_check = 'UNVERIFIED'}, {@code t} read after the row
+     * lock: SUCCESS, the failure cleared, the sharer and shared time given,
      * CORRECTED, {@code give_up_checked_at = t}, {@code updated_at = now()}; then the batch rolled up again and the
      * hook told, in the same transaction. The INFO line {@code give-up corrected} is written once it has
      * committed.</p>
@@ -348,6 +364,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                               final RowDecision.CheckOutcome decision, final ReconcileObserver observer) {
         BatchLocks.lockBatch(client, row.bulkId());
         final boolean heldSlot = BatchLocks.lockSlot(client, row.bulkId(), row.hearingId());
+        BatchLocks.lockRow(client, row.bulkId(), row.hearingId());
         final boolean applied = client.sql(WITH_T + """
                         UPDATE bulk_resulting_hearing h
                            SET status = 'SUCCESS', failure_code = NULL, failure_detail = NULL,
@@ -363,7 +380,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
             BatchRollup.freeSlotAndRollUp(client, row.bulkId(), row.hearingId(), heldSlot, BatchRollup.UNBOUNDED,
                     pipelineObserver);
             observer.giveUpCorrected(new CorrectionEvent(row.bulkRef(), row.hearingId(), NOT_SHARED, SUCCESS, row.step(),
-                    row.attempt(), sentCommand(row.step(), row.commandCorrelationId())));
+                    row.attempt(), sentCommand(client, row, row.step(), row.commandCorrelationId())));
         }
         return applied;
     }
@@ -371,15 +388,16 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     /**
      * {@inheritDoc}
      *
-     * <p>One fenced change: the compare-and-set on {@code row_version}, {@code status = 'NOT_SHARED'},
-     * {@code give_up_check = 'UNVERIFIED'} and the verification period ended at {@code t}, writing EXPIRED; the
-     * hook told in the same transaction. The WARN line {@code give-up unverified at period end} is written once
-     * it has committed.</p>
+     * <p>One fenced change: the row {@code FOR UPDATE}, then the compare-and-set on {@code row_version},
+     * {@code status = 'NOT_SHARED'}, {@code give_up_check = 'UNVERIFIED'} and the verification period ended at
+     * {@code t}, read after the row lock, writing EXPIRED; the hook told in the same transaction. The WARN line
+     * {@code give-up unverified at period end} is written once it has committed.</p>
      */
     @Override
     public boolean expire(final RunLease lease, final GiveUpCheckRow row, final ReconcileObserver observer) {
         final String park = parkName(park(row.failureDetail()));
         final boolean expired = done(fence.run(lease, client -> {
+            BatchLocks.lockRow(client, row.bulkId(), row.hearingId());
             final boolean applied = client.sql(WITH_T + """
                             UPDATE bulk_resulting_hearing h
                                SET give_up_check = 'EXPIRED', row_version = h.row_version + 1""" + CHECK_WHERE + """
@@ -392,15 +410,15 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                 // The check state is written by a NOT_SHARED give-up only, and that give-up's one code is
                 // OUTCOME_NOT_CONFIRMED (the compare-and-set holds the row NOT_SHARED and unverified).
                 observer.giveUpExpired(new ExpiryEvent(row.bulkRef(), row.hearingId(), row.step(), row.attempt(),
-                        sentCommand(row.step(), row.commandCorrelationId()),
+                        sentCommand(client, row, row.step(), row.commandCorrelationId()),
                         ReconcileFailureCode.OUTCOME_NOT_CONFIRMED.name(), park));
             }
             return applied;
         }));
         if (expired) {
             final Map<String, Object> fields = batchFields(row.bulkRef(), row.hearingId());
-            fields.put(STEP_FIELD, row.step());
-            fields.put("park", park);
+            fields.put(STEP_FIELD, stepToken(row.step()));
+            fields.put("parkingReason", park);
             log(true, "give-up unverified at period end", fields);
         }
         return expired;
@@ -415,9 +433,36 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
         };
     }
 
-    /** The last command's reference, only while the step shows it sent. */
-    private static String sentCommand(final Step step, final String commandCorrelationId) {
-        return SENT_STEPS.contains(step) ? commandCorrelationId : null;
+    /**
+     * The last command's reference ({@link CommandRef}, 004 FR-043), only while the step shows it sent; null
+     * when it is not, when the id kept is not one of the service's, or when there is no reference that may be
+     * written. Never the correlation id itself. The change holds the row's lock, so the ids read are the row's.
+     */
+    private static String sentCommand(final JdbcClient client, final HearingReadKey row, final Step step,
+                                      final String commandCorrelationId) {
+        return SENT_STEPS.contains(step)
+                ? CorrelationId.parse(commandCorrelationId).flatMap(id -> CommandRef.from(id, row.batchRef(),
+                        id.defendantId() == null ? null : targetsRead(client, row))).orElse(null)
+                : null;
+    }
+
+    /** The ids the row read, in hearing's order, for an attendance's defendant's position; null before the read. */
+    private static ReadTargets targetsRead(final JdbcClient client, final HearingReadKey row) {
+        return client.sql("SELECT read_targets::text FROM bulk_resulting_hearing"
+                        + " WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND read_targets IS NOT NULL")
+                .param(BULK_ID_PARAM, row.bulkId()).param(HEARING_ID_PARAM, row.hearingId())
+                .query(String.class).optional().map(ReadTargetsJson::parse).orElse(null);
+    }
+
+    /** The step as 007's telemetry contract names it, a command's as its correlation id does; null for none. */
+    private static String stepToken(final Step step) {
+        return switch (step) {
+            case null -> null;
+            case READ -> "read";
+            case DRAFT_SENT, DRAFT_SAVED -> CorrelationId.CommandStep.SAVE.token();
+            case ATTENDANCE_SENT -> CorrelationId.CommandStep.ATTENDANCE.token();
+            case SHARE_SENT -> CorrelationId.CommandStep.SHARE.token();
+        };
     }
 
     private static String parkName(final Park park) {
@@ -462,8 +507,22 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     }
 
     @Override
-    public int unverifiedCount() {
-        return jdbcClient.sql("SELECT count(*) FROM bulk_resulting_hearing h WHERE " + NOT_SHARED_UNVERIFIED)
+    public int checksNeeded(final Duration longestBetweenRuns) {
+        // One clock reading for every row; each division is numeric, so exact, and the answer fits an int.
+        return jdbcClient.sql(WITH_T + """
+                        , queue AS (
+                            SELECT h.give_up_checked_at = h.given_up_at AS unread,
+                                   row_number() OVER (ORDER BY h.give_up_checked_at, h.bulk_id, h.hearing_id) AS place,
+                                   GREATEST(1, floor((EXTRACT(EPOCH FROM h.given_up_at - t.t) * 1000 + :periodMillis)
+                                                     / :betweenMillis)) AS runs_left
+                            FROM bulk_resulting_hearing h CROSS JOIN t
+                            WHERE\s""" + NOT_SHARED_UNVERIFIED + """
+
+                              AND t.t < h.given_up_at + :periodMillis * interval '1 millisecond')
+                        SELECT LEAST(COALESCE(max(ceil(place / runs_left)) FILTER (WHERE unread), 0), 2147483647)::int
+                        FROM queue""")
+                .param(PERIOD, verificationPeriod.toMillis())
+                .param("betweenMillis", longestBetweenRuns.toMillis())
                 .query(Integer.class).single();
     }
 
@@ -536,9 +595,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                         FOR UPDATE SKIP LOCKED""")
                 .param("max", maxHearings).query(Integer.class).optional().orElse(null);
         allowUntilCutoff(client, lease);
-        client.sql("SELECT 1 FROM bulk_resulting_hearing WHERE bulk_id = :bulkId AND hearing_id = :hearingId"
-                        + " FOR UPDATE")
-                .param(BULK_ID_PARAM, bulkId).param(HEARING_ID_PARAM, hearingId).query(Integer.class).optional();
+        BatchLocks.lockRow(client, bulkId, hearingId);
         // Both send or rely on a save at the version read plus one, so a row read with none is lost.
         boolean owned = row.versionRead() != null;
         if (resume) {
@@ -668,12 +725,8 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
         final UUID hearingId = row.hearingId();
         BatchLocks.lockBatch(client, bulkId);
         final boolean heldSlot = BatchLocks.lockSlot(client, bulkId, hearingId);
-        // The row lock first, so t, read by the UPDATE below, is read after any wait on it (data-model.md, Timing).
-        client.sql("SELECT 1 FROM bulk_resulting_hearing WHERE bulk_id = :bulkId AND hearing_id = :hearingId"
-                        + " FOR UPDATE")
-                .param(BULK_ID_PARAM, bulkId).param(HEARING_ID_PARAM, hearingId).query(Integer.class).optional();
-        JdbcClient.StatementSpec update = client.sql("WITH t AS MATERIALIZED (SELECT clock_timestamp() AS t)"
-                        + " UPDATE bulk_resulting_hearing h SET " + write.set()
+        BatchLocks.lockRow(client, bulkId, hearingId);
+        JdbcClient.StatementSpec update = client.sql(WITH_T + "UPDATE bulk_resulting_hearing h SET " + write.set()
                         + ", updated_at = now(), row_version = h.row_version + 1" + SETTLE_WHERE + write.guard())
                 .param(BULK_ID_PARAM, bulkId).param(HEARING_ID_PARAM, hearingId).param("version", row.rowVersion());
         for (final Map.Entry<String, Object> value : write.values().entrySet()) {
@@ -698,11 +751,13 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
      * each statement {@code lock_timeout} and {@code statement_timeout} are set by the server to what is
      * left of the row's processing deadline, {@code claim_deadline_at - clock_timestamp()} (at least 1 ms),
      * so a wait on one statement is never given again to the next, and a move stalled between two
-     * statements has its session ended by the server. One difference from 004, deliberate: the allowance
-     * runs to the processing deadline throughout, before and after the compare-and-set, with none of 004's
-     * write reserve on either side (006 is not given it). So a compare-and-set won close to the deadline
-     * leaves the slot release only what is left of it (at least 1 ms); a release ended there is rolled back
-     * with the compare-and-set and the move is lost, as below. Its safety does not rest on those bounds but on the
+     * statements has its session ended by the server. Once the compare-and-set is won, the slot release may
+     * run to the processing deadline plus 004's write reserve, as 004's writes after theirs may, so a
+     * compare-and-set won close to the deadline still leaves time for it; a release ended there is rolled
+     * back with the compare-and-set and the move is lost, as below. One difference from 004, deliberate: up
+     * to and including the compare-and-set the allowance runs to the processing deadline itself, not to the
+     * deadline less the write reserve. The move need not stop early, because it makes no call to hearing and
+     * its compare-and-set checks the deadline itself. Its safety does not rest on those bounds but on the
      * compare-and-set, which loses once the processing deadline has passed. It locks the row's slot,
      * then the row, and only then reads {@code t = clock_timestamp()}, so a wait on either lock is never
      * counted as claim time. It never runs under a reconcile run's lease or cutoff: it sets no
@@ -787,7 +842,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                         .update() == 1;
             }
             if (applied && slot != null) {
-                allow(deadline);
+                allow(deadline.plus(writeReserve));
                 freeSlot(keys, slot);
             }
         }
@@ -795,17 +850,20 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     }
 
     /**
-     * Sets {@code lock_timeout} and {@code statement_timeout} for the next statement to what is left of
-     * the processing deadline, computed by the server from {@code clock_timestamp()} (at least 1 ms), so
-     * time spent waiting on an earlier statement is never given again (004 plan, Transaction bounds, item
-     * 2), with no write reserve before or after the compare-and-set (see {@link #moveToUnconfirmed}).
+     * Sets {@code lock_timeout} and {@code statement_timeout} for the next statement to what is left until
+     * the given time, computed by the server from {@code clock_timestamp()} (at least 1 ms), so time spent
+     * waiting on an earlier statement is never given again (004 plan, Transaction bounds, item 2).
+     *
+     * @param until when the next statement must have ended: the processing deadline up to and including the
+     *              compare-and-set, and the deadline plus the write reserve for the slot release after it (see
+     *              {@link #moveToUnconfirmed})
      */
-    private void allow(final OffsetDateTime deadline) {
+    private void allow(final OffsetDateTime until) {
         jdbcClient.sql("""
                         SELECT set_config('lock_timeout', a.allowed, true), set_config('statement_timeout', a.allowed, true)
-                        FROM (SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM (CAST(:deadline AS timestamptz) - clock_timestamp()))
+                        FROM (SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM (CAST(:until AS timestamptz) - clock_timestamp()))
                                                       * 1000))::bigint || 'ms' AS allowed) a""")
-                .param("deadline", deadline)
+                .param("until", until)
                 .query((rs, rowNum) -> rowNum)
                 .list();
     }

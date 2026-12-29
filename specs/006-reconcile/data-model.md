@@ -175,7 +175,8 @@ lock and fence).
   It governs the scheduled job's changes only. `UnconfirmedMove` is called by 004's worker outside
   `JdbcHearingRows.underClaim` (`PipelineWorker.expiredWait`), so 006's adapter opens and bounds its
   own transaction: `lock_timeout` and `statement_timeout` computed by the server from the row's
-  `claim_deadline_at − clock_timestamp()`; the CAS on `claim_token` and `claim_deadline_at > t`
+  `claim_deadline_at − clock_timestamp()`, plus 004's write reserve for the slot release once the CAS is
+  won; the CAS on `claim_token` and `claim_deadline_at > t`
   keeps it safe whatever the bounds. It never sets `bulkresulting.run_cutoff` and never touches the
   lease row.
 
@@ -333,8 +334,8 @@ compare-and-set → batch roll-up:
 | `UNVERIFIED` | at most once per run, least recently checked first | `VERIFIED` (NOT_SHARED), `VERIFIED` (SHARED, none of this batch's lines: stays NOT_SHARED), `CORRECTED` (SHARED with this batch's lines: row SUCCESS, `shared_by` the batch's `created_by`, `shared_at` the start of the latest shared date of this batch's lines, Europe/London), unchanged (PARTLY_SHARED, or a failed or refused read), `EXPIRED` (period ended) |
 | `VERIFIED`, `CORRECTED`, `EXPIRED` | never | – |
 
-A run reserves checks before the UNCONFIRMED pass (sized from the backlog, between
-`give-up-checks-per-run` and `give-up-checks-max-per-run`: plan.md, One run) and uses any time left
+A run reserves checks before the UNCONFIRMED pass (sized from the give-ups not read yet and the
+runs left to them, between `give-up-checks-per-run` and `give-up-checks-max-per-run`: plan.md, One run) and uses any time left
 after it; both passes take only rows with `give_up_checked_at` before the run's start (the lease's
 `locked_at`), so a row checked or given up in this run is not read again in it. Every check records
 `give_up_checked_at = t`, whatever the outcome; a failed or refused read records only that. A

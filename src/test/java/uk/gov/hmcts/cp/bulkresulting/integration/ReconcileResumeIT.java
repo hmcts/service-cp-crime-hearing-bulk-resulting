@@ -811,8 +811,8 @@ class ReconcileResumeIT {
             final UUID hearing = stoppedAtSecondAttendance();
             final JdbcReconcileStore capFive = new JdbcReconcileStore(jdbc,
                     ReconcileConfiguration.moveTransactions(transactionManager), reconcile.giveUpBudget(),
-                    pipeline.eventWait(), reconcile.verificationPeriod(), pipeline.idleLimit(), fence, pipelineObserver,
-                    5);
+                    pipeline.eventWait(), reconcile.verificationPeriod(), pipeline.idleLimit(),
+                    pipeline.writeReserve(), fence, pipelineObserver, 5);
             final UnconfirmedRow read = candidate(hearing);
 
             final boolean resumed = underLease(lease -> capFive.resume(lease, read,

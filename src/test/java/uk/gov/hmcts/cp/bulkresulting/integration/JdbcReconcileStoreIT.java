@@ -51,6 +51,8 @@ class JdbcReconcileStoreIT {
     private static final Duration BUDGET = Duration.ofMinutes(30);
     private static final Duration EVENT_WAIT = Duration.ofSeconds(60);
     private static final Duration PERIOD = Duration.ofHours(24);
+    /** The starting values' longest time between runs: interval 5 min and lease 255 s, so 155 runs in the period. */
+    private static final Duration BETWEEN_RUNS = Duration.ofSeconds(555);
     private static final UUID SUBMITTER = UUID.fromString("77777777-7777-4777-8777-777777777801");
     private static final UUID COURT = UUID.fromString("11111111-1111-4111-8111-111111111801");
     private static final UUID BULK_1 = UUID.fromString("b0000000-0000-4000-8000-000000000801");
@@ -87,7 +89,7 @@ class JdbcReconcileStoreIT {
         client = JdbcClient.create(dataSource);
         final DataSourceTransactionManager transactionManager = new DataSourceTransactionManager(dataSource);
         store = new JdbcReconcileStore(JdbcClient.create(dataSource), new TransactionTemplate(transactionManager), BUDGET,
-                EVENT_WAIT, PERIOD, Duration.ofSeconds(1), new RunFence(JdbcClient.create(dataSource),
+                EVENT_WAIT, PERIOD, Duration.ofSeconds(1), Duration.ofSeconds(5), new RunFence(JdbcClient.create(dataSource),
                         ReconcileConfiguration.fenceTransactions(transactionManager), System::nanoTime),
                 new NoOpPipelineObserver(), 10);
     }
@@ -356,18 +358,68 @@ class JdbcReconcileStoreIT {
                 column(first, "give_up_checked_at"), SUBMITTER, DAY, 2, true));
     }
 
-    @Test
-    @DisplayName("unverifiedCount: the NOT_SHARED give-ups still UNVERIFIED")
-    void unverified_count_should_count_the_unverified_not_shared_give_ups() {
-        givenUp(UNVERIFIED, NOT_SHARED, "now()", "now()");
-        givenUp(UNVERIFIED, NOT_SHARED, "now()", "now() + interval '1 hour'");
-        givenUp("VERIFIED", NOT_SHARED, "now()", "now()");
-        givenUp("EXPIRED", NOT_SHARED, "now()", "now()");
-        givenUp(UNVERIFIED, "SUCCESS", "now()", "now()");
-
-        assertThat(store.unverifiedCount()).as("unverified give-ups").isEqualTo(2);
+    /** A give-up not read since it was given up the given interval ago. */
+    private static void unread(final String ago) {
+        final String givenUpAt = "now() - interval '%s'".formatted(ago);
+        givenUp(UNVERIFIED, NOT_SHARED, givenUpAt, givenUpAt);
     }
 
+    @Test
+    @DisplayName("checksNeeded: an unread give-up's place counts every live one ahead of it, over the whole runs left "
+            + "to it; ended periods and other states are left out, and one already read asks for nothing itself")
+    void checks_needed_should_be_sized_from_the_unread_give_ups_and_their_runs_left() {
+        unread("25 hours");
+        unread("24 hours 1 minute");
+        for (int number = 0; number < 4; number++) {
+            givenUp(UNVERIFIED, NOT_SHARED, "now() - interval '23 hours 50 minutes'",
+                    "now() - interval '23 hours 45 minutes'");
+        }
+        givenUp("VERIFIED", NOT_SHARED, "now() - interval '23 hours 50 minutes'", "now() - interval '23 hours 50 minutes'");
+        givenUp("EXPIRED", NOT_SHARED, "now() - interval '23 hours 50 minutes'", "now() - interval '23 hours 50 minutes'");
+        givenUp(UNVERIFIED, "SUCCESS", "now() - interval '23 hours 50 minutes'", "now() - interval '23 hours 50 minutes'");
+        // 1,600 s left: 2 whole runs, behind the four read ones, so 5 / 2, rounded up.
+        unread("23 hours 33 minutes 20 seconds");
+        // An hour left: 6 runs, sixth and seventh in the queue.
+        unread("23 hours");
+        unread("23 hours");
+
+        assertThat(store.checksNeeded(BETWEEN_RUNS)).as("ceil(5 / 2)").isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("checksNeeded: 0 with no give-up, and with every one already read since it was given up")
+    void checks_needed_should_be_none_when_every_give_up_has_been_read() {
+        assertThat(store.checksNeeded(BETWEEN_RUNS)).as("no give-up").isZero();
+
+        givenUp(UNVERIFIED, NOT_SHARED, "now() - interval '23 hours 59 minutes'", "now() - interval '1 hour'");
+        givenUp(UNVERIFIED, NOT_SHARED, "now() - interval '2 hours'", "now() - interval '1 hour'");
+
+        assertThat(store.checksNeeded(BETWEEN_RUNS)).as("all read").isZero();
+    }
+
+    @Test
+    @DisplayName("checksNeeded: staggered give-ups: the longer queue behind a nearly ended one asks for the most")
+    void checks_needed_should_be_the_most_any_unread_give_up_asks_for() {
+        unread("23 hours 59 minutes");
+        client.sql("""
+                        INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, step, attempt, failure_code,
+                                                            given_up_at, give_up_check, give_up_checked_at, row_version)
+                        SELECT :b, gen_random_uuid(), 'NOT_SHARED', 'SHARE_SENT', 1, 'OUTCOME_NOT_CONFIRMED',
+                               now() - interval '1 hour', 'UNVERIFIED', now() - interval '1 hour', 5
+                        FROM generate_series(1, 400)""").param("b", BULK_3).update();
+
+        assertThat(store.checksNeeded(BETWEEN_RUNS)).as("ceil(401 / 149)").isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("checksNeeded: a give-up with less than one run left is due on this run")
+    void checks_needed_should_give_at_least_one_run_to_each() {
+        unread("23 hours 59 minutes");
+        unread("23 hours 58 minutes");
+        unread("23 hours 57 minutes");
+
+        assertThat(store.checksNeeded(BETWEEN_RUNS)).as("all three now").isEqualTo(3);
+    }
     // ---------------------------------------------------------------- slots
 
     @Test

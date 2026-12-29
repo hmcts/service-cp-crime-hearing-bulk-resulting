@@ -95,7 +95,7 @@ Settings; 005 `data-model.md`, Configuration; 006 `plan.md`, Settings). None is 
 | `BULK_RECONCILE_READ_TIMEOUT` | `10s` | Read timeout of reconcile's reads of hearing; one attempt, no retry |
 | `BULK_RECONCILE_READS_IN_FLIGHT` | `10` | Reconcile's reads at once |
 | `BULK_RECONCILE_GIVE_UP_CHECKS_PER_RUN` | `10` | The least give-up checks a run reserves; at most `BULK_RECONCILE_GIVE_UP_CHECKS_MAX_PER_RUN` |
-| `BULK_RECONCILE_GIVE_UP_CHECKS_MAX_PER_RUN` | `50` | The most give-up checks a run reserves, sized from the backlog of unverified give-ups |
+| `BULK_RECONCILE_GIVE_UP_CHECKS_MAX_PER_RUN` | `50` | The most give-up checks a run reserves, sized from the give-ups not read yet and the runs left in their verification period |
 | `BULK_RECONCILE_VERIFICATION_PERIOD` | `24h` | How long an unverified give-up is checked again; at least the interval plus the lease |
 
 `CP_PARALLELISM` also bounds the save's reads of reference data's notepad parse: the short codes of a
