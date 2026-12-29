@@ -377,19 +377,29 @@ class TemplatePassIT {
             "a link that is not a UUID  | [{\"lineId\": null, \"childLineIds\": [\"line-1\"]}]",
             "a template that is an object of lines | {\"first\": {\"lineId\": null, \"childLineIds\": []}}",
             "a template that is a string | \"lines\"",
-            "a template that is a number | 7"
+            "a template that is a number | 7",
+            "a template that is null | null",
+            "a template that is true | true"
         })
         void a_stored_template_that_cannot_be_read_should_leave_its_batch_unclaimed_and_unchanged_and_others_claimed(
                 final String fault, final String template) {
             batch(broken, template, "off", "now() - interval '2 hours'");
             insert(broken, first, PENDING, "now() - interval '1 minute'", "");
             insert(broken, second, PENDING, "now() - interval '1 minute'", "");
+            final List<ILoggingEvent> lines;
 
-            assertThatCode(poller::poll).as("a store fault kept to its batch").doesNotThrowAnyException();
-            assertThatCode(poller::poll).as("and on the next poll").doesNotThrowAnyException();
+            try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+                assertThatCode(poller::poll).as("a store fault kept to its batch").doesNotThrowAnyException();
+                assertThatCode(poller::poll).as("and on the next poll").doesNotThrowAnyException();
+                lines = capture.quietEvents();
+            }
 
             untouched(first, PENDING);
             untouched(second, PENDING);
+            assertThat(lines.stream().filter(line -> line.getLevel() == Level.ERROR)
+                    .map(ILoggingEvent::getFormattedMessage))
+                    .as("judged unreadable by the template pass, once, so the claim never meets its rows")
+                    .containsExactly("Stored template unreadable: batch=" + broken + "; its PENDING rows are not claimed");
             assertThat(row(soundRow)).as("the sound batch's row still claimed")
                     .containsEntry(STATUS, "IN_PROGRESS").doesNotContainEntry("inflight_slot", null);
         }

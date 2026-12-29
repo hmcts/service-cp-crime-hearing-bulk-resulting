@@ -296,8 +296,15 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   for such a row, so it is left IN_PROGRESS, never decided, and is met again on each poll (one ERROR line
   each), taking one of the poll's places in the claim until its template is restored; whether it should
   instead move to a final status (for example TECHNICAL_FAILURE) is not decided.
-- [ ] T059d [US3] Tests: `TemplatePassIT`'s unreadable-template `@CsvSource` adds `null` and `true`, so a
-  regression to per-type checks fails.
+- [x] T059d [US3] Tests: `TemplatePassIT`'s unreadable-template `@CsvSource` adds `null` and `true`, so a
+  regression to per-type checks fails. Done: the two cases added, and the case now also asserts the one
+  ERROR line is the template pass's ("Stored template unreadable: batch=…; its PENDING rows are not
+  claimed"), since T059c's claim guard alone would keep the rows unclaimed and hide a regression in the pass.
+  Mutation (reverted): `storedTemplate` reading `!(isObject() || isString() || isNumber())` in place of
+  `isArray()` (`./gradlew test --tests '*TemplatePassIT' -Dtest.noFailFast=true`): 24 tests, 2 failed, the
+  `null` and `true` cases, each on "judged unreadable by the template pass, once" with the claim's "Row left
+  unclaimed" line in its place. Unmutated (same command with `checkstyleTest pmdTest`): 24 tests, 0 failed;
+  Checkstyle and PMD clean.
 - [ ] T059e [US3] Red then green: an array template with a line that is not an object (`[7]`) or whose
   `childLineIds` is not an array is unreadable to the template pass, as a template that is not an array is
   (it is judged intact today and then throws at the save in `JdbcBatches.template`).
