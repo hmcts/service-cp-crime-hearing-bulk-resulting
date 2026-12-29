@@ -63,8 +63,9 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
  * admitted its batch; the pass's move (FR-026a) locks the batch {@code FOR UPDATE}, then its due
  * PENDING rows with no live claim and no slot ({@code SKIP LOCKED}), moves each by compare-and-set to
  * TECHNICAL_FAILURE (TEMPLATE_LINK) with no claim, slot or call, and rolls the batch up, in one
- * transaction. A due row whose batch's stored template is not a JSON array (changed after admission or
- * after a claim) is never claimed: it keeps its status, step, attempt and slot (FR-011), is set aside
+ * transaction. A due row whose batch's stored template is not a JSON array, or has a line that is not
+ * an object or a {@code childLineIds} present but not an array (changed after admission or after a
+ * claim), is never claimed: it keeps its status, step, attempt and slot (FR-011), is set aside
  * for a claim period, and is named in one ERROR line.</p>
  *
  * <p>Resumed attempt ownership (004 FR-028, plan.md; the ownership rule decided 19 Dec 2026, confirmed
@@ -336,7 +337,12 @@ public class JdbcHearingRows implements HearingRows {
                                         OR h.step = 'ATTENDANCE_SENT' AND h.pending_defendant_id IS NULL) AS resumed,
                                h.row_version, h.version_read, h.step, h.attempt, b.hearing_date,
                                COALESCE(b.batch_ref, b.bulk_id) AS log_ref,
-                               COALESCE(jsonb_typeof(b.template) = 'array', FALSE) AS template_readable
+                               COALESCE(jsonb_typeof(b.template) = 'array', FALSE) AND NOT EXISTS (
+                                   SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(b.template) = 'array'
+                                                                          THEN b.template END) line
+                                   WHERE jsonb_typeof(line) <> 'object'
+                                      OR jsonb_typeof(line -> 'childLineIds') NOT IN ('array', 'null'))
+                                   AS template_readable
                         FROM bulk_resulting_hearing h JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
                         WHERE h.bulk_id = :bulkId AND h.hearing_id = :hearingId""")
                 .param(BULK_ID, ref.bulkId())
@@ -362,8 +368,9 @@ public class JdbcHearingRows implements HearingRows {
     }
 
     /**
-     * A row whose batch's stored template is not a JSON array (changed after admission or after a claim,
-     * by a data fix or a restore): never claimed and nothing sent. Its status, step, attempt, claim columns
+     * A row whose batch's stored template is not a JSON array, or has a line that is not an object or a
+     * {@code childLineIds} present but not an array (changed after admission or after a claim, by a data
+     * fix or a restore): never claimed and nothing sent. Its status, step, attempt, claim columns
      * and slot are kept (004 FR-011: a row keeps its slot for its whole pipeline; only a final move
      * releases it); a compare-and-set on its {@code row_version} sets it aside for a claim period
      * ({@code next_attempt_at}), so it does not take the claim's places on every poll. Named in one ERROR
@@ -380,8 +387,8 @@ public class JdbcHearingRows implements HearingRows {
                 .param(HEARING_ID, ref.hearingId())
                 .param(VERSION, from.rowVersion())
                 .update(), "template set-aside");
-        LOGGER.error("Row left unclaimed: the stored batch template is not a JSON array: batch={}, hearing={}, "
-                + "column=bulk_resulting.template", from.logRef(), ref.hearingId());
+        LOGGER.error("Row left unclaimed: the stored batch template is not a JSON array of readable lines: batch={}, "
+                + "hearing={}, column=bulk_resulting.template", from.logRef(), ref.hearingId());
     }
 
     /**
@@ -487,7 +494,8 @@ public class JdbcHearingRows implements HearingRows {
     /**
      * A row as found by the claim before it is claimed: its slot, whether PENDING or under an expired
      * claim, for an attempt 006 resumed past the save what its ownership check needs (else null), whether
-     * its batch's stored template is a JSON array, the batch's log reference and the row's version.
+     * its batch's stored template is a JSON array of line objects whose {@code childLineIds}, where
+     * present, is an array, the batch's log reference and the row's version.
      */
     private record ClaimedFrom(Optional<Integer> slot, boolean pending, boolean expired, Resumed resumed,
                                boolean templateReadable, UUID logRef, int rowVersion) {
