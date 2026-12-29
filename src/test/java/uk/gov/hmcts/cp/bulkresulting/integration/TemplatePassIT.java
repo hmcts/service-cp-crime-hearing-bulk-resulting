@@ -16,6 +16,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -448,7 +449,14 @@ class TemplatePassIT {
                 lines = capture.quietEvents();
             }
 
-            assertThat(row(first)).as("left as it was: not claimed, its slot still held").isEqualTo(before);
+            final Map<String, Object> setAside = new HashMap<>(before);
+            setAside.put("inflight_slot", null);
+            setAside.put("row_version", (Integer) before.get("row_version") + 1);
+            assertThat(row(first)).as("set aside: not claimed, its status, step and attempt kept, its slot released")
+                    .isEqualTo(setAside);
+            assertThat(isSetAside(first)).as("not due again for a claim period").isTrue();
+            assertThat(jdbc.sql("SELECT hearing_id IS NULL FROM bulk_inflight WHERE token_id = :t").param("t", slot)
+                    .query(Boolean.class).single()).as("its slot freed").isTrue();
             assertThat(row(soundRow)).as("the other batch's row in the same claim still claimed")
                     .containsEntry(STATUS, "IN_PROGRESS").containsEntry("attempt", 1)
                     .doesNotContainEntry("inflight_slot", null);
@@ -462,6 +470,78 @@ class TemplatePassIT {
                     .as("named once, by batch and column")
                     .singleElement().asString()
                     .contains("batch=" + broken).contains("column=bulk_resulting.template");
+        }
+
+        @Test
+        void a_pending_row_of_a_batch_judged_intact_whose_template_is_no_longer_an_array_should_take_no_slot() {
+            batch(broken, SOUND_TEMPLATE, "off", "now() - interval '2 hours'");
+            insert(broken, first, PENDING, "now() - interval '1 minute'", "");
+            poller.poll();
+            assertThat(row(first)).as("the batch judged intact and its first row claimed")
+                    .containsEntry(STATUS, "IN_PROGRESS").containsEntry("attempt", 1);
+            jdbc.sql("UPDATE bulk_resulting SET template = CAST('{\"first\": []}' AS jsonb) WHERE bulk_id = :b")
+                    .param("b", broken).update();
+            insert(broken, second, PENDING, "now() - interval '1 minute'", "");
+            WIREMOCK.resetRequests();
+            final List<String> slotsBefore = slots();
+            final List<ILoggingEvent> lines;
+
+            try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+                assertThatCode(poller::poll).as("a store fault kept to its row").doesNotThrowAnyException();
+                lines = capture.quietEvents();
+            }
+
+            assertThat(row(second)).as("not claimed, no slot taken").containsEntry(STATUS, PENDING)
+                    .containsEntry("attempt", 0).containsEntry("inflight_slot", null).containsEntry("unclaimed", true)
+                    .containsEntry(FAILURE_CODE, null);
+            assertThat(isSetAside(second)).as("not due again for a claim period").isTrue();
+            assertThat(slots()).as("no slot taken or freed").isEqualTo(slotsBefore);
+            assertThat(WIREMOCK.getAllServeEvents()).as("nothing sent for it")
+                    .noneMatch(event -> event.getRequest().getUrl().contains(second.toString()));
+            assertThat(lines.stream().filter(line -> line.getLevel() == Level.ERROR)
+                    .map(ILoggingEvent::getFormattedMessage))
+                    .as("named once, by batch, hearing and column")
+                    .singleElement().asString().startsWith("Row left unclaimed")
+                    .contains("batch=" + broken).contains("hearing=" + second)
+                    .contains("column=bulk_resulting.template");
+        }
+
+        @Test
+        void slot_holders_as_many_as_workers_whose_template_is_no_longer_an_array_should_not_keep_a_sound_row_waiting() {
+            batch(broken, SOUND_TEMPLATE, "off", "now() - interval '2 hours'");
+            final List<Integer> tokens = jdbc.sql("SELECT token_id FROM bulk_inflight ORDER BY token_id LIMIT :n")
+                    .param("n", workers).query(Integer.class).list();
+            final List<UUID> holders = new ArrayList<>();
+            for (final Integer token : tokens) {
+                final UUID holder = UUID.randomUUID();
+                insert(broken, holder, "IN_PROGRESS", "now() - interval '1 minute'",
+                        "attempt = 1, step_started_at = now()");
+                jdbc.sql("UPDATE bulk_inflight SET bulk_id = :b, hearing_id = :h, taken_at = now() WHERE token_id = :t")
+                        .param("b", broken).param("h", holder).param("t", token).update();
+                jdbc.sql("UPDATE bulk_resulting_hearing SET inflight_slot = :t WHERE hearing_id = :h")
+                        .param("t", token).param("h", holder).update();
+                holders.add(holder);
+            }
+            jdbc.sql("UPDATE bulk_resulting SET template = CAST('7' AS jsonb) WHERE bulk_id = :b")
+                    .param("b", broken).update();
+
+            try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+                assertThatCode(poller::poll).doesNotThrowAnyException();
+                assertThatCode(poller::poll).doesNotThrowAnyException();
+                capture.quietEvents();
+            }
+
+            assertThat(row(soundRow)).as("claimed by the next poll, every claim place no longer taken")
+                    .containsEntry(STATUS, "IN_PROGRESS").containsEntry("attempt", 1)
+                    .doesNotContainEntry("inflight_slot", null);
+            holders.forEach(holder -> assertThat(row(holder)).as("set aside, its slot released")
+                    .containsEntry(STATUS, "IN_PROGRESS").containsEntry("inflight_slot", null)
+                    .containsEntry("unclaimed", true));
+        }
+
+        private Boolean isSetAside(final UUID hearing) {
+            return jdbc.sql("SELECT next_attempt_at > now() + interval '1 minute' FROM bulk_resulting_hearing "
+                    + "WHERE hearing_id = :h").param("h", hearing).query(Boolean.class).single();
         }
     }
 
