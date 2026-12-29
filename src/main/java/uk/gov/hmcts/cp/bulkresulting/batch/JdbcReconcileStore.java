@@ -65,7 +65,7 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
  * <p>It is also 004's {@link UnconfirmedMove}: the move of a claimed row whose wait ran out, in a
  * transaction of its own (see {@link #moveToUnconfirmed}).</p>
  *
- * <p>Its writes for a run (settle, give-up, give-up check, correction, expiry, resume, save resend) are each one change inside
+ * <p>Its writes for a run (orphaned slot free, settle, give-up, give-up check, correction, expiry, resume, save resend) are each one change inside
  * the run's {@link RunFence}; a change the hook is told of is given the hook by the caller, so the store
  * holds none. Its own lines are written only once a change has committed, with their fields in the MDC
  * for that line only. No write here records draft ownership.</p>
@@ -482,9 +482,60 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                 .list();
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>One fenced change (data-model.md, Orphaned slots), lock order lease row (the fence's) → slot → row, with
+     * {@code lock_timeout} and {@code statement_timeout} set again before each statement to what is left before the
+     * run's cutoff (at least 1 ms): the slot {@code FOR UPDATE}, matched on its number and the holder, batch and
+     * taken time read; then, under that lock, no PENDING or IN_PROGRESS row may record it; then the slot is freed
+     * matched on {@code token_id}, {@code hearing_id} and {@code bulk_id}, its three holder columns cleared together,
+     * and the holder's {@code inflight_slot} cleared where it still names this slot, in the same transaction (V3's
+     * slot check lets no other row record it, so that statement normally changes nothing; it keeps the release rule
+     * the same for every writer). A slot taken again since the read, or recorded by an active row, is left as it is,
+     * and false is answered. No line is written: the run line counts the slots freed.</p>
+     */
     @Override
     public boolean freeOrphan(final RunLease lease, final TakenSlot slot) {
-        return false;
+        return done(fence.run(lease, client -> freed(client, lease, slot)));
+    }
+
+    /** The free inside the fence; false, nothing written, when the slot is no longer the orphan read. */
+    private static boolean freed(final JdbcClient client, final RunLease lease, final TakenSlot slot) {
+        allowUntilCutoff(client, lease);
+        final boolean locked = client.sql("""
+                        SELECT token_id FROM bulk_inflight
+                        WHERE token_id = :slot AND hearing_id = :hearingId AND bulk_id = :bulkId AND taken_at = :takenAt
+                        FOR UPDATE""")
+                .param(SLOT, slot.tokenId()).param(HEARING_ID_PARAM, slot.hearingId()).param(BULK_ID_PARAM, slot.bulkId())
+                .param("takenAt", OffsetDateTime.ofInstant(slot.takenAt(), ZoneOffset.UTC))
+                .query(Integer.class).optional().isPresent();
+        boolean freed = false;
+        if (locked) {
+            allowUntilCutoff(client, lease);
+            final boolean recorded = client.sql("""
+                            SELECT EXISTS (SELECT 1 FROM bulk_resulting_hearing
+                                           WHERE inflight_slot = :slot AND status IN ('PENDING', 'IN_PROGRESS'))""")
+                    .param(SLOT, slot.tokenId()).query(Boolean.class).single();
+            if (!recorded) {
+                allowUntilCutoff(client, lease);
+                BatchRollup.exactlyOne(client.sql("""
+                                UPDATE bulk_inflight SET bulk_id = NULL, hearing_id = NULL, taken_at = NULL
+                                WHERE token_id = :slot AND hearing_id = :hearingId AND bulk_id = :bulkId""")
+                        .param(SLOT, slot.tokenId()).param(HEARING_ID_PARAM, slot.hearingId())
+                        .param(BULK_ID_PARAM, slot.bulkId())
+                        .update(), "orphaned slot free");
+                allowUntilCutoff(client, lease);
+                client.sql("""
+                                UPDATE bulk_resulting_hearing SET inflight_slot = NULL
+                                WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND inflight_slot = :slot""")
+                        .param(BULK_ID_PARAM, slot.bulkId()).param(HEARING_ID_PARAM, slot.hearingId())
+                        .param(SLOT, slot.tokenId())
+                        .update();
+                freed = true;
+            }
+        }
+        return freed;
     }
 
     /**
