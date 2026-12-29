@@ -973,6 +973,22 @@ class ReconcileResumeIT {
         }
 
         @Test
+        @DisplayName("A resume of a row read with no version read: lost, 005's record not taken as naming the batch")
+        void a_resume_of_a_row_read_with_no_version_read_should_lose() {
+            final UUID hearing = stoppedAtSecondAttendance();
+            final UnconfirmedRow r = candidate(hearing);
+            assertThat(r.ownedAtNextVersion()).as("read as owned").isTrue();
+            final UnconfirmedRow noVersionRead = new UnconfirmedRow(r.bulkId(), r.batchRef(), r.hearingId(),
+                    r.rowVersion(), r.step(), r.attempt(), null, r.targetOffenceIds(), r.confirmedDefendantIds(),
+                    r.shareSent(), r.commandCorrelationId(), r.park(), r.failureDetail(), r.resumedAt(),
+                    r.firstUnconfirmedAt(), r.lastUnconfirmedAt(), r.createdBy(), r.hearingDate(),
+                    r.templateLineCount(), r.ownedAtNextVersion(), r.settleDelayPassed(), r.budgetEnded(),
+                    r.deadlinePassed());
+
+            unchanged(hearing, resume(noVersionRead));
+        }
+
+        @Test
         @DisplayName("A resume written takes the lowest free slot, both sides, and the next takes the next slot")
         void each_resume_should_take_the_lowest_free_slot() {
             final UUID first = stoppedAtSecondAttendance();

@@ -571,6 +571,15 @@ class ReconcileDeciderTest {
         }
 
         @Test
+        @DisplayName("A row stopped at its read, before any save, is no candidate: no draft read, left unchanged")
+        void a_row_stopped_at_its_read_should_be_no_candidate() {
+            final UnconfirmedRow row = candidate(Step.READ, List.of()).row();
+
+            assertThat(DECIDER.needsDraft(row, NOT_SHARED)).as("no draft read").isFalse();
+            assertThat(DECIDER.decide(row, NOT_SHARED, OURS_AT_NEXT)).as("unchanged").isEqualTo(UNCHANGED);
+        }
+
+        @Test
         @DisplayName("Sc 2: stopped at attendance for its second defendant, the first confirmed: resumed at "
                 + "ATTENDANCE_SENT with no defendant awaited")
         void a_row_with_a_confirmed_defendant_should_resume_at_attendance() {
