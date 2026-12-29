@@ -21,7 +21,10 @@ public interface ReconcileStore {
     List<UnconfirmedRow> unconfirmed();
 
     /**
-     * Unverified NOT_SHARED give-ups last checked before the run started, least recently checked first.
+     * Unverified NOT_SHARED give-ups whose verification period has not ended, last checked before the run
+     * started, least recently checked first. Ended ones are left out before the limit applies, so the limit is
+     * spent on the queue {@link #checksNeeded} sizes; one that ended since the run's expiries were read is
+     * expired by the next run.
      *
      * @param runStart the run's start
      * @param limit    the most rows

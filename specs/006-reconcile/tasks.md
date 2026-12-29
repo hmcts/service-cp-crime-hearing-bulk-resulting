@@ -1393,6 +1393,12 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   delay in the give-up's deadline, UNVERIFIED in the check's compare-and-set, and the slot freed on a give-up and
   on a correction.
   Green for T099a to T099g: 654 tests, 0 failed; Checkstyle and PMD (main and test) clean.
+- [x] T099h [US3] After a second look at T099a to T099g: the checks load only give-ups whose period has not ended, so
+  one that has never takes a reserved place; a row with no step is given up, corrected or expired with no command
+  reference; `CommandRef` gives none for a save or share whose `batchRef` is the bulkId itself; T099g's two slot
+  pins call the store directly, so the orphaned-slot pass (T046) cannot free the slot first; plan.md, Reserved
+  checks, says when R runs are guaranteed. Red: the ended rows took the limit; `NullPointerException` from
+  `Set.contains`; the correlation id came back. Green: 658 tests, 0 failed; Checkstyle and PMD clean.
 
 ## Phase 17: Review of PR #52 (29 Dec 2026)
 

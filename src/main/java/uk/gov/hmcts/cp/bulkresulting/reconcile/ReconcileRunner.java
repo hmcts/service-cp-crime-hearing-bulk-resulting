@@ -230,7 +230,10 @@ public class ReconcileRunner {
         }
     }
 
-    /** Pass 2, then, and pass 4: the checks not met in the run, those past their period expired, the rest read. */
+    /**
+     * Pass 2, then, and pass 4: reads the checks not met in the run. The store leaves out those past their
+     * period; one it returned all the same is expired, not read.
+     */
     private void checks(final RunLease lease, final Tally tally, final ExecutorService reads,
                         final List<GiveUpCheckRow> rows, final Set<Key> seen) {
         final List<GiveUpCheckRow> fresh = rows.stream().filter(row -> seen.add(Key.from(row))).toList();

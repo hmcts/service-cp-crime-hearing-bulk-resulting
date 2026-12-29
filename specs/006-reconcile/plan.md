@@ -199,12 +199,14 @@ decided evidence; 006's land with 006. Records are never deleted to repair an ea
 
 1. Free orphaned slots: each taken slot no PENDING or IN_PROGRESS row records.
 2. Expire unverified give-ups past their verification period (no read; warning line each), then
-   check up to the run's reserved number of unverified give-ups with `give_up_checked_at <
-   runStart`, least recently checked first (sizing below).
+   check up to the run's reserved number of unverified give-ups whose period has not ended, with
+   `give_up_checked_at < runStart`, least recently checked first (sizing below). Ended ones are left
+   out on the query's one clock reading, before its limit applies, so they take no reserved place;
+   one whose period ended after the run's expiries were read is expired by the next run.
 3. Take every UNCONFIRMED row, ordered by give-up deadline `D` computed in SQL, then `bulk_id`,
    `hearing_id`; read and settle, resume or give up each, with at most `reads-in-flight` reads at
    once.
-4. With time left, check further unverified give-ups with `give_up_checked_at < runStart`.
+4. With time left, check further unverified give-ups, chosen as in pass 2.
 
 Every read or give-up sets `give_up_checked_at` to a time at or after `runStart`, so a row checked
 in pass 2, or given up in pass 3, is excluded from pass 4: each row is read at most once per run
@@ -235,7 +237,12 @@ any period (155 at the starting values: 24 hours, runs at most 9 minutes 15 seco
 start-up rule `verification-period` ≥ `interval` + `lock-at-most-for` keeps R at least 1). Supported
 backlog: R × `give-up-checks-max-per-run`, 7,750 at the starting values (50 a run): as long as no more
 than that are unverified at once, each give-up is read within its period, whether the checks verify or
-fail and whatever the UNCONFIRMED backlog. At 50 reserved checks the worst-case run (every read at
+fail and whatever the UNCONFIRMED backlog. The guarantee of R runs, and so the supported backlog, holds
+only when what is left of the period after R times (`interval` + `lock-at-most-for`) covers the time a
+run takes to reach its last reserved check: 375 s at the starting values, against a 225 s window.
+When less is left, as when the period is an exact multiple of (`interval` + `lock-at-most-for`), one run
+fewer is guaranteed and the supported backlog is (R − 1) × `give-up-checks-max-per-run`.
+At 50 reserved checks the worst-case run (every read at
 the 10 s timeout) is 10 s to start + 20 s of slot changes + 15 rounds of 10 reads × 13 s (2 s connect + 10 s read + 1 s change) =
 225 s, exactly the 225 s window, with
 the 100 overdue UNCONFIRMED rows of the threshold workload still read: a check and an overdue row
