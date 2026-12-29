@@ -317,9 +317,9 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   array. Red `716a314`; green (`./gradlew test --tests '*TemplatePassIT' --tests '*TemplatePassTest'
   --tests '*TemplateChecksIT' --tests '*SlotsIT' checkstyleMain pmdMain -Dtest.noFailFast=true`): 83 tests,
   0 failed; Checkstyle and PMD clean.
-- [ ] T059f Docs: 004's plan.md (where it names a non-UUID id as unreadable) names a template that is not
+- [x] T059f Docs: 004's plan.md (where it names a non-UUID id as unreadable) names a template that is not
   an array, a line that is not an object and a `childLineIds` that is not an array too, and the guarded
-  count in the claim and in 005's row read. spec.md is not changed.
+  count in the claim and in 005's row read. spec.md is not changed. Done: plan.md's Template pass row.
 - [ ] T059g Full build: `./gradlew build -Dtest.noFailFast=true` green on the merge of main and the tasks
   above, recorded with the commit, the test count and the JaCoCo figures from a report regenerated on it.
 
