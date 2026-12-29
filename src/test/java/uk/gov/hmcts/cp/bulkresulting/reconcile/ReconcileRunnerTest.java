@@ -43,6 +43,7 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
+import uk.gov.hmcts.cp.bulkresulting.search.HearingDraft;
 import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 
 /**
@@ -1068,6 +1069,238 @@ class ReconcileRunnerTest {
         verify(reader, never()).readShare(any());
         assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(0, 0, 0, 0));
         verify(store, times(2)).giveUpChecks(eq(LOCKED_AT), anyInt());
+    }
+
+    // ---------------------------------------------------------------- resume and save resend (FR-016 to FR-017a)
+
+    /**
+     * The draft read of a resume or save-resend candidate and the writes of its resume or save resend (006
+     * data-model.md, When each read is made, Resume and Save resend; FR-011, FR-016, FR-017, FR-017a).
+     */
+    @Nested
+    @DisplayName("Resume and save resend (US4; FR-011, FR-016 to FR-017a)")
+    class Resumes {
+
+        private final ReadOutcome ownDraft = new ReadOutcome.DraftAnswer(new HearingDraft.Versioned(3));
+        private final RowDecision.Resume resume = new RowDecision.Resume(Step.ATTENDANCE_SENT);
+
+        @Test
+        @DisplayName("A candidate's draft is read once, after its share read, and its decision made from both")
+        void a_candidates_draft_should_be_read_once_after_its_share_read() {
+            final UnconfirmedRow candidate = row(1);
+            when(store.unconfirmed()).thenReturn(List.of(candidate));
+            when(reader.readShare(candidate)).thenReturn(NO_LINES);
+            when(decider.needsDraft(candidate, NO_LINES)).thenReturn(true);
+            when(reader.readDraft(candidate)).thenReturn(ownDraft);
+            when(decider.decide(candidate, NO_LINES, ownDraft)).thenReturn(resume);
+            when(store.resume(lease, candidate, resume)).thenReturn(true);
+
+            assertThat(runner(reader, 2).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+            final InOrder order = inOrder(reader, decider, store);
+            order.verify(reader).readShare(candidate);
+            order.verify(reader).readDraft(candidate);
+            order.verify(decider).decide(candidate, NO_LINES, ownDraft);
+            order.verify(store).resume(lease, candidate, resume);
+            verify(reader, times(1)).readShare(any());
+            verify(reader, times(1)).readDraft(any());
+            verify(decider, never()).decide(any(), any());
+            assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(new RunCounts(Map.of(), 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    0, 0));
+        }
+
+        @Test
+        @DisplayName("A row that is no candidate has no draft read: its share read alone decides it")
+        void a_row_that_is_no_candidate_should_have_no_draft_read() {
+            final List<UnconfirmedRow> rows = rows(3);
+            when(store.unconfirmed()).thenReturn(rows);
+            when(reader.readShare(any())).thenReturn(NO_LINES);
+            when(decider.needsDraft(any(), any())).thenReturn(false);
+            when(decider.needsDraft(rows.get(1), NO_LINES)).thenReturn(true);
+            when(reader.readDraft(rows.get(1))).thenReturn(ownDraft);
+            when(decider.decide(rows.get(1), NO_LINES, ownDraft)).thenReturn(new RowDecision.Unchanged());
+
+            assertThat(runner(reader, 3).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+            verify(reader, times(3)).readShare(any());
+            verify(reader).readDraft(rows.get(1));
+            verify(reader, never()).readDraft(rows.get(0));
+            verify(reader, never()).readDraft(rows.get(2));
+            verify(decider).decide(rows.get(0), NO_LINES);
+            verify(decider).decide(rows.get(2), NO_LINES);
+            verify(decider, never()).decide(rows.get(1), NO_LINES);
+            verify(store, never()).resume(any(), any(), any());
+            verify(store, never()).resendSave(any(), any());
+            assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(0, 0, 0, 0));
+        }
+
+        @Test
+        @DisplayName("A save resend is written through the store and counted as a save resent")
+        void a_save_resend_should_be_written_and_counted() {
+            final UnconfirmedRow candidate = row(1);
+            when(store.unconfirmed()).thenReturn(List.of(candidate));
+            when(reader.readShare(candidate)).thenReturn(NO_LINES);
+            when(decider.needsDraft(candidate, NO_LINES)).thenReturn(true);
+            when(reader.readDraft(candidate)).thenReturn(ownDraft);
+            when(decider.decide(candidate, NO_LINES, ownDraft)).thenReturn(new RowDecision.SaveResend());
+            when(store.resendSave(lease, candidate)).thenReturn(true);
+
+            assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+            verify(store).resendSave(lease, candidate);
+            verify(store, never()).resume(any(), any(), any());
+            assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(new RunCounts(Map.of(), 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+                    0, 0));
+        }
+
+        @Test
+        @DisplayName("A resume or save resend lost to another writer is carried forward")
+        void a_lost_resume_or_save_resend_should_be_carried_forward() {
+            final List<UnconfirmedRow> rows = rows(2);
+            when(store.unconfirmed()).thenReturn(rows);
+            when(reader.readShare(any())).thenReturn(NO_LINES);
+            when(decider.needsDraft(any(), any())).thenReturn(true);
+            when(reader.readDraft(any())).thenReturn(ownDraft);
+            when(decider.decide(rows.get(0), NO_LINES, ownDraft)).thenReturn(resume);
+            when(decider.decide(rows.get(1), NO_LINES, ownDraft)).thenReturn(new RowDecision.SaveResend());
+
+            assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+            verify(store).resume(lease, rows.get(0), resume);
+            verify(store).resendSave(lease, rows.get(1));
+            assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(2, 0, 0, 0));
+        }
+
+        @Test
+        @DisplayName("A decision for no unconfirmed row's write (a check outcome) is written nowhere and carried forward")
+        void a_decision_that_is_no_row_write_should_be_carried_forward_unwritten() {
+            final UnconfirmedRow candidate = row(1);
+            when(store.unconfirmed()).thenReturn(List.of(candidate));
+            when(reader.readShare(candidate)).thenReturn(NO_LINES);
+            when(decider.needsDraft(candidate, NO_LINES)).thenReturn(true);
+            when(reader.readDraft(candidate)).thenReturn(ownDraft);
+            when(decider.decide(candidate, NO_LINES, ownDraft))
+                    .thenReturn(new RowDecision.CheckOutcome(GiveUpCheck.VERIFIED, null, null));
+
+            assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+            verify(store, never()).settle(any(), any(), any());
+            verify(store, never()).giveUp(any(), any(), any(), any());
+            verify(store, never()).resume(any(), any(), any());
+            verify(store, never()).resendSave(any(), any());
+            assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(1, 0, 0, 0));
+        }
+
+        @Test
+        @DisplayName("A resume cut off stops the run as CUT_OFF; a save resend failed stops it as FAILED")
+        void a_resume_cut_off_or_a_save_resend_failed_should_stop_the_run() {
+            final UnconfirmedRow candidate = row(1);
+            when(store.unconfirmed()).thenReturn(List.of(candidate, row(2)));
+            when(reader.readShare(any())).thenReturn(NO_LINES);
+            when(decider.needsDraft(candidate, NO_LINES)).thenReturn(true);
+            when(reader.readDraft(candidate)).thenReturn(ownDraft);
+            when(decider.decide(candidate, NO_LINES, ownDraft)).thenReturn(resume);
+            when(store.resume(lease, candidate, resume)).thenThrow(new RunCutOffException("COMMIT_REFUSED"));
+
+            assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.CUT_OFF);
+            assertThat(finished(RunOutcome.CUT_OFF)).isEqualTo(counts(2, 0, 0, 0));
+
+            clearInvocations(observer);
+            when(decider.decide(candidate, NO_LINES, ownDraft)).thenReturn(new RowDecision.SaveResend());
+            when(store.resendSave(lease, candidate)).thenThrow(new RunFailedException("23514"));
+
+            assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.FAILED);
+            assertThat(finished(RunOutcome.FAILED)).isEqualTo(counts(2, 0, 0, 0));
+        }
+
+        @Test
+        @DisplayName("A refused draft read is counted refused, a failed one failed, each before its decision")
+        void a_refused_or_failed_draft_read_should_be_counted() {
+            final List<UnconfirmedRow> rows = rows(2);
+            final ReadOutcome refused = new ReadOutcome.Refused(403);
+            final ReadOutcome failed = new ReadOutcome.Failed("status=503");
+            final RowDecision notEligible = new RowDecision.NotEligible(ReconcileFailureCode.NOT_PERMITTED);
+            when(store.unconfirmed()).thenReturn(rows);
+            when(reader.readShare(any())).thenReturn(NO_LINES);
+            when(decider.needsDraft(any(), any())).thenReturn(true);
+            when(reader.readDraft(rows.get(0))).thenReturn(refused);
+            when(reader.readDraft(rows.get(1))).thenReturn(failed);
+            when(decider.decide(rows.get(0), NO_LINES, refused)).thenReturn(notEligible);
+            when(decider.decide(rows.get(1), NO_LINES, failed)).thenReturn(new RowDecision.Unchanged());
+            when(store.settle(lease, rows.get(0), notEligible)).thenReturn(true);
+
+            assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+            assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(new RunCounts(Map.of("NOT_ELIGIBLE", 1), 0, 0, 0, 0, 0,
+                    0, 0, 0, 0, 0, 1, 1));
+        }
+
+        @Test
+        @DisplayName("A draft read whose worker finds no time left is not made: the run ends CUT_OFF, the row carried "
+                + "forward and not decided")
+        void a_draft_read_with_no_time_left_should_end_the_run_cut_off() {
+            final UnconfirmedRow candidate = row(1);
+            when(store.unconfirmed()).thenReturn(List.of(candidate));
+            when(decider.needsDraft(candidate, NO_LINES)).thenReturn(true);
+            final CountingReader counting = new CountingReader(row -> {
+                // Five seconds left: before the cutoff, but too little for a read's 2 s + 10 s timeouts.
+                clock.set(lease.cutoffNanos() - Duration.ofSeconds(5).toNanos());
+                return NO_LINES;
+            });
+
+            assertThat(runner(counting, 1).run(lease)).isEqualTo(RunOutcome.CUT_OFF);
+
+            assertThat(counting.read).as("the share read made, no draft read").containsExactly(candidate.hearingId());
+            verify(decider, never()).decide(any(), any());
+            verify(decider, never()).decide(any(), any(), any());
+            verify(store, never()).resume(any(), any(), any());
+            assertThat(finished(RunOutcome.CUT_OFF)).isEqualTo(counts(1, 0, 0, 0));
+        }
+
+        @Test
+        @DisplayName("Stopped during a candidate's share read: its draft read is not made; the run ends CUT_OFF, the row "
+                + "carried forward")
+        void a_draft_read_should_not_be_made_once_the_run_is_stopped() throws InterruptedException {
+            final UnconfirmedRow candidate = row(1);
+            when(store.unconfirmed()).thenReturn(List.of(candidate));
+            when(decider.needsDraft(candidate, NO_LINES)).thenReturn(true);
+            final AtomicReference<ReconcileRunner> runner = new AtomicReference<>();
+            final AtomicReference<Thread> worker = new AtomicReference<>();
+            when(reader.readShare(candidate)).thenAnswer(call -> {
+                worker.set(Thread.currentThread());
+                runner.get().stop();
+                return NO_LINES;
+            });
+            runner.set(runner(reader, 1));
+
+            assertThat(runner.get().run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+            // The run does not wait for its read workers, so this one is waited for before its reads are judged.
+            assertThat(worker.get().join(Duration.ofSeconds(5))).as("the read's worker has ended").isTrue();
+            verify(decider).needsDraft(candidate, NO_LINES);
+            verify(reader, never()).readDraft(any());
+            verify(store, never()).resume(any(), any(), any());
+            assertThat(finished(RunOutcome.CUT_OFF)).as("the row carried forward").isEqualTo(counts(1, 0, 0, 0));
+        }
+
+        @Test
+        @DisplayName("A draft read returning after the cutoff is never acted on, and the run ends CUT_OFF")
+        void a_draft_read_returning_after_the_cutoff_should_never_be_acted_on() {
+            final UnconfirmedRow candidate = row(1);
+            when(store.unconfirmed()).thenReturn(List.of(candidate));
+            when(reader.readShare(candidate)).thenReturn(NO_LINES);
+            when(decider.needsDraft(candidate, NO_LINES)).thenReturn(true);
+            when(reader.readDraft(candidate)).thenAnswer(invocation -> {
+                clock.set(lease.cutoffNanos());
+                return new ReadOutcome.Failed("status=503");
+            });
+
+            assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.CUT_OFF);
+
+            verify(decider, never()).decide(any(), any(), any());
+            assertThat(finished(RunOutcome.CUT_OFF)).as("not counted as failed, only carried forward")
+                    .isEqualTo(counts(1, 0, 0, 0));
+        }
     }
 
     // ---------------------------------------------------------------- give-ups and their checks (FR-019, FR-021a)

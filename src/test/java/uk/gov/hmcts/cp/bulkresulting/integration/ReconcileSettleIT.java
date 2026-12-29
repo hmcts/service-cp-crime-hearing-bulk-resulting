@@ -303,7 +303,8 @@ class ReconcileSettleIT {
     /** A store over the suite's schema and fence that tells the given 004 hook of each roll-up. */
     private static JdbcReconcileStore storeTelling(final PipelineObserver pipelineObserver) {
         return new JdbcReconcileStore(client, new TransactionTemplate(transactionManager), BUDGET, EVENT_WAIT,
-                SETTINGS.verificationPeriod(), Duration.ofSeconds(30), Duration.ofSeconds(5), fence, pipelineObserver);
+                SETTINGS.verificationPeriod(), Duration.ofSeconds(30), Duration.ofSeconds(5), fence, pipelineObserver,
+                10);
     }
 
     // ---------------------------------------------------------------- running and reading
@@ -522,6 +523,23 @@ class ReconcileSettleIT {
                 .containsEntry(FAILED, 0);
         assertThat(batchRow(BULK_4)).as("its row still waits").containsEntry(STATUS, "IN_PROGRESS");
         assertUnchanged(waiting, null);
+    }
+
+    @Test
+    @DisplayName("US2 sc 6: a line whose sharedDate is not an ISO date makes the read a failed one: within its deadline "
+            + "the row is unchanged, though the lines name this batch, and one failed read is counted")
+    void a_malformed_shared_date_should_leave_the_row_unchanged_and_be_counted_as_a_failed_read() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+        share(hearing, resultLines(ours(BULK, hearing, O1),
+                ours(BULK, hearing, O2).replace(DAY, DAY + "garbage")));
+
+        final RunCounts counts = run();
+
+        assertUnchanged(hearing, null);
+        assertThat(counts.readsFailed()).isEqualTo(1);
+        assertThat(counts.settledByStatus()).isEmpty();
+        assertThat(batchRow(BULK)).containsEntry(STATUS, "IN_PROGRESS");
     }
 
     @Test
@@ -871,7 +889,7 @@ class ReconcileSettleIT {
         assertThatThrownBy(() -> settleDirectly(store, hearing, new RowDecision.Unchanged(), () -> {}))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Not a settling decision: Unchanged");
-        assertThatThrownBy(() -> settleDirectly(store, hearing, new RowDecision.Resume(Step.SHARE_SENT), () -> {}))
+        assertThatThrownBy(() -> settleDirectly(store, hearing, new RowDecision.Resume(Step.ATTENDANCE_SENT), () -> {}))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Not a settling decision: Resume");
 

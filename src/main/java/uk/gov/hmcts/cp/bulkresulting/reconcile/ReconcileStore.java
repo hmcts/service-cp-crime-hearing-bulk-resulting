@@ -147,4 +147,29 @@ public interface ReconcileStore {
      * @throws RunFailedException when the change failed
      */
     boolean expire(RunLease lease, GiveUpCheckRow row, ReconcileObserver observer);
+
+    /**
+     * Resumes a candidate at the step where it stopped, in one fenced change (data-model.md, Resume;
+     * FR-016 to FR-018).
+     *
+     * @param lease    the run's lease
+     * @param row      the row as read
+     * @param decision the resume, with the step the row is set at
+     * @return true when written; false when the compare-and-set was lost, nothing written
+     * @throws RunCutOffException when the fence cut the change off
+     * @throws RunFailedException when the change failed
+     */
+    boolean resume(RunLease lease, UnconfirmedRow row, RowDecision.Resume decision);
+
+    /**
+     * Sends a save-resend candidate back to READ for its save to be sent again, in one fenced change
+     * (data-model.md, Save resend; FR-017a).
+     *
+     * @param lease the run's lease
+     * @param row   the row as read
+     * @return true when written; false when the compare-and-set was lost, nothing written
+     * @throws RunCutOffException when the fence cut the change off
+     * @throws RunFailedException when the change failed
+     */
+    boolean resendSave(RunLease lease, UnconfirmedRow row);
 }

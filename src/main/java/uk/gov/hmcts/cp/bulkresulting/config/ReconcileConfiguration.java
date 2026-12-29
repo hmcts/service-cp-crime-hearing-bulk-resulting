@@ -137,15 +137,17 @@ public class ReconcileConfiguration {
      * @param pipeline           004's settings, for the event wait, the idle limit and the write reserve
      * @param fence              the fence around each of the run's changes
      * @param pipelineObserver   004's hook, told of a batch roll-up
+     * @param inflight           004's cap: a resume or save resend takes no slot numbered above it
      * @return the store
      */
     @Bean
     public JdbcReconcileStore reconcileStore(final JdbcClient jdbcClient, final PlatformTransactionManager transactionManager,
                                          final ReconcileProperties reconcile, final PipelineProperties pipeline,
-                                         final RunFence fence, final PipelineObserver pipelineObserver) {
+                                         final RunFence fence, final PipelineObserver pipelineObserver,
+                                         final InflightProperties inflight) {
         return new JdbcReconcileStore(jdbcClient, moveTransactions(transactionManager), reconcile.giveUpBudget(),
                 pipeline.eventWait(), reconcile.verificationPeriod(), pipeline.idleLimit(), pipeline.writeReserve(), fence,
-                pipelineObserver);
+                pipelineObserver, inflight.maxHearings());
     }
 
     /**

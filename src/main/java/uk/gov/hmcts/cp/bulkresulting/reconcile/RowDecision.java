@@ -72,6 +72,18 @@ public sealed interface RowDecision permits RowDecision.Unchanged, RowDecision.S
      * @param step the step the resumed row is set at
      */
     record Resume(Step step) implements RowDecision {
+
+        /**
+         * Refuses a step a resume may not set.
+         *
+         * @param step the step the resumed row is set at
+         * @throws IllegalArgumentException when the step is neither ATTENDANCE_SENT nor DRAFT_SAVED
+         */
+        public Resume {
+            if (step != Step.ATTENDANCE_SENT && step != Step.DRAFT_SAVED) {
+                throw new IllegalArgumentException("A resume sets ATTENDANCE_SENT or DRAFT_SAVED, not " + step);
+            }
+        }
     }
 
     /** Sent back to READ for its save to be sent again (FR-017a). */

@@ -76,8 +76,14 @@ import org.slf4j.LoggerFactory;
  * through {@link ReconcileStore#settle}, counted by the status written, and each {@link RowDecision.GiveUp}
  * through {@link ReconcileStore#giveUp}, counted verified or not (an UNATTRIBUTED give-up has no verifying
  * read); a write whose compare-and-set is lost to another writer is carried forward. A row read in a pass is
- * not read again in the run. Any other decision but {@link RowDecision.Unchanged} is carried forward until
- * its story's change lands.</p>
+ * not read again in the run.</p>
+ *
+ * <p>Built with User Story 4 (006 tasks.md, T042): a resume or save-resend candidate whose day reads not shared
+ * ({@link ReconcileDecider#needsDraft}) has its draft read next, once, on the same read worker, and is decided
+ * from both reads; no other row has a draft read (FR-011). Each {@link RowDecision.Resume} is written through
+ * {@link ReconcileStore#resume} and each {@link RowDecision.SaveResend} through {@link ReconcileStore#resendSave},
+ * counted as resumed or as a save resent, or carried forward when another writer won. A draft read's failure or
+ * refusal is counted as a share read's is.</p>
  */
 public class ReconcileRunner {
 
@@ -270,7 +276,7 @@ public class ReconcileRunner {
                     next = rows.size();
                 } else {
                     final Pending<T> head = window.peek();
-                    final Optional<ReadOutcome> outcome = await(lease, head.outcome());
+                    final Optional<Reads> outcome = await(lease, head.outcome());
                     stopIfAsked();
                     if (outcome.isEmpty()) {
                         // Its worker found no time left for the read: the reads behind it, started later, find none.
@@ -288,20 +294,46 @@ public class ReconcileRunner {
     }
 
     /**
-     * Submits the row's read; its worker checks admission and the stop again just before the call and, with
-     * no time left or the run stopped, makes none.
+     * Submits the row's reads; its worker checks admission and the stop again just before the share read and,
+     * with no time left or the run stopped, makes none. When the share read calls for the draft read (an
+     * UNCONFIRMED row that is a resume or save-resend candidate, its day read not shared:
+     * {@link ReconcileDecider#needsDraft}), the worker makes it next, once, after the same checks; with no time
+     * left or the run stopped it is not made, and the run ends as cut off with the row carried forward.
      */
     private <T extends HearingReadKey> Pending<T> read(final ExecutorService reads, final RunLease lease, final T row) {
         return new Pending<>(row, reads.submit(() -> timeForRead(lease) && !stopping
-                ? Optional.of(reader.readShare(row)) : Optional.<ReadOutcome>empty()));
+                ? Optional.of(reads(lease, row)) : Optional.<Reads>empty()));
+    }
+
+    /** The share read and, when it calls for one, the draft read, on the read's worker. */
+    private Reads reads(final RunLease lease, final HearingReadKey row) {
+        final ReadOutcome share = reader.readShare(row);
+        Reads made = new Reads(share, null, false);
+        if (row instanceof UnconfirmedRow unconfirmed && decider.needsDraft(unconfirmed, share)) {
+            made = timeForRead(lease) && !stopping ? new Reads(share, reader.readDraft(row), false)
+                    : new Reads(share, null, true);
+        }
+        return made;
     }
 
     /**
-     * Counts a read's failure or refusal once the run has looked for the cutoff: a read returned at or after it
-     * ends the run, counted only as carried forward and never acted on.
+     * Counts each read's failure or refusal once the run has looked for the cutoff: reads returned at or after it
+     * end the run, counted only as carried forward and never acted on; so does a draft read its worker found no
+     * time for.
      */
-    private void counted(final RunLease lease, final Tally tally, final HearingReadKey row, final ReadOutcome outcome) {
+    private void counted(final RunLease lease, final Tally tally, final HearingReadKey row, final Reads reads) {
         cutOffIfPassed(lease);
+        if (reads.draftMissed()) {
+            throw new RunCutOffException(NO_TIME_LEFT);
+        }
+        counted(tally, row, reads.share());
+        if (reads.draft() != null) {
+            counted(tally, row, reads.draft());
+        }
+    }
+
+    /** Counts one read's failure or refusal. */
+    private static void counted(final Tally tally, final HearingReadKey row, final ReadOutcome outcome) {
         // FR-012: on an ALL_TARGETS_SHARED_PENDING park a refused read is a failed read, and counted as one.
         if (outcome instanceof ReadOutcome.Failed || outcome instanceof ReadOutcome.Refused
                 && row instanceof UnconfirmedRow unconfirmed && unconfirmed.park() == Park.ALL_TARGETS_SHARED_PENDING) {
@@ -312,9 +344,9 @@ public class ReconcileRunner {
     }
 
     /** A give-up check read: decided, then written; CORRECTED through its correction, any other through its record. */
-    private void check(final RunLease lease, final Tally tally, final GiveUpCheckRow row, final ReadOutcome outcome) {
+    private void check(final RunLease lease, final Tally tally, final GiveUpCheckRow row, final Reads reads) {
         tally.checksMade++;
-        if (!(decider.check(row, outcome) instanceof RowDecision.CheckOutcome result)) {
+        if (!(decider.check(row, reads.share()) instanceof RowDecision.CheckOutcome result)) {
             throw new IllegalStateException("A give-up check decided no check outcome");
         }
         final boolean written = result.check() == GiveUpCheck.CORRECTED
@@ -328,19 +360,24 @@ public class ReconcileRunner {
         }
     }
 
-    private void act(final RunLease lease, final Tally tally, final UnconfirmedRow row, final ReadOutcome outcome) {
+    private void act(final RunLease lease, final Tally tally, final UnconfirmedRow row, final Reads reads) {
         if (row.templateLineCount() == null) {
             // Left unchanged, undecided and counted, and named once a run so the row stuck on it is seen.
             LOGGER.error("Reconcile row left unchanged: the stored batch template is not a JSON array: batch={}, "
                     + "column=bulk_resulting.template", row.bulkRef().logRef());
             tally.carriedForward++;
         } else {
-            final RowDecision decision = decider.decide(row, outcome);
+            final RowDecision decision = reads.draft() == null ? decider.decide(row, reads.share())
+                    : decider.decide(row, reads.share(), reads.draft());
             final String settled = settledStatus(decision);
             if (settled != null) {
                 settle(lease, tally, row, decision, settled);
             } else if (decision instanceof RowDecision.GiveUp giveUp) {
                 giveUp(lease, tally, row, giveUp);
+            } else if (decision instanceof RowDecision.Resume resume) {
+                resumed(store.resume(lease, row, resume), tally);
+            } else if (decision instanceof RowDecision.SaveResend) {
+                resent(store.resendSave(lease, row), tally);
             } else if (!(decision instanceof RowDecision.Unchanged)) {
                 tally.carriedForward++;
             }
@@ -365,6 +402,24 @@ public class ReconcileRunner {
             tally.givenUpVerified++;
         } else if (written) {
             tally.givenUpUnverified++;
+        } else {
+            tally.carriedForward++;
+        }
+    }
+
+    /** Counts a resume written, or carries the row forward when another writer won. */
+    private static void resumed(final boolean written, final Tally tally) {
+        if (written) {
+            tally.resumed++;
+        } else {
+            tally.carriedForward++;
+        }
+    }
+
+    /** Counts a save resend written, or carries the row forward when another writer won. */
+    private static void resent(final boolean written, final Tally tally) {
+        if (written) {
+            tally.savesResent++;
         } else {
             tally.carriedForward++;
         }
@@ -409,7 +464,7 @@ public class ReconcileRunner {
      * closing), the interrupt kept for the caller. The time left shrinks by each slice
      * waited, and never stays above what the monotonic clock shows.
      */
-    private Optional<ReadOutcome> await(final RunLease lease, final Future<Optional<ReadOutcome>> outcome) {
+    private Optional<Reads> await(final RunLease lease, final Future<Optional<Reads>> outcome) {
         long left = lease.cutoffNanos() - nanoTime.getAsLong();
         while (true) {
             if (left <= 0) {
@@ -452,7 +507,17 @@ public class ReconcileRunner {
      *
      * @param <T> the row read
      */
-    private record Pending<T>(T row, Future<Optional<ReadOutcome>> outcome) {
+    private record Pending<T>(T row, Future<Optional<Reads>> outcome) {
+    }
+
+    /**
+     * A row's reads in a run: the share read, and the draft read when the share read called for one.
+     *
+     * @param share       the share read
+     * @param draft       the draft read, or null when none was made
+     * @param draftMissed whether the share read called for a draft read its worker found no time for
+     */
+    private record Reads(ReadOutcome share, ReadOutcome draft, boolean draftMissed) {
     }
 
     /**
@@ -462,7 +527,7 @@ public class ReconcileRunner {
      */
     @FunctionalInterface
     private interface Action<T> {
-        void act(RunLease lease, Tally tally, T row, ReadOutcome outcome);
+        void act(RunLease lease, Tally tally, T row, Reads reads);
     }
 
     /** A row's identity within a run. */
@@ -477,6 +542,8 @@ public class ReconcileRunner {
     private static final class Tally {
 
         private final Map<String, Integer> settled = new HashMap<>();
+        private int resumed;
+        private int savesResent;
         private int givenUpVerified;
         private int givenUpUnverified;
         private int checksMade;
@@ -489,7 +556,7 @@ public class ReconcileRunner {
         private int readsRefused;
 
         private RunCounts counts() {
-            return new RunCounts(settled, 0, 0, givenUpVerified, givenUpUnverified, checksMade, verified, corrected,
+            return new RunCounts(settled, resumed, savesResent, givenUpVerified, givenUpUnverified, checksMade, verified, corrected,
                     expired, carriedForward, slotsFreed, readsFailed, readsRefused);
         }
     }

@@ -120,7 +120,8 @@ public class HearingReadClient implements HearingQueries {
 
     /**
      * The share answer's lines. A missing or null {@code resultLines} is unreadable, never "not shared";
-     * an empty array is no lines (dev team decision, 23 Dec 2026; 006 tasks.md T013b).
+     * an empty array is no lines (dev team decision, 23 Dec 2026; 006 tasks.md T013b). A line whose shared date
+     * is not exactly {@code yyyy-MM-dd} makes the whole answer unreadable.
      */
     private static List<ShareLine> shareLines(final JsonNode body) {
         if (!body.isObject() || !body.hasNonNull("resultLines")) {
@@ -128,29 +129,38 @@ public class HearingReadClient implements HearingQueries {
         }
         final List<ShareLine> lines = new ArrayList<>();
         for (final JsonNode line : array(body, "resultLines")) {
-            final LocalDate shared = line.hasNonNull("sharedDate") ? date(line.get("sharedDate")) : null;
-            lines.add(new ShareLine(uuid(line, "resultLineId"), uuid(line, "offenceId"), shared,
+            lines.add(new ShareLine(uuid(line, "resultLineId"), uuid(line, "offenceId"), sharedDate(line),
                     optionalUuid(line.path("delegatedPowers"), "userId")));
         }
         return lines;
     }
 
+    /** The first 10 characters of the sitting day, an ISO date or date-time. */
     private static LocalDate sittingDay(final JsonNode day) {
-        final JsonNode sitting = day.get("sittingDay");
-        if (sitting == null || !sitting.isString()) {
+        final JsonNode sitting = day.path("sittingDay");
+        if (!sitting.isString() || sitting.asString().length() < DATE_LENGTH) {
             throw new UnreadableAnswerException();
         }
-        return date(sitting);
+        return isoDate(sitting.asString().substring(0, DATE_LENGTH));
     }
 
-    /** The first 10 characters of an ISO date or date-time. */
-    private static LocalDate date(final JsonNode value) {
-        final String text = value.isString() ? value.asString() : "";
-        if (text.length() < DATE_LENGTH) {
-            throw new UnreadableAnswerException();
+    /** A line's shared date, the whole text exactly {@code yyyy-MM-dd}; absent or null, the line is not shared. */
+    private static LocalDate sharedDate(final JsonNode line) {
+        LocalDate shared = null;
+        if (line.hasNonNull("sharedDate")) {
+            final JsonNode value = line.get("sharedDate");
+            // The length first: an ISO date may also have a sign and a year of more than four digits.
+            if (!value.isString() || value.asString().length() != DATE_LENGTH) {
+                throw new UnreadableAnswerException();
+            }
+            shared = isoDate(value.asString());
         }
+        return shared;
+    }
+
+    private static LocalDate isoDate(final String text) {
         try {
-            return LocalDate.parse(text.substring(0, DATE_LENGTH));
+            return LocalDate.parse(text);
         } catch (final DateTimeParseException notADate) {
             throw new UnreadableAnswerException();
         }

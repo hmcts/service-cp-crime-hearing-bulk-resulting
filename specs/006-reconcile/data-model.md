@@ -137,7 +137,7 @@ kept event's `received_at` as `shared_by` and `shared_at`.
   `hearing_id`, `bulk_id` and `taken_at`, and sets that row's `inflight_slot` NULL in the same
   transaction. A resume that takes a slot sets both sides in one transaction.
 - **Where the code is reused**: `JdbcReconcileStore` lives in package `batch`, so it may call 004's
-  package-private `BatchLocks.lockBatch` / `lockSlot` and `BatchRollup.rollUp` / `freeSlot` (which
+  package-private `BatchLocks.lockBatch` / `lockSlot` (and `lockRow`, added there by T099e) and `BatchRollup.rollUp` / `freeSlot` (which
   match a slot on `bulk_id` and `hearing_id`; a row holds at most one slot, so this is the same
   slot as the `token_id` match). The slot taking of a resume or save resend is not reusable: the
   rule (lowest free slot at or below the cap, `FOR UPDATE SKIP LOCKED`) is private to

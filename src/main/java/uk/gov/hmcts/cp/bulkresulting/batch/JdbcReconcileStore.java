@@ -69,7 +69,7 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
  * <p>It is also 004's {@link UnconfirmedMove}: the move of a claimed row whose wait ran out, in a
  * transaction of its own (see {@link #moveToUnconfirmed}).</p>
  *
- * <p>Its writes for a run (settle, give-up, give-up check, correction, expiry) are each one change inside
+ * <p>Its writes for a run (settle, give-up, give-up check, correction, expiry, resume, save resend) are each one change inside
  * the run's {@link RunFence}; a change the hook is told of is given the hook by the caller, so the store
  * holds none. Its own lines are written only once a change has committed, with their fields in the MDC
  * for that line only. No write here records draft ownership.</p>
@@ -130,6 +130,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     private static final Set<Step> SENT_STEPS = Set.of(Step.DRAFT_SENT, Step.ATTENDANCE_SENT, Step.SHARE_SENT);
     private static final String BULK_ID = "bulk_id";
     private static final String HEARING_ID = "hearing_id";
+    private static final String STEP_FIELD = "step";
 
     private final JdbcClient jdbcClient;
     private final TransactionTemplate transactions;
@@ -140,6 +141,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     private final Duration writeReserve;
     private final RunFence fence;
     private final PipelineObserver pipelineObserver;
+    private final int maxHearings;
 
     /**
      * Creates the store.
@@ -154,11 +156,12 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
      *                           release may run to, once its compare-and-set is won
      * @param fence              the fence around each change of a run
      * @param pipelineObserver   004's hook, told of a batch roll-up that changed the batch
+     * @param maxHearings        this instance's cap: a resume or save resend takes no slot numbered above it
      */
     public JdbcReconcileStore(final JdbcClient jdbcClient, final TransactionTemplate transactions,
                               final Duration giveUpBudget, final Duration eventWait, final Duration verificationPeriod,
                               final Duration idleLimit, final Duration writeReserve, final RunFence fence,
-                              final PipelineObserver pipelineObserver) {
+                              final PipelineObserver pipelineObserver, final int maxHearings) {
         this.jdbcClient = jdbcClient;
         this.transactions = transactions;
         this.giveUpBudget = giveUpBudget;
@@ -168,6 +171,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
         this.writeReserve = writeReserve;
         this.fence = fence;
         this.pipelineObserver = pipelineObserver;
+        this.maxHearings = maxHearings;
     }
 
     @Override
@@ -261,7 +265,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
         final boolean given = done(fence.run(lease, client -> givenUp(client, row, decision, observer)));
         if (given) {
             final Map<String, Object> fields = batchFields(row.bulkRef(), row.hearingId());
-            fields.put("step", stepToken(row.step()));
+            fields.put(STEP_FIELD, stepToken(row.step()));
             fields.put("attempt", row.attempt());
             fields.put("toStatus", decision.status());
             fields.put("failureCode", decision.failureCode());
@@ -418,7 +422,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
         }));
         if (expired) {
             final Map<String, Object> fields = batchFields(row.bulkRef(), row.hearingId());
-            fields.put("step", stepToken(row.step()));
+            fields.put(STEP_FIELD, stepToken(row.step()));
             fields.put("parkingReason", park);
             log(true, "give-up unverified at period end", fields);
         }
@@ -546,6 +550,122 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     @Override
     public boolean freeOrphan(final RunLease lease, final TakenSlot slot) {
         return false;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>One fenced change, lock order lease row (the fence's) → slot → row → {@code bulk_draft_owner}, with
+     * {@code lock_timeout} and {@code statement_timeout} set again before each statement to what is left before
+     * the run's cutoff (at least 1 ms): the lowest free slot numbered at or below this instance's cap locked
+     * {@code FOR UPDATE SKIP LOCKED}, if any (004's claim rule, re-implemented here, as data-model.md says); the
+     * row {@code FOR UPDATE}; 005's record re-checked {@code FOR SHARE} to still name this batch at
+     * {@code version_read + 1} ({@code DraftOwners.namesBatchAt}); then the compare-and-set, which reads
+     * {@code t = clock_timestamp()} once, after every lock, on {@code row_version}, {@code status = 'UNCONFIRMED'},
+     * not parked, {@code resumed_at IS NULL}, no live claim, the settle delay passed and the budget not ended at
+     * {@code t}. It sets IN_PROGRESS at the decision's step in attempt + 1, clears the awaited defendant, the current
+     * command, the repeat marker, {@code attempts}, {@code step_started_at} and the claim, sets
+     * {@code next_attempt_at} and {@code resumed_at} to {@code t}, persists F and L, records the slot taken on
+     * both sides ({@code taken_at = t}) and keeps the version and offences read, the confirmed defendants and the
+     * share ids. Nothing is written before the compare-and-set wins, so a lost one, or a record no longer naming
+     * the batch, leaves the slot and the row as they were. No ownership record is written.</p>
+     */
+    @Override
+    public boolean resume(final RunLease lease, final UnconfirmedRow row, final RowDecision.Resume decision) {
+        return done(fence.run(lease, client -> restarted(client, lease, row, decision.step(), true)));
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>As {@link #resume}, lock order lease row → slot → row with no ownership record read (the row has none
+     * yet) and {@code step = 'DRAFT_SENT'} added to the compare-and-set: IN_PROGRESS at READ in attempt + 1, so
+     * 004 sends the save at {@code version_read + 1}; a row read with no version is lost. No ownership record is
+     * written.</p>
+     */
+    @Override
+    public boolean resendSave(final RunLease lease, final UnconfirmedRow row) {
+        return done(fence.run(lease, client -> restarted(client, lease, row, Step.READ, false)));
+    }
+
+    /** A resume or save resend inside the fence; false, nothing written, when lost. */
+    private boolean restarted(final JdbcClient client, final RunLease lease, final UnconfirmedRow row,
+                              final Step step, final boolean resume) {
+        final UUID bulkId = row.bulkId();
+        final UUID hearingId = row.hearingId();
+        allowUntilCutoff(client, lease);
+        final Integer slot = client.sql("""
+                        SELECT token_id FROM bulk_inflight
+                        WHERE hearing_id IS NULL AND token_id <= :max
+                        ORDER BY token_id LIMIT 1
+                        FOR UPDATE SKIP LOCKED""")
+                .param("max", maxHearings).query(Integer.class).optional().orElse(null);
+        allowUntilCutoff(client, lease);
+        BatchLocks.lockRow(client, bulkId, hearingId);
+        // Both send or rely on a save at the version read plus one, so a row read with none is lost.
+        boolean owned = row.versionRead() != null;
+        if (resume) {
+            allowUntilCutoff(client, lease);
+            owned = row.versionRead() != null && new JdbcDraftOwners(client).namesBatchAt(hearingId,
+                    row.hearingDate(), bulkId, row.versionRead() + 1);
+        }
+        boolean applied = false;
+        if (owned) {
+            allowUntilCutoff(client, lease);
+            final List<OffsetDateTime> decided = client.sql(WITH_T + """
+                            UPDATE bulk_resulting_hearing h
+                               SET status = 'IN_PROGRESS', step = :step, attempt = h.attempt + 1,
+                                   pending_defendant_id = NULL, command_correlation_id = NULL,
+                                   repeat_used_correlation_id = NULL, attempts = 0, step_started_at = NULL,
+                                   claim_owner = NULL, claim_token = NULL, claim_expires_at = NULL,
+                                   claim_deadline_at = NULL, next_attempt_at = t.t, resumed_at = t.t,
+                                   first_unconfirmed_at = COALESCE(h.first_unconfirmed_at, h.updated_at),
+                                   last_unconfirmed_at = COALESCE(h.last_unconfirmed_at, h.updated_at),
+                                   inflight_slot = CAST(:slot AS smallint),
+                                   updated_at = now(), row_version = h.row_version + 1""" + SETTLE_WHERE + """
+
+                               AND (h.failure_code IS NULL
+                                    OR h.failure_code NOT IN ('CONFLICT_PENDING', 'ALL_TARGETS_SHARED_PENDING'))
+                               AND h.resumed_at IS NULL
+                               AND (h.claim_token IS NULL OR h.claim_expires_at <= t.t)
+                               AND t.t >= COALESCE(h.last_unconfirmed_at, h.updated_at)
+                                          + :waitMillis * interval '1 millisecond'
+                               AND t.t < COALESCE(h.first_unconfirmed_at, h.updated_at)
+                                         + :budgetMillis * interval '1 millisecond'
+                               AND (CAST(:resume AS boolean) OR h.step = 'DRAFT_SENT')
+                            RETURNING t.t""")
+                    .param(BULK_ID_PARAM, bulkId).param(HEARING_ID_PARAM, hearingId).param(VERSION, row.rowVersion())
+                    .param(STEP_FIELD, step.name()).param(SLOT, slot).param("resume", resume)
+                    .param(WAIT, eventWait.toMillis()).param(BUDGET, giveUpBudget.toMillis())
+                    .query(OffsetDateTime.class).list();
+            applied = !decided.isEmpty();
+            if (applied && slot != null) {
+                allowUntilCutoff(client, lease);
+                BatchRollup.exactlyOne(client.sql("""
+                                UPDATE bulk_inflight SET bulk_id = :bulkId, hearing_id = :hearingId, taken_at = :t
+                                WHERE token_id = :slot AND hearing_id IS NULL""")
+                        .param(BULK_ID_PARAM, bulkId).param(HEARING_ID_PARAM, hearingId)
+                        .param("t", decided.getFirst()).param(SLOT, slot)
+                        .update(), "slot take");
+            }
+        }
+        return applied;
+    }
+
+    /**
+     * Sets {@code lock_timeout} and {@code statement_timeout} for the next statement of a fenced change to what is
+     * left before the run's cutoff, computed by the server from {@code clock_timestamp()} (at least 1 ms), so a
+     * wait on one statement is never given again to the next (004 plan, Transaction bounds); the fence has set
+     * {@code idle_in_transaction_session_timeout}.
+     */
+    private static void allowUntilCutoff(final JdbcClient client, final RunLease lease) {
+        client.sql("""
+                        SELECT set_config('lock_timeout', a.allowed, true), set_config('statement_timeout', a.allowed, true)
+                        FROM (SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM (CAST(:cutoff AS timestamptz) - clock_timestamp()))
+                                                      * 1000))::bigint || 'ms' AS allowed) a""")
+                .param("cutoff", OffsetDateTime.ofInstant(lease.cutoff(), ZoneOffset.UTC))
+                .query((rs, rowNum) -> rowNum)
+                .list();
     }
 
     /**
@@ -837,7 +957,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     }
 
     private static Step step(final ResultSet rs) throws SQLException {
-        final String step = rs.getString("step");
+        final String step = rs.getString(STEP_FIELD);
         return step == null ? null : Step.valueOf(step);
     }
 

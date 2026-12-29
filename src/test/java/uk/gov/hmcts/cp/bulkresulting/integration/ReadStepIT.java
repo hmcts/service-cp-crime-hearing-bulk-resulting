@@ -433,6 +433,26 @@ class ReadStepIT {
             nothingWrittenToHearing();
         }
 
+        // A sharedDate that is not exactly yyyy-MM-dd is an unreadable answer too, never a shared line.
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = {"2026-12-01garbage", "2026-12-01T09:00:00Z"})
+        void a_share_answer_with_a_malformed_shared_date_should_be_technical_failure_unreadable(final String date) {
+            final UUID hearing = UUID.randomUUID();
+            pending(hearing);
+            hearingAnswers(hearingBody(TODAY.formatted(true), true, COURT, "[]", PROSECUTION_CASES));
+            shareResultAnswers("{\"resultLines\": [%s, %s]}".formatted(shareLine(UUID.randomUUID(), O1, CLERK),
+                    shareLine(UUID.randomUUID(), O2, CLERK).replace("2026-12-01", date)));
+
+            poller.poll();
+
+            assertThat(row(hearing)).containsEntry("status", "TECHNICAL_FAILURE")
+                    .containsEntry("failure_code", "UNREADABLE_RESPONSE")
+                    .containsEntry("failure_detail", "step=read;dependency=hearing;failure=unreadable")
+                    .containsEntry("inflight_slot", null);
+            WIREMOCK.verify(1, getRequestedFor(urlPathMatching(".*/share-results")));
+            nothingWrittenToHearing();
+        }
+
         @Test
         void no_body_name_or_user_id_should_reach_a_log_line_or_the_row() {
             final UUID refused = UUID.randomUUID();

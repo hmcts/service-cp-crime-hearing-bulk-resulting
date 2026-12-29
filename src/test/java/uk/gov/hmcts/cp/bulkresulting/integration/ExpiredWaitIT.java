@@ -229,7 +229,7 @@ class ExpiredWaitIT {
         return new JdbcReconcileStore(jdbc, ReconcileConfiguration.moveTransactions(transactionManager),
                 Duration.ofMinutes(30), EVENT_WAIT, Duration.ofHours(24), IDLE, RESERVE, new RunFence(jdbc,
                         ReconcileConfiguration.fenceTransactions(transactionManager), System::nanoTime),
-                new NoOpPipelineObserver());
+                new NoOpPipelineObserver(), 10);
     }
 
     /** The move with the given idle limit, pausing for the given time once it holds the slot and the row. */
@@ -237,7 +237,7 @@ class ExpiredWaitIT {
         return new JdbcReconcileStore(jdbc, ReconcileConfiguration.moveTransactions(transactionManager),
                 Duration.ofMinutes(30), EVENT_WAIT, Duration.ofHours(24), idleLimit, RESERVE, new RunFence(jdbc,
                         ReconcileConfiguration.fenceTransactions(transactionManager), System::nanoTime),
-                new NoOpPipelineObserver()) {
+                new NoOpPipelineObserver(), 10) {
             @Override
             protected void pauseAt(final PausePoint point) {
                 try {

@@ -390,6 +390,21 @@ class SharedReadIT {
                 .containsEntry("failure_detail", DETAIL + ";dependency=hearing;kind=unreadable");
     }
 
+    // A sharedDate that is not exactly yyyy-MM-dd is an unreadable answer too, though the lines are this batch's.
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"2026-12-01garbage", "2026-12-01T09:00:00Z"})
+    void a_malformed_shared_date_should_park_the_row_all_targets_shared_as_unreadable(final String date) {
+        final UUID hearing = UUID.randomUUID();
+        sentShare(hearing, IN_PROGRESS, "");
+        answers(hearing, lines(thisBatchs(hearing, O1), thisBatchs(hearing, O2).replace("2026-12-01", date)));
+
+        apply207(hearing, "CHANGED");
+
+        readOnceAsTheSubmitter(hearing);
+        assertThat(row(hearing)).containsEntry("status", "UNCONFIRMED").containsEntry("failure_code", PARK)
+                .containsEntry("failure_detail", DETAIL + ";dependency=hearing;kind=unreadable");
+    }
+
     @Test
     void a_read_timeout_should_park_the_row_all_targets_shared() {
         final UUID hearing = UUID.randomUUID();

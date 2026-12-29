@@ -166,6 +166,12 @@ class ReconcileHearingReaderTest {
             "{\"resultLines\": [{\"resultLineId\": \"not-a-uuid\", \"offenceId\": \"f0000000-0000-4000-8000-000000000701\"}]}",
             "{\"resultLines\": [{\"resultLineId\": \"10000000-0000-4000-8000-000000000701\","
                 + " \"offenceId\": \"f0000000-0000-4000-8000-000000000701\", \"sharedDate\": \"yesterday\"}]}",
+            "{\"resultLines\": [{\"resultLineId\": \"10000000-0000-4000-8000-000000000701\","
+                + " \"offenceId\": \"f0000000-0000-4000-8000-000000000701\", \"sharedDate\": \"2026-11-27garbage\"}]}",
+            "{\"resultLines\": [{\"resultLineId\": \"10000000-0000-4000-8000-000000000701\","
+                + " \"offenceId\": \"f0000000-0000-4000-8000-000000000701\", \"sharedDate\": \"2026-11-27T09:00:00Z\"}]}",
+            "{\"resultLines\": [{\"resultLineId\": \"10000000-0000-4000-8000-000000000701\","
+                + " \"offenceId\": \"f0000000-0000-4000-8000-000000000701\", \"sharedDate\": \"2026-02-30\"}]}",
             "{\"resultLines\": [{\"resultLineId\": \"10000000-0000-4000-8000-000000000701\"}]}",
             "{\"resultLines\": [{\"resultLineId\": \"10000000-0000-4000-8000-000000000701\", \"offenceId\": \"o1\"}]}"
         })
