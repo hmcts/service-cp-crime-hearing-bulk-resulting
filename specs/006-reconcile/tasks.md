@@ -1422,6 +1422,9 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   among them a row settled SUCCESS from `2026-12-01garbage`.
   Green for T100a to T100e, before User Story 3's review fixes were merged in: 617 tests, 0 failed; Checkstyle and
   PMD (main and test) clean.
+- [x] T100f Full build: on `56347c3`, with the fixes of PRs #46 and #49 merged in, `./gradlew build
+  -Dtest.noFailFast=true` (BUILD SUCCESSFUL): 3105 tests, 0 failed, 0 skipped; Checkstyle, PMD (main and test) and
+  the coverage check passed.
 
 ## Dependencies and execution order
 
