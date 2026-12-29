@@ -305,14 +305,18 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   `null` and `true` cases, each on "judged unreadable by the template pass, once" with the claim's "Row left
   unclaimed" line in its place. Unmutated (same command with `checkstyleTest pmdTest`): 24 tests, 0 failed;
   Checkstyle and PMD clean.
-- [ ] T059e [US3] Red then green: an array template with a line that is not an object (`[7]`) or whose
+- [x] T059e [US3] Red then green: an array template with a line that is not an object (`[7]`) or whose
   `childLineIds` is not an array is unreadable to the template pass, as a template that is not an array is
   (it is judged intact today and then throws at the save in `JdbcBatches.template`).
   Red: `TemplatePassIT`'s unreadable-template case adds a line that is not an object (`[7]`), a link list
   that is a string and a link list that is an object of UUIDs (`./gradlew test --tests '*TemplatePassIT'
   -Dtest.noFailFast=true`): 27 tests, 3 failed, each on "untouched": the first two claimed and read
   (IN_PROGRESS, attempt 1), the object's values read as links and the rows moved to TECHNICAL_FAILURE
-  (TEMPLATE_LINK).
+  (TEMPLATE_LINK). Green: `JdbcHearingRows.storedTemplate` also answers empty for a line that is not an
+  object or a `childLineIds` present (not missing or null, as `JdbcBatches.template` admits) but not an
+  array. Red `716a314`; green (`./gradlew test --tests '*TemplatePassIT' --tests '*TemplatePassTest'
+  --tests '*TemplateChecksIT' --tests '*SlotsIT' checkstyleMain pmdMain -Dtest.noFailFast=true`): 83 tests,
+  0 failed; Checkstyle and PMD clean.
 - [ ] T059f Docs: 004's plan.md (where it names a non-UUID id as unreadable) names a template that is not
   an array, a line that is not an object and a `childLineIds` that is not an array too, and the guarded
   count in the claim and in 005's row read. spec.md is not changed.

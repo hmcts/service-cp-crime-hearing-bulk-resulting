@@ -240,8 +240,9 @@ public class JdbcHearingRows implements HearingRows {
 
     /**
      * The stored template's links: each line's {@code lineId} and {@code childLineIds}, as 003 wrote
-     * them; a template that is not a JSON array, or a line id or link that is not a UUID string, is a
-     * store fault, answered empty, so the claim never counts the lines of a template that has none.
+     * them; a template that is not a JSON array, a line that is not an object, a link list present but
+     * not an array, or a line id or link that is not a UUID string, is a store fault, answered empty, so
+     * the claim never counts the lines of a template that has none and the save never meets it.
      */
     @Override
     @SuppressWarnings("PMD.AvoidInstantiatingObjectsInLoops")
@@ -255,11 +256,13 @@ public class JdbcHearingRows implements HearingRows {
         boolean readable = template.isArray();
         while (readable && each.hasNext()) {
             final JsonNode line = each.next();
+            final JsonNode linkList = line.path("childLineIds");
             final List<JsonNode> links = new ArrayList<>();
-            line.path("childLineIds").forEach(links::add);
+            linkList.forEach(links::add);
             final JsonNode lineId = line.path("lineId");
-            final boolean noId = lineId.isMissingNode() || lineId.isNull();
-            readable = links.stream().allMatch(JdbcHearingRows::isUuid) && (noId || isUuid(lineId));
+            final boolean noId = absent(lineId);
+            readable = line.isObject() && (absent(linkList) || linkList.isArray())
+                    && links.stream().allMatch(JdbcHearingRows::isUuid) && (noId || isUuid(lineId));
             if (readable) {
                 lines.add(new TemplateLine(noId ? null : UUID.fromString(lineId.asString()),
                         links.stream().map(link -> UUID.fromString(link.asString())).toList(),
@@ -267,6 +270,10 @@ public class JdbcHearingRows implements HearingRows {
             }
         }
         return readable ? Optional.of(lines) : Optional.empty();
+    }
+
+    private static boolean absent(final JsonNode node) {
+        return node.isMissingNode() || node.isNull();
     }
 
     private static boolean isUuid(final JsonNode node) {
