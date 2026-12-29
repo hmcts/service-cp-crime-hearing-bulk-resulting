@@ -260,13 +260,23 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   IN_PROGRESS rows whatever their admission, so a template changed after a claim (a data fix or a restore)
   reaches both. Done in this task's commit: T059's last sentence now says the claim and 005's row read
   can still meet such a template and points to T059b and T059c.
-- [ ] T059b [US3] Red: `{test}/integration/TemplatePassIT.java`: an IN_PROGRESS row whose batch template
+- [x] T059b [US3] Red: `{test}/integration/TemplatePassIT.java`: an IN_PROGRESS row whose batch template
   is changed after its claim to an object, a string, a number, `null` and `true` fails only that row, not the
   claim: the other batch's row in the same claim is still claimed and sent its command, the poll does not
   throw, and the row whose template is not an array is never sent a command. And `{test}/integration/
   JdbcOutcomeTransactionsIT.java` (or 005's existing IT for its row read): an outcome for a row whose batch
   template is not an array does not fail the outcome transaction for other rows. Compile-safe seams only,
   so the red run is a failing assertion ("cannot get array length of a non-array" from the claim today).
+  Written: `TemplatePassIT$ChangedAfterClaim` (the row holds its slot; also asserts one ERROR line naming
+  the batch and `column=bulk_resulting.template`) and `JdbcOutcomeTransactionsIT`'s
+  `an_outcome_for_a_row_whose_batch_template_is_not_an_array_should_fail_only_that_application` (a second
+  batch with a `batchRef`; the broken row's application throws `IllegalStateException`, is never judged and
+  is named in one ERROR line by its `batchRef` and the column; the other row's outcome is applied). Red
+  (`./gradlew test --tests '*TemplatePassIT' --tests '*JdbcOutcomeTransactionsIT' -Dtest.noFailFast=true`):
+  82 tests, 6 failed: the five `ChangedAfterClaim` cases on "Expecting code not to raise a throwable" with
+  PostgreSQL's "cannot get array length of a scalar" (or "of a non-array") from the claim's UPDATE, and the
+  005 case on "Expecting actual throwable to be an instance of: java.lang.IllegalStateException but was:
+  org.springframework.dao.DataIntegrityViolationException" from the row read.
 - [ ] T059c [US3] Green: the claim (`JdbcHearingRows`, the `template_lines` column) and 005's row read
   (`JdbcOutcomeTransactions`) count lines with `CASE WHEN jsonb_typeof(b.template) = 'array' THEN
   jsonb_array_length(b.template) END`, as 006's store already does, and a null count fails only that row,

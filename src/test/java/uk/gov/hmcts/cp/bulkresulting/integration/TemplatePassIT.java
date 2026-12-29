@@ -9,6 +9,8 @@ import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.baseUrl;
 import static uk.gov.hmcts.cp.bulkresulting.support.Loopback.wireMockOptions;
 import static uk.gov.hmcts.cp.bulkresulting.support.PipelineRows.USER;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.spi.ILoggingEvent;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -40,6 +42,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.DueBatch;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.PipelinePoller;
+import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
@@ -398,6 +401,54 @@ class TemplatePassIT {
             assertThat(row(soundRow)).as("claimed and read: hearing unavailable, so it backs off")
                     .containsEntry(STATUS, "IN_PROGRESS").containsEntry("attempt", 1).containsEntry(FAILURE_CODE, null)
                     .doesNotContainEntry("inflight_slot", null);
+        }
+    }
+
+    @Nested
+    @DisplayName("A template changed after a claim: only that row fails (FR-026a)")
+    class ChangedAfterClaim {
+
+        @ParameterizedTest(name = "{0}")
+        @CsvSource(delimiter = '|', value = {
+            "an object of lines | {\"first\": {\"lineId\": null, \"childLineIds\": []}}",
+            "a string           | \"lines\"",
+            "a number           | 7",
+            "null               | null",
+            "true               | true"
+        })
+        void an_in_progress_row_whose_template_is_no_longer_an_array_should_fail_only_that_row_not_the_claim(
+                final String fault, final String template) {
+            batch(broken, SOUND_TEMPLATE, "off", "now() - interval '2 hours'");
+            insert(broken, first, "IN_PROGRESS", "now() - interval '1 minute'", "attempt = 1, step_started_at = now()");
+            final Integer slot = jdbc.sql("SELECT min(token_id) FROM bulk_inflight").query(Integer.class).single();
+            jdbc.sql("UPDATE bulk_inflight SET bulk_id = :b, hearing_id = :h, taken_at = now() WHERE token_id = :t")
+                    .param("b", broken).param("h", first).param("t", slot).update();
+            jdbc.sql("UPDATE bulk_resulting_hearing SET inflight_slot = :t WHERE hearing_id = :h")
+                    .param("t", slot).param("h", first).update();
+            jdbc.sql("UPDATE bulk_resulting SET template = CAST(:t AS jsonb) WHERE bulk_id = :b")
+                    .param("t", template).param("b", broken).update();
+            final Map<String, Object> before = row(first);
+            final List<ILoggingEvent> lines;
+
+            try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+                assertThatCode(poller::poll).as("a store fault kept to its row").doesNotThrowAnyException();
+                lines = capture.quietEvents();
+            }
+
+            assertThat(row(first)).as("left as it was: not claimed, its slot still held").isEqualTo(before);
+            assertThat(row(soundRow)).as("the other batch's row in the same claim still claimed")
+                    .containsEntry(STATUS, "IN_PROGRESS").containsEntry("attempt", 1)
+                    .doesNotContainEntry("inflight_slot", null);
+            final List<String> urls = WIREMOCK.getAllServeEvents().stream()
+                    .map(event -> event.getRequest().getUrl()).toList();
+            assertThat(urls).as("the other batch's row read").anyMatch(url -> url.contains(soundRow.toString()));
+            assertThat(urls).as("nothing sent for the row whose template is not an array")
+                    .noneMatch(url -> url.contains(first.toString()));
+            assertThat(lines.stream().filter(line -> line.getLevel() == Level.ERROR)
+                    .map(ILoggingEvent::getFormattedMessage))
+                    .as("named once, by batch and column")
+                    .singleElement().asString()
+                    .contains("batch=" + broken).contains("column=bulk_resulting.template");
         }
     }
 
