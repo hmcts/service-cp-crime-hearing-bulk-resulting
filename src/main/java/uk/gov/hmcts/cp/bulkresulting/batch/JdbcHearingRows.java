@@ -64,8 +64,8 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
  * PENDING rows with no live claim and no slot ({@code SKIP LOCKED}), moves each by compare-and-set to
  * TECHNICAL_FAILURE (TEMPLATE_LINK) with no claim, slot or call, and rolls the batch up, in one
  * transaction. A due row whose batch's stored template is not a JSON array (changed after admission or
- * after a claim) is never claimed: it keeps its status, step and attempt, is set aside for a claim
- * period and releases any slot it holds, and is named in one ERROR line.</p>
+ * after a claim) is never claimed: it keeps its status, step, attempt and slot (FR-011), is set aside
+ * for a claim period, and is named in one ERROR line.</p>
  *
  * <p>Resumed attempt ownership (004 FR-028, plan.md; the ownership rule decided 19 Dec 2026, confirmed
  * 22 Dec 2026: only hearing's correlated draft-saved, applied by 005, records ownership). A row 006 resumed past the save
@@ -363,39 +363,25 @@ public class JdbcHearingRows implements HearingRows {
 
     /**
      * A row whose batch's stored template is not a JSON array (changed after admission or after a claim,
-     * by a data fix or a restore): never claimed and nothing sent. Its status, step and attempt are kept;
-     * it is set aside for a claim period ({@code next_attempt_at}) and the slot it holds is released, so it
-     * neither takes the claim's places on every poll nor keeps a slot from other rows. Its slot is locked
-     * with {@code SKIP LOCKED}; busy, the row is left as it was for a later poll. Named in one ERROR line
-     * by batch, hearing and column.
+     * by a data fix or a restore): never claimed and nothing sent. Its status, step, attempt, claim columns
+     * and slot are kept (004 FR-011: a row keeps its slot for its whole pipeline; only a final move
+     * releases it); a compare-and-set on its {@code row_version} sets it aside for a claim period
+     * ({@code next_attempt_at}), so it does not take the claim's places on every poll. Named in one ERROR
+     * line by batch, hearing and column.
      */
     private void setAside(final HearingRowRef ref, final ClaimedFrom from) {
-        final boolean slotLocked = from.slot().isEmpty() || jdbcClient.sql("""
-                        SELECT token_id FROM bulk_inflight
-                        WHERE token_id = :slot AND bulk_id = :bulkId AND hearing_id = :hearingId
-                        FOR UPDATE SKIP LOCKED""")
-                .param(SLOT, from.slot().get())
+        BatchRollup.exactlyOne(jdbcClient.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET next_attempt_at = clock_timestamp() + :claimMillis * interval '1 millisecond',
+                               row_version = row_version + 1
+                         WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version""")
+                .param("claimMillis", settings.claim().toMillis())
                 .param(BULK_ID, ref.bulkId())
                 .param(HEARING_ID, ref.hearingId())
-                .query(Integer.class).optional().isPresent();
-        if (slotLocked) {
-            BatchRollup.exactlyOne(jdbcClient.sql("""
-                            UPDATE bulk_resulting_hearing
-                               SET next_attempt_at = clock_timestamp() + :claimMillis * interval '1 millisecond',
-                                   inflight_slot = NULL,
-                            """ + RELEASE_CLAIM + """
-
-                             WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version""")
-                    .param("claimMillis", settings.claim().toMillis())
-                    .param(BULK_ID, ref.bulkId())
-                    .param(HEARING_ID, ref.hearingId())
-                    .param(VERSION, from.rowVersion())
-                    .update(), "template set-aside");
-            BatchRollup.freeSlot(jdbcClient, ref.bulkId(), ref.hearingId(), from.slot().isPresent(),
-                    BatchRollup.UNBOUNDED);
-        }
+                .param(VERSION, from.rowVersion())
+                .update(), "template set-aside");
         LOGGER.error("Row left unclaimed: the stored batch template is not a JSON array: batch={}, hearing={}, "
-                + "column=bulk_resulting.template, setAside={}", from.logRef(), ref.hearingId(), slotLocked);
+                + "column=bulk_resulting.template", from.logRef(), ref.hearingId());
     }
 
     /**
