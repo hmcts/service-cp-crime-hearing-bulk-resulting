@@ -277,12 +277,25 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   PostgreSQL's "cannot get array length of a scalar" (or "of a non-array") from the claim's UPDATE, and the
   005 case on "Expecting actual throwable to be an instance of: java.lang.IllegalStateException but was:
   org.springframework.dao.DataIntegrityViolationException" from the row read.
-- [ ] T059c [US3] Green: the claim (`JdbcHearingRows`, the `template_lines` column) and 005's row read
+- [x] T059c [US3] Green: the claim (`JdbcHearingRows`, the `template_lines` column) and 005's row read
   (`JdbcOutcomeTransactions`) count lines with `CASE WHEN jsonb_typeof(b.template) = 'array' THEN
   jsonb_array_length(b.template) END`, as 006's store already does, and a null count fails only that row,
   in the way 004 and 005 already treat a row whose stored batch data is unreadable (named once in one
   ERROR line by its batch reference and the column, as 003 FR-028 names a corrupted batch; never a
   command sent from it; no other row affected). No REST contract change.
+  Built: the claim reads, under the row lock and the batch's `FOR SHARE` lock, whether the batch's template
+  is an array; a row whose template is not is left as it was (no claim, slot unchanged, nothing sent) and
+  named in one ERROR line a claim ("Row left unclaimed: the stored batch template is not a JSON array",
+  `batch`, `hearing`, `column=bulk_resulting.template`); the claim's UPDATE counts with the guarded
+  expression. 005's row read counts likewise, and a null count fails that application before it is judged
+  (`IllegalStateException`), named in one ERROR line by the `batchRef` (the bulkId where none) and the
+  column; the application is then counted as failed, as a row whose `read_targets` cannot be read already
+  is. Red `f97f1c4`; green (`./gradlew test --tests '*TemplatePassIT' --tests '*JdbcOutcomeTransactionsIT'
+  --tests '*Resumed*' --tests '*Ownership*' pmdMain checkstyleMain -Dtest.noFailFast=true`): 105 tests, 0
+  failed; PMD and Checkstyle clean. Open (status question): neither 004's nor 005's spec names an outcome
+  for such a row, so it is left IN_PROGRESS, never decided, and is met again on each poll (one ERROR line
+  each), taking one of the poll's places in the claim until its template is restored; whether it should
+  instead move to a final status (for example TECHNICAL_FAILURE) is not decided.
 - [ ] T059d [US3] Tests: `TemplatePassIT`'s unreadable-template `@CsvSource` adds `null` and `true`, so a
   regression to per-type checks fails.
 - [ ] T059e [US3] Red then green: an array template with a line that is not an object (`[7]`) or whose

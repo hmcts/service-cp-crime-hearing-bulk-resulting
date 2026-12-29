@@ -325,7 +325,8 @@ public class JdbcHearingRows implements HearingRows {
                                    AND (h.step = 'DRAFT_SAVED'
                                         OR h.step = 'ATTENDANCE_SENT' AND h.pending_defendant_id IS NULL) AS resumed,
                                h.row_version, h.version_read, h.step, h.attempt, b.hearing_date,
-                               COALESCE(b.batch_ref, b.bulk_id) AS log_ref
+                               COALESCE(b.batch_ref, b.bulk_id) AS log_ref,
+                               COALESCE(jsonb_typeof(b.template) = 'array', FALSE) AS template_readable
                         FROM bulk_resulting_hearing h JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
                         WHERE h.bulk_id = :bulkId AND h.hearing_id = :hearingId""")
                 .param(BULK_ID, ref.bulkId())
@@ -335,14 +336,19 @@ public class JdbcHearingRows implements HearingRows {
                         rs.getBoolean("resumed") ? new Resumed(rs.getInt(ROW_VERSION),
                                 rs.getObject("version_read", Integer.class), Step.valueOf(rs.getString(STEP)),
                                 rs.getInt(ATTEMPT), rs.getObject("hearing_date", LocalDate.class),
-                                rs.getObject(LOG_REF, UUID.class)) : null))
+                                rs.getObject(LOG_REF, UUID.class)) : null,
+                        rs.getBoolean("template_readable"), rs.getObject(LOG_REF, UUID.class)))
                 .single();
         Optional<PipelineRow> claimed = Optional.empty();
-        if (from.resumed() == null || ownsDraft(ref, from.resumed())) {
+        if (from.templateReadable() && (from.resumed() == null || ownsDraft(ref, from.resumed()))) {
             final Optional<Integer> slot = from.slot().isPresent() ? from.slot() : takeSlot(ref, free);
             claimed = slot.map(token -> claimed(ref, owner, deadlineNanos, token, from));
-        } else {
+        } else if (from.templateReadable()) {
             notOwned(ref, from);
+        } else {
+            // A template changed after admission (a data fix or a restore): only this row is left out, unchanged.
+            LOGGER.error("Row left unclaimed: the stored batch template is not a JSON array: batch={}, hearing={}, "
+                    + "column=bulk_resulting.template", from.logRef(), ref.hearingId());
         }
         return claimed;
     }
@@ -424,7 +430,9 @@ public class JdbcHearingRows implements HearingRows {
                                    AND now() >= h.step_started_at + :budgetMillis * interval '1 millisecond')
                                   AS budget_spent,
                                   b.created_by, b.hearing_date, b.attendance_type, COALESCE(b.batch_ref, b.bulk_id)
-                                  AS log_ref, b.court_centre_id, jsonb_array_length(b.template) AS template_lines,
+                                  AS log_ref, b.court_centre_id,
+                                  CASE WHEN jsonb_typeof(b.template) = 'array' THEN jsonb_array_length(b.template) END
+                                  AS template_lines,
                                   h.claim_deadline_at, CEIL(EXTRACT(EPOCH FROM clock_timestamp() - h.step_started_at)
                                   * 1000)::bigint AS step_age_millis, clock_timestamp() AS claimed_at, h.version_read""")
                 .param("owner", owner)
@@ -447,9 +455,11 @@ public class JdbcHearingRows implements HearingRows {
 
     /**
      * A row as found by the claim before it is claimed: its slot, whether PENDING or under an expired
-     * claim, and, for an attempt 006 resumed past the save, what its ownership check needs (else null).
+     * claim, for an attempt 006 resumed past the save what its ownership check needs (else null), whether
+     * its batch's stored template is a JSON array, and the batch's log reference.
      */
-    private record ClaimedFrom(Optional<Integer> slot, boolean pending, boolean expired, Resumed resumed) {
+    private record ClaimedFrom(Optional<Integer> slot, boolean pending, boolean expired, Resumed resumed,
+                               boolean templateReadable, UUID logRef) {
 
         private ClaimKind kind() {
             final ClaimKind kind;
