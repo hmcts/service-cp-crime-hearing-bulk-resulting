@@ -979,7 +979,8 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   `idle_in_transaction_session_timeout` to 004's idle limit; before the slot lock, the row lock, the
   compare-and-set and the slot release, one `set_config` sets `lock_timeout` and `statement_timeout` to
   `GREATEST(1 ms, claim_deadline_at − clock_timestamp())`, as before but each time afresh (to D throughout,
-  with no write reserve: the move has always run to D, and 006 is not given 004's reserve). A failure whose
+  with no write reserve: the move has always run to D, and 006 is not given 004's reserve; superseded for the
+  slot release by T097a). A failure whose
   first SQLSTATE (`RunFence.sqlState`, now package-private) is `25P03` is a lost move, as are the lock and
   statement bounds and a deadlock caught before; any other failure still propagates. Reached in a test: the
   server ends the session and the rollback then meets a closed connection, so the failure is a
@@ -1134,7 +1135,7 @@ User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the revi
   throughout, before and after the CAS, with none of 004's write reserve (as T094b built it), so a CAS won
   close to the deadline leaves the slot release only what is left of it (at least 1 ms), and a release ended
   there rolls the CAS back as a lost move, the claim left to expire. No behaviour changed; docs and Javadoc
-  only, no red run (`./gradlew checkstyleMain pmdMain`: clean).
+  only, no red run (`./gradlew checkstyleMain pmdMain`: clean). Superseded for the slot release by T097a.
 - [x] T094p Full build after T094m to T094o: on `886f71d`, `./gradlew build -Dtest.noFailFast=true` exit 0
   (BUILD SUCCESSFUL in 8m 13s): 2879 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test) clean;
   the coverage check passed. JaCoCo report regenerated on `886f71d` from that build's data (`./gradlew
@@ -1270,6 +1271,24 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   test) clean; the coverage check passed. JaCoCo report regenerated on `07bc56a` from that build's data
   (`./gradlew jacocoTestReport -x test`): line 99.40% (5917 of 5953), branch 96.07% (2589 of 2695). No test
   was changed for the retry.
+
+## Phase 15: Second review of PR #46 (29 Dec 2026)
+
+- [x] T097a [US1] The move's slot release has 004's write reserve (dev team decision, 29 Dec 2026; 004 plan.md,
+  Transaction bounds, names `UnconfirmedMove`): once the compare-and-set is won, `lock_timeout` and
+  `statement_timeout` run to `claim_deadline_at` plus `pipeline.write-reserve`; everything up to and including
+  the compare-and-set still runs to the deadline, and its `claim_deadline_at > t` guard is unchanged. plan.md,
+  data-model.md and `slice-seams.md` say so. Red: "lock_timeout at the slot release … Expecting actual: 59995L
+  to be between: [60991L, 61492L]"; the same with the allowance before the release removed. The service's own
+  bean is pinned to the configured reserve.
+- [x] T097b [US1] Pins: a claimed row no longer IN_PROGRESS, and one at an unsent step, version and token kept,
+  lose the move with nothing written. Each fails ("[lost] Expecting value to be false but was true") with its
+  own guard removed.
+- [x] T097c [US2] `a_settled_row_holding_a_slot_should_have_it_freed` calls the store directly, so the
+  orphaned-slot pass (T046) cannot free the slot first. Told the row held no slot, the settle fails.
+  Green for T097a to T097c (`./gradlew test --tests '*ExpiredWaitIT' --tests '*JdbcReconcileStore*' --tests
+  '*ReconcileSettleIT' --tests '*ReconcileWiringIT' checkstyleMain checkstyleTest pmdMain pmdTest
+  -Dtest.noFailFast=true`): 77 tests, 0 failed; Checkstyle and PMD (main and test) clean.
 
 ## Dependencies and execution order
 

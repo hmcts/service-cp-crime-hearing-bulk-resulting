@@ -90,6 +90,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     private final Duration eventWait;
     private final Duration verificationPeriod;
     private final Duration idleLimit;
+    private final Duration writeReserve;
     private final RunFence fence;
     private final PipelineObserver pipelineObserver;
 
@@ -102,18 +103,22 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
      * @param eventWait          004's event wait: the settle delay
      * @param verificationPeriod how long an unverified give-up is checked
      * @param idleLimit          004's idle limit: the move's {@code idle_in_transaction_session_timeout}
+     * @param writeReserve       004's write reserve: the time past the processing deadline that the move's slot
+     *                           release may run to, once its compare-and-set is won
      * @param fence              the fence around each change of a run
      * @param pipelineObserver   004's hook, told of a batch roll-up that changed the batch
      */
     public JdbcReconcileStore(final JdbcClient jdbcClient, final TransactionTemplate transactions,
                               final Duration giveUpBudget, final Duration eventWait, final Duration verificationPeriod,
-                              final Duration idleLimit, final RunFence fence, final PipelineObserver pipelineObserver) {
+                              final Duration idleLimit, final Duration writeReserve, final RunFence fence,
+                              final PipelineObserver pipelineObserver) {
         this.jdbcClient = jdbcClient;
         this.transactions = transactions;
         this.giveUpBudget = giveUpBudget;
         this.eventWait = eventWait;
         this.verificationPeriod = verificationPeriod;
         this.idleLimit = idleLimit;
+        this.writeReserve = writeReserve;
         this.fence = fence;
         this.pipelineObserver = pipelineObserver;
     }
@@ -308,11 +313,13 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
      * each statement {@code lock_timeout} and {@code statement_timeout} are set by the server to what is
      * left of the row's processing deadline, {@code claim_deadline_at - clock_timestamp()} (at least 1 ms),
      * so a wait on one statement is never given again to the next, and a move stalled between two
-     * statements has its session ended by the server. One difference from 004, deliberate: the allowance
-     * runs to the processing deadline throughout, before and after the compare-and-set, with none of 004's
-     * write reserve on either side (006 is not given it). So a compare-and-set won close to the deadline
-     * leaves the slot release only what is left of it (at least 1 ms); a release ended there is rolled back
-     * with the compare-and-set and the move is lost, as below. Its safety does not rest on those bounds but on the
+     * statements has its session ended by the server. Once the compare-and-set is won, the slot release may
+     * run to the processing deadline plus 004's write reserve, as 004's writes after theirs may, so a
+     * compare-and-set won close to the deadline still leaves time for it; a release ended there is rolled
+     * back with the compare-and-set and the move is lost, as below. One difference from 004, deliberate: up
+     * to and including the compare-and-set the allowance runs to the processing deadline itself, not to the
+     * deadline less the write reserve. The move need not stop early, because it makes no call to hearing and
+     * its compare-and-set checks the deadline itself. Its safety does not rest on those bounds but on the
      * compare-and-set, which loses once the processing deadline has passed. It locks the row's slot,
      * then the row, and only then reads {@code t = clock_timestamp()}, so a wait on either lock is never
      * counted as claim time. It never runs under a reconcile run's lease or cutoff: it sets no
@@ -397,7 +404,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
                         .update() == 1;
             }
             if (applied && slot != null) {
-                allow(deadline);
+                allow(deadline.plus(writeReserve));
                 freeSlot(keys, slot);
             }
         }
@@ -405,17 +412,20 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     }
 
     /**
-     * Sets {@code lock_timeout} and {@code statement_timeout} for the next statement to what is left of
-     * the processing deadline, computed by the server from {@code clock_timestamp()} (at least 1 ms), so
-     * time spent waiting on an earlier statement is never given again (004 plan, Transaction bounds, item
-     * 2), with no write reserve before or after the compare-and-set (see {@link #moveToUnconfirmed}).
+     * Sets {@code lock_timeout} and {@code statement_timeout} for the next statement to what is left until
+     * the given time, computed by the server from {@code clock_timestamp()} (at least 1 ms), so time spent
+     * waiting on an earlier statement is never given again (004 plan, Transaction bounds, item 2).
+     *
+     * @param until when the next statement must have ended: the processing deadline up to and including the
+     *              compare-and-set, and the deadline plus the write reserve for the slot release after it (see
+     *              {@link #moveToUnconfirmed})
      */
-    private void allow(final OffsetDateTime deadline) {
+    private void allow(final OffsetDateTime until) {
         jdbcClient.sql("""
                         SELECT set_config('lock_timeout', a.allowed, true), set_config('statement_timeout', a.allowed, true)
-                        FROM (SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM (CAST(:deadline AS timestamptz) - clock_timestamp()))
+                        FROM (SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM (CAST(:until AS timestamptz) - clock_timestamp()))
                                                       * 1000))::bigint || 'ms' AS allowed) a""")
-                .param("deadline", deadline)
+                .param("until", until)
                 .query((rs, rowNum) -> rowNum)
                 .list();
     }
