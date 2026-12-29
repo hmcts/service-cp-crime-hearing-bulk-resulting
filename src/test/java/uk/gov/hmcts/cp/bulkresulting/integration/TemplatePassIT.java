@@ -428,7 +428,9 @@ class TemplatePassIT {
             "a string           | \"lines\"",
             "a number           | 7",
             "null               | null",
-            "true               | true"
+            "true               | true",
+            "a line not an object | [7]",
+            "a link list a string | [{\"lineId\": null, \"childLineIds\": \"lines\"}]"
         })
         void an_in_progress_row_whose_template_is_no_longer_an_array_should_fail_only_that_row_not_the_claim(
                 final String fault, final String template) {
