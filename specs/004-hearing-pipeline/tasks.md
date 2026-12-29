@@ -408,6 +408,12 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   readable should move to a final status (for example TECHNICAL_FAILURE, which would release its slot under
   FR-012) is not decided by 004's or 005's spec; until it is, the row keeps its status and slot and is met
   again once per claim period, one ERROR line each time, until its template is restored.
+- [x] T059r Full build: `./gradlew build -Dtest.noFailFast=true` green on `ca794ae` (T059m to T059q):
+  BUILD SUCCESSFUL (suite, Checkstyle, PMD, coverage gate), 2848 tests, 0 failed, 0 skipped;
+  `./gradlew jacocoTestReport` on the same commit: line 5756/5801 (0.992), branch 2516/2624 (0.959). A
+  first run failed only `ServiceStartupIT` (11 tests: its Spring context's Flyway could not reach the
+  Testcontainers Postgres, "Read timed out"); the class alone then passed (11 tests, 0 failed), and the
+  full build was run once more, green.
 
 ## Dependencies and execution order
 
