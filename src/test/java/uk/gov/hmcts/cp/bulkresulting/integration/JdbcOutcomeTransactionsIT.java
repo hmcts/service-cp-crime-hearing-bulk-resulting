@@ -254,6 +254,48 @@ class JdbcOutcomeTransactionsIT {
     }
 
     @Test
+    void an_outcome_for_a_row_whose_batch_has_no_reference_and_a_template_not_an_array_should_name_its_bulk_id() {
+        final UUID other = UUID.fromString("b0000000-0000-4000-8000-000000000003");
+        jdbc.sql("""
+                        INSERT INTO bulk_resulting (bulk_id, batch_ref, created_by, request_hash, court_centre_id,
+                                                    hearing_day, hearing_date, template, attendance_type, court_clerk,
+                                                    status, hearing_count, template_validation_mode)
+                        SELECT :o, NULL, created_by, request_hash, court_centre_id, hearing_day, hearing_date,
+                               CAST('"lines"' AS jsonb), attendance_type, court_clerk, status, hearing_count,
+                               template_validation_mode
+                        FROM bulk_resulting WHERE bulk_id = :b""")
+                .param("o", other).param("b", BULK).update();
+        final UUID broken = UUID.randomUUID();
+        final String brokenSave = other + ":" + broken + ":" + PipelineRows.DAY + ":1:save";
+        PipelineRows.row(jdbc, broken, "IN_PROGRESS", "DRAFT_SENT", "bulk_id = '" + other
+                + "', command_correlation_id = '" + brokenSave + "'");
+        final UUID brokenEvent = UUID.randomUUID();
+        jdbc.sql("""
+                        INSERT INTO bulk_event_inbox (event_id, event_name, correlation_id, bulk_id, hearing_id,
+                                                      hearing_day, attempt, step)
+                        VALUES (:e, :n, :c, :b, :h, DATE '2026-12-01', 1, 'save')""")
+                .param("e", brokenEvent).param("n", SAVED).param("c", brokenSave).param("b", other)
+                .param("h", broken).update();
+        final JdbcOutcomeTransactions transactions = new JdbcOutcomeTransactions(jdbc,
+                new TransactionTemplate(transactionManager), Duration.ofMinutes(1), Duration.ofMinutes(1),
+                new NoOpOutcomeEventObserver(), Clock.systemUTC(), new OutcomeRollup(jdbc, new NoOpPipelineObserver()));
+        final List<ILoggingEvent> lines;
+
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+            assertThatThrownBy(() -> transactions.applyOnce(new KeptEventKey(brokenEvent, SAVED),
+                    (event, row) -> new Decision.Wait(OutcomeRules.AWAITING_COMMAND)))
+                    .isInstanceOf(IllegalStateException.class);
+            lines = capture.quietEvents();
+        }
+
+        assertThat(lines.stream().filter(line -> line.getLevel() == Level.ERROR)
+                .map(ILoggingEvent::getFormattedMessage))
+                .as("named once, by the bulkId where there is no batch reference, and the column")
+                .singleElement().asString()
+                .contains("batch=" + other).contains("column=bulk_resulting.template");
+    }
+
+    @Test
     void the_public_roll_up_entry_should_lock_free_the_slot_held_and_roll_the_batch_up() {
         final UUID hearing = UUID.randomUUID();
         PipelineRows.row(jdbc, hearing, "IN_PROGRESS", "SHARE_SENT", "");
