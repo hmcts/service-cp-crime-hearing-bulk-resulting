@@ -450,13 +450,11 @@ class TemplatePassIT {
             }
 
             final Map<String, Object> setAside = new HashMap<>(before);
-            setAside.put("inflight_slot", null);
             setAside.put("row_version", (Integer) before.get("row_version") + 1);
-            assertThat(row(first)).as("set aside: not claimed, its status, step and attempt kept, its slot released")
+            assertThat(row(first)).as("set aside: not claimed, its status, step, attempt and slot kept (FR-011)")
                     .isEqualTo(setAside);
             assertThat(isSetAside(first)).as("not due again for a claim period").isTrue();
-            assertThat(jdbc.sql("SELECT hearing_id IS NULL FROM bulk_inflight WHERE token_id = :t").param("t", slot)
-                    .query(Boolean.class).single()).as("its slot freed").isTrue();
+            assertThat(slotHolder(slot)).as("its slot still held by it (FR-011)").isEqualTo(first);
             assertThat(row(soundRow)).as("the other batch's row in the same claim still claimed")
                     .containsEntry(STATUS, "IN_PROGRESS").containsEntry("attempt", 1)
                     .doesNotContainEntry("inflight_slot", null);
@@ -507,7 +505,7 @@ class TemplatePassIT {
         }
 
         @Test
-        void slot_holders_as_many_as_workers_whose_template_is_no_longer_an_array_should_not_keep_a_sound_row_waiting() {
+        void slot_holders_as_many_as_workers_whose_template_is_no_longer_an_array_should_be_met_once_per_claim_period() {
             batch(broken, SOUND_TEMPLATE, "off", "now() - interval '2 hours'");
             final List<Integer> tokens = jdbc.sql("SELECT token_id FROM bulk_inflight ORDER BY token_id LIMIT :n")
                     .param("n", workers).query(Integer.class).list();
@@ -525,18 +523,77 @@ class TemplatePassIT {
             jdbc.sql("UPDATE bulk_resulting SET template = CAST('7' AS jsonb) WHERE bulk_id = :b")
                     .param("b", broken).update();
 
+            final List<ILoggingEvent> lines;
+
             try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
                 assertThatCode(poller::poll).doesNotThrowAnyException();
                 assertThatCode(poller::poll).doesNotThrowAnyException();
+                lines = capture.quietEvents();
+            }
+
+            assertThat(lines.stream().filter(line -> line.getLevel() == Level.ERROR)
+                    .map(ILoggingEvent::getFormattedMessage).filter(line -> line.startsWith("Row left unclaimed")))
+                    .as("each met by the first poll only, so the next poll's claim places are not taken again")
+                    .hasSize(holders.size());
+            for (int i = 0; i < holders.size(); i++) {
+                assertThat(row(holders.get(i))).as("set aside, its slot kept (FR-011)")
+                        .containsEntry(STATUS, "IN_PROGRESS").containsEntry("inflight_slot", tokens.get(i))
+                        .containsEntry("unclaimed", true);
+                assertThat(slotHolder(tokens.get(i))).as("its slot still held by it").isEqualTo(holders.get(i));
+            }
+            assertThat(row(soundRow)).as("every slot still held, so the cap keeps the sound row waiting")
+                    .containsEntry(STATUS, PENDING).containsEntry("inflight_slot", null);
+        }
+
+        @ParameterizedTest(name = "{0}, attempt {1}")
+        @CsvSource({"DRAFT_SENT, 1", "SHARE_SENT, 1", "DRAFT_SAVED, 2"})
+        void a_row_at_a_step_under_an_expired_claim_whose_template_is_no_longer_an_array_should_keep_its_slot(
+                final String step, final int attempt) {
+            batch(broken, SOUND_TEMPLATE, "off", "now() - interval '2 hours'");
+            insert(broken, first, "IN_PROGRESS", "now() - interval '1 minute'", "attempt = " + attempt
+                    + ", step = '" + step + "', step_started_at = now(), command_correlation_id = "
+                    + ("DRAFT_SAVED".equals(step) ? "NULL" : "'corr-" + step + "'")
+                    + ", claim_owner = 'another-instance', claim_token = gen_random_uuid(), "
+                    + "claim_expires_at = now() - interval '1 minute', "
+                    + "claim_deadline_at = now() - interval '2 minutes'");
+            final Integer slot = jdbc.sql("SELECT min(token_id) FROM bulk_inflight").query(Integer.class).single();
+            jdbc.sql("UPDATE bulk_inflight SET bulk_id = :b, hearing_id = :h, taken_at = now() WHERE token_id = :t")
+                    .param("b", broken).param("h", first).param("t", slot).update();
+            jdbc.sql("UPDATE bulk_resulting_hearing SET inflight_slot = :t WHERE hearing_id = :h")
+                    .param("t", slot).param("h", first).update();
+            jdbc.sql("UPDATE bulk_resulting SET template = CAST('7' AS jsonb) WHERE bulk_id = :b")
+                    .param("b", broken).update();
+            final Map<String, Object> before = row(first);
+            final Map<String, Object> claimBefore = claimAndCommand(first);
+
+            try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+                assertThatCode(poller::poll).as("a store fault kept to its row").doesNotThrowAnyException();
                 capture.quietEvents();
             }
 
-            assertThat(row(soundRow)).as("claimed by the next poll, every claim place no longer taken")
-                    .containsEntry(STATUS, "IN_PROGRESS").containsEntry("attempt", 1)
-                    .doesNotContainEntry("inflight_slot", null);
-            holders.forEach(holder -> assertThat(row(holder)).as("set aside, its slot released")
-                    .containsEntry(STATUS, "IN_PROGRESS").containsEntry("inflight_slot", null)
-                    .containsEntry("unclaimed", true));
+            final Map<String, Object> setAside = new HashMap<>(before);
+            setAside.put("row_version", (Integer) before.get("row_version") + 1);
+            assertThat(row(first)).as("set aside: its status, step, attempt and slot kept (FR-011)")
+                    .isEqualTo(setAside).containsEntry("step", step).containsEntry("attempt", attempt);
+            assertThat(claimAndCommand(first)).as("its expired claim and its command's correlation id kept")
+                    .isEqualTo(claimBefore);
+            assertThat(isSetAside(first)).as("not due again for a claim period").isTrue();
+            assertThat(slotHolder(slot)).as("its slot still held by it while its outcome may be awaited")
+                    .isEqualTo(first);
+            assertThat(WIREMOCK.getAllServeEvents()).as("nothing sent or re-sent for it")
+                    .noneMatch(event -> event.getRequest().getUrl().contains(first.toString()));
+        }
+
+        private Map<String, Object> claimAndCommand(final UUID hearing) {
+            return jdbc.sql("""
+                            SELECT claim_owner, claim_token, claim_expires_at, claim_deadline_at, command_correlation_id
+                            FROM bulk_resulting_hearing WHERE hearing_id = :h""")
+                    .param("h", hearing).query().singleRow();
+        }
+
+        private UUID slotHolder(final Integer slot) {
+            return jdbc.sql("SELECT hearing_id FROM bulk_inflight WHERE token_id = :t").param("t", slot)
+                    .query(UUID.class).single();
         }
 
         private Boolean isSetAside(final UUID hearing) {
