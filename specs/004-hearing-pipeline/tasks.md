@@ -241,6 +241,180 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   against the `Boolean` comparison: 11 tests, 3 failed (`yes`, `on`, `1` started); green: 11 tests, 0
   failed. `ActionHeaderFilter`'s Javadoc and 007's plan.md and
   consumed-apis.md no longer describe a switched-off filter.
+- [x] T059 [US3] A stored template that is not a JSON array is unreadable (FR-026a; dev team decision, 24 Dec
+  2026): the template pass read any JSON value as lines, so an object, string or
+  number template was judged intact and its rows claimed, and the claim then failed counting its lines
+  (`jsonb_array_length`), failing every row of that claim on every poll. `JdbcHearingRows.storedTemplate`
+  now answers empty for a template that is not an array, so the batch is logged once, never admitted and
+  never moved, as an unreadable line id or link already was. Red (`003289c`):
+  `{test}/integration/TemplatePassIT.java`'s unreadable-template case gains an object of lines, a string
+  and a number (`./gradlew test --tests '*TemplatePassIT' -Dtest.noFailFast=true`): 17 tests, 3 failed,
+  each "Expecting code not to raise a throwable" with PostgreSQL's "cannot get array length of a
+  non-array" from the claim. Green (`4d302ac`; same command with `--tests '*TemplatePassTest' --tests
+  '*TemplateChecksIT' --tests '*SlotsIT' checkstyleMain pmdMain`): 0 failed; Checkstyle and PMD clean.
+  The claim's count and 005's row read (`JdbcOutcomeTransactions`) were left unchanged here; both can
+  still meet such a template, since `due()` selects IN_PROGRESS rows whatever their admission and a
+  template changed after a claim (a data fix or a restore) reaches them: T059b and T059c guard both.
+- [x] T059a [US3] Docs: T059 credits its decision by role ("dev team decision, 24 Dec 2026", as `CLAUDE.md`
+  asks) and no longer says the claim and 005's row read cannot meet such a template: `due()` selects
+  IN_PROGRESS rows whatever their admission, so a template changed after a claim (a data fix or a restore)
+  reaches both. Done in this task's commit: T059's last sentence now says the claim and 005's row read
+  can still meet such a template and points to T059b and T059c.
+- [x] T059b [US3] Red: `{test}/integration/TemplatePassIT.java`: an IN_PROGRESS row whose batch template
+  is changed after its claim to an object, a string, a number, `null` and `true` fails only that row, not the
+  claim: the other batch's row in the same claim is still claimed and sent its command, the poll does not
+  throw, and the row whose template is not an array is never sent a command. And `{test}/integration/
+  JdbcOutcomeTransactionsIT.java` (or 005's existing IT for its row read): an outcome for a row whose batch
+  template is not an array does not fail the outcome transaction for other rows. Compile-safe seams only,
+  so the red run is a failing assertion ("cannot get array length of a non-array" from the claim today).
+  Written: `TemplatePassIT$ChangedAfterClaim` (the row holds its slot; also asserts one ERROR line naming
+  the batch and `column=bulk_resulting.template`) and `JdbcOutcomeTransactionsIT`'s
+  `an_outcome_for_a_row_whose_batch_template_is_not_an_array_should_fail_only_that_application` (a second
+  batch with a `batchRef`; the broken row's application throws `IllegalStateException`, is never judged and
+  is named in one ERROR line by its `batchRef` and the column; the other row's outcome is applied). Red
+  (`./gradlew test --tests '*TemplatePassIT' --tests '*JdbcOutcomeTransactionsIT' -Dtest.noFailFast=true`):
+  82 tests, 6 failed: the five `ChangedAfterClaim` cases on "Expecting code not to raise a throwable" with
+  PostgreSQL's "cannot get array length of a scalar" (or "of a non-array") from the claim's UPDATE, and the
+  005 case on "Expecting actual throwable to be an instance of: java.lang.IllegalStateException but was:
+  org.springframework.dao.DataIntegrityViolationException" from the row read.
+- [x] T059c [US3] Green: the claim (`JdbcHearingRows`, the `template_lines` column) and 005's row read
+  (`JdbcOutcomeTransactions`) count lines with `CASE WHEN jsonb_typeof(b.template) = 'array' THEN
+  jsonb_array_length(b.template) END`, as 006's store already does, and a null count fails only that row,
+  in the way 004 and 005 already treat a row whose stored batch data is unreadable (named once in one
+  ERROR line by its batch reference and the column, as 003 FR-028 names a corrupted batch; never a
+  command sent from it; no other row affected). No REST contract change.
+  Built: the claim reads, under the row lock and the batch's `FOR SHARE` lock, whether the batch's template
+  is an array; a row whose template is not is left as it was (no claim, slot unchanged, nothing sent) and
+  named in one ERROR line a claim ("Row left unclaimed: the stored batch template is not a JSON array",
+  `batch`, `hearing`, `column=bulk_resulting.template`); the claim's UPDATE counts with the guarded
+  expression. 005's row read counts likewise, and a null count fails that application before it is judged
+  (`IllegalStateException`), named in one ERROR line by the `batchRef` (the bulkId where none) and the
+  column; the application is then counted as failed, as a row whose `read_targets` cannot be read already
+  is. Red `f97f1c4`; green (`./gradlew test --tests '*TemplatePassIT' --tests '*JdbcOutcomeTransactionsIT'
+  --tests '*Resumed*' --tests '*Ownership*' pmdMain checkstyleMain -Dtest.noFailFast=true`): 105 tests, 0
+  failed; PMD and Checkstyle clean. Open (status question): neither 004's nor 005's spec names an outcome
+  for such a row, so it is left IN_PROGRESS, never decided, and is met again on each poll (one ERROR line
+  each), taking one of the poll's places in the claim until its template is restored; whether it should
+  instead move to a final status (for example TECHNICAL_FAILURE) is not decided.
+- [x] T059d [US3] Tests: `TemplatePassIT`'s unreadable-template `@CsvSource` adds `null` and `true`, so a
+  regression to per-type checks fails. Done: the two cases added, and the case now also asserts the one
+  ERROR line is the template pass's ("Stored template unreadable: batch=…; its PENDING rows are not
+  claimed"), since T059c's claim guard alone would keep the rows unclaimed and hide a regression in the pass.
+  Mutation (reverted): `storedTemplate` reading `!(isObject() || isString() || isNumber())` in place of
+  `isArray()` (`./gradlew test --tests '*TemplatePassIT' -Dtest.noFailFast=true`): 24 tests, 2 failed, the
+  `null` and `true` cases, each on "judged unreadable by the template pass, once" with the claim's "Row left
+  unclaimed" line in its place. Unmutated (same command with `checkstyleTest pmdTest`): 24 tests, 0 failed;
+  Checkstyle and PMD clean.
+- [x] T059e [US3] Red then green: an array template with a line that is not an object (`[7]`) or whose
+  `childLineIds` is not an array is unreadable to the template pass, as a template that is not an array is
+  (it is judged intact today and then throws at the save in `JdbcBatches.template`).
+  Red: `TemplatePassIT`'s unreadable-template case adds a line that is not an object (`[7]`), a link list
+  that is a string and a link list that is an object of UUIDs (`./gradlew test --tests '*TemplatePassIT'
+  -Dtest.noFailFast=true`): 27 tests, 3 failed, each on "untouched": the first two claimed and read
+  (IN_PROGRESS, attempt 1), the object's values read as links and the rows moved to TECHNICAL_FAILURE
+  (TEMPLATE_LINK). Green: `JdbcHearingRows.storedTemplate` also answers empty for a line that is not an
+  object or a `childLineIds` present (not missing or null, as `JdbcBatches.template` admits) but not an
+  array. Red `716a314`; green (`./gradlew test --tests '*TemplatePassIT' --tests '*TemplatePassTest'
+  --tests '*TemplateChecksIT' --tests '*SlotsIT' checkstyleMain pmdMain -Dtest.noFailFast=true`): 83 tests,
+  0 failed; Checkstyle and PMD clean.
+- [x] T059f Docs: 004's plan.md (where it names a non-UUID id as unreadable) names a template that is not
+  an array, a line that is not an object and a `childLineIds` that is not an array too, and the guarded
+  count in the claim and in 005's row read. spec.md is not changed. Done: plan.md's Template pass row.
+- [x] T059g Full build: `./gradlew build -Dtest.noFailFast=true` green on the merge of main and the tasks
+  above, recorded with the commit, the test count and the JaCoCo figures from a report regenerated on it.
+  Done on `ba84987`: `./gradlew build -Dtest.noFailFast=true` → BUILD SUCCESSFUL (suite, Checkstyle, PMD,
+  coverage gate); `./gradlew jacocoTestReport` on the same commit: 2839 tests, 0 failed, 0 skipped; line
+  5748/5793 (0.992), branch 2514/2624 (0.958).
+- [x] T059h [US3] Red: `{test}/integration/TemplatePassIT.java`'s `ChangedAfterClaim`: a row whose batch
+  template is not an array no longer takes a poll's claim places or holds a slot. The five IN_PROGRESS
+  cases now expect the row set aside (status, step and attempt kept, its slot released and freed,
+  `row_version` + 1, not due again for a claim period) in place of "left as it was, its slot still held":
+  T059c left such a row due on every poll, so as many of them as free workers took every claim place and
+  nothing else was claimed, and each held a slot. Added: a PENDING row of a batch the template pass has
+  already judged intact, whose template then stops being an array, takes no slot, is sent nothing and is
+  named in one "Row left unclaimed" ERROR line by batch, hearing and column; and as many IN_PROGRESS slot
+  holders as workers whose template is not an array no longer keep a sound row from the next poll's
+  claim. Red (`b04719a`; `./gradlew test --tests '*TemplatePassIT' --tests '*JdbcOutcomeTransactionsIT'
+  -Dtest.noFailFast=true`): 90 tests, 7 failed, each a failing assertion: the five IN_PROGRESS cases on
+  the set-aside row ("inflight_slot" and "row_version" unchanged), the PENDING case on "not due again for
+  a claim period", and the slot holders' case on the sound row still PENDING (two test names were then
+  shortened for PMD and folded into the same commit; no assertion changed).
+- [x] T059i [US3] Green: the claim (`JdbcHearingRows`) sets such a row aside: its slot locked with
+  `SKIP LOCKED` (busy: the row is left as it was for a later poll), then a compare-and-set on its
+  `row_version` setting `next_attempt_at` to `clock_timestamp()` + the claim (2 min), the claim columns
+  released and `inflight_slot` NULL, and its slot freed, in the claim transaction; status, step, attempt
+  and `updated_at` are not changed, nothing is sent, and the ERROR line is kept (with `setAside`).
+  Recorded in plan.md's Template pass row and as the row contract's "Template set-aside" transition.
+  Green (`65b9d05`; `./gradlew test --tests '*TemplatePassIT' --tests '*JdbcOutcomeTransactionsIT'
+  --tests '*Resumed*' --tests '*Ownership*' --tests '*SlotsIT' checkstyleMain checkstyleTest pmdMain
+  pmdTest -Dtest.noFailFast=true`): 119 tests, 0 failed; Checkstyle and PMD clean. Still open (status
+  question): whether such a row should move to a final status (for example TECHNICAL_FAILURE) is not
+  decided by 004's or 005's spec, so its status is not changed; it is met again once per claim period
+  until its template is restored, one ERROR line each time.
+- [x] T059j Tests: `{test}/integration/JdbcOutcomeTransactionsIT.java`: an outcome for a row whose batch
+  has no `batch_ref` and a template that is not an array fails its application, named in one ERROR line by
+  the bulkId and `column=bulk_resulting.template` (T059c's fallback, not run until now). 005's applier
+  already counts a failed application (`OutcomeEventApplierTest`,
+  `a_failed_application_should_be_counted_and_a_failed_count_thrown`), up to the failed-application limit,
+  after which the kept event is in ERROR. Mutation (reverted): the line naming `batchRef` alone
+  (`./gradlew test --tests '*JdbcOutcomeTransactionsIT' -Dtest.noFailFast=true`): 61 tests, 1 failed, the
+  new case on "batch=null". Unmutated (`8e124f2`; same command with `checkstyleTest pmdTest`): 61 tests, 0
+  failed; Checkstyle and PMD clean.
+- [x] T059k Docs: 004's plan.md (Template pass row) describes the set-aside in place of "left as it was
+  (slot unchanged)" and keeps "no other row is affected" true; the row contract adds the "Template
+  set-aside" transition. spec.md is not changed.
+- [x] T059l Full build: `./gradlew build -Dtest.noFailFast=true` green on `ab202ba` (T059h to T059k):
+  BUILD SUCCESSFUL (suite, Checkstyle, PMD, coverage gate), 2842 tests, 0 failed, 0 skipped;
+  `./gradlew jacocoTestReport` on the same commit: line 5763/5808 (0.992), branch 2519/2630 (0.958).
+- [x] T059m [US3] Red: `{test}/integration/TemplatePassIT.java`'s `ChangedAfterClaim`: a set-aside row
+  keeps its slot. T059i released the slot of an IN_PROGRESS row still mid-pipeline, against FR-011 (a row
+  keeps its slot for its whole pipeline, waits and back-offs included), FR-012 (a slot is released only on a
+  final move) and User Story 4 scenario 1, so a row with a command sent held no slot and more hearings could
+  be in flight than the cap allows. The five IN_PROGRESS cases now expect the row exactly as it was but
+  `row_version` + 1, not due again for a claim period, its slot still held by it; added: rows at
+  `DRAFT_SENT`, `SHARE_SENT` and a resumed `DRAFT_SAVED` (attempt 2) under an expired claim keep their
+  step, attempt, claim columns, command correlation id and slot, and nothing is sent or re-sent; the slot
+  holders' case now expects each holder met by the first poll only (one "Row left unclaimed" line each
+  across two polls), each keeping its slot, and the sound row left PENDING because every slot is still
+  held (the cap; it replaces T059h's "sound row claimed by the next poll", which needed the slots freed).
+  Red (`6768c73`; `./gradlew test --tests '*TemplatePassIT' -Dtest.noFailFast=true`): 32 tests, 9 failed,
+  each a failing assertion: the five IN_PROGRESS cases and the three step cases on "slot kept (FR-011)"
+  (`inflight_slot` null), the slot holders' case on "set aside, its slot kept (FR-011)".
+- [x] T059n [US3] Green: `JdbcHearingRows`' set-aside is one compare-and-set on `row_version` setting
+  `next_attempt_at` to `clock_timestamp()` + the claim; the claim columns, `inflight_slot` and the slot are
+  not touched, so the slot lock and its busy branch are gone (and with them T059i's untested
+  `setAside=false` branch); a later re-claim of a row under an expired claim is still counted as an
+  expired claim retaken. plan.md's Template pass row and the row contract's "Template set-aside"
+  transition say so. Green (`e528963`; `./gradlew test --tests '*TemplatePassIT' --tests
+  '*JdbcOutcomeTransactionsIT' --tests '*Resumed*' --tests '*Ownership*' --tests '*SlotsIT' checkstyleMain
+  checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 122 tests, 0 failed; Checkstyle and PMD clean.
+- [x] T059o [US3] Red: `ChangedAfterClaim`'s IN_PROGRESS cases add an array template whose line is not an
+  object (`[7]`) and one whose `childLineIds` is a string, changed after the claim: the row is set aside as
+  for a template that is not an array, the poll does not throw and the other batch's row is still claimed.
+  Red (`db1363d`; `./gradlew test --tests '*TemplatePassIT' -Dtest.noFailFast=true`): 34 tests, 2 failed,
+  the two new cases on "set aside" (the row was claimed and read, then backed off).
+- [x] T059p [US3] Green: the claim's `template_readable` also requires every line to be an object whose
+  `childLineIds` is missing, null or an array (one `NOT EXISTS` over `jsonb_array_elements`), the shape
+  checks of the template pass and `JdbcBatches.template` that a template changed after a claim can break;
+  the ERROR line reads "the stored batch template is not a JSON array of readable lines". Green
+  (`256d0c1`; same command as T059n): 124 tests, 0 failed; Checkstyle and PMD clean.
+- [x] T059q Tests: `ChangedAfterClaim`: a set-aside row whose template is restored is claimed again once
+  due, carries on from the step and attempt it kept with its slot, and logs no ERROR line. Mutation
+  (reverted): `template_readable` also requiring `h.row_version = 0` (a set-aside row never readable again)
+  (`./gradlew test --tests '*TemplatePassIT' -Dtest.noFailFast=true`): 35 tests, 1 failed, the new case on
+  "claimed again and read, with its slot". Unmutated (`207911b`; same command with `checkstyleTest
+  pmdTest`): 35 tests, 0 failed; Checkstyle and PMD clean.
+  Kept as built (dev team decision, 29 Dec 2026): a row whose template stops being readable keeps its
+  status and slot and is met again once per claim period, one ERROR line each time, until its template is
+  restored. Still open for the PO or TA: whether such a row should instead move to a final status (for
+  example TECHNICAL_FAILURE, which would release its slot under FR-012), which 004's and 005's specs do not
+  decide.
+- [x] T059r Full build: `./gradlew build -Dtest.noFailFast=true` green on `ca794ae` (T059m to T059q):
+  BUILD SUCCESSFUL (suite, Checkstyle, PMD, coverage gate), 2848 tests, 0 failed, 0 skipped;
+  `./gradlew jacocoTestReport` on the same commit: line 5756/5801 (0.992), branch 2516/2624 (0.959). A
+  first run failed only `ServiceStartupIT` (11 tests: its Spring context's Flyway could not reach the
+  Testcontainers Postgres, "Read timed out"); the class alone then passed (11 tests, 0 failed), and the
+  full build was run once more, green.
 
 ## Dependencies and execution order
 
