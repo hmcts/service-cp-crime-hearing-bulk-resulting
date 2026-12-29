@@ -38,7 +38,9 @@ with 004's step `read`; the tag stays `read` (dev team decision, 23 Dec 2026).
 - A readable answer is a JSON object whose `resultLines` is an array (empty allowed), each line
   with a UUID `resultLineId`, a UUID `offenceId` (required on every share line, as 004's
   `HearingReadClient.shareLines` and 004's consumed-apis.md read it: a missing or non-UUID
-  `offenceId` makes the read a **failed read**), and `sharedDate`, where present, an ISO date. A
+  `offenceId` makes the read a **failed read**), and `sharedDate`, where present (not missing or
+  null), exactly an ISO date `yyyy-MM-dd`, the whole value: a date with a time, a non-text value or an
+  impossible date breaks the rule. A
   blank or non-JSON body, a missing or non-array `resultLines`, or a line breaking these rules is a
   **failed read**.
   004's `HearingReadClient.shareLines` read a missing or null `resultLines` as an empty list

@@ -22,6 +22,9 @@ call, below. The REST contract is unchanged: no endpoint or field is added (api 
 `resultLines[].resultLineId`, `resultLines[].offenceId`, `resultLines[].sharedDate`,
 `resultLines[].delegatedPowers.userId`.
 
+- `sharedDate`, where present, is exactly `yyyy-MM-dd`, the whole value: any other (a date with a time, a
+  non-text value, an impossible date) is an unreadable answer (below). Missing or null, the line is not
+  shared.
 - A line with a `sharedDate` is a shared line. No shared line (an empty list included) means the day
   is not yet shown shared: hearing's read model lags its aggregate.
 - **This batch's lines**: a shared line whose `resultLineId` equals the deterministic id 004's

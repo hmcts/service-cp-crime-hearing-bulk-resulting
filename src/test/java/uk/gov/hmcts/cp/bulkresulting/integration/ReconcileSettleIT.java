@@ -525,6 +525,23 @@ class ReconcileSettleIT {
     }
 
     @Test
+    @DisplayName("US2 sc 6: a line whose sharedDate is not an ISO date makes the read a failed one: within its deadline "
+            + "the row is unchanged, though the lines name this batch, and one failed read is counted")
+    void a_malformed_shared_date_should_leave_the_row_unchanged_and_be_counted_as_a_failed_read() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+        share(hearing, resultLines(ours(BULK, hearing, O1),
+                ours(BULK, hearing, O2).replace(DAY, DAY + "garbage")));
+
+        final RunCounts counts = run();
+
+        assertUnchanged(hearing, null);
+        assertThat(counts.readsFailed()).isEqualTo(1);
+        assertThat(counts.settledByStatus()).isEmpty();
+        assertThat(batchRow(BULK)).containsEntry(STATUS, "IN_PROGRESS");
+    }
+
+    @Test
     @DisplayName("US2 sc 6: a failed or unreadable read leaves the row unchanged and is counted; a refused one makes "
             + "it NOT_ELIGIBLE (NOT_PERMITTED)")
     void failed_and_refused_reads_should_be_judged_as_fr_012_says() {

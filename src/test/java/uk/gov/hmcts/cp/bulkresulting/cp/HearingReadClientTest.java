@@ -126,6 +126,18 @@ class HearingReadClientTest {
                             new ReadTargets.DefendantTargets(D2, null, List.of()))))))));
         }
 
+        /** The sitting day is the first 10 characters (004's consumed-apis.md), unlike a share line's date. */
+        @ParameterizedTest
+        @ValueSource(strings = {"2026-12-01", "2026-12-01T10:00:00.000Z", "2026-12-01T10:00:00+01:00"})
+        void a_sitting_day_with_or_without_a_time_should_be_read_as_its_day(final String sittingDay) {
+            answer(HEARING_PATH, """
+                    {"hearing": {"id": "%s", "courtCentre": {"id": "%s"}, "hearingDays": [{"sittingDay": "%s"}]}}"""
+                    .formatted(HEARING, COURT, sittingDay));
+
+            assertThat(client.hearing(HEARING, SUBMITTER)).isEqualTo(new QueryResult.Ok<>(new HearingRead(COURT,
+                    List.of(new HearingRead.Day(DAY, false)), false, false, new ReadTargets(List.of()))));
+        }
+
         @Test
         void hearing_with_an_application_and_no_cases_should_say_so() {
             answer(HEARING_PATH, """
@@ -222,7 +234,7 @@ class HearingReadClientTest {
                       {"resultLineId": "%s", "offenceId": "%s", "sharedDate": "2026-12-01",
                        "delegatedPowers": {"userId": "%s"}, "isDeleted": true},
                       {"resultLineId": "%s", "offenceId": "%s"},
-                      {"resultLineId": "%s", "offenceId": "%s", "sharedDate": "2026-12-01T09:00:00Z",
+                      {"resultLineId": "%s", "offenceId": "%s", "sharedDate": "2026-12-01",
                        "disabled": true}]}""".formatted(L1, O1, CLERK, L2, O2, L2, O1));
 
             assertThat(client.shareResult(HEARING, DAY, SUBMITTER)).as("deleted and disabled lines kept, as shared")
@@ -238,6 +250,28 @@ class HearingReadClientTest {
         void share_result_with_no_lines_should_be_an_empty_list() {
             answer(SHARE_PATH, "{\"resultLines\": []}");
             assertThat(client.shareResult(HEARING, DAY, SUBMITTER)).isEqualTo(new QueryResult.Ok<>(List.of()));
+        }
+
+        /** A shared date is {@code yyyy-MM-dd} exactly: anything else is unreadable, never a shared line. */
+        @ParameterizedTest
+        @ValueSource(strings = {"\"2026-12-01garbage\"", "\"2026-12-01T09:00:00Z\"", "\"2026-12-01 \"",
+            "\"2026-02-30\"", "\"01/12/2026\"", "\"\"", "20261201", "[2026, 12, 1]", "true", "{}"})
+        void a_shared_date_that_is_not_exactly_an_iso_date_should_be_unreadable(final String sharedDate) {
+            answer(SHARE_PATH, """
+                    {"resultLines": [{"resultLineId": "%s", "offenceId": "%s", "sharedDate": %s}]}"""
+                    .formatted(L1, O1, sharedDate));
+
+            assertThat(client.shareResult(HEARING, DAY, SUBMITTER)).isEqualTo(new QueryResult.Unreadable<>());
+        }
+
+        @Test
+        void a_null_shared_date_should_be_a_line_not_shared() {
+            answer(SHARE_PATH, """
+                    {"resultLines": [{"resultLineId": "%s", "offenceId": "%s", "sharedDate": null}]}"""
+                    .formatted(L1, O1));
+
+            assertThat(client.shareResult(HEARING, DAY, SUBMITTER))
+                    .isEqualTo(new QueryResult.Ok<>(List.of(new ShareLine(L1, O1, null, null))));
         }
 
         /** Missing or null {@code resultLines} is a failed read, never "not shared" (dev team decision, 23 Dec 2026). */
