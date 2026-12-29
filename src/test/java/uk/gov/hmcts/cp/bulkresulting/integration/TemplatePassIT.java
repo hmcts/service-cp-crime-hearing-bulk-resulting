@@ -586,6 +586,43 @@ class TemplatePassIT {
                     .noneMatch(event -> event.getRequest().getUrl().contains(first.toString()));
         }
 
+        @Test
+        void a_set_aside_row_should_be_claimed_again_once_its_template_is_restored_and_it_is_due() {
+            batch(broken, SOUND_TEMPLATE, "off", "now() - interval '2 hours'");
+            insert(broken, first, "IN_PROGRESS", "now() - interval '1 minute'", "attempt = 1, step_started_at = now()");
+            final Integer slot = jdbc.sql("SELECT min(token_id) FROM bulk_inflight").query(Integer.class).single();
+            jdbc.sql("UPDATE bulk_inflight SET bulk_id = :b, hearing_id = :h, taken_at = now() WHERE token_id = :t")
+                    .param("b", broken).param("h", first).param("t", slot).update();
+            jdbc.sql("UPDATE bulk_resulting_hearing SET inflight_slot = :t WHERE hearing_id = :h")
+                    .param("t", slot).param("h", first).update();
+            jdbc.sql("UPDATE bulk_resulting SET template = CAST('7' AS jsonb) WHERE bulk_id = :b")
+                    .param("b", broken).update();
+            try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+                poller.poll();
+                capture.quietEvents();
+            }
+            assertThat(isSetAside(first)).as("set aside by the first poll").isTrue();
+            jdbc.sql("UPDATE bulk_resulting SET template = CAST(:t AS jsonb) WHERE bulk_id = :b")
+                    .param("t", SOUND_TEMPLATE).param("b", broken).update();
+            jdbc.sql("UPDATE bulk_resulting_hearing SET next_attempt_at = now() - interval '1 second' "
+                    + "WHERE hearing_id = :h").param("h", first).update();
+            WIREMOCK.resetRequests();
+            final List<ILoggingEvent> lines;
+
+            try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+                poller.poll();
+                lines = capture.quietEvents();
+            }
+
+            assertThat(WIREMOCK.getAllServeEvents()).as("claimed again and read, with its slot")
+                    .anyMatch(event -> event.getRequest().getUrl().contains(first.toString()));
+            assertThat(row(first)).as("carried on from the step and attempt it kept, its slot still held")
+                    .containsEntry(STATUS, "IN_PROGRESS").containsEntry("step", null).containsEntry("attempt", 1)
+                    .containsEntry("inflight_slot", slot);
+            assertThat(lines).as("no ERROR line once its template is restored")
+                    .noneMatch(line -> line.getLevel() == Level.ERROR);
+        }
+
         private Map<String, Object> claimAndCommand(final UUID hearing) {
             return jdbc.sql("""
                             SELECT claim_owner, claim_token, claim_expires_at, claim_deadline_at, command_correlation_id
