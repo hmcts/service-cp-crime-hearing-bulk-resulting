@@ -241,8 +241,8 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   against the `Boolean` comparison: 11 tests, 3 failed (`yes`, `on`, `1` started); green: 11 tests, 0
   failed. `ActionHeaderFilter`'s Javadoc and 007's plan.md and
   consumed-apis.md no longer describe a switched-off filter.
-- [x] T059 [US3] A stored template that is not a JSON array is unreadable (FR-026a; user decision, 24 Dec
-  2026, raised by 006's review): the template pass read any JSON value as lines, so an object, string or
+- [x] T059 [US3] A stored template that is not a JSON array is unreadable (FR-026a; dev team decision, 24 Dec
+  2026): the template pass read any JSON value as lines, so an object, string or
   number template was judged intact and its rows claimed, and the claim then failed counting its lines
   (`jsonb_array_length`), failing every row of that claim on every poll. `JdbcHearingRows.storedTemplate`
   now answers empty for a template that is not an array, so the batch is logged once, never admitted and
@@ -254,6 +254,33 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   '*TemplateChecksIT' --tests '*SlotsIT' checkstyleMain pmdMain`): 0 failed; Checkstyle and PMD clean.
   The claim's count and 005's row read (`JdbcOutcomeTransactions`) are unchanged: neither can now meet
   such a template, since its rows are never claimed and so never sent a command.
+- [ ] T059a [US3] Docs: T059 credits its decision by role ("dev team decision, 24 Dec 2026", as `CLAUDE.md`
+  asks) and no longer says the claim and 005's row read cannot meet such a template: `due()` selects
+  IN_PROGRESS rows whatever their admission, so a template changed after a claim (a data fix or a restore)
+  reaches both.
+- [ ] T059b [US3] Red: `{test}/integration/TemplatePassIT.java`: an IN_PROGRESS row whose batch template
+  is changed after its claim to an object, a string, a number, `null` and `true` fails only that row, not the
+  claim: the other batch's row in the same claim is still claimed and sent its command, the poll does not
+  throw, and the row whose template is not an array is never sent a command. And `{test}/integration/
+  JdbcOutcomeTransactionsIT.java` (or 005's existing IT for its row read): an outcome for a row whose batch
+  template is not an array does not fail the outcome transaction for other rows. Compile-safe seams only,
+  so the red run is a failing assertion ("cannot get array length of a non-array" from the claim today).
+- [ ] T059c [US3] Green: the claim (`JdbcHearingRows`, the `template_lines` column) and 005's row read
+  (`JdbcOutcomeTransactions`) count lines with `CASE WHEN jsonb_typeof(b.template) = 'array' THEN
+  jsonb_array_length(b.template) END`, as 006's store already does, and a null count fails only that row,
+  in the way 004 and 005 already treat a row whose stored batch data is unreadable (named once in one
+  ERROR line by its batch reference and the column, as 003 FR-028 names a corrupted batch; never a
+  command sent from it; no other row affected). No REST contract change.
+- [ ] T059d [US3] Tests: `TemplatePassIT`'s unreadable-template `@CsvSource` adds `null` and `true`, so a
+  regression to per-type checks fails.
+- [ ] T059e [US3] Red then green: an array template with a line that is not an object (`[7]`) or whose
+  `childLineIds` is not an array is unreadable to the template pass, as a template that is not an array is
+  (it is judged intact today and then throws at the save in `JdbcBatches.template`).
+- [ ] T059f Docs: 004's plan.md (where it names a non-UUID id as unreadable) names a template that is not
+  an array, a line that is not an object and a `childLineIds` that is not an array too, and the guarded
+  count in the claim and in 005's row read. spec.md is not changed.
+- [ ] T059g Full build: `./gradlew build -Dtest.noFailFast=true` green on the merge of main and the tasks
+  above, recorded with the commit, the test count and the JaCoCo figures from a report regenerated on it.
 
 ## Dependencies and execution order
 
