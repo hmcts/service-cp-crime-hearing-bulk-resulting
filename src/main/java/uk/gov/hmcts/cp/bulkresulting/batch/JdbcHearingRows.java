@@ -63,7 +63,9 @@ import uk.gov.hmcts.cp.bulkresulting.submit.TemplateLine;
  * admitted its batch; the pass's move (FR-026a) locks the batch {@code FOR UPDATE}, then its due
  * PENDING rows with no live claim and no slot ({@code SKIP LOCKED}), moves each by compare-and-set to
  * TECHNICAL_FAILURE (TEMPLATE_LINK) with no claim, slot or call, and rolls the batch up, in one
- * transaction.</p>
+ * transaction. A due row whose batch's stored template is not a JSON array (changed after admission or
+ * after a claim) is never claimed: it keeps its status, step and attempt, is set aside for a claim
+ * period and releases any slot it holds, and is named in one ERROR line.</p>
  *
  * <p>Resumed attempt ownership (004 FR-028, plan.md; the ownership rule decided 19 Dec 2026, confirmed
  * 22 Dec 2026: only hearing's correlated draft-saved, applied by 005, records ownership). A row 006 resumed past the save
@@ -112,6 +114,7 @@ public class JdbcHearingRows implements HearingRows {
     private static final String ROW_VERSION = "row_version";
     private static final String ATTEMPT = "attempt";
     private static final String STEP = "step";
+    private static final String SLOT = "slot";
     private static final String FENCE = "\n" + """
              WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version
                AND claim_token = :token AND claim_deadline_at > clock_timestamp()""";
@@ -344,7 +347,7 @@ public class JdbcHearingRows implements HearingRows {
                                 rs.getObject("version_read", Integer.class), Step.valueOf(rs.getString(STEP)),
                                 rs.getInt(ATTEMPT), rs.getObject("hearing_date", LocalDate.class),
                                 rs.getObject(LOG_REF, UUID.class)) : null,
-                        rs.getBoolean("template_readable"), rs.getObject(LOG_REF, UUID.class)))
+                        rs.getBoolean("template_readable"), rs.getObject(LOG_REF, UUID.class), rs.getInt(ROW_VERSION)))
                 .single();
         Optional<PipelineRow> claimed = Optional.empty();
         if (from.templateReadable() && (from.resumed() == null || ownsDraft(ref, from.resumed()))) {
@@ -353,11 +356,46 @@ public class JdbcHearingRows implements HearingRows {
         } else if (from.templateReadable()) {
             notOwned(ref, from);
         } else {
-            // A template changed after admission (a data fix or a restore): only this row is left out, unchanged.
-            LOGGER.error("Row left unclaimed: the stored batch template is not a JSON array: batch={}, hearing={}, "
-                    + "column=bulk_resulting.template", from.logRef(), ref.hearingId());
+            setAside(ref, from);
         }
         return claimed;
+    }
+
+    /**
+     * A row whose batch's stored template is not a JSON array (changed after admission or after a claim,
+     * by a data fix or a restore): never claimed and nothing sent. Its status, step and attempt are kept;
+     * it is set aside for a claim period ({@code next_attempt_at}) and the slot it holds is released, so it
+     * neither takes the claim's places on every poll nor keeps a slot from other rows. Its slot is locked
+     * with {@code SKIP LOCKED}; busy, the row is left as it was for a later poll. Named in one ERROR line
+     * by batch, hearing and column.
+     */
+    private void setAside(final HearingRowRef ref, final ClaimedFrom from) {
+        final boolean slotLocked = from.slot().isEmpty() || jdbcClient.sql("""
+                        SELECT token_id FROM bulk_inflight
+                        WHERE token_id = :slot AND bulk_id = :bulkId AND hearing_id = :hearingId
+                        FOR UPDATE SKIP LOCKED""")
+                .param(SLOT, from.slot().get())
+                .param(BULK_ID, ref.bulkId())
+                .param(HEARING_ID, ref.hearingId())
+                .query(Integer.class).optional().isPresent();
+        if (slotLocked) {
+            BatchRollup.exactlyOne(jdbcClient.sql("""
+                            UPDATE bulk_resulting_hearing
+                               SET next_attempt_at = clock_timestamp() + :claimMillis * interval '1 millisecond',
+                                   inflight_slot = NULL,
+                            """ + RELEASE_CLAIM + """
+
+                             WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND row_version = :version""")
+                    .param("claimMillis", settings.claim().toMillis())
+                    .param(BULK_ID, ref.bulkId())
+                    .param(HEARING_ID, ref.hearingId())
+                    .param(VERSION, from.rowVersion())
+                    .update(), "template set-aside");
+            BatchRollup.freeSlot(jdbcClient, ref.bulkId(), ref.hearingId(), from.slot().isPresent(),
+                    BatchRollup.UNBOUNDED);
+        }
+        LOGGER.error("Row left unclaimed: the stored batch template is not a JSON array: batch={}, hearing={}, "
+                + "column=bulk_resulting.template, setAside={}", from.logRef(), ref.hearingId(), slotLocked);
     }
 
     /**
@@ -385,7 +423,7 @@ public class JdbcHearingRows implements HearingRows {
                         SELECT token_id FROM bulk_inflight
                         WHERE token_id = :slot AND bulk_id = :bulkId AND hearing_id = :hearingId
                         FOR UPDATE SKIP LOCKED""")
-                .param("slot", from.slot().get())
+                .param(SLOT, from.slot().get())
                 .param(BULK_ID, ref.bulkId())
                 .param(HEARING_ID, ref.hearingId())
                 .query(Integer.class).optional().isPresent());
@@ -446,7 +484,7 @@ public class JdbcHearingRows implements HearingRows {
                 .param(TOKEN, UUID.randomUUID())
                 .param("claimMillis", settings.claim().toMillis())
                 .param("deadlineMillis", settings.processingDeadline().toMillis())
-                .param("slot", token)
+                .param(SLOT, token)
                 .param(BULK_ID, ref.bulkId())
                 .param(HEARING_ID, ref.hearingId())
                 .param(BUDGET, settings.budget().toMillis())
@@ -463,10 +501,10 @@ public class JdbcHearingRows implements HearingRows {
     /**
      * A row as found by the claim before it is claimed: its slot, whether PENDING or under an expired
      * claim, for an attempt 006 resumed past the save what its ownership check needs (else null), whether
-     * its batch's stored template is a JSON array, and the batch's log reference.
+     * its batch's stored template is a JSON array, the batch's log reference and the row's version.
      */
     private record ClaimedFrom(Optional<Integer> slot, boolean pending, boolean expired, Resumed resumed,
-                               boolean templateReadable, UUID logRef) {
+                               boolean templateReadable, UUID logRef, int rowVersion) {
 
         private ClaimKind kind() {
             final ClaimKind kind;
@@ -498,7 +536,7 @@ public class JdbcHearingRows implements HearingRows {
                         WHERE token_id = :slot AND hearing_id IS NULL""")
                 .param(BULK_ID, ref.bulkId())
                 .param(HEARING_ID, ref.hearingId())
-                .param("slot", token)
+                .param(SLOT, token)
                 .update(), "slot take"));
         return slot;
     }
