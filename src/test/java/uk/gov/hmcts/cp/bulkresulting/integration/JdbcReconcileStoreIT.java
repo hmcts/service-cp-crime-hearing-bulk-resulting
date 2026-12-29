@@ -338,7 +338,7 @@ class JdbcReconcileStoreIT {
     @DisplayName("giveUpChecks: UNVERIFIED NOT_SHARED rows checked before the run, least recently checked first")
     void give_up_checks_should_be_the_unverified_ones_checked_before_the_run_least_recently_first() {
         final UUID third = givenUp(UNVERIFIED, NOT_SHARED, "now() - interval '1 hour'", "now() - interval '1 hour'");
-        final UUID first = givenUp(UNVERIFIED, NOT_SHARED, "now() - interval '25 hours'", "now() - interval '3 hours'");
+        final UUID first = givenUp(UNVERIFIED, NOT_SHARED, "now() - interval '23 hours'", "now() - interval '3 hours'");
         final UUID second = givenUp(UNVERIFIED, NOT_SHARED, "now() - interval '2 hours'", "now() - interval '2 hours'");
         givenUp("VERIFIED", NOT_SHARED, "now() - interval '5 hours'", "now() - interval '5 hours'");
         givenUp(UNVERIFIED, "SUCCESS", "now() - interval '6 hours'", "now() - interval '6 hours'");
@@ -352,10 +352,25 @@ class JdbcReconcileStoreIT {
                 .containsExactly(first, second);
         assertThat(all.stream().map(GiveUpCheckRow::hearingId).toList()).as("expected 3 checks")
                 .containsExactly(first, second, third);
-        assertThat(all.stream().map(GiveUpCheckRow::periodEnded).toList()).containsExactly(true, false, false);
+        assertThat(all.stream().map(GiveUpCheckRow::periodEnded).toList()).containsExactly(false, false, false);
         assertThat(all.getFirst()).isEqualTo(new GiveUpCheckRow(BULK_3, BATCH_REF, first, 5, Step.SHARE_SENT, 1,
                 Set.of(O1, O2), "synthetic-share", "CONFLICT_PENDING", column(first, "given_up_at"),
-                column(first, "give_up_checked_at"), SUBMITTER, DAY, 2, true));
+                column(first, "give_up_checked_at"), SUBMITTER, DAY, 2, false));
+    }
+
+    @Test
+    @DisplayName("giveUpChecks: a give-up whose period has ended is left out and does not use up the limit")
+    void give_up_checks_should_leave_out_ended_periods_before_the_limit() {
+        givenUp(UNVERIFIED, NOT_SHARED, "now() - interval '25 hours'", "now() - interval '25 hours'");
+        givenUp(UNVERIFIED, NOT_SHARED, "now() - interval '24 hours'", "now() - interval '4 hours'");
+        final UUID first = givenUp(UNVERIFIED, NOT_SHARED, "now() - interval '23 hours'", "now() - interval '3 hours'");
+        final UUID second = givenUp(UNVERIFIED, NOT_SHARED, "now() - interval '2 hours'", "now() - interval '2 hours'");
+        final Instant runStart = databaseNow();
+
+        assertThat(store.giveUpChecks(runStart, 2).stream().map(GiveUpCheckRow::hearingId).toList())
+                .as("the limit is spent on live give-ups only").containsExactly(first, second);
+        assertThat(store.giveUpChecks(runStart, 10).stream().map(GiveUpCheckRow::hearingId).toList())
+                .as("no ended give-up within a larger limit").containsExactly(first, second);
     }
 
     /** A give-up not read since it was given up the given interval ago. */

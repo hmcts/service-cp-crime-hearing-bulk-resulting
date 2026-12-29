@@ -53,4 +53,13 @@ class CommandRefTest {
         assertThat(CommandRef.from(CorrelationId.save(ROW, DAY, 2), null, TARGETS)).isEmpty();
         assertThat(CommandRef.from(CorrelationId.share(ROW, DAY, 2), null, TARGETS)).isEmpty();
     }
+
+    @Test
+    @DisplayName("A batchRef equal to the bulkId withholds nothing: a save or share has no reference, never the id sent")
+    void from_with_the_bulk_id_as_batch_ref_should_be_as_for_a_batch_shown() {
+        assertThat(CommandRef.from(CorrelationId.save(ROW, DAY, 2), BULK, TARGETS)).isEmpty();
+        assertThat(CommandRef.from(CorrelationId.share(ROW, DAY, 2), BULK, TARGETS)).isEmpty();
+        assertThat(CommandRef.from(CorrelationId.attendance(ROW, DAY, 2, FIRST), BULK, TARGETS))
+                .contains(BULK + TAIL + "att:1");
+    }
 }

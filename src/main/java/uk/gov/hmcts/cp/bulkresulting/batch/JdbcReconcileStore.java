@@ -100,23 +100,27 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
             WHERE h.bulk_id = :bulkId AND h.hearing_id = :hearingId AND h.row_version = :version
               AND h.status = 'UNCONFIRMED'""";
     private static final String NOT_SHARED_UNVERIFIED = "h.status = 'NOT_SHARED' AND h.give_up_check = 'UNVERIFIED'";
-    /** Every unverified give-up with its batch; each read adds its own condition and order. */
-    private static final String CHECK_SELECT = """
+    private static final String WITH_T = "WITH t AS MATERIALIZED (SELECT clock_timestamp() AS t)\n";
+    /**
+     * Every unverified give-up with its batch; each read adds its own condition and order. Whether a period has
+     * ended is decided on the statement's one clock reading, {@code t}.
+     */
+    private static final String CHECK_SELECT = WITH_T + """
             SELECT h.bulk_id, b.batch_ref, h.hearing_id, h.row_version, h.step, h.attempt,
                    h.read_targets::text AS read_targets, h.command_correlation_id, h.failure_detail,
                    h.given_up_at, h.give_up_checked_at, b.created_by, b.hearing_date,
                    CASE WHEN jsonb_typeof(b.template) = 'array' THEN jsonb_array_length(b.template) END
                        AS template_lines,
-                   clock_timestamp() >= h.given_up_at + :periodMillis * interval '1 millisecond' AS period_ended
+                   t.t >= h.given_up_at + :periodMillis * interval '1 millisecond' AS period_ended
             FROM bulk_resulting_hearing h
             JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
+            CROSS JOIN t
             WHERE\s""" + NOT_SHARED_UNVERIFIED + "\n";
     /** A give-up check's compare-and-set: the give-up as read, still NOT_SHARED and unverified, so a late success wins. */
     private static final String CHECK_WHERE = """
              FROM t
             WHERE h.bulk_id = :bulkId AND h.hearing_id = :hearingId AND h.row_version = :version
               AND\s""" + NOT_SHARED_UNVERIFIED;
-    private static final String WITH_T = "WITH t AS MATERIALIZED (SELECT clock_timestamp() AS t)\n";
     private static final String PERIOD = "periodMillis";
     private static final String ROW_VERSION = "row_version";
     private static final String VERSION = "version";
@@ -209,6 +213,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     public List<GiveUpCheckRow> giveUpChecks(final Instant runStart, final int limit) {
         return jdbcClient.sql(CHECK_SELECT + """
                           AND h.give_up_checked_at < :runStart
+                          AND t.t < h.given_up_at + :periodMillis * interval '1 millisecond'
                         ORDER BY h.give_up_checked_at, h.bulk_id, h.hearing_id
                         LIMIT :limit""")
                 .param(PERIOD, verificationPeriod.toMillis())
@@ -221,7 +226,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     @Override
     public List<GiveUpCheckRow> expiredGiveUps() {
         return jdbcClient.sql(CHECK_SELECT + """
-                          AND clock_timestamp() >= h.given_up_at + :periodMillis * interval '1 millisecond'
+                          AND t.t >= h.given_up_at + :periodMillis * interval '1 millisecond'
                         ORDER BY h.given_up_at, h.bulk_id, h.hearing_id""")
                 .param(PERIOD, verificationPeriod.toMillis())
                 .query((rs, rowNum) -> checkRow(rs))
@@ -431,12 +436,13 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
 
     /**
      * The last command's reference ({@link CommandRef}, 004 FR-043), only while the step shows it sent; null
-     * when it is not, when the id kept is not one of the service's, or when there is no reference that may be
-     * written. Never the correlation id itself. The change holds the row's lock, so the ids read are the row's.
+     * when it is not or the row has no step, when the id kept is not one of the service's, or when there is no
+     * reference that may be written. Never the correlation id itself. The change holds the row's lock, so the
+     * ids read are the row's.
      */
     private static String sentCommand(final JdbcClient client, final HearingReadKey row, final Step step,
                                       final String commandCorrelationId) {
-        return SENT_STEPS.contains(step)
+        return step != null && SENT_STEPS.contains(step)
                 ? CorrelationId.parse(commandCorrelationId).flatMap(id -> CommandRef.from(id, row.batchRef(),
                         id.defendantId() == null ? null : targetsRead(client, row))).orElse(null)
                 : null;

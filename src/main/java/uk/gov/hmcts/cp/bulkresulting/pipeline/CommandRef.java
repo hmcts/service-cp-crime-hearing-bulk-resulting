@@ -23,12 +23,14 @@ public final class CommandRef {
      * shown), or where the position is unknown.
      *
      * @param id       the correlation id
-     * @param batchRef the batch's reference where its bulkId is withheld, or null
+     * @param batchRef the batch's reference where its bulkId is withheld; null, or the bulkId itself, where it
+     *                 is shown
      * @param targets  the ids the row read, or null before the read
      * @return the reference, or empty when there is none that may be written
      */
     public static Optional<String> from(final CorrelationId id, final UUID batchRef, final ReadTargets targets) {
-        final String base = String.join(SEPARATOR, (batchRef == null ? id.bulkId() : batchRef).toString(),
+        final boolean withheld = batchRef != null && !batchRef.equals(id.bulkId());
+        final String base = String.join(SEPARATOR, (withheld ? batchRef : id.bulkId()).toString(),
                 id.hearingId().toString(), id.hearingDay().toString(), Integer.toString(id.attempt()),
                 id.step().token());
         Optional<String> ref = Optional.empty();
@@ -37,7 +39,7 @@ public final class CommandRef {
             if (position > 0) {
                 ref = Optional.of(base + SEPARATOR + position);
             }
-        } else if (batchRef != null) {
+        } else if (withheld) {
             ref = Optional.of(base);
         }
         return ref;

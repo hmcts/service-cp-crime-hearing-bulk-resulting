@@ -1242,6 +1242,36 @@ class ReconcileGiveUpIT {
     }
 
     @Test
+    @DisplayName("A give-up of a row with no step is written, with no command reference and no step in its line")
+    void a_give_up_with_no_step_should_be_written() {
+        batch(BULK_2, BATCH_REF);
+        final UUID hearing = overdue(BULK_2, null);
+        lastCommand(hearing, null, commandOf(BULK_2, hearing) + "share");
+        share(hearing, resultLines());
+
+        final List<ILoggingEvent> events = loggedRun(rig());
+
+        assertGivenUp(hearing, VERIFIED, null);
+        assertThat(references()).containsOnlyKeys(hearing).containsEntry(hearing, null);
+        assertThat(lineFor(lines(events, GIVEN_UP_LINE), hearing).getMDCPropertyMap()).doesNotContainKey(STEP);
+    }
+
+    @Test
+    @DisplayName("A correction and an expiry of a give-up with no step are written, with no command reference")
+    void a_correction_and_an_expiry_with_no_step_should_be_written() {
+        batch(BULK_2, BATCH_REF);
+        final List<UUID> hearings = oneOfEachEvent(BULK_2);
+        hearings.forEach(hearing -> lastCommand(hearing, null, commandOf(BULK_2, hearing) + "share"));
+
+        run();
+
+        assertThat(List.of(GIVEN_UP.size(), CORRECTED.size(), EXPIRED.size())).as("every change made and told")
+                .containsExactly(1, 1, 1);
+        assertThat(references()).containsOnlyKeys(hearings);
+        assertThat(references().values()).as("no reference").containsOnlyNulls();
+    }
+
+    @Test
     @DisplayName("The give-up and expiry lines name the step as 007's telemetry contract does")
     void lines_should_name_the_step_by_its_token() {
         batch(BULK);
@@ -1362,9 +1392,12 @@ class ReconcileGiveUpIT {
         batch(BULK);
         final UUID hearing = overdue(BULK, null);
         holdsSlot(hearing);
-        share(hearing, resultLines());
+        final Rig rig = rig();
+        final UnconfirmedRow read = rig.store().unconfirmed().getFirst();
 
-        run();
+        assertThat(leased(rig, (store, lease) -> store.giveUp(lease, read, new RowDecision.GiveUp(
+                ReconcileStatus.NOT_SHARED, ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, GiveUpCheck.VERIFIED),
+                new Recording()))).as("given up").isTrue();
 
         assertGivenUp(hearing, VERIFIED, "SHARE_SENT");
         assertThat(slotsTaken()).as("its slot freed").isZero();
@@ -1376,9 +1409,12 @@ class ReconcileGiveUpIT {
         batch(BULK);
         final UUID hearing = givenUp(BULK, null, "interval '2 hours'", "interval '1 hour'");
         holdsSlot(hearing);
-        share(hearing, resultLines(ours(BULK, hearing, O1), ours(BULK, hearing, O2)));
+        final Rig rig = rig();
+        final GiveUpCheckRow read = liveCheck(rig);
 
-        run();
+        assertThat(leased(rig, (store, lease) -> store.correct(lease, read,
+                new RowDecision.CheckOutcome(GiveUpCheck.CORRECTED, SUBMITTER, DAY_START), new Recording())))
+                .as("corrected").isTrue();
 
         assertThat(row(hearing).get(STATUS)).isEqualTo("SUCCESS");
         assertThat(slotsTaken()).as("its slot freed").isZero();
