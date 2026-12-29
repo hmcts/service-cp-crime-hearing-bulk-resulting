@@ -11,8 +11,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The values a settling decision may carry (006 data-model.md, Statuses and codes written): a settle as
- * shared is SUCCESS or SHARED_ELSEWHERE only, and NOT_ELIGIBLE carries NOT_PERMITTED only. Every fixture is
- * synthetic.
+ * shared is SUCCESS or SHARED_ELSEWHERE only, NOT_ELIGIBLE carries NOT_PERMITTED only, and a give-up and a
+ * check's result carry only the combinations the decider makes. Every fixture is synthetic.
  */
 @DisplayName("Settling decisions' values")
 class RowDecisionTest {
@@ -73,6 +73,82 @@ class RowDecisionTest {
             assertThatThrownBy(() -> new RowDecision.NotEligible(null))
                     .isExactlyInstanceOf(IllegalArgumentException.class)
                     .hasMessage("NOT_ELIGIBLE carries NOT_PERMITTED, not null");
+        }
+    }
+
+    @Nested
+    @DisplayName("GiveUp (FR-019)")
+    class GiveUp {
+
+        private static final String REFUSED = "A give-up writes NOT_SHARED (OUTCOME_NOT_CONFIRMED, VERIFIED or "
+                + "UNVERIFIED) or SHARED_ELSEWHERE (UNATTRIBUTED, no check), not ";
+
+        private void assertRefused(final ReconcileStatus status, final ReconcileFailureCode code, final GiveUpCheck check) {
+            assertThatThrownBy(() -> new RowDecision.GiveUp(status, code, check))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(REFUSED + status + " (" + code + ", " + check + ")");
+        }
+
+        @Test
+        @DisplayName("Every give-up the decider makes is accepted")
+        void construct_with_a_combination_the_decider_makes_should_be_accepted() {
+            assertThat(new RowDecision.GiveUp(ReconcileStatus.NOT_SHARED, ReconcileFailureCode.OUTCOME_NOT_CONFIRMED,
+                    GiveUpCheck.VERIFIED).check()).isEqualTo(GiveUpCheck.VERIFIED);
+            assertThat(new RowDecision.GiveUp(ReconcileStatus.NOT_SHARED, ReconcileFailureCode.OUTCOME_NOT_CONFIRMED,
+                    GiveUpCheck.UNVERIFIED).check()).isEqualTo(GiveUpCheck.UNVERIFIED);
+            assertThat(new RowDecision.GiveUp(ReconcileStatus.SHARED_ELSEWHERE, ReconcileFailureCode.UNATTRIBUTED,
+                    null).check()).isNull();
+        }
+
+        @Test
+        @DisplayName("Every other status, code and check together is refused")
+        void construct_with_any_other_combination_should_be_refused() {
+            assertRefused(ReconcileStatus.NOT_SHARED, ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, null);
+            assertRefused(ReconcileStatus.NOT_SHARED, ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, GiveUpCheck.CORRECTED);
+            assertRefused(ReconcileStatus.NOT_SHARED, ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, GiveUpCheck.EXPIRED);
+            assertRefused(ReconcileStatus.NOT_SHARED, ReconcileFailureCode.UNATTRIBUTED, GiveUpCheck.VERIFIED);
+            assertRefused(ReconcileStatus.NOT_SHARED, null, GiveUpCheck.VERIFIED);
+            assertRefused(ReconcileStatus.SHARED_ELSEWHERE, ReconcileFailureCode.UNATTRIBUTED, GiveUpCheck.UNVERIFIED);
+            assertRefused(ReconcileStatus.SHARED_ELSEWHERE, ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, null);
+            assertRefused(ReconcileStatus.SUCCESS, ReconcileFailureCode.UNATTRIBUTED, null);
+            assertRefused(null, null, null);
+        }
+    }
+
+    @Nested
+    @DisplayName("CheckOutcome (FR-021a)")
+    class CheckOutcome {
+
+        private static final String REFUSED = "A check writes CORRECTED with a sharer and shared time, or VERIFIED or no "
+                + "state with neither, not ";
+
+        private void assertRefused(final GiveUpCheck check, final UUID sharedBy, final Instant sharedAt,
+                                   final String given) {
+            assertThatThrownBy(() -> new RowDecision.CheckOutcome(check, sharedBy, sharedAt))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(REFUSED + given);
+        }
+
+        @Test
+        @DisplayName("Every check result the decider makes is accepted")
+        void construct_with_a_combination_the_decider_makes_should_be_accepted() {
+            assertThat(new RowDecision.CheckOutcome(GiveUpCheck.CORRECTED, SHARER, DAY_START).sharedBy())
+                    .isEqualTo(SHARER);
+            assertThat(new RowDecision.CheckOutcome(GiveUpCheck.VERIFIED, null, null).check())
+                    .isEqualTo(GiveUpCheck.VERIFIED);
+            assertThat(new RowDecision.CheckOutcome(null, null, null).check()).isNull();
+        }
+
+        @Test
+        @DisplayName("Any other state, a correction with no sharer or time, or a sharer or time on any other is refused")
+        void construct_with_any_other_combination_should_be_refused() {
+            assertRefused(GiveUpCheck.UNVERIFIED, null, null, "UNVERIFIED with sharer absent and shared time absent");
+            assertRefused(GiveUpCheck.EXPIRED, null, null, "EXPIRED with sharer absent and shared time absent");
+            assertRefused(GiveUpCheck.CORRECTED, null, null, "CORRECTED with sharer absent and shared time absent");
+            assertRefused(GiveUpCheck.CORRECTED, SHARER, null, "CORRECTED with sharer given and shared time absent");
+            assertRefused(GiveUpCheck.CORRECTED, null, DAY_START, "CORRECTED with sharer absent and shared time given");
+            assertRefused(GiveUpCheck.VERIFIED, SHARER, DAY_START, "VERIFIED with sharer given and shared time given");
+            assertRefused(null, SHARER, null, "null with sharer given and shared time absent");
         }
     }
 }

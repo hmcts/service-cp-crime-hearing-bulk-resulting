@@ -34,11 +34,12 @@ import org.slf4j.LoggerFactory;
  *   <li>with time left, further give-up checks.</li>
  * </ol>
  *
- * <p>The reserved number is sized from the backlog (plan.md, Reserved checks; FR-021a): with N unverified
- * give-ups counted at the run's start and R = ⌊verificationPeriod ÷ (interval + lockAtMostFor)⌋ runs
- * guaranteed within any period (at least 1), the run reserves min(giveUpChecksMaxPerRun,
- * max(giveUpChecksPerRun, ⌈N ÷ R⌉)) checks, so each give-up is reached within R runs, however large the
- * UNCONFIRMED backlog.</p>
+ * <p>The reserved number is sized from what the queue of unverified give-ups needs (plan.md, Reserved checks;
+ * FR-021a): after the expiries, the store works out the checks a run must make for each give-up not read yet
+ * to be reached in the runs left before its period ends ({@link ReconcileStore#checksNeeded}), and the run
+ * reserves min(giveUpChecksMaxPerRun, max(giveUpChecksPerRun, needed)) checks. So, up to the supported backlog,
+ * each give-up is read within its period whether the checks verify or fail, however large the UNCONFIRMED
+ * backlog.</p>
  *
  * <p>Reads run on a bounded executor of {@code readsInFlight} threads ({@code reconcile-read-<n>}), at
  * most that many at once; the decisions and the changes are made on the run's thread in the store's
@@ -149,10 +150,9 @@ public class ReconcileRunner {
             final Set<Key> seen = new HashSet<>();
             freeOrphans(lease, tally);
             stopIfAsked();
-            final int unverified = store.unverifiedCount();
             expire(lease, tally, store.expiredGiveUps(), seen);
             stopIfAsked();
-            checks(lease, tally, reads, store.giveUpChecks(lease.lockedAt(), reserved(unverified)), seen);
+            checks(lease, tally, reads, store.giveUpChecks(lease.lockedAt(), reserved()), seen);
             stopIfAsked();
             final List<UnconfirmedRow> rows = store.unconfirmed();
             rows.forEach(row -> seen.add(Key.from(row)));
@@ -193,14 +193,12 @@ public class ReconcileRunner {
     }
 
     /**
-     * The reserved checks for a run: min(max, max(perRun, ⌈N ÷ R⌉)), R = ⌊verificationPeriod ÷ (interval +
-     * lockAtMostFor)⌋, at least 1.
+     * The reserved checks for a run: min(max, max(perRun, needed)), needed being what the queue of unverified
+     * give-ups asks of this run, for runs at most an interval and a lease apart.
      */
-    private int reserved(final int unverified) {
-        final long runs = Math.max(1L, settings.verificationPeriod().toNanos()
-                / settings.interval().plus(settings.lockAtMostFor()).toNanos());
-        final long share = (unverified + runs - 1) / runs;
-        return (int) Math.min(settings.giveUpChecksMaxPerRun(), Math.max(settings.giveUpChecksPerRun(), share));
+    private int reserved() {
+        final int needed = store.checksNeeded(settings.interval().plus(settings.lockAtMostFor()));
+        return Math.min(settings.giveUpChecksMaxPerRun(), Math.max(settings.giveUpChecksPerRun(), needed));
     }
 
     /** Pass 2, first: the give-ups past their verification period, expired with no read. */
@@ -235,8 +233,18 @@ public class ReconcileRunner {
             tally.carriedForward += fresh.size();
             throw new RunCutOffException(NO_TIME_LEFT);
         }
-        expire(lease, tally, fresh.stream().filter(GiveUpCheckRow::periodEnded).toList(), seen);
-        window(lease, tally, reads, fresh.stream().filter(row -> !row.periodEnded()).toList(), this::check);
+        final List<GiveUpCheckRow> live = fresh.stream().filter(row -> !row.periodEnded()).toList();
+        boolean expiriesDone = false;
+        try {
+            expire(lease, tally, fresh.stream().filter(GiveUpCheckRow::periodEnded).toList(), seen);
+            expiriesDone = true;
+        } finally {
+            if (!expiriesDone) {
+                // An expiry stopped the run before the live checks loaded with it were begun: carried forward.
+                tally.carriedForward += live.size();
+            }
+        }
+        window(lease, tally, reads, live, this::check);
     }
 
     /**

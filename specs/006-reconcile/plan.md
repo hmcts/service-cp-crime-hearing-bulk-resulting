@@ -210,16 +210,33 @@ Every read or give-up sets `give_up_checked_at` to a time at or after `runStart`
 in pass 2, or given up in pass 3, is excluded from pass 4: each row is read at most once per run
 (FR-011).
 
-**Reserved checks, sized from the backlog** (FR-021a, US3 scenario 11). With N unverified give-ups
-counted at the run's start and R = ⌊`verification-period` ÷ (`interval` + `lock-at-most-for`)⌋ runs
-guaranteed within any period (155 at the starting values: 24 hours, runs at most 9 minutes 15 seconds apart;
-the start-up rule `verification-period` ≥ `interval` + `lock-at-most-for` keeps R at least 1, so
-⌈N ÷ R⌉ is always defined),
-the run reserves min(`give-up-checks-max-per-run`, max(`give-up-checks-per-run`, ⌈N ÷ R⌉)) checks,
-least recently checked first, so each give-up is reached within R runs whatever the UNCONFIRMED
-backlog. Supported backlog: R × `give-up-checks-max-per-run`, 7,750 at the starting values (50 a
-run). At 50 reserved checks the worst-case run (every read at the 10 s timeout) is 10 s to
-start + 20 s of slot changes + 15 rounds of 10 reads × 13 s (2 s connect + 10 s read + 1 s change) =
+**Reserved checks, sized from what the queue needs** (FR-021a, US3 scenario 11; dev team decision,
+29 Dec 2026). The number of unverified give-ups alone is not enough to size the checks: spread over
+the runs in a whole period and counted again each run, the share shrinks as checks verify give-ups,
+while the time left to those not read yet runs out, so with every check verifying, about 2,800 of
+7,750 give-ups made together would never be read. The run sizes from each unread give-up's place in
+the queue and the runs left to it. After the run's expiries, on the database clock:
+
+- a give-up is unread while it has not been checked since it was given up: `give_up_checked_at =
+  given_up_at` (the give-up writes both from one `t`);
+- over all NOT_SHARED, UNVERIFIED rows whose period has not ended, in the checks' own order
+  (`give_up_checked_at`, `bulk_id`, `hearing_id`), k is a row's place, counting every row ahead of it,
+  read or not;
+- its runs left = ⌊(`given_up_at` + `verification-period` − now) ÷ (`interval` + `lock-at-most-for`)⌋,
+  at least 1;
+- needed = the largest ⌈k ÷ runs left⌉ over the unread rows, 0 when there are none;
+- the run reserves min(`give-up-checks-max-per-run`, max(`give-up-checks-per-run`, needed)) checks,
+  least recently checked first.
+
+A row checked and still unverified goes to the back of the queue, so no row is ever put ahead of an
+unread one: a run that makes the checks needed leaves each unread row a place that fits the runs it
+has left. R = ⌊`verification-period` ÷ (`interval` + `lock-at-most-for`)⌋ runs are guaranteed within
+any period (155 at the starting values: 24 hours, runs at most 9 minutes 15 seconds apart; the
+start-up rule `verification-period` ≥ `interval` + `lock-at-most-for` keeps R at least 1). Supported
+backlog: R × `give-up-checks-max-per-run`, 7,750 at the starting values (50 a run): as long as no more
+than that are unverified at once, each give-up is read within its period, whether the checks verify or
+fail and whatever the UNCONFIRMED backlog. At 50 reserved checks the worst-case run (every read at
+the 10 s timeout) is 10 s to start + 20 s of slot changes + 15 rounds of 10 reads × 13 s (2 s connect + 10 s read + 1 s change) =
 225 s, exactly the 225 s window, with
 the 100 overdue UNCONFIRMED rows of the threshold workload still read: a check and an overdue row
 are one read each (an overdue row is past its budget, so no draft read). A resume or save-resend
@@ -377,8 +394,10 @@ buffers hook calls to act only in `afterCommit` (007 plan.md, Decisions items 10
 only after it commits (a `TransactionSynchronization.afterCommit`, or once the fenced transaction
 has returned `Done`), so no line names a change that did not land. `hearingGivenUp` carries the resulting status and failure code
 (NOT_SHARED with OUTCOME_NOT_CONFIRMED, or SHARED_ELSEWHERE with UNATTRIBUTED) and the last command
-reference only when the step shows that command sent, and whether the give-up's draft read was made
-(`draftRead`), as 007's hook-calls.md names them. 007's bean records from those calls the
+reference only when the step shows that command sent (004's `pipeline.CommandRef`, never the
+correlation id: an attendance's defendant by its position, a withheld bulkId as its `batchRef`, and none
+for a save or share of a batch whose bulkId is shown or an id that cannot be parsed), and whether the
+give-up's draft read was made (`draftRead`), as 007's hook-calls.md names them. 007's bean records from those calls the
 `hearing_not_shared` (NOT_SHARED only), `late_success` and `give_up_unverified_expired` operational
 events, the job status and the job measurements; 006 writes neither and 007 changes no 006 class.
 007's tables are created by 007's `V6__operational_telemetry.sql`, after V5.
@@ -392,9 +411,9 @@ configuration) and the 15-minute notification bound are 007's.
 | Line | Level | Fields | `ReconcileObserver` call (007 records) |
 |---|---|---|---|
 | `job run finished` (`job` = reconcile) | INFO (WARN when `failed`) | `runId`, start, end, `runResult` (`completed`, `cut_off`, `failed`), counts: settled by status, resumed, saves resent, given up (verified, unverified), checks made, verified, corrected, expired, carried forward, slots freed, reads failed, reads refused | `runFinished` (job status, `bulk.job.runs`) |
-| `hearing given up` | WARN | bulkId, hearing id, last step, attempt, resulting status, failure code (OUTCOME_NOT_CONFIRMED or UNATTRIBUTED), park (if any), verified (NOT_SHARED only) | `hearingGivenUp` (`hearing_not_shared` for NOT_SHARED; UNATTRIBUTED: counters only) |
-| `give-up corrected` | INFO | bulkId, hearing id, previous status, new status | `giveUpCorrected` (`late_success`) |
-| `give-up unverified at period end` | WARN | bulkId, hearing id, last step, park (if any) | `giveUpExpired` (`give_up_unverified_expired`) |
+| `hearing given up` | WARN | `bulkId`, `hearingId`, `step` (the last: `read`, `save`, `att` or `share`), `attempt`, `toStatus`, `failureCode` (OUTCOME_NOT_CONFIRMED or UNATTRIBUTED), `parkingReason` (if any), `giveUpVerified` (NOT_SHARED only) | `hearingGivenUp` (`hearing_not_shared` for NOT_SHARED; UNATTRIBUTED: counters only) |
+| `give-up corrected` | INFO | `bulkId`, `hearingId`, `fromStatus`, `toStatus` | `giveUpCorrected` (`late_success`) |
+| `give-up unverified at period end` | WARN | `bulkId`, `hearingId`, `step` (the last, as above), `parkingReason` (if any) | `giveUpExpired` (`give_up_unverified_expired`) |
 | `hearing read failed` | WARN | bulkId, hearing id, operation, HTTP status or failure kind, elapsed | none (004's `CallObserver` on the client) |
 | `Reconcile row left unchanged: the stored batch template is not a JSON array` | ERROR | `batch` (bulkId, or `batchRef` where 003 FR-033a withholds it), `column` (`bulk_resulting.template`); no stored value | none |
 
@@ -428,7 +447,7 @@ WireMock verification that no `POST` (no command) reached any stub (FR-008, US6 
 | US1.4, US3.2, US3.6 (search listing) | `ReconcileSearchIT` (with 002's search) | IT |
 | US2.1–2.5 | `ReconcileSettleIT`, `ReconcileDeciderTest`, over two target offences: SHARED (this batch's, others'), PARTLY_SHARED (not settled; CONFLICT from CONFLICT_PENDING after the delay; never resumed; ALL_TARGETS_SHARED_PENDING waits), NOT_SHARED; a shared line for an offence outside `read_targets` ignored; `updated_at` set on every status change | IT, unit |
 | US2.6, read outcomes, submitter's `CJSCPPUID`, strict body rules | `ReconcileHearingReaderTest`: raw share lines (every line with a UUID `offenceId`, a missing one a failed read, as 004's `HearingReadClient` reads them); the draft answer through the shared `DraftAnswerParser` as a `HearingDraft` (the hearing UI's compressed draft is another writer's draft, never a failed read); `ReconcileDeciderTest` judges the lines (`SharedDayRule`, `ResultLineIds`) and treats a refused read on an ALL_TARGETS_SHARED_PENDING row as a failed read | WireMock, unit |
-| US3.1, 3.3–3.7, 3.9–3.11 | `ReconcileGiveUpIT` (a partly shared day at the deadline: NOT_SHARED, UNVERIFIED; a give-up at DRAFT_SENT writes no ownership record; an ALL_TARGETS_SHARED_PENDING give-up, whether the read showed nothing, part or failed: SHARED_ELSEWHERE, UNATTRIBUTED, no `give_up_check`, done in the roll-up, `hearingGivenUp` with that status and code), `ReconcileRunnerTest` (reserved checks sized from N, once per run, rotation bound, the maximum honoured), and a saturated run in `ReconcileGiveUpIT` at the same proportions with short settings, so R is small (for example a verification period of a few intervals): R × `give-up-checks-max-per-run` unverified give-ups and a larger overdue UNCONFIRMED backlog, reads stubbed, run after run on a test clock (the worst-case timing at the maximum is the settings rule above, unit-tested; no 8,000-row build-time IT), every give-up checked within its period and the UNCONFIRMED pass still reaching rows each run; at the supported backlog plus a margin the ones not reached expire unverified with a warning line | IT, unit |
+| US3.1, 3.3–3.7, 3.9–3.11 | `ReconcileGiveUpIT` (a partly shared day at the deadline: NOT_SHARED, UNVERIFIED; a give-up at DRAFT_SENT writes no ownership record; an ALL_TARGETS_SHARED_PENDING give-up, whether the read showed nothing, part or failed: SHARED_ELSEWHERE, UNATTRIBUTED, no `give_up_check`, done in the roll-up, `hearingGivenUp` with that status and code), `ReconcileRunnerTest` (reserved checks between the least and the maximum, sized by what the store says the queue needs, worked out after the expiries; once per run), `JdbcReconcileStoreIT` (the checks needed: unread and read rows mixed, ended periods left out, staggered give-up times), and a saturated run in `ReconcileGiveUpIT` at the same proportions with short settings, so R is small (for example a verification period of a few intervals): R × `give-up-checks-max-per-run` unverified give-ups and a larger overdue UNCONFIRMED backlog, reads stubbed, run after run on a test clock (the worst-case timing at the maximum is the settings rule above, unit-tested; no 8,000-row build-time IT), every give-up checked within its period, once with every check failing and once with every check verifying, and the UNCONFIRMED pass still reaching rows each run; at the supported backlog plus a margin the ones not reached expire unverified with a warning line | IT, unit |
 | US3.8, US3.10 (late success), US3.12 | `ReconcileLateSuccessIT` (with 005's listener; an UNATTRIBUTED row turned SUCCESS by a late share success and never changed back, `shared_by` the batch's `created_by` and `shared_at` the kept event's `received_at`) | IT |
 | US4.1–4.10, FR-017a, FR-018a, FR-020 | `ReconcileResumeIT`: on the decided evidence, a row whose save 005 confirmed is resumed, keeping `version_read`, `read_targets`, `confirmed_defendant_ids` and `share_correlation_ids`; stuck at attendance for the second of two defendants (ATTENDANCE_SENT, no defendant awaited; only the second defendant's attendance, then the share, sent); stuck at attendance for the first (DRAFT_SAVED); stuck at share (only the share sent again, under a new id; a 207 answered settles through 005); save resend: a row at DRAFT_SENT with hearing's draft at `version_read` (and with the `targets` answer, `version_read` 0) goes to READ in attempt + 1 and the save is sent at `version_read + 1`, with no ownership record written or checked; a row at DRAFT_SENT with the draft at `version_read + 1` and no record is not resumed and is given up NOT_SHARED at `D`; a resent save answered VERSION "101" parks CONFLICT_PENDING and is not made CONFLICT before the settle delay has passed again; a competing clerk save at the same version is not resumed; a second resume never made; a crash after (b) and before the send; no draft-match resume (FR-028: no looser match is adopted) | IT |
 | US5.1–5.2 | `OrphanedSlotIT` (holder columns and `inflight_slot` cleared in one transaction) | IT |
