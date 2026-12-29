@@ -39,6 +39,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -53,6 +54,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.PipelineRow;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ResultLineIds;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.HearingRows;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.PipelinePoller;
+import uk.gov.hmcts.cp.bulkresulting.support.DefaultRulePoller;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
 import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
@@ -135,6 +137,9 @@ class SaveAndShareIT {
 
     @Autowired
     private PipelinePoller poller;
+
+    @Autowired
+    private ApplicationContext context;
 
     @Autowired
     private HearingRows rows;
@@ -354,7 +359,7 @@ class SaveAndShareIT {
                                    step_started_at = now() - interval '61 seconds' WHERE hearing_id = :h""")
                     .param("id", saveId(hearing, YESTERDAY)).param("h", hearing).update();
 
-            poller.poll();
+            DefaultRulePoller.of(context).poll();
 
             assertThat(commandsSent()).isEmpty();
             final Map<String, Object> waiting = stored(hearing);
@@ -611,7 +616,7 @@ class SaveAndShareIT {
                     + shareId(hearing, YESTERDAY) + "', share_correlation_ids = ARRAY['" + shareId(hearing, YESTERDAY)
                     + "'], step_started_at = now() - interval '61 seconds'");
 
-            poller.poll();
+            DefaultRulePoller.of(context).poll();
 
             assertThat(commandsSent()).isEmpty();
             final Map<String, Object> waiting = stored(hearing);

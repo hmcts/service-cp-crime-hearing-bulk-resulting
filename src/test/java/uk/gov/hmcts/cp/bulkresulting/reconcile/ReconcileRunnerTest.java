@@ -106,6 +106,13 @@ class ReconcileRunnerTest {
                 LOCKED_AT, LOCKED_AT, SUBMITTER, LocalDate.parse("2026-12-01"), 1, false, true, false, false);
     }
 
+    /** Row {@code number} with the park given. */
+    private static UnconfirmedRow parked(final int number, final Park park) {
+        return new UnconfirmedRow(BULK, null, UUID.fromString("a0000000-0000-4000-8000-%012d".formatted(number)), 3,
+                Step.SHARE_SENT, 1, 2, Set.of(), List.of(), true, null, park, null, null,
+                LOCKED_AT, LOCKED_AT, SUBMITTER, LocalDate.parse("2026-12-01"), 1, false, true, false, false);
+    }
+
     private static List<UnconfirmedRow> rows(final int count) {
         final List<UnconfirmedRow> rows = new ArrayList<>();
         for (int number = 1; number <= count; number++) {
@@ -284,6 +291,22 @@ class ReconcileRunnerTest {
         verify(decider).decide(rows.get(1), new ReadOutcome.Refused(403));
         verify(decider).decide(rows.get(2), NO_LINES);
         assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(0, 0, 1, 1));
+    }
+
+    @Test
+    @DisplayName("FR-012: a refused read of a row parked ALL_TARGETS_SHARED_PENDING is counted as a failed read; "
+            + "on any other park, as refused")
+    void a_refused_read_on_all_targets_shared_pending_should_be_counted_as_failed() {
+        final UnconfirmedRow allTargets = parked(1, Park.ALL_TARGETS_SHARED_PENDING);
+        final UnconfirmedRow conflict = parked(2, Park.CONFLICT_PENDING);
+        final UnconfirmedRow unparked = parked(3, Park.NONE);
+        when(store.unconfirmed()).thenReturn(List.of(allTargets, conflict, unparked));
+        when(reader.readShare(any())).thenReturn(new ReadOutcome.Refused(403));
+
+        assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+        assertThat(finished(RunOutcome.COMPLETED)).as("one failed (the park), two refused")
+                .isEqualTo(counts(0, 0, 1, 2));
     }
 
     @Test
@@ -601,11 +624,104 @@ class ReconcileRunnerTest {
         final UnconfirmedRow only = row(1);
         when(store.unconfirmed()).thenReturn(List.of(only));
         when(reader.readShare(only)).thenReturn(NO_LINES);
-        when(decider.decide(only, NO_LINES)).thenReturn(new RowDecision.Conflict());
+        when(decider.decide(only, NO_LINES)).thenReturn(new RowDecision.Resume(Step.DRAFT_SAVED));
 
         runner(reader, 1).run(lease);
 
+        verify(store, never()).settle(any(), any(), any());
         assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(1, 0, 0, 0));
+    }
+
+    // ---------------------------------------------------------------- settling (FR-013, FR-014)
+
+    @Test
+    @DisplayName("Each settling decision is written through the store and counted by the status written")
+    void settling_decisions_should_be_written_and_counted_by_status() {
+        final List<UnconfirmedRow> rows = rows(4);
+        when(store.unconfirmed()).thenReturn(rows);
+        when(reader.readShare(any())).thenReturn(NO_LINES);
+        final List<RowDecision> decisions = List.of(
+                new RowDecision.Settle(ReconcileStatus.SUCCESS, SUBMITTER, LOCKED_AT),
+                new RowDecision.Settle(ReconcileStatus.SHARED_ELSEWHERE, null, null),
+                new RowDecision.Conflict(),
+                new RowDecision.NotEligible(ReconcileFailureCode.NOT_PERMITTED));
+        for (int index = 0; index < rows.size(); index++) {
+            when(decider.decide(rows.get(index), NO_LINES)).thenReturn(decisions.get(index));
+            when(store.settle(lease, rows.get(index), decisions.get(index))).thenReturn(true);
+        }
+
+        assertThat(runner(reader, 2).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+        final InOrder order = inOrder(store);
+        for (int index = 0; index < rows.size(); index++) {
+            order.verify(store).settle(lease, rows.get(index), decisions.get(index));
+        }
+        final RunCounts counts = finished(RunOutcome.COMPLETED);
+        assertThat(counts.settledByStatus()).containsExactly(Map.entry("CONFLICT", 1), Map.entry("NOT_ELIGIBLE", 1),
+                Map.entry("SHARED_ELSEWHERE", 1), Map.entry("SUCCESS", 1));
+        assertThat(counts).isEqualTo(new RunCounts(Map.of("CONFLICT", 1, "NOT_ELIGIBLE", 1, "SHARED_ELSEWHERE", 1,
+                "SUCCESS", 1), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A settling write lost to another writer leaves the row for the next run, carried forward")
+    void a_lost_settling_write_should_carry_the_row_forward() {
+        final UnconfirmedRow only = row(1);
+        final RowDecision conflict = new RowDecision.Conflict();
+        when(store.unconfirmed()).thenReturn(List.of(only));
+        when(reader.readShare(only)).thenReturn(NO_LINES);
+        when(decider.decide(only, NO_LINES)).thenReturn(conflict);
+        when(store.settle(lease, only, conflict)).thenReturn(false);
+
+        assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+        verify(store).settle(lease, only, conflict);
+        assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(1, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("No settling write for an unchanged row")
+    void an_unchanged_row_should_not_be_written() {
+        when(store.unconfirmed()).thenReturn(rows(2));
+        when(reader.readShare(any())).thenReturn(NO_LINES);
+
+        assertThat(runner(reader, 2).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+        verify(store, never()).settle(any(), any(), any());
+        assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(0, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A settling write cut off stops the run as CUT_OFF: that row and the rest carried forward")
+    void a_settling_write_cut_off_should_stop_the_run_as_cut_off() {
+        final List<UnconfirmedRow> rows = rows(2);
+        final RowDecision conflict = new RowDecision.Conflict();
+        when(store.unconfirmed()).thenReturn(rows);
+        when(reader.readShare(any())).thenReturn(NO_LINES);
+        when(decider.decide(rows.get(0), NO_LINES)).thenReturn(conflict);
+        when(store.settle(lease, rows.get(0), conflict)).thenThrow(new RunCutOffException("COMMIT_REFUSED"));
+
+        assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.CUT_OFF);
+
+        verify(store, times(1)).settle(any(), any(), any());
+        verify(decider, never()).decide(eq(rows.get(1)), any());
+        assertThat(finished(RunOutcome.CUT_OFF)).isEqualTo(counts(2, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A settling write failed stops the run as FAILED: that row and the rest carried forward")
+    void a_settling_write_failed_should_stop_the_run_as_failed() {
+        final List<UnconfirmedRow> rows = rows(2);
+        final RowDecision notEligible = new RowDecision.NotEligible(ReconcileFailureCode.NOT_PERMITTED);
+        when(store.unconfirmed()).thenReturn(rows);
+        when(reader.readShare(any())).thenReturn(new ReadOutcome.Refused(403));
+        when(decider.decide(rows.get(0), new ReadOutcome.Refused(403))).thenReturn(notEligible);
+        when(store.settle(lease, rows.get(0), notEligible)).thenThrow(new RunFailedException("23514"));
+
+        assertThat(runner(reader, 1).run(lease)).isEqualTo(RunOutcome.FAILED);
+
+        verify(store, times(1)).settle(any(), any(), any());
+        assertThat(finished(RunOutcome.FAILED)).isEqualTo(counts(2, 0, 0, 1));
     }
 
     @Test

@@ -1,0 +1,78 @@
+package uk.gov.hmcts.cp.bulkresulting.reconcile;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Instant;
+import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The values a settling decision may carry (006 data-model.md, Statuses and codes written): a settle as
+ * shared is SUCCESS or SHARED_ELSEWHERE only, and NOT_ELIGIBLE carries NOT_PERMITTED only. Every fixture is
+ * synthetic.
+ */
+@DisplayName("Settling decisions' values")
+class RowDecisionTest {
+
+    private static final UUID SHARER = UUID.fromString("77777777-7777-4777-8777-777777777d01");
+    private static final Instant DAY_START = Instant.parse("2026-12-01T00:00:00Z");
+
+    @Nested
+    @DisplayName("Settle (FR-013 (a), (b))")
+    class Settle {
+
+        @Test
+        @DisplayName("SUCCESS and SHARED_ELSEWHERE are accepted")
+        void construct_with_a_shared_status_should_be_accepted() {
+            assertThat(new RowDecision.Settle(ReconcileStatus.SUCCESS, SHARER, DAY_START).status())
+                    .isEqualTo(ReconcileStatus.SUCCESS);
+            assertThat(new RowDecision.Settle(ReconcileStatus.SHARED_ELSEWHERE, null, null).status())
+                    .isEqualTo(ReconcileStatus.SHARED_ELSEWHERE);
+        }
+
+        @Test
+        @DisplayName("NOT_SHARED is refused: it is written only by a give-up")
+        void construct_with_not_shared_should_be_refused() {
+            assertThatThrownBy(() -> new RowDecision.Settle(ReconcileStatus.NOT_SHARED, SHARER, DAY_START))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("A settle as shared writes SUCCESS or SHARED_ELSEWHERE, not NOT_SHARED");
+        }
+
+        @Test
+        @DisplayName("No status is refused")
+        void construct_with_no_status_should_be_refused() {
+            assertThatThrownBy(() -> new RowDecision.Settle(null, SHARER, DAY_START))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("A settle as shared writes SUCCESS or SHARED_ELSEWHERE, not null");
+        }
+    }
+
+    @Nested
+    @DisplayName("NotEligible (FR-012)")
+    class NotEligible {
+
+        @Test
+        @DisplayName("NOT_PERMITTED is accepted")
+        void construct_with_not_permitted_should_be_accepted() {
+            assertThat(new RowDecision.NotEligible(ReconcileFailureCode.NOT_PERMITTED).failureCode())
+                    .isEqualTo(ReconcileFailureCode.NOT_PERMITTED);
+        }
+
+        @Test
+        @DisplayName("Any other failure code, or none, is refused")
+        void construct_with_any_other_code_should_be_refused() {
+            assertThatThrownBy(() -> new RowDecision.NotEligible(ReconcileFailureCode.OUTCOME_NOT_CONFIRMED))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("NOT_ELIGIBLE carries NOT_PERMITTED, not OUTCOME_NOT_CONFIRMED");
+            assertThatThrownBy(() -> new RowDecision.NotEligible(ReconcileFailureCode.UNATTRIBUTED))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("NOT_ELIGIBLE carries NOT_PERMITTED, not UNATTRIBUTED");
+            assertThatThrownBy(() -> new RowDecision.NotEligible(null))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("NOT_ELIGIBLE carries NOT_PERMITTED, not null");
+        }
+    }
+}

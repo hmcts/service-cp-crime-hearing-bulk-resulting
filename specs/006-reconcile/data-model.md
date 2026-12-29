@@ -175,7 +175,8 @@ lock and fence).
   It governs the scheduled job's changes only. `UnconfirmedMove` is called by 004's worker outside
   `JdbcHearingRows.underClaim` (`PipelineWorker.expiredWait`), so 006's adapter opens and bounds its
   own transaction: `lock_timeout` and `statement_timeout` computed by the server from the row's
-  `claim_deadline_at − clock_timestamp()`; the CAS on `claim_token` and `claim_deadline_at > t`
+  `claim_deadline_at − clock_timestamp()`, plus 004's write reserve for the slot release once the CAS is
+  won; the CAS on `claim_token` and `claim_deadline_at > t`
   keeps it safe whatever the bounds. It never sets `bulkresulting.run_cutoff` and never touches the
   lease row.
 

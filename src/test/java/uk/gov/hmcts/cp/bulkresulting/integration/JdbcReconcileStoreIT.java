@@ -20,12 +20,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcReconcileStore;
+import uk.gov.hmcts.cp.bulkresulting.batch.RunFence;
+import uk.gov.hmcts.cp.bulkresulting.config.ReconcileConfiguration;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.NoOpPipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpCheckRow;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.Park;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.TakenSlot;
@@ -80,7 +85,11 @@ class JdbcReconcileStoreIT {
                 + "currentSchema=" + SCHEMA;
         final DataSource dataSource = new DriverManagerDataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword());
         client = JdbcClient.create(dataSource);
-        store = new JdbcReconcileStore(JdbcClient.create(dataSource), BUDGET, EVENT_WAIT, PERIOD);
+        final DataSourceTransactionManager transactionManager = new DataSourceTransactionManager(dataSource);
+        store = new JdbcReconcileStore(JdbcClient.create(dataSource), new TransactionTemplate(transactionManager), BUDGET,
+                EVENT_WAIT, PERIOD, Duration.ofSeconds(1), Duration.ofSeconds(5), new RunFence(JdbcClient.create(dataSource),
+                        ReconcileConfiguration.fenceTransactions(transactionManager), System::nanoTime),
+                new NoOpPipelineObserver());
     }
 
     @BeforeEach
@@ -358,7 +367,6 @@ class JdbcReconcileStoreIT {
 
         assertThat(store.unverifiedCount()).as("unverified give-ups").isEqualTo(2);
     }
-
     // ---------------------------------------------------------------- slots
 
     @Test

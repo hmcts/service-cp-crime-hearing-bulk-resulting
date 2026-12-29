@@ -106,13 +106,13 @@ every UNCONFIRMED row and changes nothing (every decision `Unchanged`). Dispatch
 **Goal**: 004's poller applies 006's expired-wait rule: one attendance repeat, else UNCONFIRMED with
 the slot freed (FR-001 to FR-004). **Independent test**: `ExpiredWaitIT`.
 
-- [ ] T022 [P] [US1] Red: `{test}/reconcile/ReconcileExpiredWaitRuleTest.java` (US1 scenarios 1 to 3; FR-002): `decide(step, current, marker)` over 004's three arguments: ATTENDANCE_SENT with `marker` null or another id → `REPEAT`; ATTENDANCE_SENT with `marker == current` → `UNCONFIRM`; DRAFT_SENT and SHARE_SENT, any marker → `UNCONFIRM`; never `WAIT` for any `Step`. Seams: `{main}/reconcile/ReconcileExpiredWaitRule.java` implementing `pipeline.port.ExpiredWaitRule`, returning `WAIT`. Red: every case fails on "expected REPEAT/UNCONFIRM but was WAIT".
-- [ ] T023 [US1] Green: the rule (pure, writes nothing). Green: T022's test.
-- [ ] T024 [US1] Red: `{test}/integration/ExpiredWaitIT.java` (Testcontainers + WireMock, 004's `PipelinePoller` and `PipelineWorker` with dispatch `unguarded`, event wait 3 s; hearing accepts every command and no event is published; US1 scenarios 1 to 3; SC-001; FR-003; with T026 and T053, covers 004 plan.md's `ExpiredWaitWiringIT` cases, which have no class of that name). Cases: an expired save and an expired share → UNCONFIRMED, slot free and `inflight_slot` NULL together, claim and `next_attempt_at` cleared, `first_unconfirmed_at = last_unconfirmed_at = t`, `updated_at` changed, `row_version` + 1, no further command; an attendance accepted with no outcome → repeated once with the same correlation id and value, then UNCONFIRMED; a save, share and attendance timed out after sending (WireMock fixed delay past the read timeout) → the same, the attendance with its repeat first; an outcome published before the wait passes moves the row on as normal; a row already UNCONFIRMED keeps its `first_unconfirmed_at` on a second move; the move's slot then row locks taken before `t`: a move whose processing deadline passes while it waits on a test-held row lock, with its claim still live at `t`, is lost (nothing written, slot held, 004 ends its run with only its own claim released); 004's `PipelineObserver.movedToUnconfirmed` called once per committed move and no `ReconcileObserver` call; the move never sets `bulkresulting.run_cutoff` and never touches `bulk_job_lock`. Within 70 s of a save or share and 130 s of an attendance's first send at the starting values, scaled (SC-001). Seams: `JdbcReconcileStore implements pipeline.port.UnconfirmedMove`, `moveToUnconfirmed` returning `false`; the IT builds the worker with `ReconcileExpiredWaitRule` and `JdbcReconcileStore`. Red: "expected UNCONFIRMED but was IN_PROGRESS".
-- [ ] T025 [US1] Green: `JdbcReconcileStore.moveToUnconfirmed` per plan.md, Expired waits steps 1 to 4. 004 calls the port outside `JdbcHearingRows.underClaim` (`{main}/pipeline/PipelineWorker.java`, `expiredWait`) with no bounds, so the adapter opens and bounds its own transaction: `lock_timeout` and `statement_timeout` computed by the server from the row's `claim_deadline_at − clock_timestamp()`, as `underClaim` bounds 004's claimed work; no 004 class changes; the CAS on `claim_deadline_at > t` keeps it safe whatever the bounds. In it: read the row's `inflight_slot` unlocked; lock that slot (`token_id` and holder `hearing_id`, `bulk_id`); lock the row `FOR UPDATE`; re-check `inflight_slot` unchanged (changed: lost); then `t = clock_timestamp()`; CAS on `row_version`, `IN_PROGRESS`, one of the three sent steps, `claim_token`, `claim_deadline_at > t`; free the slot on `token_id`, `hearing_id`, `bulk_id` clearing all holder columns; write the row; `false` and roll back on a lost CAS. Green: `./gradlew test --tests '*ExpiredWaitIT' --tests '*FaultIT' --tests '*AttendanceIT'`.
-- [ ] T026 [US1] Red: `{test}/integration/ReconcileWiringIT.java` (`@SpringBootTest`, Testcontainers, embedded broker, events enabled, because dispatch `on` also needs 005's outcome source active: `PipelineDefaultsAutoConfiguration` refuses it with an `InactiveOutcomeSource`; covers 004 plan.md's `ExpiredWaitWiringIT` wiring cases): the context holds exactly one `ExpiredWaitRule` (`ReconcileExpiredWaitRule`) and one `UnconfirmedMove` (`JdbcReconcileStore`); neither of 004's defaults is a bean; with 005's outcome source active, dispatch `on` starts; with dispatch `off` the scheduler still acquires the lease and runs (US6 sc 4: no `POST` to any stub). Seams: none (the classes exist; they are not yet beans). Red: "expected ReconcileExpiredWaitRule but was WaitAgainExpiredWaitRule".
-- [ ] T027 [US1] Green: `ReconcileConfiguration` binds `ReconcileExpiredWaitRule` and the `JdbcReconcileStore` bean as `UnconfirmedMove` unconditionally (no setting turns them off), so 004's `@ConditionalOnMissingBean` defaults step aside together; no class in `pipeline` changed. Green: `./gradlew test --tests '*ReconcileWiringIT' --tests '*PipelineDefaultsAutoConfigurationTest' --tests '*ServiceStartupIT'` and the Spring ITs that run dispatch `unguarded` and now hold 006's beans: `--tests '*ReadStepIT' --tests '*TemplatePassIT' --tests '*PrivacyIT' --tests '*SaveAndShareIT' --tests '*PipelinePermissionReadsIT' --tests '*OutcomeEventsIT' --tests '*PipelineQuickstartIT' --tests '*SlotsIT' --tests '*OutageIT' --tests '*AttendanceIT' --tests '*BulkJourneyIT'`. `*PipelinePermissionReadsIT` came with PR #45 (merged 24 Dec 2026), which deleted `*PermissionSweepIT`.
-- [ ] T028 [US1] Pin: `{test}/integration/ReconcileSearchIT.java` case "UNCONFIRMED stays hidden and cannot be taken" (US1 scenario 4; FR-004): a row moved by `moveToUnconfirmed` is not listed by `GET /hearings` for any user and a second `POST /batches` for it leaves it NOT_TAKEN. Expected green on first run (002 and 003 already treat UNCONFIRMED as in flight); record the mutation that fails it (UNCONFIRMED dropped from the in-flight statuses of `BatchStateRepository`, reverted).
+- [x] T022 [P] [US1] Red: `{test}/reconcile/ReconcileExpiredWaitRuleTest.java` (US1 scenarios 1 to 3; FR-002): `decide(step, current, marker)` over 004's three arguments: ATTENDANCE_SENT with `marker` null or another id → `REPEAT`; ATTENDANCE_SENT with `marker == current` → `UNCONFIRM`; DRAFT_SENT and SHARE_SENT, any marker → `UNCONFIRM`; never `WAIT` for any `Step`. Seams: `{main}/reconcile/ReconcileExpiredWaitRule.java` implementing `pipeline.port.ExpiredWaitRule`, returning `WAIT`. Red: every case fails on "expected REPEAT/UNCONFIRM but was WAIT". As built: the test also asks of every `Step` (READ and DRAFT_SAVED included, which 004 never brings to the rule) that no marker gets `WAIT`. Red (`./gradlew test --tests '*ReconcileExpiredWaitRuleTest' -Dtest.noFailFast=true`): 14 tests, 14 failed, every one an assertion failure: "[expected REPEAT] expected: REPEAT but was: WAIT" (2), "[expected UNCONFIRM] expected: UNCONFIRM but was: WAIT" (7) and "[never WAIT for <step>] Expecting [WAIT, WAIT, WAIT] not to contain [WAIT]" (5) (`a5c4dce`).
+- [x] T023 [US1] Green: the rule (pure, writes nothing). Green: T022's test. As built: ATTENDANCE_SENT whose marker is not equal to the current id → `REPEAT`, anything else → `UNCONFIRM`. Green (`./gradlew test --tests '*ReconcileExpiredWaitRuleTest' -Dtest.noFailFast=true`): 14 tests, 0 failed; Checkstyle and PMD (main and test) clean.
+- [x] T024 [US1] Red: `{test}/integration/ExpiredWaitIT.java` (Testcontainers + WireMock, 004's `PipelinePoller` and `PipelineWorker` with dispatch `unguarded`, event wait 3 s; hearing accepts every command and no event is published; US1 scenarios 1 to 3; SC-001; FR-003; with T026 and T053, covers 004 plan.md's `ExpiredWaitWiringIT` cases, which have no class of that name). Cases: an expired save and an expired share → UNCONFIRMED, slot free and `inflight_slot` NULL together, claim and `next_attempt_at` cleared, `first_unconfirmed_at = last_unconfirmed_at = t`, `updated_at` changed, `row_version` + 1, no further command; an attendance accepted with no outcome → repeated once with the same correlation id and value, then UNCONFIRMED; a save, share and attendance timed out after sending (WireMock fixed delay past the read timeout) → the same, the attendance with its repeat first; an outcome published before the wait passes moves the row on as normal; a row already UNCONFIRMED keeps its `first_unconfirmed_at` on a second move; the move's slot then row locks taken before `t`: a move whose processing deadline passes while it waits on a test-held row lock, with its claim still live at `t`, is lost (nothing written, slot held, 004 ends its run with only its own claim released); 004's `PipelineObserver.movedToUnconfirmed` called once per committed move and no `ReconcileObserver` call; the move never sets `bulkresulting.run_cutoff` and never touches `bulk_job_lock`. Within 70 s of a save or share and 130 s of an attendance's first send at the starting values, scaled (SC-001). Seams: `JdbcReconcileStore implements pipeline.port.UnconfirmedMove`, `moveToUnconfirmed` returning `false`; the IT builds the worker with `ReconcileExpiredWaitRule` and `JdbcReconcileStore`. Red: "expected UNCONFIRMED but was IN_PROGRESS". As built: one instance per test (004's `JdbcHearingRows`, `PipelineWorker` and `PipelinePoller` with gates open, event wait 3 s, read timeout 1 s, polled by the test every 100 ms), the worker given `ReconcileExpiredWaitRule` and a `JdbcReconcileStore` wrapped to note each call's held version and the row's `updated_at` before it. The timed-out sends answer 202 after 1.5 s. SC-001 scaled by 20: 3.5 s from a save's or share's send and 6.5 s from an attendance's first send to `movedToUnconfirmed`. `bulkresulting.run_cutoff` is shown unset by a test-only trigger noting `current_setting` on every update of `bulk_resulting_hearing` and `bulk_inflight` (dropped after each test); `bulk_job_lock` holds one synthetic row, compared before and after. The lost move: the rule takes the row lock in a session of the test's own, with a 2 s processing deadline and a 2 min claim, held until `clock_timestamp()` passes the deadline (the claim checked still live then); 004's worker does not release its claim on a lost write (`PipelineWorker.lost` only logs and tells the hook), so the claim is asserted left to expire, not released. "No `ReconcileObserver` call" is shown structurally: no constructor parameter or field of the store has that type. Added: four direct cases of the compare-and-set (a stale version, another claim and an unknown row; a processing deadline already passed with the claim live; the slot freed under the row; a row with no slot moved with no slot touched). The store's constructor gains its `TransactionTemplate` here (seam), with `ReconcileConfiguration` and `JdbcReconcileStoreIT` passing one; `JdbcReconcileStoreIT` changes no assertion. Red (`./gradlew test --tests '*ExpiredWaitIT' -Dtest.noFailFast=true`): 14 tests, 8 failed, every one "[expected UNCONFIRMED] expected: "UNCONFIRMED" but was: "IN_PROGRESS"" (the saves, shares and attendances, timed out or not, the second move and the row with no slot); the lost-move, compare-and-set guard and no-observer cases pass on the seam, as a move that never commits must (`f511152`; T025's commit casts the row map's timestamps as `java.sql.Timestamp`, which the red run never reached, no assertion changed).
+- [x] T025 [US1] Green: `JdbcReconcileStore.moveToUnconfirmed` per plan.md, Expired waits steps 1 to 4. 004 calls the port outside `JdbcHearingRows.underClaim` (`{main}/pipeline/PipelineWorker.java`, `expiredWait`) with no bounds, so the adapter opens and bounds its own transaction: `lock_timeout` and `statement_timeout` computed by the server from the row's `claim_deadline_at − clock_timestamp()`, as `underClaim` bounds 004's claimed work; no 004 class changes; the CAS on `claim_deadline_at > t` keeps it safe whatever the bounds. In it: read the row's `inflight_slot` unlocked; lock that slot (`token_id` and holder `hearing_id`, `bulk_id`); lock the row `FOR UPDATE`; re-check `inflight_slot` unchanged (changed: lost); then `t = clock_timestamp()`; CAS on `row_version`, `IN_PROGRESS`, one of the three sent steps, `claim_token`, `claim_deadline_at > t`; free the slot on `token_id`, `hearing_id`, `bulk_id` clearing all holder columns; write the row; `false` and roll back on a lost CAS. Green: `./gradlew test --tests '*ExpiredWaitIT' --tests '*FaultIT' --tests '*AttendanceIT'`. As built: one `TransactionTemplate` transaction; its first statement reads the row's `inflight_slot` unlocked where `claim_token` is the worker's and sets `lock_timeout` and `statement_timeout` to `GREATEST(1 ms, claim_deadline_at - clock_timestamp())` (no row: lost). Then the slot locked `FOR UPDATE` on `token_id`, `hearing_id` and `bulk_id` (none matched: lost), the row locked `FOR UPDATE` and its `inflight_slot` re-checked; then one CAS statement whose `t` is a materialised `clock_timestamp()`; then the slot freed on all three keys (other than one slot changed: `IllegalStateException`, rolled back). A row recording no slot locks and frees none. A lost CAS rolls back and answers `false`; a lock or statement timeout (`PessimisticLockingFailureException`, `QueryTimeoutException`) is the processing deadline running out: rolled back, one INFO line naming the hearing only, answered `false` as a lost move, so 004 ends its run through its lost-write path. Green (`./gradlew test --tests '*ExpiredWaitIT' --tests '*FaultIT' --tests '*AttendanceIT' --tests '*JdbcReconcileStoreIT' -Dtest.noFailFast=true`): 151 tests, 0 failed (14 + 102 + 28 + 7); Checkstyle and PMD (main and test) clean. Mutation: the CAS without `claim_deadline_at > t` fails "a processing deadline already passed with the claim live" (reverted).
+- [x] T026 [US1] Red: `{test}/integration/ReconcileWiringIT.java` (`@SpringBootTest`, Testcontainers, embedded broker, events enabled, because dispatch `on` also needs 005's outcome source active: `PipelineDefaultsAutoConfiguration` refuses it with an `InactiveOutcomeSource`; covers 004 plan.md's `ExpiredWaitWiringIT` wiring cases): the context holds exactly one `ExpiredWaitRule` (`ReconcileExpiredWaitRule`) and one `UnconfirmedMove` (`JdbcReconcileStore`); neither of 004's defaults is a bean; with 005's outcome source active, dispatch `on` starts; with dispatch `off` the scheduler still acquires the lease and runs (US6 sc 4: no `POST` to any stub). Seams: none (the classes exist; they are not yet beans). Red: "expected ReconcileExpiredWaitRule but was WaitAgainExpiredWaitRule". As built: the suite's context runs dispatch `off` with 005's events enabled on a broker outside it (`support.EmbeddedBroker`, its subscription provisioned), since an embedded broker inside the context cannot be shared with the second context; dispatch `on` is a second context of `Application` started by `SpringApplicationBuilder` on the same database and broker, asserted to start (`assertThatCode`), to hold the same pair, and to open once 005's source is active; it is closed after the case. US6 scenario 4: `ReconcileScheduler.fire()` with the dispatch gate shown closed takes the lease (the `bulk_job_lock` row's `locked_at` within the last minute) and no `POST` reaches WireMock. Red (`./gradlew test --tests '*ReconcileWiringIT' -Dtest.noFailFast=true`): 3 tests, 2 failed, both assertion failures: "[expected ReconcileExpiredWaitRule] Expecting actual: ...WaitAgainExpiredWaitRule@... to be an instance of: ...ReconcileExpiredWaitRule but was instance of: ...WaitAgainExpiredWaitRule" and "[dispatch on starts with 006's pair and 005's source] Expecting code not to raise a throwable but caught ... UnsatisfiedDependencyException" (cause "dispatch=on needs 006's expired-wait pair and 005's outcome source; 004's defaults are in place"); the dispatch-off case passes, as T021 built it (`ad369b4`; T027's commit turns the second context's `finally` into try-with-resources and keeps the broker URL a lambda, for PMD, no assertion changed).
+- [x] T027 [US1] Green: `ReconcileConfiguration` binds `ReconcileExpiredWaitRule` and the `JdbcReconcileStore` bean as `UnconfirmedMove` unconditionally (no setting turns them off), so 004's `@ConditionalOnMissingBean` defaults step aside together; no class in `pipeline` changed. Green: `./gradlew test --tests '*ReconcileWiringIT' --tests '*PipelineDefaultsAutoConfigurationTest' --tests '*ServiceStartupIT'` and the Spring ITs that run dispatch `unguarded` and now hold 006's beans: `--tests '*ReadStepIT' --tests '*TemplatePassIT' --tests '*PrivacyIT' --tests '*SaveAndShareIT' --tests '*PipelinePermissionReadsIT' --tests '*OutcomeEventsIT' --tests '*PipelineQuickstartIT' --tests '*SlotsIT' --tests '*OutageIT' --tests '*AttendanceIT' --tests '*BulkJourneyIT'`. `*PipelinePermissionReadsIT` came with PR #45 (merged 24 Dec 2026), which deleted `*PermissionSweepIT`. As built: a `ReconcileExpiredWaitRule` bean, and the store bean's declared type is `JdbcReconcileStore` (was `ReconcileStore`), so the one bean is both `ReconcileStore` and `UnconfirmedMove` as `@ConditionalOnMissingBean` reads bean definitions. Four of 004's cases pin what 004's own rule does ("under 004's rule": `AttendanceIT.an_expired_wait_with_004s_rule_should_wait_again_with_no_call`, `AttendanceIT.a_resumed_row_awaiting_a_defendant_should_not_be_checked_and_should_wait_as_usual`, `SaveAndShareIT`'s save and share "past its deadline should wait again with no call under 004's rule"); with 006's pair the context's poller now repeats or moves those rows, so each now polls through `{test}/support/DefaultRulePoller`, the service's poller wired from the context's beans and settings with 004's default pair; no assertion changed, and the rest of both classes runs on 006's beans. Green (`./gradlew test` with `--tests` for `ReconcileWiringIT`, `PipelineDefaultsAutoConfigurationTest`, `ServiceStartupIT`, `ReadStepIT`, `TemplatePassIT`, `PrivacyIT`, `SaveAndShareIT`, `PermissionSweepIT`, `OutcomeEventsIT`, `PipelineQuickstartIT`, `SlotsIT`, `OutageIT`, `AttendanceIT` and `BulkJourneyIT`, `-Dtest.noFailFast=true`; `*PrivacyIT` also matches `OutcomePrivacyIT` and `SubmitLogPrivacyIT`): 204 tests, 1 failed: `OutcomeEventsIT`'s "an answer for a defendant bulk never read" on its row's `due`, in a run in which the machine slept (Hikari "clock leap detected (housekeeper delta=4m49s)"); rerun alone, `OutcomeEventsIT` 57 tests, 0 failed, and it passed in the same list's run before the four 004 cases were pointed at `DefaultRulePoller`. Before that change the list gave 204 tests, 4 failed, the four cases above. Checkstyle and PMD (main and test) clean. `BulkJourneyIT` still runs dispatch `unguarded` (T054 switches it); dispatch `on` is now startable with 005's source active, as `ReconcileWiringIT` shows.
+- [x] T028 [US1] Pin: `{test}/integration/ReconcileSearchIT.java` case "UNCONFIRMED stays hidden and cannot be taken" (US1 scenario 4; FR-004): a row moved by `moveToUnconfirmed` is not listed by `GET /hearings` for any user and a second `POST /batches` for it leaves it NOT_TAKEN. Expected green on first run (002 and 003 already treat UNCONFIRMED as in flight); record the mutation that fails it (UNCONFIRMED dropped from the in-flight statuses of `BatchStateRepository`, reverted). As built: `@SpringBootTest` (random port, submit enabled) over the local stack (`docker/wiremock`), with the submit's court, result-definition and notepad answers stubbed as `BulkJourneyIT` stubs them; the hearing is taken by `POST /batches`, brought to DRAFT_SENT past its wait, claimed through the context's `HearingRows` and moved by the context's `UnconfirmedMove` (006's store). Then `GET /hearings` as the submitter and as another user lists it for neither, and a second `POST /batches` for it and a second hearing answers 202 with it in `notTakenHearingIds`, its row NOT_TAKEN naming the first batch, which keeps it UNCONFIRMED (a batch of that hearing alone would be refused whole, 409 NO_HEARINGS_TAKEN, so no NOT_TAKEN row). Pin (`./gradlew test --tests '*ReconcileSearchIT' -Dtest.noFailFast=true`): 1 test, 0 failed on first run; Checkstyle and PMD (test) clean. Mutations, each reverted: UNCONFIRMED dropped from `LabelStatuses.IN_FLIGHT` (the in-flight statuses `BatchStateRepository` reads) fails "[hidden from the submitter]"; dropped from `JdbcBatchStore`'s `IN_FLIGHT` fails the second submit (503 DEPENDENCY_UNAVAILABLE in place of 202: the take then collides with the row's held slot and in-flight index).
 
 **Checkpoint**: an expired wait no longer holds a slot; 004's dispatch `on` can start in a context
 with 005's source. Do **not** switch dispatch on in any environment yet: until Phase 5 lands an
@@ -123,10 +123,10 @@ UNCONFIRMED row stays hidden with no way to settle or give up.
 **Goal**: each run settles UNCONFIRMED rows from `get-share-result-v2`, as the submitter, with 004's
 shared-day rule (FR-011 to FR-015). **Independent test**: `ReconcileSettleIT`.
 
-- [ ] T029 [P] [US2] Red: `{test}/reconcile/ReconcileDeciderTest.java` group `Settle` (data-model.md, Settling (a)–(c) and "–"; FR-012, FR-013). The decider judges the raw `ShareLines` itself with `SharedDayRule.judge` over the row's target offence ids and `ResultLineIds.isThisBatchs` (template line count from the row): SHARED (this batch's, others'), PARTLY_SHARED, NOT_SHARED, an empty line list (NOT_SHARED), a shared line for an offence outside the targets ignored. Then: SHARED with this batch's line → `Settle(SUCCESS, sharedBy = batch created_by, sharedAt = start of ownSharedOn, Europe/London)` before or after the settle delay; SHARED with none → `Settle(SHARED_ELSEWHERE, sharer, start of sharedOn)`, each null when absent; CONFLICT_PENDING with NOT_SHARED or PARTLY_SHARED → `Conflict` only once `settleDelayPassed`, else `Unchanged`; ALL_TARGETS_SHARED_PENDING with PARTLY_SHARED or NOT_SHARED → `Unchanged` (never CONFLICT, never resumed); PARTLY_SHARED on an unparked row → `Unchanged` before `D`; `Refused` → `NotEligible(NOT_PERMITTED)` except on ALL_TARGETS_SHARED_PENDING, where it is a failed read; `Failed` → `Unchanged` before `D`. Seams: none beyond T018's. Red: every case fails on "expected Settle … but was Unchanged". T077's no-line-count case (`Unchanged`) is also recorded failing under a decider that settles regardless of the count (a mutation, reverted; T091).
-- [ ] T030 [US2] Green: `ReconcileDecider` settle rules (pure; the give-up, resume and check branches still answer `Unchanged`). Green: T029's group.
-- [ ] T031 [US2] Red: `{test}/integration/ReconcileSettleIT.java` (Testcontainers + WireMock; the runner called directly with a lease from `JdbcRunLock`; US2 scenarios 1 to 6; FR-014, FR-015; quickstart table rows with `age=5`). Seeded UNCONFIRMED rows with two target offences, some parked CONFLICT_PENDING or ALL_TARGETS_SHARED_PENDING, share-result stubs shared on both, one or neither: statuses, `failure_code`, `shared_by` / `shared_at` as T029, `updated_at = now()` on every status change, `row_version` + 1, no slot held, the batch rolled up COMPLETED, PARTIAL or FAILED by 004's roll-up when its last row settles (US2 sc 5); a row changed by SQL between read and write (T014's `ReconcileHearingReader.pauseAt` hook point) is left as the other writer left it and judged again next run; every hearing call carries the batch's `created_by` (WireMock verify); no `POST` reached any stub; a final row is never changed (FR-015); a run with dispatch `off` settles (plan.md, `ReconcileWiringIT` case). Seams: `ReconcileStore.settle(RunLease, UnconfirmedRow, RowDecision)` stub returning `false`. Red: "expected SUCCESS but was UNCONFIRMED".
-- [ ] T032 [US2] Green: `JdbcReconcileStore.settle` inside `RunFence`: lock order lease row → batch → row CAS (`row_version`, `status = 'UNCONFIRMED'`, the settle-delay predicate on `t` for CONFLICT) → the final status → `BatchRollup.rollUp` in the same transaction (FR-014; NOT_ELIGIBLE, CONFLICT, SUCCESS, SHARED_ELSEWHERE); a lost CAS rolls back and is dropped. Runner pass 3 calls it. Green: `./gradlew test --tests '*ReconcileSettleIT' --tests '*ReconcileDeciderTest' --tests '*ReconcileRunnerTest'`.
+- [x] T029 [P] [US2] Red: `{test}/reconcile/ReconcileDeciderTest.java` group `Settle` (data-model.md, Settling (a)–(c) and "–"; FR-012, FR-013). The decider judges the raw `ShareLines` itself with `SharedDayRule.judge` over the row's target offence ids and `ResultLineIds.isThisBatchs` (template line count from the row): SHARED (this batch's, others'), PARTLY_SHARED, NOT_SHARED, an empty line list (NOT_SHARED), a shared line for an offence outside the targets ignored. Then: SHARED with this batch's line → `Settle(SUCCESS, sharedBy = batch created_by, sharedAt = start of ownSharedOn, Europe/London)` before or after the settle delay; SHARED with none → `Settle(SHARED_ELSEWHERE, sharer, start of sharedOn)`, each null when absent; CONFLICT_PENDING with NOT_SHARED or PARTLY_SHARED → `Conflict` only once `settleDelayPassed`, else `Unchanged`; ALL_TARGETS_SHARED_PENDING with PARTLY_SHARED or NOT_SHARED → `Unchanged` (never CONFLICT, never resumed); PARTLY_SHARED on an unparked row → `Unchanged` before `D`; `Refused` → `NotEligible(NOT_PERMITTED)` except on ALL_TARGETS_SHARED_PENDING, where it is a failed read; `Failed` → `Unchanged` before `D`. Seams: none beyond T018's. Red: every case fails on "expected Settle … but was Unchanged". T077's no-line-count case (`Unchanged`) is also recorded failing under a decider that settles regardless of the count (a mutation, reverted; T091). As built: the group is `ReconcileDeciderTest.Settle` (16 cases) over two target offences and a one-line template, before the give-up deadline; it adds a SUCCESS dated in summer time (the start of 15 July 2026 in Europe/London, 23:00 UTC the day before), SUCCESS from either park, a line id of this batch's form for a template line beyond the count (not this batch's), and a draft answer handed in as the share read (refused with `IllegalArgumentException`). Red (`./gradlew test --tests '*ReconcileDeciderTest' -Dtest.noFailFast=true`): 17 tests, 11 failed, every one an assertion failure: "expected: Settle[status=SUCCESS, …] but was: Unchanged[]" (4), "expected: Settle[status=SHARED_ELSEWHERE, …] but was: Unchanged[]" (4), "expected: NotEligible[failureCode=NOT_PERMITTED] but was: Unchanged[]", "expected: Conflict[] but was: Unchanged[]" and "Expecting code to raise a throwable" (the draft answer); the six `Unchanged` cases pass, as every decision is `Unchanged` today (`63a57e9`).
+- [x] T030 [US2] Green: `ReconcileDecider` settle rules (pure; the give-up, resume and check branches still answer `Unchanged`). Green: T029's group. As built: the share read is matched in an exhaustive switch over `ReadOutcome`; a `DraftAnswer` handed in as the share read throws `IllegalArgumentException`; `shared_at` is the start of the day in Europe/London, as 004 and 005 write it. Green (`./gradlew test --tests '*ReconcileDeciderTest' checkstyleMain pmdMain -Dtest.noFailFast=true`): 17 tests, 0 failed; Checkstyle and PMD (main) clean. T091's mutation (the null-count guard dropped and a null count read as 0, reverted): 17 tests, 1 failed, "[A row whose batch template gives no line count …] expected: Unchanged[] but was: Settle[status=SHARED_ELSEWHERE, …]".
+- [x] T031 [US2] Red: `{test}/integration/ReconcileSettleIT.java` (Testcontainers + WireMock; the runner called directly with a lease from `JdbcRunLock`; US2 scenarios 1 to 6; FR-014, FR-015; quickstart table rows with `age=5`). Seeded UNCONFIRMED rows with two target offences, some parked CONFLICT_PENDING or ALL_TARGETS_SHARED_PENDING, share-result stubs shared on both, one or neither: statuses, `failure_code`, `shared_by` / `shared_at` as T029, `updated_at = now()` on every status change, `row_version` + 1, no slot held, the batch rolled up COMPLETED, PARTIAL or FAILED by 004's roll-up when its last row settles (US2 sc 5); a row changed by SQL between read and write (T014's `ReconcileHearingReader.pauseAt` hook point) is left as the other writer left it and judged again next run; every hearing call carries the batch's `created_by` (WireMock verify); no `POST` reached any stub; a final row is never changed (FR-015); a run with dispatch `off` settles (plan.md, `ReconcileWiringIT` case). Seams: `ReconcileStore.settle(RunLease, UnconfirmedRow, RowDecision)` stub returning `false`. Red: "expected SUCCESS but was UNCONFIRMED". As built: `ReconcileSettleIT` has no Spring context (one schema migrated by Flyway from V1, as `JdbcReconcileStoreIT`); its runner is the real one over `JdbcRunLock`, `RunFence`, `JdbcReconcileStore`, `ReconcileDecider` and a `ReconcileHearingReader` whose `pauseAt` runs the case's change once between a read and its write; each run asserts it completed and that no `POST` reached any stub. Eleven cases: US2 scenarios 1 to 5 (scenario 1 also before the settle delay; scenario 5 over four batches ending PARTIAL, FAILED, COMPLETED with an earlier SUCCESS row, and one still IN_PROGRESS); scenario 6 twice (503 and an unreadable `resultLines` unchanged and counted, 401 and 403 NOT_ELIGIBLE (NOT_PERMITTED), a CONFLICT_PENDING row included; and two batches with different submitters, each read as its own); a row changed between read and write (left as the other writer left it, carried forward, settled CONFLICT on the next run); the CONFLICT write's settle-delay re-check (a park made again since the read, `row_version` unchanged, wins); the NOT_ELIGIBLE write's park re-check (parked ALL_TARGETS_SHARED_PENDING since the read, `row_version` unchanged, left); and FR-015 (a NOT_SHARED row neither read nor changed; a row made SUCCESS between read and write kept). A CONFLICT keeps 005's `failure_detail`; NOT_ELIGIBLE's detail is not asserted. `ReconcileWiringIT` gains the dispatch `off` case: one `fire()` settles a seeded row SUCCESS and the batch COMPLETED. `ReconcileRunnerTest` gains five cases for pass 3's write (each settling decision written in the store's order and counted by status in `settledByStatus`; a lost write carried forward; no write for `Unchanged`; a write cut off or failed ends the run `CUT_OFF` or `FAILED` with that row and the rest carried forward); its case of a decision with no write yet now uses `Resume`, since `Conflict` is now written, and also asserts no settle call. Further seams: `JdbcReconcileStore` takes the `RunFence` and 004's `PipelineObserver` (for the roll-up) in its constructor, wired in `ReconcileConfiguration`; `ExpiredWaitIT` and `JdbcReconcileStoreIT` build it with a fence and `NoOpPipelineObserver`, no assertion changed (PMD reports the two new fields unused until T032). Red (`./gradlew test --tests '*ReconcileSettleIT' --tests '*ReconcileRunnerTest' --tests '*ReconcileWiringIT' -Dtest.noFailFast=true`): 47 tests, 13 failed, every one an assertion failure: "[status] expected: \"SUCCESS\" / \"SHARED_ELSEWHERE\" / \"CONFLICT\" / \"NOT_ELIGIBLE\" but was: \"UNCONFIRMED\"" (6), "[judged again] expected: \"CONFLICT\" but was: \"UNCONFIRMED\"", "Expecting map … [\"status\"=\"IN_PROGRESS\" (expected: \"PARTIAL\")]", "[settled while dispatch is off] expected: \"SUCCESS\" but was: \"UNCONFIRMED\"", "expected: CUT_OFF but was: COMPLETED", "expected: FAILED but was: COMPLETED" and Mockito's "Wanted but not invoked: store.settle(…)" (2); the three re-check and FR-015 cases pass, as nothing is written yet (`fe7956a`).
+- [x] T032 [US2] Green: `JdbcReconcileStore.settle` inside `RunFence`: lock order lease row → batch → row CAS (`row_version`, `status = 'UNCONFIRMED'`, the settle-delay predicate on `t` for CONFLICT) → the final status → `BatchRollup.rollUp` in the same transaction (FR-014; NOT_ELIGIBLE, CONFLICT, SUCCESS, SHARED_ELSEWHERE); a lost CAS rolls back and is dropped. Runner pass 3 calls it. Green: `./gradlew test --tests '*ReconcileSettleIT' --tests '*ReconcileDeciderTest' --tests '*ReconcileRunnerTest'`. As built: `settle` runs one change inside `RunFence` and maps `Fenced.CutOff` to `RunCutOffException` (the reason's name) and `Fenced.Failed` to `RunFailedException` (the SQLSTATE). In the change: `BatchLocks.lockBatch`, `BatchLocks.lockSlot` (an UNCONFIRMED row records no slot), then one `UPDATE … FROM (SELECT clock_timestamp()) t` on `row_version` and `status = 'UNCONFIRMED'`; CONFLICT adds `failure_code = 'CONFLICT_PENDING'` and `t >= COALESCE(last_unconfirmed_at, updated_at) + eventWait`, NOT_ELIGIBLE adds `failure_code IS DISTINCT FROM 'ALL_TARGETS_SHARED_PENDING'`. SUCCESS and SHARED_ELSEWHERE write `failure_code` and `failure_detail` NULL and the decision's `shared_by` and `shared_at`; CONFLICT writes `failure_code` NULL and keeps `failure_detail`; NOT_ELIGIBLE writes NOT_PERMITTED and keeps `failure_detail`. Each sets `updated_at = now()` and `row_version + 1`; once applied, `BatchRollup.freeSlotAndRollUp` in the same transaction with 004's `PipelineObserver`. Pass 3 writes `Settle`, `Conflict` and `NotEligible` through `settle`, counted in `RunCounts.settledByStatus` by the status written (SUCCESS, SHARED_ELSEWHERE, CONFLICT, NOT_ELIGIBLE) or carried forward when lost. Added pin (green on first run): `ReconcileSettleIT`'s row made final by a status change that keeps its version is not changed. Green (`./gradlew test --tests '*ReconcileSettleIT' --tests '*ReconcileDeciderTest' --tests '*ReconcileRunnerTest' --tests '*ReconcileWiringIT' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 65 tests, 0 failed (12 + 17 + 32 + 4); Checkstyle and PMD (main and test) clean. Mutations (`./gradlew test --tests '*ReconcileSettleIT' -Dtest.noFailFast=true`, each reverted, each failing exactly one case): the settle delay re-check widened by a day fails the CONFLICT re-check; the park guard dropped fails the NOT_ELIGIBLE re-check; `status = 'UNCONFIRMED'` dropped fails the new pin ("[\"status\"=\"SHARED_ELSEWHERE\" (expected: \"NOT_SHARED\")]").
 
 **Checkpoint**: UNCONFIRMED rows that hearing shows shared, refused or conflicting are settled;
 the rest wait.
@@ -675,6 +675,79 @@ assertion.
 - [x] T092 Full build after T085 to T091: on `5cf5bc8`, `./gradlew build -Dtest.noFailFast=true` exit 0
   (BUILD SUCCESSFUL in 7m 53s): 2866 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test) clean;
   the coverage check passed. No flaky retry was needed.
+- [x] T093 Full build of User Story 1 (T022 to T028) after PR #43's and #44's review fixes were merged
+  in at `e891df1`. Each task's record was checked against the code as merged: the reader's read key, the
+  decision enums, `unconfirmed()` without a run start, reconcile's own task scheduler and the fence's
+  `PROPAGATION_REQUIRES_NEW` leave the expired-wait rule, `moveToUnconfirmed` (its own transaction, outside
+  the fence, never setting `bulkresulting.run_cutoff`), the two beans behind 004's ports and the three
+  ITs as recorded; nothing was stale, so no code changed. On `e891df1`, `./gradlew build
+  -Dtest.noFailFast=true` exit 0 (BUILD SUCCESSFUL in 8m 19s): 2898 tests, 0 failed, 0 skipped;
+  Checkstyle and PMD (main and test) clean; the coverage check passed. The JaCoCo report regenerated on
+  the same commit (`./gradlew jacocoTestReport`, which reran the suite: 2898 tests, 0 failed): line
+  99.23 % (5919 of 5965), branch 95.80 % (2598 of 2712). No flaky retry was needed. `BulkJourneyIT` still
+  runs dispatch `unguarded` (T054 switches it); dispatch `on` is startable with 005's source active, as
+  `ReconcileWiringIT` shows.
+- [x] T094 [US1] Pins on T025's move, dev team decision, 24 Dec 2026 (`{test}/integration/ExpiredWaitIT.java`,
+  `CompareAndSet`; expected green, as each pins built behaviour; each mutation below reverted). T024's
+  case of a stale version, another claim and an unknown row is split into one case each (`3f5eb59`). Added
+  (`c820015`), the move started on its own thread while a session of the test's holds a lock: the row
+  repointed to another slot while the move waits on its slot lock is lost on the row's re-check, nothing
+  written and the slot first read still held; a claim taken over in the same wait is lost on the
+  compare-and-set's `claim_token`; a move that waits on the row lock while the test's session, holding the
+  row, then asks for the slot is ended by the database as the deadlock's victim and answers `false`,
+  nothing written. Also: a slot release that changes no slot (a test trigger skipping the release) throws
+  `IllegalStateException` "A slot release changed 0 rows" with the row's write rolled back and the slot
+  held; a statement running past a 2 s processing deadline (a test trigger sleeping on the move's update)
+  is answered `false`, nothing written. Pins (`./gradlew test --tests '*ExpiredWaitIT$CompareAndSet'
+  -Dtest.noFailFast=true`): 11 tests, 0 failed. Mutations (same command), each failing exactly one case
+  unless stated: the row re-check always true fails the repointed row ("[lost on the row's re-check]
+  Expecting value to be false but was true"); `row_version` dropped from the compare-and-set fails the
+  stale version; `claim_token` dropped from it fails the claim taken over (the case of another claim still
+  passes, as the first read also matches the claim); the slot lock always true fails the slot cleared
+  under the row ("A slot release changed 0 rows") and both cases that wait on the slot lock (no wait to
+  see); the release check never failing fails the release that changes no slot. The catch narrowed to
+  `PessimisticLockingFailureException` fails the statement past its deadline and the lost move waiting on
+  the row lock (`PipelineRunException`): both end as `QueryTimeoutException`, as `statement_timeout`,
+  counted from the statement's start, is met before the equal `lock_timeout`; narrowed to
+  `QueryTimeoutException` it fails the deadlock victim (`PessimisticLockingFailureException`, "deadlock
+  detected"). The wider catch is kept, as a deadlock's victim has written nothing and 004 ends its run as
+  on any lost write; its log line now names a lock or statement bound, not only the deadline
+  (`01edeef`). plan.md, Expired waits, now says a lost move leaves 004's claim to expire, as 004's
+  `PipelineWorker` does and T024 pins (`50e357e`). One branch of the re-check stays unreached: the row
+  gone between the first read and its lock, which no write path allows while the row holds its slot.
+  Full build on `50e357e`: `./gradlew build -Dtest.noFailFast=true` exit 0 (BUILD SUCCESSFUL in 8m 11s):
+  2905 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test) clean; the coverage check passed.
+  The JaCoCo report regenerated on the same commit (`./gradlew jacocoTestReport -Dtest.noFailFast=true`,
+  which reran the suite: 2905 tests, 0 failed): line 99.25 % (5920 of 5965), branch 95.91 % (2601 of
+  2712). No flaky retry was needed.
+- [x] T095 Full build of User Story 2 (T029 to T032). On `877dd5b`, `./gradlew build -Dtest.noFailFast=true`
+  exit 0 (BUILD SUCCESSFUL in 7m 35s): 2876 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test)
+  clean; the coverage check passed. The count is below T094's 2905 because PR #45, merged in at `37cbd42`,
+  removed 004's access re-check and its suites (`PermissionSweepIT`, `AccessRecheckTest` and cases in
+  others); User Story 2 adds 34. The JaCoCo report regenerated on the same commit (`./gradlew
+  jacocoTestReport -Dtest.noFailFast=true`, which reran the suite: 2876 tests, 0 failed): line 99.30 %
+  (5851 of 5892), branch 95.81 % (2559 of 2671). No flaky retry was needed. 005's `BulkJourneyIT` is
+  unchanged (T054 switches its dispatch).
+- [x] T096 [US2] Pins on T032's settle, dev team decision, 24 Dec 2026 (`{test}/integration/ReconcileSettleIT.java`;
+  expected green, as each pins built behaviour; each mutation below reverted). The store's `settle` is called
+  directly under a lease from `JdbcRunLock`: the lease taken over before the change (`locked_by` changed) is
+  `RunCutOffException` "Reconcile change cut off: LEASE_LOST"; a change the database refuses (a test trigger
+  raising `P0001` on the row's update) is `RunFailedException` "Reconcile change failed: sqlState=P0001";
+  in both the row and the batch are unchanged. Also: SHARED_ELSEWHERE from shared lines naming no sharer
+  (a run) writes `shared_by` NULL and `shared_at` the day; a `Settle` with no sharer or shared time writes
+  both NULL (the store's null guard on the shared time is defensive, as the decider always gives a shared
+  day, and says so); `Unchanged` and `Resume` are refused with `IllegalArgumentException` before any
+  change, nothing written; each applied settle tells 004's `PipelineObserver.batchRolledUp` once with the
+  roll-ups before and after (a batch's last row COMPLETED; a batch with a row still waiting stays
+  IN_PROGRESS, its done count 0 to 1, so it is told too, as 004 tells the hook of any roll-up change), and a
+  lost settle tells it nothing (`fb0ef7b`). Pins (`./gradlew test --tests '*ReconcileSettleIT'
+  checkstyleTest pmdTest -Dtest.noFailFast=true`): 18 tests, 0 failed; Checkstyle and PMD (test) clean.
+  Mutations (`./gradlew test --tests '*ReconcileSettleIT' -Dtest.noFailFast=true`, each failing exactly
+  one case): `Fenced.CutOff` mapped to `false` fails the lost lease ("Expecting code to raise a
+  throwable"); `Fenced.Failed` mapped to `false` fails the refused change (the same message); the null
+  guard on the shared time dropped fails the settle with none (`NullPointerException: instant`); the roll-up
+  told `NoOpPipelineObserver` in place of the store's hook fails the hook case ("Expecting actual: [] to
+  contain exactly …").
 
 ## Phase 12: Second review of PR #44 (24 Dec 2026)
 
@@ -874,6 +947,352 @@ while the pool is open, and records no false hearing failure; plan.md 134 to 137
   build's data (`./gradlew jacocoTestReport -x test`): line 99.22% (5735 of 5780), branch 95.86% (2502 of
   2610). No flaky retry was needed.
 
+## Phase 13: Review of PR #46 (24 Dec 2026)
+
+User Story 1's move to UNCONFIRMED, as reviewed. Line numbers are as of the review; find the code by content.
+
+- [x] T094a [US1] Red: `{test}/integration/ExpiredWaitIT.java`: the move meets 004's transaction bounds (004
+  plan.md, which names 006's `UnconfirmedMove` among them): `idle_in_transaction_session_timeout` is set,
+  and `lock_timeout` and `statement_timeout` are set again from the processing deadline before each
+  statement, so a move that waited most of its allowance on the slot lock gets only what is left for its
+  later statements, not a fresh allowance. Cases: a move that waits on the slot lock then meets a later
+  statement held past the deadline ends `false` within the deadline, not deadline plus a fresh allowance;
+  the move's session has the idle limit set. Compile-safe seams only, so the red run is a failing assertion.
+  As written: three cases in `ExpiredWaitIT`'s compare-and-set group. The idle limit and the bound: a
+  trigger notes, at the move's compare-and-set, `idle_in_transaction_session_timeout`, `lock_timeout` and
+  what is left of D, with the move paused 600 ms (under a 2 s idle limit) once it holds the slot and the
+  row; the idle limit must be 004's and `lock_timeout` within 150 ms of what is left. The slot wait: a 6 s
+  deadline, the slot and the row each held by a session of the test, the slot released 2 s before D; the
+  move must end lost by D + 1.5 s on the database clock, not near D + 4 s. The idle pause (25P03): the move
+  paused 1.5 s under a 500 ms idle limit must be lost with nothing written and the slot held. Seams: the
+  store's `idleLimit` constructor argument (004's `pipeline.idle-limit`, wired by `ReconcileConfiguration`,
+  not yet used) and a test-only `pauseAt(PausePoint.AFTER_ROW_LOCK)`, as `RunFence.pauseAt`; `SessionLock`'s
+  close does nothing the second time. Red (`./gradlew test --tests '*ExpiredWaitIT' -Dtest.noFailFast=true`):
+  24 tests, 3 failed: "[004's idle limit, set in the move's transaction] expected: "2s" but was: "0"",
+  "[the row lock's wait ended by D, not 2 s before D plus a fresh allowance of the whole 6 s] Expecting
+  value to be true but was false" and "[lost: the server ended the idle session (25P03)] Expecting value to
+  be false but was true".
+- [x] T094b [US1] Green: `JdbcReconcileStore`'s move sets the idle limit and recomputes the allowance
+  before each statement, as 004's transactions do. A 25P03 (idle limit met) is a lost move, answered as
+  `RunFence` classifies it; say so in plan.md, Expired waits, and pin it if it can be reached in a test.
+  As built (red `4adde81`): the move's first read also reads `claim_deadline_at` and sets
+  `idle_in_transaction_session_timeout` to 004's idle limit; before the slot lock, the row lock, the
+  compare-and-set and the slot release, one `set_config` sets `lock_timeout` and `statement_timeout` to
+  `GREATEST(1 ms, claim_deadline_at − clock_timestamp())`, as before but each time afresh (to D throughout,
+  with no write reserve: the move has always run to D, and 006 is not given 004's reserve; superseded for the
+  slot release by T097a). A failure whose
+  first SQLSTATE (`RunFence.sqlState`, now package-private) is `25P03` is a lost move, as are the lock and
+  statement bounds and a deadlock caught before; any other failure still propagates. Reached in a test: the
+  server ends the session and the rollback then meets a closed connection, so the failure is a
+  `TransactionSystemException` whose application exception carries `25P03`, read first as `RunFence` reads
+  it. plan.md, Expired waits, says so. Green (`./gradlew test --tests '*ExpiredWaitIT' checkstyleMain
+  checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`): 24 tests, 0 failed; Checkstyle and PMD (main and
+  test) clean; and with `--tests '*JdbcReconcileStoreIT' --tests '*RunFenceIT' --tests '*ReconcileWiringIT'
+  --tests '*ReconcileSearchIT'`, 58 tests, 0 failed.
+- [x] T094c [US1] Tests: the deadline guard can fail. In `ExpiredWaitIT`, follow the existing case that holds
+  the slot lock and moves the deadline: a long deadline, hold the slot lock, move `claim_deadline_at` to a
+  moment after the move's transaction start but before release, then release; the move must lose on
+  `claim_deadline_at > clock_timestamp()`. Record that `now()` in place of `clock_timestamp()`, and dropping
+  `claim_deadline_at > t.t`, each fail the new case (mutations, reverted). The row-lock case and the
+  already-past case stay.
+  As written: `a_processing_deadline_passed_while_the_move_waits_on_its_slot_should_be_lost`, with the
+  60 s deadline: the test's session holds the slot, the move waits on it, the session sets
+  `claim_deadline_at = clock_timestamp()` (after the move's transaction began) and commits, releasing the
+  slot; the move must be lost with nothing written, 004's claim and the slot kept. As written
+  (`./gradlew test --tests '*ExpiredWaitIT' checkstyleTest pmdTest -Dtest.noFailFast=true`): 25 tests, 0
+  failed; Checkstyle and PMD (test) clean. Mutations (not committed, reverted from a copy): `now()` in
+  place of `clock_timestamp()` in the compare-and-set's `t`: 25 tests, 1 failed, the new case, "[lost: D,
+  set after the move's transaction began and before it got the slot, had passed at t = clock_timestamp()]
+  Expecting value to be false but was true"; `AND h.claim_deadline_at > t.t` dropped: 25 tests, 2 failed,
+  the new case (the same message) and the already-past case ("Expecting value to be false but was true").
+- [x] T094d [US1] Red then green: the move's `TransactionTemplate` (`ReconcileConfiguration`) is
+  `PROPAGATION_REQUIRES_NEW` with `ISOLATION_READ_COMMITTED`, as the fence's is, so `true` always means
+  committed and a lost move cannot mark a caller's transaction rollback-only. A case run inside an outer
+  transaction shows it.
+  Red: two cases in `ExpiredWaitIT` on the context's store, each inside a caller's
+  `TransactionTemplate`: a committed move stays committed when the caller rolls back, and a lost move
+  (a stale version) leaves the caller free to commit. Seam: `ReconcileConfiguration.moveTransactions`, the
+  template the store's bean is given, still a plain one. Red (`./gradlew test --tests '*ExpiredWaitIT'
+  -Dtest.noFailFast=true`): 27 tests, 2 failed: "[true means committed, in a transaction of its own]
+  expected: "UNCONFIRMED" but was: "IN_PROGRESS"" and "[the caller's transaction commits] Expecting code not
+  to raise a throwable but caught "org.springframework.transaction.UnexpectedRollbackException: Transaction
+  rolled back because it has been marked as rollback-only"".
+  Green (red `0c4c9dc`): `moveTransactions` sets `PROPAGATION_REQUIRES_NEW` and `ISOLATION_READ_COMMITTED`;
+  004 calls the move outside any transaction (`PipelineWorker.expiredWait`), so nothing of 004 changes;
+  `ExpiredWaitIT`'s own stores take the same template. `./gradlew test --tests '*ExpiredWaitIT' --tests
+  '*ReconcileWiringIT' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`: 30 tests, 0
+  failed; Checkstyle and PMD (main and test) clean.
+- [x] T094e [US1] Red then green: the move's catch classifies by SQLSTATE, as `RunFence` does (55P03 lock
+  not available, 57014 statement timeout, 40P01 deadlock, 25P03 idle limit), not by Spring exception type:
+  spring-jdbc 7.1 maps 55P03 to `UncategorizedSQLException`, which the present catch misses. A unit or IT
+  case per SQLSTATE; any other SQLSTATE still propagates.
+  Red: `JdbcReconcileStoreMoveTest` (unit, the move's template mocked to throw), each failure as
+  `JdbcTemplate` gives it in spring-jdbc 7.1 with no `sql-error-codes.xml` (`SQLExceptionSubclassTranslator`,
+  else `UncategorizedSQLException`): 55P03 (`UncategorizedSQLException`), 57014 (`QueryTimeoutException`),
+  40P01 (`PessimisticLockingFailureException`) and 25P03 (the application exception of a failed rollback's
+  `TransactionSystemException`) each lost with no failure escaping; 23505 and 40001 (a
+  `CannotAcquireLockException`) propagate. Red (`./gradlew test --tests '*JdbcReconcileStoreMoveTest'
+  -Dtest.noFailFast=true`): 5 tests, 2 failed: the 55P03 case, "[no failure escapes the move] expected: null
+  but was: org.springframework.jdbc.UncategorizedSQLException …", and the propagation case, "[40001 (in a
+  lock failure's type) is not one of the four] Expecting actual: null and: … to refer to the same object";
+  25P03 already passes since T094b. Checkstyle and PMD (test) clean.
+  Green (red `e5b7e58`): one catch of `DataAccessException | TransactionException`; its first SQLSTATE
+  (`RunFence.sqlState`) in {55P03, 57014, 40P01, 25P03} is a lost move, logged once with the SQLSTATE and
+  the hearing id; anything else, a failure with no SQLSTATE included, propagates. plan.md, Expired waits,
+  names the four. `./gradlew test --tests '*JdbcReconcileStoreMoveTest' --tests '*ExpiredWaitIT'
+  checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`: 32 tests, 0 failed; Checkstyle and
+  PMD (main and test) clean.
+- [x] T094f [US1] Tests: in the deadlock case, the test's holding session sets a long `deadlock_timeout`, so
+  the move is always the victim.
+  As written: `SessionLock.deferItsDeadlockCheck()` runs `SET LOCAL deadlock_timeout = '60s'` in the
+  holder's transaction before the move starts (the suite's database user may set it; `LOCAL`, so the pooled
+  session keeps nothing after the rollback), well past the move's 1 s, so the move's check finds the cycle
+  first. As written (`./gradlew test --tests '*ExpiredWaitIT' checkstyleTest pmdTest -Dtest.noFailFast=true`):
+  27 tests, 0 failed; Checkstyle and PMD (test) clean. Mutation (not committed, reverted from a copy):
+  `40P01` dropped from the move's lost SQLSTATEs: the deadlock case failed, "java.util.concurrent.
+  ExecutionException: org.springframework.dao.PessimisticLockingFailureException: … FOR UPDATE]; ERROR:
+  deadlock detected", the move's own statement the victim.
+- [x] T094g [US1] Tests: `ExpiredWaitIT`'s SC-001 bounds no longer rely on about 0.5 s of wall-clock slack:
+  assert on database timestamps on both sides of `next_attempt_at`, or widen the bounds with the reason
+  stated. No bound is loosened beyond what SC-001 allows.
+  As written: on the database clock alone, no bound widened. For a save or a share, t
+  (`last_unconfirmed_at`) is at or after the send's `next_attempt_at` (read by the suite's watched move just
+  before it), and t less (`next_attempt_at` − event wait), the send's record time, which is written before
+  the send, is under the scaled 70 s (3.5 s); for an attendance, t is at or after the repeat's
+  `next_attempt_at`, and t less `step_started_at` (the first send's record time, before the send) is under
+  the scaled 130 s (6.5 s). The WireMock and instance clocks are no longer read for SC-001. As written
+  (`./gradlew test --tests '*ExpiredWaitIT' checkstyleTest pmdTest -Dtest.noFailFast=true`): 27 tests, 0
+  failed; Checkstyle and PMD (test) clean. Mutations (not committed, reverted from a copy): the move's t
+  600 ms late (`clock_timestamp() + interval '600 milliseconds'`): 27 tests, 3 failed, the save and the share
+  "[within SC-001's 70 s of the send, scaled, on the database clock] Expecting actual: 3.686973S to be less
+  than: 3.5S" (3.643397S for the share), the attendance "… Expecting actual: 6.706723S …"; t 4 s early: 27
+  tests, 5 failed, the save, the share and the attendance on "moved only once the wait ran out" (or "the
+  repeat's wait"), and the two deadline-guard cases.
+- [x] T094h [US1] Red then green: a move that finds its slot not locked (`slotLocked` false) writes one log
+  line (no bulkId, no personal data), so a corrupt row that loops is seen.
+  Red: `a_row_whose_slot_is_not_held_by_it_should_write_one_line_with_no_batch_id` in `ExpiredWaitIT`: the
+  row's slot freed under it, the move must write exactly one line naming the slot as not held, with the
+  hearing id and never the batch id (`CapturedLogs`). Red (`./gradlew test --tests
+  '*ExpiredWaitIT*not_held*' -Dtest.noFailFast=true`): 1 test, 1 failed: "[one line for a row whose slot is
+  not held by it] Expected size: 1 but was: 0 in: []". Checkstyle and PMD (test) clean.
+  Green (red `1b35bf4`): the slot lock that finds nothing writes one WARN line, "Move to UNCONFIRMED not
+  made: hearing=…, slot=…, the slot the row records is not held by it; nothing written" (no batch id, no
+  personal data); the move is still lost as before. `./gradlew test --tests '*ExpiredWaitIT' --tests
+  '*JdbcReconcileStoreMoveTest' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`: 33
+  tests, 0 failed; Checkstyle and PMD (main and test) clean.
+- [x] T094i [US1] Tests: `ExpiredWaitIT.seed` and `ReconcileSearchIT` no longer set `recheck_passed_at` with a
+  "re-check passed" comment (removed elsewhere by PR #45), unless a case needs it, with the reason stated;
+  `ReconcileSearchIT`'s case that hides another hearing also asserts `OTHER_HEARING` is still listed.
+  As written: `ExpiredWaitIT.seed` seeds only the step and the case's own columns (its Javadoc no longer
+  says the re-check passed), and `ReconcileSearchIT`'s seeding no longer sets `recheck_passed_at`; no case
+  needs it, as 004 never reads it (FR-045). `ReconcileSearchIT` also asserts, once the hearing is hidden,
+  that `OTHER_HEARING` is still listed for the submitter. As written (`./gradlew test --tests
+  '*ExpiredWaitIT' --tests '*ReconcileSearchIT' checkstyleTest pmdTest -Dtest.noFailFast=true`): 29 tests,
+  0 failed; Checkstyle and PMD (test) clean. Mutation (not committed, reverted from a copy):
+  `BatchStateRepository.inFlight` hiding every searched hearing once any is in flight: `ReconcileSearchIT`
+  1 test, 1 failed, "[the other hearing still listed] Expecting ListN: [] to contain: …".
+- [x] T094j Docs: `slice-seams.md` no longer says 004 "releases only its own claim"; it says a lost move
+  leaves 004's claim to expire, as plan.md does.
+  As built: the move's row in `slice-seams.md` says that on `false` 004 ends its run as on any lost write,
+  without releasing its claim, which expires, and the row is judged afresh on its next claim (plan.md,
+  Expired waits); the same row now names the move's transaction (a new one, read committed) and its bounds
+  and lost SQLSTATEs as T094b, T094d and T094e built them. Docs only, no run.
+- [x] T094k Full build: `./gradlew build -Dtest.noFailFast=true` green after the merge of PR #44's second
+  review fixes and the tasks above, recorded with the commit, the test count and the JaCoCo figures from a
+  report regenerated on that commit.
+  As built: on `d559810` (after the merge `453222c`, its compile fix T094l, T094a to T094j),
+  `./gradlew build -Dtest.noFailFast=true` exit 0 (BUILD SUCCESSFUL in 8m 27s): 2876 tests, 0 failed, 0
+  skipped; Checkstyle and PMD (main and test) clean; the coverage check passed. JaCoCo report regenerated on
+  `d559810` from that build's data (`./gradlew jacocoTestReport -x test`): line 99.25% (5817 of 5861), branch
+  95.92% (2536 of 2644). No flaky retry was needed.
+- [x] T094l Fix: the merge of PR #44's branch (`453222c`) left `JdbcReconcileStore` with two `BULK_ID` and two
+  `HEARING_ID` constants (the move's parameter names and the run core's column names), so `compileJava`
+  failed at `f07856a` ("variable BULK_ID is already defined in class JdbcReconcileStore"). Done first, as no
+  other task can run before it compiles. As built: the move's two are `BULK_ID_PARAM` and `HEARING_ID_PARAM`;
+  no behaviour changed, no red run (`./gradlew test --tests '*ExpiredWaitIT' --tests '*JdbcReconcileStoreIT'
+  --tests '*ReconcileSearchIT' --tests '*ReconcileWiringIT' checkstyleMain pmdMain -Dtest.noFailFast=true`):
+  34 tests, 0 failed; Checkstyle and PMD (main) clean.
+- [x] T094m Tests: `JdbcReconcileStoreMoveTest` follows the suite's conventions: methods named
+  `{action}_{scenario}_should_{expectation}`, the lost and the propagating cases grouped in `@Nested` classes
+  with a `@DisplayName` each, and the two propagating SQLSTATEs (23505, 40001) in separate methods. No case
+  dropped or loosened; no behaviour changed, no red run. As written (`./gradlew test --tests
+  '*JdbcReconcileStoreMoveTest' checkstyleTest pmdTest -Dtest.noFailFast=true`): 6 tests, 0 failed;
+  Checkstyle and PMD (test) clean.
+- [x] T094n Tests: a move failure with no SQLSTATE propagates, as T094e built it (the `sqlState == null`
+  arm), so a change that answered such a failure as a lost move fails the suite. As written: two cases in
+  `JdbcReconcileStoreMoveTest`'s propagating group, a `CannotGetJdbcConnectionException` and a
+  `TransactionSystemException` with no `SQLException` in the cause chain, each asserted to come back as the
+  same failure. Mutation (not committed, reverted from a copy): a null SQLSTATE answered as lost (`sqlState
+  != null && !LOST_TO_A_BOUND.contains(sqlState)` as the rethrow condition): `./gradlew test --tests
+  '*JdbcReconcileStoreMoveTest' -Dtest.noFailFast=true`, 8 tests, 2 failed, both new cases, "[no SQLSTATE:
+  not a lost move] Expecting actual: null and: org.springframework.jdbc.CannotGetJdbcConnectionException:
+  synthetic …" (and "… org.springframework.transaction.TransactionSystemException: synthetic …"). As
+  written (`./gradlew test --tests '*JdbcReconcileStoreMoveTest' --tests '*ExpiredWaitIT' checkstyleTest
+  pmdTest -Dtest.noFailFast=true`): 36 tests, 0 failed; Checkstyle and PMD (test) clean.
+- [x] T094o Docs: the move's bounds are stated as built, not as parity with 004. plan.md (Expired waits),
+  `slice-seams.md` and the move's Javadoc say it is bounded at each boundary as 004's Transaction bounds
+  items (1) and (2) say, with one deliberate difference: the allowance runs to `claim_deadline_at`
+  throughout, before and after the CAS, with none of 004's write reserve (as T094b built it), so a CAS won
+  close to the deadline leaves the slot release only what is left of it (at least 1 ms), and a release ended
+  there rolls the CAS back as a lost move, the claim left to expire. No behaviour changed; docs and Javadoc
+  only, no red run (`./gradlew checkstyleMain pmdMain`: clean). Superseded for the slot release by T097a.
+- [x] T094p Full build after T094m to T094o: on `886f71d`, `./gradlew build -Dtest.noFailFast=true` exit 0
+  (BUILD SUCCESSFUL in 8m 13s): 2879 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and test) clean;
+  the coverage check passed. JaCoCo report regenerated on `886f71d` from that build's data (`./gradlew
+  jacocoTestReport -x test`): line 99.25% (5817 of 5861), branch 95.92% (2536 of 2644); the move's catch
+  (`sqlState == null || …`) now has no missed branch. No flaky retry was needed.
+
+## Phase 14: Review of PR #48 (24 Dec 2026)
+
+User Story 2's settling, as reviewed. Line numbers are as of the review; find the code by content.
+
+- [x] T096a [US2] Red then green: a refused read (401 or 403) of a row parked ALL_TARGETS_SHARED_PENDING is
+  counted in `readsFailed`, not `readsRefused`, as FR-012 and consumed-apis.md say ("a failed read" for this
+  park). `ReconcileSettleIT`'s pin of `readsRefused == 1` for that case becomes `readsFailed == 1` and
+  `readsRefused == 0`: the spec asks for it, so this makes the expectation match FR-012 and loosens nothing.
+  A refusal on any other park is still counted in `readsRefused`.
+  Red: `ReconcileRunnerTest.a_refused_read_on_all_targets_shared_pending_should_be_counted_as_failed` (three
+  rows refused 403, parked ALL_TARGETS_SHARED_PENDING, CONFLICT_PENDING and not parked: one failed, two
+  refused), and `ReconcileSettleIT`'s sc 4 pin now `readsFailed == 1`, `readsRefused == 0`. Red (`./gradlew
+  test --tests '*ReconcileRunnerTest*refused_read_on_all_targets*' --tests
+  '*ReconcileSettleIT*all_targets_shared_pending_should_wait*' -Dtest.noFailFast=true`): 2 tests, 2 failed:
+  the unit case "expected: RunCounts[… readsFailed=1, readsRefused=2] but was: RunCounts[… readsFailed=0,
+  readsRefused=3]", the IT "[FR-012: a refused read on this park is a failed read] expected: 1 but was: 0".
+  Green (red `f32eb51`): `ReconcileRunner.act` counts a `Refused` read of a row parked
+  ALL_TARGETS_SHARED_PENDING in `readsFailed`, any other `Refused` in `readsRefused`; the cutoff check still
+  comes first, before any counting. `./gradlew test --tests '*ReconcileRunnerTest' --tests
+  '*ReconcileSettleIT' checkstyleMain checkstyleTest pmdMain pmdTest -Dtest.noFailFast=true`: 64 tests, 0
+  failed; Checkstyle and PMD (main and test) clean.
+- [x] T096b [US2] Tests: the template line count reaches the decider. `ReconcileDeciderTest`: a batch with a
+  three-line template whose own shared line is index 2 settles SUCCESS; a SUCCESS case where another
+  sharer's line comes first; `ReconcileSettleIT`: a two-line template (not `'[{}]'`). Record that passing a
+  constant `1`, or `row.attempt()`, to `isThisBatchs` fails the new cases (mutations, reverted).
+  As written: `ReconcileDeciderTest` gains `a_line_for_the_last_template_line_should_be_this_batchs` (a
+  three-line template, this batch's line for O1 at template line index 2, another sharer's for O2: SUCCESS)
+  and `success_should_be_decided_when_another_sharers_line_comes_first` (another sharer's line for O1, on a
+  later day, before this batch's for O2: SUCCESS, this batch's own day); `ReconcileSettleIT` gains
+  `a_line_for_the_second_template_line_should_settle_success` (a batch whose template is `[{}, {}]`, this
+  batch's line for O2 at template line index 1, run end to end: SUCCESS). As written (`./gradlew test
+  --tests '*ReconcileDeciderTest' --tests '*ReconcileSettleIT' checkstyleTest pmdTest
+  -Dtest.noFailFast=true`): 38 tests, 0 failed; Checkstyle and PMD (test) clean. Mutations (not committed,
+  reverted from a copy), same command: a constant `1` passed to `isThisBatchs`: 38 tests, 2 failed, the
+  three-line decider case "expected: Settle[status=SUCCESS, …] but was: Settle[status=SHARED_ELSEWHERE, …]"
+  and the two-line IT case "[status] expected: \"SUCCESS\" but was: \"SHARED_ELSEWHERE\""; `row.attempt()`
+  (1 in every fixture) passed instead: 38 tests, the same 2 failed with the same messages. The case where
+  another sharer's line comes first passes under both (its own line is at index 0); it pins that the
+  decision does not depend on which line is first.
+- [x] T096c [US2] Tests: the write clauses can fail. `ReconcileSettleIT`: a settled hearing that holds a
+  `bulk_inflight` row has its slot freed (dropping the free, `heldSlot=false`, fails it); a parked row settled
+  SUCCESS has `failure_detail` cleared; a `failure_code` changed away from CONFLICT_PENDING between the read
+  and the write leaves the row as it is (dropping that guard fails it). Mutations recorded, reverted.
+  As written: three cases in `ReconcileSettleIT`. `a_settled_row_holding_a_slot_should_have_it_freed`: a row
+  not parked whose `bulk_inflight` slot 1 is seeded as held by it, shared on both offences: SUCCESS, no slot
+  taken, the batch COMPLETED. `a_parked_row_settled_success_should_have_its_detail_cleared`: a CONFLICT_PENDING
+  and an ALL_TARGETS_SHARED_PENDING row, each with 005's detail, shared on both offences: SUCCESS, code and
+  `failure_detail` NULL. `a_conflict_write_should_recheck_the_park`: a CONFLICT_PENDING row read not shared,
+  its `failure_code` set NULL between the read and the write with `row_version` kept: left UNCONFIRMED,
+  unparked, version 3, its detail as it was, carried forward. As written (`./gradlew test --tests
+  '*ReconcileSettleIT' checkstyleTest pmdTest -Dtest.noFailFast=true`): 22 tests, 0 failed; Checkstyle and PMD
+  (test) clean. Mutations (not committed, reverted from a copy; `./gradlew test --tests '*ReconcileSettleIT'
+  -Dtest.noFailFast=true`, each 22 tests, 1 failed): `heldSlot` passed as `false`: the slot case, "java.lang.
+  IllegalStateException: A slot release changed 1 rows"; the free dropped (`BatchRollup.rollUp` only): the
+  slot case, "[its slot freed] expected: 0 but was: 1"; `failure_detail = NULL` dropped from SUCCESS and
+  SHARED_ELSEWHERE's SET: the parked-row case, "[005's detail cleared] expected: null but was: \"synthetic
+  park detail\""; CONFLICT's `AND h.failure_code = 'CONFLICT_PENDING'` guard dropped: the park re-check
+  case, "[still UNCONFIRMED] expected: \"UNCONFIRMED\" but was: \"CONFLICT\"".
+- [x] T096d [US2] Red then green: `settled()` locks the row before it reads `t` in the UPDATE, as
+  data-model.md, Timing, says and `moveToUnconfirmed` does; or, if the order cannot change without a cost,
+  a comment and plan.md say why US2's lower-bound check is safe and that User Stories 3 and 4 lock first.
+  Red: `ReconcileSettleIT.a_settling_write_should_read_its_time_after_the_row_lock`: another writer holds the
+  CONFLICT_PENDING row for 4 s, having parked it again (its `last_unconfirmed_at` set so the settle delay ends
+  2 s after it took the lock, `row_version` kept); a CONFLICT settle called directly meanwhile waits on the
+  row, and must decide on the time it got the lock (after the delay) and write CONFLICT. Red (`./gradlew test
+  --tests '*ReconcileSettleIT*read_its_time_after_the_row_lock*' -Dtest.noFailFast=true`): 1 test, 1 failed:
+  "[decided once the row lock was got, after the settle delay] Expecting value to be true but was false" (t
+  read by the UPDATE's CTE before its wait on the row). Checkstyle and PMD (test) clean.
+  Green (red `d4fc9ec`): the order changes at the cost of one statement, so no comment or plan.md note is
+  needed. `JdbcReconcileStore.settled` takes the batch, then any slot, then the row `FOR UPDATE`, and only
+  then runs the compare-and-set whose CTE reads `t`, so `t` is read after any wait on the row, as
+  data-model.md, Timing, says and `moveToUnconfirmed` does; User Stories 3 and 4 reuse the same change.
+  `./gradlew test --tests '*ReconcileSettleIT' --tests '*JdbcReconcileStore*' --tests '*ExpiredWaitIT'
+  checkstyleMain pmdMain -Dtest.noFailFast=true`: 68 tests, 0 failed; Checkstyle and PMD (main) clean.
+- [x] T096e [US2] Red then green: `RowDecision.Settle` refuses NOT_SHARED and any status it may not settle
+  to, and `NotEligible` refuses a failure code other than those it may carry (an
+  `IllegalArgumentException` from the record's constructor).
+  Red: `RowDecisionTest` (new, plain unit): `Settle` accepts SUCCESS and SHARED_ELSEWHERE and refuses
+  NOT_SHARED and a null status; `NotEligible` accepts NOT_PERMITTED and refuses OUTCOME_NOT_CONFIRMED,
+  UNATTRIBUTED and null, each refusal an `IllegalArgumentException` naming the value. Red (`./gradlew
+  checkstyleTest pmdTest test --tests '*RowDecisionTest' -Dtest.noFailFast=true`): 5 tests, 3 failed, each
+  "Expecting code to raise a throwable."; Checkstyle and PMD (test) clean.
+  Green (red `dba66d1`): `RowDecision.Settle`'s compact constructor refuses any status but SUCCESS and
+  SHARED_ELSEWHERE, and `NotEligible`'s any code but NOT_PERMITTED, each with an `IllegalArgumentException`
+  naming the value (no personal data). `./gradlew test --tests '*RowDecisionTest' --tests
+  '*ReconcileDeciderTest' --tests '*ReconcileRunnerTest' --tests '*ReconcileSettleIT' checkstyleMain pmdMain
+  -Dtest.noFailFast=true`: 93 tests, 0 failed; Checkstyle and PMD (main) clean.
+- [x] T096f [US2] Red then green: a row settled NOT_ELIGIBLE from a CONFLICT_PENDING park: decide whether 005's
+  `failure_detail` is kept or cleared, by what the spec and data-model say (if neither says, keep today's
+  behaviour, record it as an open point for the team), and pin it.
+  As decided: neither spec.md (FR-012) nor data-model.md (Statuses and codes written: "NOT_ELIGIBLE |
+  NOT_PERMITTED") says whether the detail is kept, and plan.md's row for a refused read on a CONFLICT_PENDING
+  row names only the status and code, so today's behaviour is kept: 005's `failure_detail` stays, and the
+  open point is recorded below for the team. Pinned in `ReconcileSettleIT`'s sc 6 case: the CONFLICT_PENDING
+  row refused 401 keeps "synthetic park detail", the unparked row refused 403 has none; the store's `settle`
+  Javadoc says so. No behaviour changed, so no red run: a pin. As written (`./gradlew test --tests
+  '*ReconcileSettleIT' checkstyleTest pmdTest -Dtest.noFailFast=true`): 23 tests, 0 failed; Checkstyle and
+  PMD (test) clean. Mutation (not committed, reverted from a copy): `failure_detail = NULL` added to
+  NOT_ELIGIBLE's SET: 23 tests, 1 failed, sc 6, "[005's detail kept from the CONFLICT_PENDING park] expected:
+  \"synthetic park detail\" but was: null".
+- [x] T096g [US2] Tests: `ReconcileSettleIT` has a summer hearing date (British Summer Time, where London is
+  not UTC) for the store round trip of the shared day.
+  As written: `a_summer_day_should_be_stored_as_the_start_of_the_london_day`: a batch on 2026-07-15, its row
+  read on that day (the share stub answers only that path) with this batch's lines shared that day on both
+  offences: SUCCESS, `shared_at` read back as 2026-07-14T23:00:00Z. The seeding helpers take a day, every
+  other case still on 1 December. As written (`./gradlew test --tests '*ReconcileSettleIT' checkstyleTest
+  pmdTest -Dtest.noFailFast=true`): 24 tests, 0 failed; Checkstyle and PMD (test) clean. Mutation (not
+  committed, reverted from a copy): the decider's day start in UTC, not Europe/London: 24 tests, 1 failed,
+  the summer case, "[midnight in London in summer] expected: 2026-07-14T23:00:00Z but was:
+  2026-07-15T00:00:00Z" (every 1 December case still passed).
+- [x] T096h Open point, not built here: `HearingReadClient.date` parses the first 10 characters, so
+  `2026-12-01garbage` reads as a date; consumed-apis.md asks for a failed read. It predates this PR (run
+  core, PR #44). Recorded for a follow-up; no change on this branch.
+  As recorded: confirmed in `cp/HearingReadClient.date` (`LocalDate.parse(text.substring(0, DATE_LENGTH))`
+  for `sharedDate` and the sitting day); `cp` is not changed on this branch. Listed under Open points below for
+  a follow-up. Docs only, no run.
+- [x] T096i Full build: `./gradlew build -Dtest.noFailFast=true` green after the merge of User Story 1's
+  review fixes and the tasks above, recorded with the commit, the test count and the JaCoCo figures from a
+  report regenerated on that commit.
+  As built: first, the merge `a16eaf2`'s tests were run on `6118360` before any task (`./gradlew test --tests
+  '*Reconcile*' --tests '*ExpiredWaitIT' --tests '*JdbcReconcileStore*' -Dtest.noFailFast=true`): 268 tests,
+  0 failed, so the merge broke nothing and no merge-fix task was needed. Then on `07bc56a` (after T096a to
+  T096h), `./gradlew build -Dtest.noFailFast=true`: the first build failed only in `SearchLabelIT` (17 of 2933,
+  each "Failed to load ApplicationContext", Flyway "The connection attempt failed" reaching its Testcontainers
+  Postgres on the loaded machine); that class alone then passed (17 tests, 0 failed), and the full build run
+  once more exit 0 (BUILD SUCCESSFUL in 8m 21s): 2933 tests, 0 failed, 0 skipped; Checkstyle and PMD (main and
+  test) clean; the coverage check passed. JaCoCo report regenerated on `07bc56a` from that build's data
+  (`./gradlew jacocoTestReport -x test`): line 99.40% (5917 of 5953), branch 96.07% (2589 of 2695). No test
+  was changed for the retry.
+
+## Phase 15: Second review of PR #46 (29 Dec 2026)
+
+- [x] T097a [US1] The move's slot release has 004's write reserve (dev team decision, 29 Dec 2026; 004 plan.md,
+  Transaction bounds, names `UnconfirmedMove`): once the compare-and-set is won, `lock_timeout` and
+  `statement_timeout` run to `claim_deadline_at` plus `pipeline.write-reserve`; everything up to and including
+  the compare-and-set still runs to the deadline, and its `claim_deadline_at > t` guard is unchanged. plan.md,
+  data-model.md and `slice-seams.md` say so. Red: "lock_timeout at the slot release … Expecting actual: 59995L
+  to be between: [60991L, 61492L]"; the same with the allowance before the release removed. The service's own
+  bean is pinned to the configured reserve.
+- [x] T097b [US1] Pins: a claimed row no longer IN_PROGRESS, and one at an unsent step, version and token kept,
+  lose the move with nothing written. Each fails ("[lost] Expecting value to be false but was true") with its
+  own guard removed.
+- [x] T097c [US2] `a_settled_row_holding_a_slot_should_have_it_freed` calls the store directly, so the
+  orphaned-slot pass (T046) cannot free the slot first. Told the row held no slot, the settle fails.
+  Green for T097a to T097c (`./gradlew test --tests '*ExpiredWaitIT' --tests '*JdbcReconcileStore*' --tests
+  '*ReconcileSettleIT' --tests '*ReconcileWiringIT' checkstyleMain checkstyleTest pmdMain pmdTest
+  -Dtest.noFailFast=true`): 77 tests, 0 failed; Checkstyle and PMD (main and test) clean.
+- [x] T097d Full build: on `efadb1e`, `./gradlew build -Dtest.noFailFast=true` (BUILD SUCCESSFUL): 2937 tests,
+  0 failed, 0 skipped; Checkstyle, PMD (main and test) and the coverage check passed. 004 plan.md, Transaction
+  bounds, then names the move's one exception (docs only).
+
 ## Dependencies and execution order
 
 - Phase 1 first (T001 before any code). T002 and T003 in parallel.
@@ -962,6 +1381,11 @@ Settled after review, 23 Dec 2026 (by 004's spec, not a new decision): a share a
 `resultLines`, unreadable since F1, is settled by 004's read step as any unreadable 2xx, TECHNICAL_FAILURE
 (UNREADABLE_RESPONSE) by 004's edge cases and FR-034, and parked ALL_TARGETS_SHARED_PENDING by 005's
 applier; T013b is corrected in place to say so (T083; pinned by `ReadStepIT` and `SharedReadIT`).
+
+Open after Phase 14 (for the team): a row parked CONFLICT_PENDING and settled NOT_ELIGIBLE (NOT_PERMITTED) on
+a refused read keeps 005's `failure_detail`, as built before the review; neither spec.md nor data-model.md says
+whether it should be kept or cleared (T096f pins today's behaviour). `HearingReadClient.date` reads the first
+10 characters of a date (T096h), a follow-up outside this branch.
 
 Open after Phase 12: none. T092g closed by option (a) (dev team decision, 25 Dec 2026), a 004 class change
 to `PipelineQueryHttp` approved for that task; T079's `shutdownNow()` pin stands.
