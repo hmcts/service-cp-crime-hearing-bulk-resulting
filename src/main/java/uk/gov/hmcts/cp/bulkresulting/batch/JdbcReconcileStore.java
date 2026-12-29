@@ -515,7 +515,8 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
      *
      * <p>As {@link #resume}, lock order lease row → slot → row with no ownership record read (the row has none
      * yet) and {@code step = 'DRAFT_SENT'} added to the compare-and-set: IN_PROGRESS at READ in attempt + 1, so
-     * 004 sends the save at {@code version_read + 1}. No ownership record is written.</p>
+     * 004 sends the save at {@code version_read + 1}; a row read with no version is lost. No ownership record is
+     * written.</p>
      */
     @Override
     public boolean resendSave(final RunLease lease, final UnconfirmedRow row) {
@@ -538,7 +539,8 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
         client.sql("SELECT 1 FROM bulk_resulting_hearing WHERE bulk_id = :bulkId AND hearing_id = :hearingId"
                         + " FOR UPDATE")
                 .param(BULK_ID_PARAM, bulkId).param(HEARING_ID_PARAM, hearingId).query(Integer.class).optional();
-        boolean owned = true;
+        // Both send or rely on a save at the version read plus one, so a row read with none is lost.
+        boolean owned = row.versionRead() != null;
         if (resume) {
             allowUntilCutoff(client, lease);
             owned = row.versionRead() != null && new JdbcDraftOwners(client).namesBatchAt(hearingId,

@@ -35,6 +35,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import uk.gov.hmcts.cp.bulkresulting.Application;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcReconcileStore;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.ResultLineIds;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.UnreachableUnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.defaults.WaitAgainExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.DispatchGate;
@@ -43,10 +44,15 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.OutcomeSource;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileExpiredWaitRule;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileStore;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RowDecision;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLease;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.RunLock;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
 import uk.gov.hmcts.cp.bulkresulting.scheduling.ReconcileScheduler;
 import uk.gov.hmcts.cp.bulkresulting.support.EmbeddedBroker;
 import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
+import uk.gov.hmcts.cp.bulkresulting.support.PipelineInvariants;
+import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
 /**
  * 006 User Story 1's wiring (FR-001; US6 scenario 4; with {@code ExpiredWaitIT}, 004 plan.md's
@@ -55,15 +61,18 @@ import uk.gov.hmcts.cp.bulkresulting.support.Loopback;
  * store, so neither of 004's defaults is a bean; with 005's outcome source active, dispatch {@code on}
  * starts, which 004's start-up refuses while any of its defaults is in place; and with dispatch
  * {@code off} reconcile's scheduler still takes the lease and runs, sending no command, and settles an
- * UNCONFIRMED row from hearing's record (User Story 2). Every fixture is synthetic.
+ * UNCONFIRMED row from hearing's record (User Story 2). The suite's cap is 5, below the default 10, so
+ * that the store bean is seen to take its cap from the settings (US4 scenario 10). Every fixture is synthetic.
  */
 @Testcontainers
 @SpringBootTest(properties = {"bulkresulting.events.enabled=true", "spring.artemis.mode=native",
     "bulkresulting.events.sweep-interval=1h", "bulkresulting.pipeline.dispatch=off",
-    "bulkresulting.pipeline.poll-interval=1h"})
+    "bulkresulting.pipeline.poll-interval=1h", "bulkresulting.inflight.max-hearings=5"})
 class ReconcileWiringIT {
 
     private static final Duration PATIENCE = Duration.ofSeconds(30);
+    /** The suite's {@code bulkresulting.inflight.max-hearings}. */
+    private static final int CAP = 5;
     private static final UUID SETTLE_BULK = UUID.fromString("b0000000-0000-4000-8000-000000000d01");
     private static final UUID SETTLE_HEARING = UUID.fromString("a0000000-0000-4000-8000-000000000d01");
     private static final UUID SETTLE_SUBMITTER = UUID.fromString("77777777-7777-4777-8777-777777777d01");
@@ -111,6 +120,8 @@ class ReconcileWiringIT {
     @BeforeEach
     void reset() {
         WIREMOCK.resetAll();
+        PipelineRows.clear(jdbc);
+        jdbc.sql("DELETE FROM bulk_draft_owner").update();
     }
 
     /** Asserts the expired-wait pair is 006's, and that 004's defaults are not beans. */
@@ -154,6 +165,49 @@ class ReconcileWiringIT {
             assertThat(on.getBean(DispatchGate.class).open()).as("dispatch on opens once the source is active")
                     .isTrue();
         }
+    }
+
+    /** An IN_PROGRESS row holding the slot given. */
+    private void holdSlot(final int slot) {
+        final UUID holder = UUID.randomUUID();
+        PipelineRows.row(jdbc, holder, "IN_PROGRESS", "DRAFT_SENT", "next_attempt_at = now() + interval '1 hour'");
+        jdbc.sql("UPDATE bulk_inflight SET bulk_id = :b, hearing_id = :h, taken_at = now() WHERE token_id = :s")
+                .param("b", PipelineRows.BULK).param("h", holder).param("s", slot).update();
+        jdbc.sql("UPDATE bulk_resulting_hearing SET inflight_slot = :s WHERE hearing_id = :h")
+                .param("s", slot).param("h", holder).update();
+    }
+
+    @Test
+    @DisplayName("The store bean's cap is bulkresulting.inflight.max-hearings: with slots 1 to 5 held under a cap of 5, "
+            + "a resume takes none of the free slots above it (US4 scenario 10)")
+    void the_wired_store_should_take_no_slot_above_the_configured_cap() {
+        jdbc.sql("DELETE FROM bulk_job_lock").update();
+        PipelineRows.batch(jdbc, "NOT_PRESENT");
+        for (int slot = 1; slot <= CAP; slot++) {
+            holdSlot(slot);
+        }
+        assertThat(jdbc.sql("SELECT count(*) FROM bulk_inflight WHERE hearing_id IS NULL AND token_id > :cap")
+                .param("cap", CAP).query(Integer.class).single()).as("free slots above the cap").isPositive();
+        final UUID hearing = UUID.randomUUID();
+        PipelineRows.row(jdbc, hearing, "UNCONFIRMED", "ATTENDANCE_SENT", "version_read = 3, next_attempt_at = NULL, "
+                + "confirmed_defendant_ids = '{" + PipelineRows.D1 + "}', first_unconfirmed_at = now() - interval "
+                + "'5 minutes', last_unconfirmed_at = now() - interval '5 minutes'");
+        jdbc.sql("""
+                        INSERT INTO bulk_draft_owner (hearing_id, hearing_day, version_written, bulk_id)
+                        VALUES (:h, CAST(:d AS date), 4, :b)""")
+                .param("h", hearing).param("d", PipelineRows.DAY).param("b", PipelineRows.BULK).update();
+        final ReconcileStore store = context.getBean(ReconcileStore.class);
+        final UnconfirmedRow read = store.unconfirmed().getFirst();
+        final RunLock lock = context.getBean(RunLock.class);
+        final RunLease lease = lock.acquire().orElseThrow();
+
+        final boolean resumed = store.resume(lease, read, new RowDecision.Resume(Step.ATTENDANCE_SENT));
+
+        lock.release(lease);
+        assertThat(resumed).as("resumed, waiting for a slot").isTrue();
+        assertThat(PipelineRows.read(jdbc, hearing)).containsEntry("status", "IN_PROGRESS")
+                .containsEntry("inflight_slot", null);
+        PipelineInvariants.check(jdbc, CAP);
     }
 
     @Test

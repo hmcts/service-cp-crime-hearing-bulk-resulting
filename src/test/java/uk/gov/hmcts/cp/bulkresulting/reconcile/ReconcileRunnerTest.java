@@ -1258,6 +1258,32 @@ class ReconcileRunnerTest {
         }
 
         @Test
+        @DisplayName("Stopped during a candidate's share read: its draft read is not made; the run ends CUT_OFF, the row "
+                + "carried forward")
+        void a_draft_read_should_not_be_made_once_the_run_is_stopped() throws InterruptedException {
+            final UnconfirmedRow candidate = row(1);
+            when(store.unconfirmed()).thenReturn(List.of(candidate));
+            when(decider.needsDraft(candidate, NO_LINES)).thenReturn(true);
+            final AtomicReference<ReconcileRunner> runner = new AtomicReference<>();
+            final AtomicReference<Thread> worker = new AtomicReference<>();
+            when(reader.readShare(candidate)).thenAnswer(call -> {
+                worker.set(Thread.currentThread());
+                runner.get().stop();
+                return NO_LINES;
+            });
+            runner.set(runner(reader, 1));
+
+            assertThat(runner.get().run(lease)).as("the run's outcome").isEqualTo(RunOutcome.CUT_OFF);
+
+            // The run does not wait for its read workers, so this one is waited for before its reads are judged.
+            assertThat(worker.get().join(Duration.ofSeconds(5))).as("the read's worker has ended").isTrue();
+            verify(decider).needsDraft(candidate, NO_LINES);
+            verify(reader, never()).readDraft(any());
+            verify(store, never()).resume(any(), any(), any());
+            assertThat(finished(RunOutcome.CUT_OFF)).as("the row carried forward").isEqualTo(counts(1, 0, 0, 0));
+        }
+
+        @Test
         @DisplayName("A draft read returning after the cutoff is never acted on, and the run ends CUT_OFF")
         void a_draft_read_returning_after_the_cutoff_should_never_be_acted_on() {
             final UnconfirmedRow candidate = row(1);
