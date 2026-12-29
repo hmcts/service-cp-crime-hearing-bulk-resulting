@@ -379,11 +379,14 @@ class TemplatePassIT {
             "a template that is a string | \"lines\"",
             "a template that is a number | 7",
             "a template that is null | null",
-            "a template that is true | true"
+            "a template that is true | true",
+            "a line that is not an object | [7]",
+            "a link list that is a string | [{\"lineId\": null, \"childLineIds\": \"line-1\"}]",
+            "a link list that is an object | [{\"lineId\": null, \"childLineIds\": {\"a\": \"%s\"}}]"
         })
         void a_stored_template_that_cannot_be_read_should_leave_its_batch_unclaimed_and_unchanged_and_others_claimed(
                 final String fault, final String template) {
-            batch(broken, template, "off", "now() - interval '2 hours'");
+            batch(broken, template.formatted(A), "off", "now() - interval '2 hours'");
             insert(broken, first, PENDING, "now() - interval '1 minute'", "");
             insert(broken, second, PENDING, "now() - interval '1 minute'", "");
             final List<ILoggingEvent> lines;
