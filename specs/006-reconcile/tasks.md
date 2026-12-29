@@ -1399,6 +1399,9 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   pins call the store directly, so the orphaned-slot pass (T046) cannot free the slot first; plan.md, Reserved
   checks, says when R runs are guaranteed. Red: the ended rows took the limit; `NullPointerException` from
   `Set.contains`; the correlation id came back. Green: 658 tests, 0 failed; Checkstyle and PMD clean.
+- [x] T099i Full build: on `acb401e`, with PR #46's fixes merged in, `./gradlew build -Dtest.noFailFast=true` (BUILD
+  SUCCESSFUL): 3015 tests, 0 failed, 0 skipped; Checkstyle, PMD (main and test) and the coverage check passed.
+  T036's formula and T038's `park` and `verified` fields are superseded by T099a and T099c.
 
 ## Phase 17: Review of PR #52 (29 Dec 2026)
 
