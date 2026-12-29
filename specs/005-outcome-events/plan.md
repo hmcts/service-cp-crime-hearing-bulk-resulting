@@ -467,9 +467,9 @@ tasks.md against the task that made it.
   (at receipt, from the rules, or `FAILED_REPEATEDLY` at the limit). The MDC holds `eventName`,
   `eventId`, `bulkId` (or `batchRef` alone where it is withheld), `hearingId`, `step`, `attempt`,
   `commandRef`, `fromStatus`, `toStatus`, `failureCode`, and `hearingErrorType` and `hearingErrorCode`
-  only for a mapped pair. `commandRef` (004 FR-043; 004 has not built a `CommandRef` type, so its form is
-  built here) is written only where it differs from the correlation id as received: an attendance
-  (the defendant replaced by its position among the defendants read) or any command of a withheld
+  only for a mapped pair. `commandRef` (004 FR-043; its form is built by
+  `pipeline.CommandRef`, which 006's hook calls share) is written only where it differs from the
+  correlation id as received: an attendance (the defendant replaced by its position among the defendants read) or any command of a withheld
   batch. For a save or share of a batch whose bulkId is shown it would be the correlation id as
   received, which FR-025 forbids, so that line carries its parts instead. The message interpolates the
   event's name and the kept event's bounded reason, as before; the in-ERROR text is one constant,

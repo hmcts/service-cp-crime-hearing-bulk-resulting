@@ -10,22 +10,36 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.CommandRef;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.CorrelationId;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.HearingRowRef;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.ReadTargets;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
+import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.PipelineObserver;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.port.UnconfirmedMove;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.CorrectionEvent;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ExpiryEvent;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpCheck;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpCheckRow;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.GiveUpEvent;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.HearingReadKey;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.Park;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileFailureCode;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileObserver;
+import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileStatus;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.ReconcileStore;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RowDecision;
 import uk.gov.hmcts.cp.bulkresulting.reconcile.RunCutOffException;
@@ -55,7 +69,12 @@ import uk.gov.hmcts.cp.bulkresulting.reconcile.UnconfirmedRow;
  * <p>It is also 004's {@link UnconfirmedMove}: the move of a claimed row whose wait ran out, in a
  * transaction of its own (see {@link #moveToUnconfirmed}).</p>
  *
- * <p>In package {@code batch} so that later writes reach 004's package-private {@code BatchLocks} and
+ * <p>Its writes for a run (settle, give-up, give-up check, correction, expiry) are each one change inside
+ * the run's {@link RunFence}; a change the hook is told of is given the hook by the caller, so the store
+ * holds none. Its own lines are written only once a change has committed, with their fields in the MDC
+ * for that line only. No write here records draft ownership.</p>
+ *
+ * <p>In package {@code batch} so that its writes reach 004's package-private {@code BatchLocks} and
  * {@code BatchRollup}.</p>
  */
 public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
@@ -81,6 +100,34 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
             WHERE h.bulk_id = :bulkId AND h.hearing_id = :hearingId AND h.row_version = :version
               AND h.status = 'UNCONFIRMED'""";
     private static final String NOT_SHARED_UNVERIFIED = "h.status = 'NOT_SHARED' AND h.give_up_check = 'UNVERIFIED'";
+    private static final String WITH_T = "WITH t AS MATERIALIZED (SELECT clock_timestamp() AS t)\n";
+    /**
+     * Every unverified give-up with its batch; each read adds its own condition and order. Whether a period has
+     * ended is decided on the statement's one clock reading, {@code t}.
+     */
+    private static final String CHECK_SELECT = WITH_T + """
+            SELECT h.bulk_id, b.batch_ref, h.hearing_id, h.row_version, h.step, h.attempt,
+                   h.read_targets::text AS read_targets, h.command_correlation_id, h.failure_detail,
+                   h.given_up_at, h.give_up_checked_at, b.created_by, b.hearing_date,
+                   CASE WHEN jsonb_typeof(b.template) = 'array' THEN jsonb_array_length(b.template) END
+                       AS template_lines,
+                   t.t >= h.given_up_at + :periodMillis * interval '1 millisecond' AS period_ended
+            FROM bulk_resulting_hearing h
+            JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
+            CROSS JOIN t
+            WHERE\s""" + NOT_SHARED_UNVERIFIED + "\n";
+    /** A give-up check's compare-and-set: the give-up as read, still NOT_SHARED and unverified, so a late success wins. */
+    private static final String CHECK_WHERE = """
+             FROM t
+            WHERE h.bulk_id = :bulkId AND h.hearing_id = :hearingId AND h.row_version = :version
+              AND\s""" + NOT_SHARED_UNVERIFIED;
+    private static final String PERIOD = "periodMillis";
+    private static final String ROW_VERSION = "row_version";
+    private static final String VERSION = "version";
+    private static final String NOT_SHARED = "NOT_SHARED";
+    private static final String SUCCESS = "SUCCESS";
+    /** The steps at which the row's current command has been sent (004's row contract, Send boundary). */
+    private static final Set<Step> SENT_STEPS = Set.of(Step.DRAFT_SENT, Step.ATTENDANCE_SENT, Step.SHARE_SENT);
     private static final String BULK_ID = "bulk_id";
     private static final String HEARING_ID = "hearing_id";
 
@@ -164,35 +211,320 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
 
     @Override
     public List<GiveUpCheckRow> giveUpChecks(final Instant runStart, final int limit) {
-        return jdbcClient.sql("""
-                        SELECT h.bulk_id, b.batch_ref, h.hearing_id, h.row_version, h.step, h.attempt,
-                               h.read_targets::text AS read_targets, h.command_correlation_id, h.failure_detail,
-                               h.given_up_at, h.give_up_checked_at, b.created_by, b.hearing_date,
-                               CASE WHEN jsonb_typeof(b.template) = 'array' THEN jsonb_array_length(b.template) END
-                                   AS template_lines,
-                               clock_timestamp() >= h.given_up_at + :periodMillis * interval '1 millisecond'
-                                   AS period_ended
-                        FROM bulk_resulting_hearing h
-                        JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
-                        WHERE\s""" + NOT_SHARED_UNVERIFIED + """
+        return jdbcClient.sql(CHECK_SELECT + """
                           AND h.give_up_checked_at < :runStart
+                          AND t.t < h.given_up_at + :periodMillis * interval '1 millisecond'
                         ORDER BY h.give_up_checked_at, h.bulk_id, h.hearing_id
                         LIMIT :limit""")
-                .param("periodMillis", verificationPeriod.toMillis())
+                .param(PERIOD, verificationPeriod.toMillis())
                 .param("runStart", OffsetDateTime.ofInstant(runStart, ZoneOffset.UTC))
                 .param("limit", limit)
-                .query((rs, rowNum) -> new GiveUpCheckRow(uuid(rs, BULK_ID), uuid(rs, "batch_ref"),
-                        uuid(rs, HEARING_ID), rs.getInt("row_version"), step(rs), rs.getInt("attempt"), targets(rs),
-                        rs.getString("command_correlation_id"), rs.getString("failure_detail"),
-                        instant(rs, "given_up_at"), instant(rs, "give_up_checked_at"), uuid(rs, "created_by"),
-                        rs.getObject("hearing_date", LocalDate.class), rs.getObject("template_lines", Integer.class),
-                        rs.getBoolean("period_ended")))
+                .query((rs, rowNum) -> checkRow(rs))
                 .list();
     }
 
     @Override
-    public int unverifiedCount() {
-        return jdbcClient.sql("SELECT count(*) FROM bulk_resulting_hearing h WHERE " + NOT_SHARED_UNVERIFIED)
+    public List<GiveUpCheckRow> expiredGiveUps() {
+        return jdbcClient.sql(CHECK_SELECT + """
+                          AND t.t >= h.given_up_at + :periodMillis * interval '1 millisecond'
+                        ORDER BY h.given_up_at, h.bulk_id, h.hearing_id""")
+                .param(PERIOD, verificationPeriod.toMillis())
+                .query((rs, rowNum) -> checkRow(rs))
+                .list();
+    }
+
+    private static GiveUpCheckRow checkRow(final ResultSet rs) throws SQLException {
+        return new GiveUpCheckRow(uuid(rs, BULK_ID), uuid(rs, "batch_ref"), uuid(rs, HEARING_ID),
+                rs.getInt(ROW_VERSION), step(rs), rs.getInt("attempt"), targets(rs), rs.getString("command_correlation_id"),
+                rs.getString("failure_detail"), instant(rs, "given_up_at"), instant(rs, "give_up_checked_at"),
+                uuid(rs, "created_by"), rs.getObject("hearing_date", LocalDate.class),
+                rs.getObject("template_lines", Integer.class), rs.getBoolean("period_ended"));
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>One fenced change, in 004's lock order after the fence's lease row: the batch {@code FOR UPDATE}, then
+     * any slot held for the row (an UNCONFIRMED row records none), then the row {@code FOR UPDATE}, then its
+     * compare-and-set on {@code row_version} and {@code status = 'UNCONFIRMED'}, with
+     * {@code t = clock_timestamp()} read once, after the row lock (data-model.md, Timing), re-checking that
+     * {@code D} has passed at {@code t} and the park the decision was made for (SHARED_ELSEWHERE only from
+     * ALL_TARGETS_SHARED_PENDING, NOT_SHARED never from it). It writes the status and code, keeps a park
+     * in {@code failure_detail}, clears the sharer, sets {@code given_up_at = t}, and, for NOT_SHARED, the check
+     * state and {@code give_up_checked_at = t} (an UNATTRIBUTED give-up has neither); then the slot is freed, the
+     * batch rolled up and the hook told, in the same transaction. No draft-ownership record is written. The WARN
+     * line {@code hearing given up} is written once the change has committed.</p>
+     */
+    @Override
+    public boolean giveUp(final RunLease lease, final UnconfirmedRow row, final RowDecision.GiveUp decision,
+                          final ReconcileObserver observer) {
+        final boolean given = done(fence.run(lease, client -> givenUp(client, row, decision, observer)));
+        if (given) {
+            final Map<String, Object> fields = batchFields(row.bulkRef(), row.hearingId());
+            fields.put("step", stepToken(row.step()));
+            fields.put("attempt", row.attempt());
+            fields.put("toStatus", decision.status());
+            fields.put("failureCode", decision.failureCode());
+            fields.put("parkingReason", parkName(row.park()));
+            fields.put("giveUpVerified", decision.check() == null ? null : decision.check() == GiveUpCheck.VERIFIED);
+            log(true, "hearing given up", fields);
+        }
+        return given;
+    }
+
+    /** The give-up inside the fence; false when lost. */
+    private boolean givenUp(final JdbcClient client, final UnconfirmedRow row, final RowDecision.GiveUp decision,
+                            final ReconcileObserver observer) {
+        BatchLocks.lockBatch(client, row.bulkId());
+        final boolean heldSlot = BatchLocks.lockSlot(client, row.bulkId(), row.hearingId());
+        BatchLocks.lockRow(client, row.bulkId(), row.hearingId());
+        final String parkGuard = decision.status() == ReconcileStatus.SHARED_ELSEWHERE
+                ? "h.failure_code = 'ALL_TARGETS_SHARED_PENDING'"
+                : "h.failure_code IS DISTINCT FROM 'ALL_TARGETS_SHARED_PENDING'";
+        final boolean applied = client.sql(WITH_T + """
+                        UPDATE bulk_resulting_hearing h
+                           SET status = :status, failure_code = :code,
+                               failure_detail = CASE WHEN h.failure_code IN ('CONFLICT_PENDING', 'ALL_TARGETS_SHARED_PENDING')
+                                                     THEN h.failure_code ELSE h.failure_detail END,
+                               shared_by = NULL, shared_at = NULL, given_up_at = t.t,
+                               give_up_check = CAST(:check AS text),
+                               give_up_checked_at = CASE WHEN CAST(:check AS text) IS NULL THEN NULL ELSE t.t END,
+                               updated_at = now(), row_version = h.row_version + 1""" + SETTLE_WHERE + """
+
+                           AND t.t >= GREATEST(COALESCE(h.first_unconfirmed_at, h.updated_at)
+                                                   + :budgetMillis * interval '1 millisecond',
+                                               COALESCE(h.last_unconfirmed_at, h.updated_at)
+                                                   + :waitMillis * interval '1 millisecond')
+                           AND\s""" + parkGuard)
+                .param(BULK_ID_PARAM, row.bulkId()).param(HEARING_ID_PARAM, row.hearingId()).param(VERSION, row.rowVersion())
+                .param("status", decision.status().name()).param("code", decision.failureCode().name())
+                .param("check", decision.check() == null ? null : decision.check().name())
+                .param(BUDGET, giveUpBudget.toMillis()).param(WAIT, eventWait.toMillis())
+                .update() == 1;
+        if (applied) {
+            BatchRollup.freeSlotAndRollUp(client, row.bulkId(), row.hearingId(), heldSlot, BatchRollup.UNBOUNDED,
+                    pipelineObserver);
+            observer.hearingGivenUp(new GiveUpEvent(row.bulkRef(), row.hearingId(), row.step(), row.attempt(),
+                    decision.status().name(), decision.failureCode().name(), parkName(row.park()),
+                    decision.check() == null ? null : decision.check() == GiveUpCheck.VERIFIED,
+                    sentCommand(client, row, row.step(), row.commandCorrelationId()), false));
+        }
+        return applied;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>One fenced change: the row {@code FOR UPDATE}, then the compare-and-set on {@code row_version},
+     * {@code status = 'NOT_SHARED'} and {@code give_up_check = 'UNVERIFIED'}, writing
+     * {@code give_up_checked_at = t}, read after the row lock, and VERIFIED when the check verified the
+     * give-up; the status, and so {@code updated_at}, is unchanged. No hook call and no line.</p>
+     */
+    @Override
+    public boolean recordCheck(final RunLease lease, final GiveUpCheckRow row, final RowDecision.CheckOutcome decision,
+                               final ReconcileObserver observer) {
+        return done(fence.run(lease, client -> {
+            BatchLocks.lockRow(client, row.bulkId(), row.hearingId());
+            return client.sql(WITH_T + """
+                            UPDATE bulk_resulting_hearing h
+                               SET give_up_check = COALESCE(CAST(:check AS text), h.give_up_check), give_up_checked_at = t.t,
+                                   row_version = h.row_version + 1""" + CHECK_WHERE)
+                    .param(BULK_ID_PARAM, row.bulkId()).param(HEARING_ID_PARAM, row.hearingId())
+                    .param(VERSION, row.rowVersion())
+                    .param("check", decision.check() == null ? null : decision.check().name())
+                    .update() == 1;
+        }));
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>One fenced change: the batch {@code FOR UPDATE}, then any slot held for the row (a NOT_SHARED row records
+     * none), then the row {@code FOR UPDATE}, then the compare-and-set on {@code row_version},
+     * {@code status = 'NOT_SHARED'} and {@code give_up_check = 'UNVERIFIED'}, {@code t} read after the row
+     * lock: SUCCESS, the failure cleared, the sharer and shared time given,
+     * CORRECTED, {@code give_up_checked_at = t}, {@code updated_at = now()}; then the batch rolled up again and the
+     * hook told, in the same transaction. The INFO line {@code give-up corrected} is written once it has
+     * committed.</p>
+     */
+    @Override
+    public boolean correct(final RunLease lease, final GiveUpCheckRow row, final RowDecision.CheckOutcome decision,
+                           final ReconcileObserver observer) {
+        final boolean corrected = done(fence.run(lease, client -> corrected(client, row, decision, observer)));
+        if (corrected) {
+            final Map<String, Object> fields = batchFields(row.bulkRef(), row.hearingId());
+            fields.put("fromStatus", NOT_SHARED);
+            fields.put("toStatus", SUCCESS);
+            log(false, "give-up corrected", fields);
+        }
+        return corrected;
+    }
+
+    /** The correction inside the fence; false when lost. */
+    private boolean corrected(final JdbcClient client, final GiveUpCheckRow row,
+                              final RowDecision.CheckOutcome decision, final ReconcileObserver observer) {
+        BatchLocks.lockBatch(client, row.bulkId());
+        final boolean heldSlot = BatchLocks.lockSlot(client, row.bulkId(), row.hearingId());
+        BatchLocks.lockRow(client, row.bulkId(), row.hearingId());
+        final boolean applied = client.sql(WITH_T + """
+                        UPDATE bulk_resulting_hearing h
+                           SET status = 'SUCCESS', failure_code = NULL, failure_detail = NULL,
+                               shared_by = CAST(:sharedBy AS uuid), shared_at = CAST(:sharedAt AS timestamptz),
+                               give_up_check = 'CORRECTED', give_up_checked_at = t.t,
+                               updated_at = now(), row_version = h.row_version + 1""" + CHECK_WHERE)
+                .param(BULK_ID_PARAM, row.bulkId()).param(HEARING_ID_PARAM, row.hearingId()).param(VERSION, row.rowVersion())
+                .param("sharedBy", decision.sharedBy())
+                .param("sharedAt", decision.sharedAt() == null ? null
+                        : OffsetDateTime.ofInstant(decision.sharedAt(), ZoneOffset.UTC))
+                .update() == 1;
+        if (applied) {
+            BatchRollup.freeSlotAndRollUp(client, row.bulkId(), row.hearingId(), heldSlot, BatchRollup.UNBOUNDED,
+                    pipelineObserver);
+            observer.giveUpCorrected(new CorrectionEvent(row.bulkRef(), row.hearingId(), NOT_SHARED, SUCCESS, row.step(),
+                    row.attempt(), sentCommand(client, row, row.step(), row.commandCorrelationId())));
+        }
+        return applied;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>One fenced change: the row {@code FOR UPDATE}, then the compare-and-set on {@code row_version},
+     * {@code status = 'NOT_SHARED'}, {@code give_up_check = 'UNVERIFIED'} and the verification period ended at
+     * {@code t}, read after the row lock, writing EXPIRED; the hook told in the same transaction. The WARN line
+     * {@code give-up unverified at period end} is written once it has committed.</p>
+     */
+    @Override
+    public boolean expire(final RunLease lease, final GiveUpCheckRow row, final ReconcileObserver observer) {
+        final String park = parkName(park(row.failureDetail()));
+        final boolean expired = done(fence.run(lease, client -> {
+            BatchLocks.lockRow(client, row.bulkId(), row.hearingId());
+            final boolean applied = client.sql(WITH_T + """
+                            UPDATE bulk_resulting_hearing h
+                               SET give_up_check = 'EXPIRED', row_version = h.row_version + 1""" + CHECK_WHERE + """
+
+                               AND t.t >= h.given_up_at + :periodMillis * interval '1 millisecond'""")
+                    .param(BULK_ID_PARAM, row.bulkId()).param(HEARING_ID_PARAM, row.hearingId()).param(VERSION, row.rowVersion())
+                    .param(PERIOD, verificationPeriod.toMillis())
+                    .update() == 1;
+            if (applied) {
+                // The check state is written by a NOT_SHARED give-up only, and that give-up's one code is
+                // OUTCOME_NOT_CONFIRMED (the compare-and-set holds the row NOT_SHARED and unverified).
+                observer.giveUpExpired(new ExpiryEvent(row.bulkRef(), row.hearingId(), row.step(), row.attempt(),
+                        sentCommand(client, row, row.step(), row.commandCorrelationId()),
+                        ReconcileFailureCode.OUTCOME_NOT_CONFIRMED.name(), park));
+            }
+            return applied;
+        }));
+        if (expired) {
+            final Map<String, Object> fields = batchFields(row.bulkRef(), row.hearingId());
+            fields.put("step", stepToken(row.step()));
+            fields.put("parkingReason", park);
+            log(true, "give-up unverified at period end", fields);
+        }
+        return expired;
+    }
+
+    /** A fenced change's answer: its value when committed; cut off or failed, thrown. */
+    private static boolean done(final Fenced<Boolean> fenced) {
+        return switch (fenced) {
+            case Fenced.Done<Boolean> done -> done.value();
+            case Fenced.CutOff<Boolean> cutOff -> throw new RunCutOffException(cutOff.reason().name());
+            case Fenced.Failed<Boolean> failed -> throw new RunFailedException(failed.sqlState());
+        };
+    }
+
+    /**
+     * The last command's reference ({@link CommandRef}, 004 FR-043), only while the step shows it sent; null
+     * when it is not or the row has no step, when the id kept is not one of the service's, or when there is no
+     * reference that may be written. Never the correlation id itself. The change holds the row's lock, so the
+     * ids read are the row's.
+     */
+    private static String sentCommand(final JdbcClient client, final HearingReadKey row, final Step step,
+                                      final String commandCorrelationId) {
+        return step != null && SENT_STEPS.contains(step)
+                ? CorrelationId.parse(commandCorrelationId).flatMap(id -> CommandRef.from(id, row.batchRef(),
+                        id.defendantId() == null ? null : targetsRead(client, row))).orElse(null)
+                : null;
+    }
+
+    /** The ids the row read, in hearing's order, for an attendance's defendant's position; null before the read. */
+    private static ReadTargets targetsRead(final JdbcClient client, final HearingReadKey row) {
+        return client.sql("SELECT read_targets::text FROM bulk_resulting_hearing"
+                        + " WHERE bulk_id = :bulkId AND hearing_id = :hearingId AND read_targets IS NOT NULL")
+                .param(BULK_ID_PARAM, row.bulkId()).param(HEARING_ID_PARAM, row.hearingId())
+                .query(String.class).optional().map(ReadTargetsJson::parse).orElse(null);
+    }
+
+    /** The step as 007's telemetry contract names it, a command's as its correlation id does; null for none. */
+    private static String stepToken(final Step step) {
+        return switch (step) {
+            case null -> null;
+            case READ -> "read";
+            case DRAFT_SENT, DRAFT_SAVED -> CorrelationId.CommandStep.SAVE.token();
+            case ATTENDANCE_SENT -> CorrelationId.CommandStep.ATTENDANCE.token();
+            case SHARE_SENT -> CorrelationId.CommandStep.SHARE.token();
+        };
+    }
+
+    private static String parkName(final Park park) {
+        return park == Park.NONE ? null : park.name();
+    }
+
+    /** The batch's log field, the {@code batchRef} where the bulkId is withheld, and the hearing's. */
+    private static Map<String, Object> batchFields(final BulkRef ref, final UUID hearingId) {
+        final Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put(ref.logRef().equals(ref.bulkId()) ? BULK_ID_PARAM : "batchRef", ref.logRef());
+        fields.put(HEARING_ID_PARAM, hearingId);
+        return fields;
+    }
+
+    /**
+     * Writes one line with its fields in the MDC for that line only, then puts back what the MDC held, as 005's
+     * outcome lines are written; a null field is left out. Identifiers and bounded values only.
+     */
+    private static void log(final boolean warn, final String message, final Map<String, Object> fields) {
+        final Map<String, String> before = new HashMap<>();
+        fields.keySet().forEach(key -> before.put(key, MDC.get(key)));
+        try {
+            fields.forEach((key, value) -> {
+                if (value != null) {
+                    MDC.put(key, value.toString());
+                }
+            });
+            if (warn) {
+                LOGGER.warn(message);
+            } else {
+                LOGGER.info(message);
+            }
+        } finally {
+            before.forEach((key, value) -> {
+                if (value == null) {
+                    MDC.remove(key);
+                } else {
+                    MDC.put(key, value);
+                }
+            });
+        }
+    }
+
+    @Override
+    public int checksNeeded(final Duration longestBetweenRuns) {
+        // One clock reading for every row; each division is numeric, so exact, and the answer fits an int.
+        return jdbcClient.sql(WITH_T + """
+                        , queue AS (
+                            SELECT h.give_up_checked_at = h.given_up_at AS unread,
+                                   row_number() OVER (ORDER BY h.give_up_checked_at, h.bulk_id, h.hearing_id) AS place,
+                                   GREATEST(1, floor((EXTRACT(EPOCH FROM h.given_up_at - t.t) * 1000 + :periodMillis)
+                                                     / :betweenMillis)) AS runs_left
+                            FROM bulk_resulting_hearing h CROSS JOIN t
+                            WHERE\s""" + NOT_SHARED_UNVERIFIED + """
+
+                              AND t.t < h.given_up_at + :periodMillis * interval '1 millisecond')
+                        SELECT LEAST(COALESCE(max(ceil(place / runs_left)) FILTER (WHERE unread), 0), 2147483647)::int
+                        FROM queue""")
+                .param(PERIOD, verificationPeriod.toMillis())
+                .param("betweenMillis", longestBetweenRuns.toMillis())
                 .query(Integer.class).single();
     }
 
@@ -234,11 +566,7 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
     @Override
     public boolean settle(final RunLease lease, final UnconfirmedRow row, final RowDecision decision) {
         final Write write = write(decision);
-        return switch (fence.run(lease, client -> settled(client, row, write))) {
-            case Fenced.Done<Boolean> done -> done.value();
-            case Fenced.CutOff<Boolean> cutOff -> throw new RunCutOffException(cutOff.reason().name());
-            case Fenced.Failed<Boolean> failed -> throw new RunFailedException(failed.sqlState());
-        };
+        return done(fence.run(lease, client -> settled(client, row, write)));
     }
 
     /** The statement's SET clause, its extra guard and its values for one settling decision. */
@@ -283,12 +611,8 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
         final UUID hearingId = row.hearingId();
         BatchLocks.lockBatch(client, bulkId);
         final boolean heldSlot = BatchLocks.lockSlot(client, bulkId, hearingId);
-        // The row lock first, so t, read by the UPDATE below, is read after any wait on it (data-model.md, Timing).
-        client.sql("SELECT 1 FROM bulk_resulting_hearing WHERE bulk_id = :bulkId AND hearing_id = :hearingId"
-                        + " FOR UPDATE")
-                .param(BULK_ID_PARAM, bulkId).param(HEARING_ID_PARAM, hearingId).query(Integer.class).optional();
-        JdbcClient.StatementSpec update = client.sql("WITH t AS MATERIALIZED (SELECT clock_timestamp() AS t)"
-                        + " UPDATE bulk_resulting_hearing h SET " + write.set()
+        BatchLocks.lockRow(client, bulkId, hearingId);
+        JdbcClient.StatementSpec update = client.sql(WITH_T + "UPDATE bulk_resulting_hearing h SET " + write.set()
                         + ", updated_at = now(), row_version = h.row_version + 1" + SETTLE_WHERE + write.guard())
                 .param(BULK_ID_PARAM, bulkId).param(HEARING_ID_PARAM, hearingId).param("version", row.rowVersion());
         for (final Map.Entry<String, Object> value : write.values().entrySet()) {

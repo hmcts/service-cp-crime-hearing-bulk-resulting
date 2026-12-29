@@ -15,7 +15,8 @@ import java.util.TreeMap;
  * @param savesResent        rows sent back to READ for their save
  * @param givenUpVerified    give-ups a read showed not shared
  * @param givenUpUnverified  give-ups with no such read
- * @param checksMade         give-up checks read
+ * @param checksMade         give-up checks read: a check counts its read, so one whose write was lost or
+ *                           ended by the fence is counted here and as carried forward
  * @param verified           checks that verified a give-up
  * @param corrected          checks that corrected a give-up to SUCCESS
  * @param expired            unverified give-ups past their verification period

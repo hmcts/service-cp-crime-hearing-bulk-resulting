@@ -14,7 +14,9 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
@@ -43,8 +45,11 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 /**
  * 006 User Story 1 scenario 4 (FR-004): a hearing moved to UNCONFIRMED by the service's own move (004's
  * {@code UnconfirmedMove}, 006's bean) stays hidden from the search for any user and cannot be taken by
- * another batch, as 002 and 003 already treat UNCONFIRMED as in flight. The court, listing, reference
- * data and hearing answers are the local stack's ({@code docker/wiremock}); every fixture is synthetic.
+ * another batch, as 002 and 003 already treat UNCONFIRMED as in flight. User Story 3 scenarios 2 and 6
+ * (FR-014, FR-020): a give-up and the other outcomes reconcile writes, as its store writes them (the slot
+ * freed), are listed, labelled or hidden by 001's and 002's rules, and a NOT_SHARED hearing may be taken
+ * again. The court, listing, reference data and hearing answers are the local stack's
+ * ({@code docker/wiremock}); every fixture is synthetic.
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
@@ -168,6 +173,119 @@ class ReconcileSearchIT {
         assertThat(move.moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken())).as("moved").isTrue();
         assertThat(status(bulkId, HEARING)).isEqualTo("UNCONFIRMED");
         return bulkId;
+    }
+
+    /**
+     * Takes the hearing in a batch, then writes the outcome reconcile writes for it, its slot freed and
+     * nothing in flight, as the store writes it; the batch's id.
+     */
+    private UUID reconciled(final String status, final String failureCode, final String step, final String check)
+            throws IOException, InterruptedException {
+        final UUID bulkId = UUID.randomUUID();
+        final HttpResponse<String> accepted = submit(bulkId, List.of(HEARING));
+        assertThat(accepted.statusCode()).as(accepted.body()).isEqualTo(202);
+        jdbc.sql("UPDATE bulk_inflight SET bulk_id = NULL, hearing_id = NULL, taken_at = NULL WHERE hearing_id = :h")
+                .param("h", HEARING).update();
+        jdbc.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET status = :status, failure_code = CAST(:code AS text), step = :step, attempt = 1,
+                               version_read = 3, read_targets = CAST(:targets AS jsonb), inflight_slot = NULL,
+                               command_correlation_id = :id, next_attempt_at = NULL,
+                               given_up_at = CASE WHEN CAST(:status AS text) IN ('NOT_SHARED', 'SHARED_ELSEWHERE')
+                                                  THEN now() END,
+                               give_up_check = CAST(:check AS text),
+                               give_up_checked_at = CASE WHEN CAST(:check AS text) IS NULL THEN NULL ELSE now() END,
+                               updated_at = now(), row_version = row_version + 1
+                         WHERE bulk_id = :b AND hearing_id = :h""")
+                .param("status", status).param("code", failureCode).param("step", step).param("check", check)
+                .param("targets", PipelineRows.TARGETS).param("id", bulkId + ":" + HEARING + ":" + DAY + ":1:share")
+                .param("b", bulkId).param("h", HEARING).update();
+        return bulkId;
+    }
+
+    /** The hearing's row as each user's search lists it, or empty where it is hidden. */
+    private Map<String, Boolean> labelsFor(final String user) throws IOException, InterruptedException {
+        final HttpResponse<String> response = http.send(HttpRequest.newBuilder(
+                        URI.create(baseUrl(port) + "/bulkresulting" + SEARCH_PATH)).header("CJSCPPUID", user).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).as("search as %s", user).isEqualTo(200);
+        final Map<String, Boolean> labels = new HashMap<>();
+        MAPPER.readTree(response.body()).get("groups").valueStream()
+                .flatMap(group -> group.get("hearings").valueStream())
+                .forEach(row -> labels.put(row.get("hearingId").asString(), row.get("failedToShare").asBoolean()));
+        return labels;
+    }
+
+    /** Asserts the hearing is listed for the submitter and another user, with the label given. */
+    private void assertListed(final boolean failedToShare) throws IOException, InterruptedException {
+        for (final String user : List.of(SUBMITTER, OTHER_USER)) {
+            assertThat(labelsFor(user)).as("listed for %s", user).containsEntry(HEARING.toString(), failedToShare);
+        }
+    }
+
+    /** Asserts the hearing is hidden from the submitter and another user. */
+    private void assertHidden() throws IOException, InterruptedException {
+        for (final String user : List.of(SUBMITTER, OTHER_USER)) {
+            assertThat(labelsFor(user)).as("hidden from %s", user).doesNotContainKey(HEARING.toString())
+                    .containsKey(OTHER_HEARING.toString());
+        }
+    }
+
+    @Test
+    @DisplayName("US3 sc 2: a NOT_SHARED give-up is listed with \"Failed to share\" for any user and taken by a "
+            + "new batch")
+    void a_not_shared_give_up_should_be_listed_labelled_and_taken_again() throws Exception {
+        reconciled("NOT_SHARED", "OUTCOME_NOT_CONFIRMED", "SHARE_SENT", "VERIFIED");
+
+        assertListed(true);
+
+        final UUID again = UUID.randomUUID();
+        final HttpResponse<String> response = submit(again, List.of(HEARING));
+
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(202);
+        assertThat(MAPPER.readTree(response.body()).get("notTakenHearingIds").valueStream().toList())
+                .as("taken").isEmpty();
+        assertThat(status(again, HEARING)).as("taken by the new batch").isNotEqualTo(NOT_TAKEN);
+    }
+
+    @Test
+    @DisplayName("US3 sc 6: given up at its save step with a draft at version_read + 1 and no ownership record: "
+            + "hidden as a draft that is not bulk's")
+    void a_give_up_at_the_save_step_with_its_draft_should_be_hidden() throws Exception {
+        reconciled("NOT_SHARED", "OUTCOME_NOT_CONFIRMED", "DRAFT_SENT", "UNVERIFIED");
+        assertListed(true);
+        WIREMOCK.stubFor(get(urlPathEqualTo("/hearing-query-api/query/api/rest/hearing/hearings/" + HEARING + "/"
+                + DAY + "/draft-result")).atPriority(1).willReturn(okJson("""
+                {"version": 4, "hearingId": "%s", "targets": [{"targetId": "t"}],
+                 "resultLines": {"99999999-9999-4999-8999-000000000001": {}}}""".formatted(HEARING))));
+
+        assertHidden();
+        assertThat(jdbc.sql("SELECT count(*) FROM bulk_draft_owner").query(Integer.class).single())
+                .as("no ownership record").isZero();
+    }
+
+    @Test
+    @DisplayName("FR-014: CONFLICT is listed with the label")
+    void a_conflict_should_be_listed_labelled() throws Exception {
+        reconciled("CONFLICT", null, "DRAFT_SENT", null);
+
+        assertListed(true);
+    }
+
+    @Test
+    @DisplayName("FR-014: NOT_ELIGIBLE is listed with no label")
+    void a_not_eligible_row_should_be_listed_unlabelled() throws Exception {
+        reconciled("NOT_ELIGIBLE", "NOT_PERMITTED", "SHARE_SENT", null);
+
+        assertListed(false);
+    }
+
+    @Test
+    @DisplayName("US3 sc 10: SHARED_ELSEWHERE (UNATTRIBUTED) is hidden, with no label")
+    void an_unattributed_give_up_should_be_hidden() throws Exception {
+        reconciled("SHARED_ELSEWHERE", "UNATTRIBUTED", "SHARE_SENT", null);
+
+        assertHidden();
     }
 
     @Test
