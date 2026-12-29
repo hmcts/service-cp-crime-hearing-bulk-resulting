@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -351,15 +352,13 @@ class RunFenceIT {
             other.setAutoCommit(false);
             try (Statement statement = other.createStatement()) {
                 statement.execute("SET deadlock_timeout = '10s'");
-                statement.executeUpdate("UPDATE bulk_resulting_hearing SET failure_detail = 'other' WHERE hearing_id = '"
-                        + FIRST + "'");
             }
+            markOther(other, FIRST);
             final Future<?> otherWaits = executor.submit(() -> {
                 await(secondLocked);
-                try (Statement statement = other.createStatement()) {
+                try {
                     otherHolds.countDown();
-                    statement.executeUpdate("UPDATE bulk_resulting_hearing SET failure_detail = 'other' "
-                            + "WHERE hearing_id = '" + SECOND + "'");
+                    markOther(other, SECOND);
                     other.commit();
                 } catch (final SQLException failed) {
                     throw new IllegalStateException(failed);
@@ -430,10 +429,7 @@ class RunFenceIT {
         final RunLease lease = lease(Duration.ofSeconds(3), Duration.ofSeconds(1));
         try (Connection other = DriverManager.getConnection(url, POSTGRES.getUsername(), POSTGRES.getPassword())) {
             other.setAutoCommit(false);
-            try (Statement statement = other.createStatement()) {
-                statement.executeUpdate("UPDATE bulk_resulting_hearing SET failure_detail = 'other' WHERE hearing_id = '"
-                        + SECOND + "'");
-            }
+            markOther(other, SECOND);
 
             // statement_timeout off for this change, so only the lock_timeout the fence set can end the wait.
             final Fenced<Integer> result = fenced(fence(), lease, jdbc -> {
@@ -614,13 +610,24 @@ class RunFenceIT {
 
     // ---------------------------------------------------------------- small helpers
 
+    /** Marks the row's detail 'other' on the given connection, in its open transaction, so it holds the row lock. */
+    private static void markOther(final Connection connection, final UUID hearing) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "UPDATE bulk_resulting_hearing SET failure_detail = 'other' WHERE hearing_id = ?")) {
+            statement.setObject(1, hearing);
+            statement.executeUpdate();
+        }
+    }
+
     /** The row's detail read on a connection of its own, outside any transaction of this thread. */
     private static String detailOutside(final UUID hearing) {
         try (Connection own = DriverManager.getConnection(url, POSTGRES.getUsername(), POSTGRES.getPassword());
-             Statement statement = own.createStatement();
-             ResultSet rows = statement.executeQuery(
-                     "SELECT failure_detail FROM bulk_resulting_hearing WHERE hearing_id = '" + hearing + "'")) {
-            return rows.next() ? rows.getString(1) : null;
+             PreparedStatement statement = own.prepareStatement(
+                     "SELECT failure_detail FROM bulk_resulting_hearing WHERE hearing_id = ?")) {
+            statement.setObject(1, hearing);
+            try (ResultSet rows = statement.executeQuery()) {
+                return rows.next() ? rows.getString(1) : null;
+            }
         } catch (final SQLException failed) {
             throw new IllegalStateException(failed);
         }
