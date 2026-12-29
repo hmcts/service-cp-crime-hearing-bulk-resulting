@@ -76,7 +76,10 @@ private ListingClient listingClient;
 - The batch tables (`bulk_resulting`, `bulk_resulting_hearing`, `bulk_inflight`) are this service's
   own; search reads them to hide in-flight hearings and flag failed shares. Writes to them start
   with `003-batch-submit`, and each feature writes only what its spec names
-- No database triggers: rules live in the Java tier
+- No database triggers: rules live in the Java tier. The one sanctioned exception is 006's
+  pre-commit run-cutoff check in `V5__reconcile.sql` (a trigger function and two deferred constraint
+  triggers, FR-006), justified in `specs/006-reconcile/plan.md`, Complexity Tracking; do not copy it
+  for anything else
 - Every CHECK the spec names is in the migration, and an integration test asserts the SQL value sets
   against the Java enums
 

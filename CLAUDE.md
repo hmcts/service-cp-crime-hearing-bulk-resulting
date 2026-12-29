@@ -191,8 +191,8 @@ Features, in order (constitution 1.2.0, Increments):
    the batch rolled up. A template pass fails batches with broken links before they take a slot.
    Dispatch is `off` in every deployed environment until 005's outcome source and 006's
    expired-wait beans are in place (`on` is refused at start-up without them); `unguarded` is for
-   local runs and tests only. Settings: README, "Pipeline and outcome event settings"; local run:
-   `specs/004-hearing-pipeline/quickstart.md` against the `docker/wiremock` stubs
+   local runs and tests only. Settings: README, "Pipeline, outcome event and reconcile settings";
+   local run: `specs/004-hearing-pipeline/quickstart.md` against the `docker/wiremock` stubs
    (`PipelineQuickstartIT`).
 5. `005-outcome-events` — learn each step's outcome from hearing's public events. Tasked; T001 to
    T026 built and on `main` (PR #35 and #38); US2 sc 6 is asserted by 002's
