@@ -325,6 +325,44 @@ and a rules compilation each, a load that restarted a 1-CPU STE pod.
   Done on `ba84987`: `./gradlew build -Dtest.noFailFast=true` → BUILD SUCCESSFUL (suite, Checkstyle, PMD,
   coverage gate); `./gradlew jacocoTestReport` on the same commit: 2839 tests, 0 failed, 0 skipped; line
   5748/5793 (0.992), branch 2514/2624 (0.958).
+- [x] T059h [US3] Red: `{test}/integration/TemplatePassIT.java`'s `ChangedAfterClaim`: a row whose batch
+  template is not an array no longer takes a poll's claim places or holds a slot. The five IN_PROGRESS
+  cases now expect the row set aside (status, step and attempt kept, its slot released and freed,
+  `row_version` + 1, not due again for a claim period) in place of "left as it was, its slot still held":
+  T059c left such a row due on every poll, so as many of them as free workers took every claim place and
+  nothing else was claimed, and each held a slot. Added: a PENDING row of a batch the template pass has
+  already judged intact, whose template then stops being an array, takes no slot, is sent nothing and is
+  named in one "Row left unclaimed" ERROR line by batch, hearing and column; and as many IN_PROGRESS slot
+  holders as workers whose template is not an array no longer keep a sound row from the next poll's
+  claim. Red (`b04719a`; `./gradlew test --tests '*TemplatePassIT' --tests '*JdbcOutcomeTransactionsIT'
+  -Dtest.noFailFast=true`): 90 tests, 7 failed, each a failing assertion: the five IN_PROGRESS cases on
+  the set-aside row ("inflight_slot" and "row_version" unchanged), the PENDING case on "not due again for
+  a claim period", and the slot holders' case on the sound row still PENDING (two test names were then
+  shortened for PMD and folded into the same commit; no assertion changed).
+- [x] T059k Docs: 004's plan.md (Template pass row) describes the set-aside in place of "left as it was
+  (slot unchanged)" and keeps "no other row is affected" true; the row contract adds the "Template
+  set-aside" transition. spec.md is not changed.
+- [x] T059i [US3] Green: the claim (`JdbcHearingRows`) sets such a row aside: its slot locked with
+  `SKIP LOCKED` (busy: the row is left as it was for a later poll), then a compare-and-set on its
+  `row_version` setting `next_attempt_at` to `clock_timestamp()` + the claim (2 min), the claim columns
+  released and `inflight_slot` NULL, and its slot freed, in the claim transaction; status, step, attempt
+  and `updated_at` are not changed, nothing is sent, and the ERROR line is kept (with `setAside`).
+  Recorded in plan.md's Template pass row and as the row contract's "Template set-aside" transition.
+  Green (`65b9d05`; `./gradlew test --tests '*TemplatePassIT' --tests '*JdbcOutcomeTransactionsIT'
+  --tests '*Resumed*' --tests '*Ownership*' --tests '*SlotsIT' checkstyleMain checkstyleTest pmdMain
+  pmdTest -Dtest.noFailFast=true`): 119 tests, 0 failed; Checkstyle and PMD clean. Still open (status
+  question): whether such a row should move to a final status (for example TECHNICAL_FAILURE) is not
+  decided by 004's or 005's spec, so its status is not changed; it is met again once per claim period
+  until its template is restored, one ERROR line each time.
+- [x] T059j Tests: `{test}/integration/JdbcOutcomeTransactionsIT.java`: an outcome for a row whose batch
+  has no `batch_ref` and a template that is not an array fails its application, named in one ERROR line by
+  the bulkId and `column=bulk_resulting.template` (T059c's fallback, not run until now). 005's applier
+  already counts a failed application (`OutcomeEventApplierTest`,
+  `a_failed_application_should_be_counted_and_a_failed_count_thrown`), up to the failed-application limit,
+  after which the kept event is in ERROR. Mutation (reverted): the line naming `batchRef` alone
+  (`./gradlew test --tests '*JdbcOutcomeTransactionsIT' -Dtest.noFailFast=true`): 61 tests, 1 failed, the
+  new case on "batch=null". Unmutated (`8e124f2`; same command with `checkstyleTest pmdTest`): 61 tests, 0
+  failed; Checkstyle and PMD clean.
 
 ## Dependencies and execution order
 
