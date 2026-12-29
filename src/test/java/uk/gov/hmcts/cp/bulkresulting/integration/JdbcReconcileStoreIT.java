@@ -362,7 +362,6 @@ class JdbcReconcileStoreIT {
 
         assertThat(store.unverifiedCount()).as("unverified give-ups").isEqualTo(2);
     }
-
     // ---------------------------------------------------------------- slots
 
     @Test
