@@ -9,10 +9,11 @@ also bounded by the time its run has left (`min(read timeout, time left)`). A qu
 fixed timeouts only: start-up refuses settings unless 3 × (connect + read) + the write reserve + the
 idle limit is less than the processing deadline (data-model.md, Settings), and a write refused for lack of time leaves the
 row for its claim to expire, to run again. Commands are sent over HTTP/1.1 with the body serialised
-before the call and an exact `Content-Length`. One change to this slice was made by 006 (006 tasks.md
-T013b): `HearingReadClient.shareLines` reads a missing or null `resultLines` as an unreadable answer, so
-the read step ends the row TECHNICAL_FAILURE (UNREADABLE_RESPONSE), with no back-off, as any unreadable
-2xx; an empty list still means not shared.
+before the call and an exact `Content-Length`. Two changes to what this slice reads were made
+by 006: `HearingReadClient.shareLines` reads a missing or null `resultLines` (006 tasks.md T013b), or a
+`sharedDate` that is not exactly `yyyy-MM-dd` (T100e), as an unreadable answer, so the read step ends the
+row TECHNICAL_FAILURE (UNREADABLE_RESPONSE), with no back-off, as any unreadable 2xx; an empty list still
+means not shared.
 
 ## Hearing commands (`/hearing-command-api/command/api/rest/hearing`), all answer 202
 
