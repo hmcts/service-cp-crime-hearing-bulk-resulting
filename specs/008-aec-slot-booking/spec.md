@@ -214,7 +214,7 @@ A hearing that bulk will not result does not keep its slot: the service releases
 ## Dependencies and prerequisites
 
 - **Courtscheduler bulk reservation** (LPT-2770 Part A, CRA-468) is a go-live dependency. Implement against hmcts/cpp-context-listing-courtscheduler#140, whose contract is `POST /unconfirmedBookings/bulk` in `courtscheduler-api.openapi.yml`, read at commit `d7c5a286f`. That pull request is not merged: when it merges, recheck FR-011 to FR-018 against the merged contract before relying on them. Courtscheduler serialises bulk, single and share-time re-holds for each session and handles duplicate request ids. Confirm the endpoint is deployed before integrated AECB testing.
-- **Session search by free slots** (LPT-2770 Part B, CRA-469): for the picker. Only slot-based sessions with at least the asked number of free slots are returned (unconfirmed holds count as taken), plus slot-based sessions that allow overbooking, with totals and pages counted after the filter. Listing's route that the hearing user interface uses must pass `minAvailableSlots` through.
+- **Session search by free slots** (LPT-2770 Part B, CRA-469): for the picker. Only slot-based sessions with at least the asked number of free slots are returned (unconfirmed holds count as taken), plus slot-based sessions that allow overbooking, with totals and pages counted after the filter. Listing's route that the hearing user interface uses must pass `minAvailableSlots` through. The filter is hmcts/cpp-context-listing-courtscheduler#141 and listing's part is hmcts/cpp-context-listing#274, neither merged yet. Release them in that order, before the user interface sends the parameter: a missing piece ignores it silently, and the user is offered sessions without enough free slots. Check the filter end to end in each environment.
 - **Hearing**: a dedicated code when its session check could not reach courtscheduler (open item O61); until then, the classification of FR-020.
 - **System user**: the service's system user is in the group courtscheduler admits as `SYSTEM_USERS` in every environment (CRA-434). Users and groups code elsewhere names the system group `System Users`, so membership alone is not proof. In each environment, before AECB is used there, confirm with the real user and authorisation switched on that the session read, the bulk reservation and the release are each accepted, not refused with 401 or 403.
 - **Reference data**: the bulk adjournment result AECB, with its next-hearing child, in every environment.
@@ -223,7 +223,7 @@ A hearing that bulk will not result does not keep its slot: the service releases
 - **Listing and progression**: next hearings are listed into the held slot by booking id (reserve-a-slot, live since 26.37 and available in every target environment).
 - **REST contract**: the `api-cp-crime-hearing-bulk-resulting` release of FR-030, released before the code (Principle I).
 - **Slices**: 003 to 007 before this feature; constitution 1.2.0.
-- **Consumer**: the bulk resulting component of the hearing user interface offers AECB with the session picker (CRA-416) and sends `aecSession`.
+- **Consumer**: the bulk resulting component of the hearing user interface offers AECB with the session picker (CRA-416) and sends `aecSession`. The picker must send `minAvailableSlots` with the number of hearings selected; as read on 30 Dec 2026 it sends `slots`, which listing ignores.
 
 ## Out of scope
 
