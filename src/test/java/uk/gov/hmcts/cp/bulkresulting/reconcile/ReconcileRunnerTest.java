@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -15,7 +16,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.turbo.TurboFilter;
+import ch.qos.logback.core.spi.FilterReply;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -33,6 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -42,6 +48,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
+import org.slf4j.Marker;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.search.HearingDraft;
 import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
@@ -68,6 +76,7 @@ class ReconcileRunnerTest {
     private static final int MAX_PER_RUN = 50;
     private static final ReadOutcome NO_LINES = new ReadOutcome.ShareLines(List.of());
     private static final UUID RUN_ID = UUID.fromString("0f0f0f0f-0000-4000-8000-000000000001");
+    private static final String RUN_LINE = "job run finished";
     private static final RowDecision.CheckOutcome CHECKED_ONLY = new RowDecision.CheckOutcome(null, null, null);
 
     @Mock
@@ -214,6 +223,34 @@ class ReconcileRunnerTest {
         final long until = System.nanoTime() + Duration.ofSeconds(5).toNanos();
         while (runThread.getState() != Thread.State.TIMED_WAITING && System.nanoTime() - until < 0) {
             Thread.onSpinWait();
+        }
+    }
+
+    /**
+     * Runs the block with a Logback turbo filter that throws the failure given from the run line ({@code job run
+     * finished}), as a failing filter on the logging path would, and removes the filter after.
+     */
+    private static <T> T withFailingRunLine(final Throwable failure, final Supplier<T> block) {
+        final LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
+        final TurboFilter failing = new TurboFilter() {
+            @Override
+            public FilterReply decide(final Marker marker, final Logger logger, final Level level, final String format,
+                                      final Object[] params, final Throwable thrown) {
+                if (RUN_LINE.equals(format)) {
+                    if (failure instanceof Error error) {
+                        throw error;
+                    }
+                    throw (RuntimeException) failure;
+                }
+                return FilterReply.NEUTRAL;
+            }
+        };
+        failing.start();
+        context.addTurboFilter(failing);
+        try {
+            return block.get();
+        } finally {
+            context.getTurboFilterList().remove(failing);
         }
     }
 
@@ -813,6 +850,158 @@ class ReconcileRunnerTest {
                 .hasMessage("synthetic");
 
         assertThat(finished(RunOutcome.FAILED)).isEqualTo(counts(0, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("The run line failing to write: runFinished is still called once, and the line's failure is "
+            + "thrown on")
+    void a_run_line_that_throws_should_still_call_run_finished() {
+        final IllegalStateException lineFailed = new IllegalStateException("synthetic line failure");
+
+        final Throwable thrown = withFailingRunLine(lineFailed, () -> catchThrowable(() -> runner(reader, 3).run(lease)));
+
+        assertThat(thrown).as("the line's failure thrown on").isSameAs(lineFailed);
+        assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(0, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A run failing and its run line failing too: the run's failure stays the one thrown, the line's "
+            + "added to it as suppressed, and runFinished is called once")
+    void a_run_line_that_throws_should_not_hide_the_runs_own_failure() {
+        final IllegalStateException lineFailed = new IllegalStateException("synthetic line failure");
+        when(store.unconfirmed()).thenThrow(new IllegalStateException("synthetic"));
+
+        final Throwable thrown = withFailingRunLine(lineFailed, () -> catchThrowable(() -> runner(reader, 3).run(lease)));
+
+        assertThat(thrown).as("the run's own failure").hasMessage("synthetic");
+        assertThat(thrown.getSuppressed()).as("the line's failure added as suppressed").containsExactly(lineFailed);
+        assertThat(finished(RunOutcome.FAILED)).isEqualTo(counts(0, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A run failing and its run line failing with an Error: the run's failure stays the one thrown, "
+            + "the Error added to it as suppressed, and runFinished is called once")
+    void a_run_line_error_should_not_hide_the_runs_own_failure() {
+        final LinkageError lineFailed = new LinkageError("synthetic line error");
+        when(store.unconfirmed()).thenThrow(new IllegalStateException("synthetic"));
+
+        final Throwable thrown = withFailingRunLine(lineFailed, () -> catchThrowable(() -> runner(reader, 3).run(lease)));
+
+        assertThat(thrown).as("the run's own failure").hasMessage("synthetic");
+        assertThat(thrown.getSuppressed()).as("the line's Error added as suppressed").containsExactly(lineFailed);
+        assertThat(finished(RunOutcome.FAILED)).isEqualTo(counts(0, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A run failing and runFinished failing too: the run's failure stays the one thrown, the observer's "
+            + "added to it as suppressed")
+    void a_run_finished_that_throws_should_not_hide_the_runs_own_failure() {
+        final IllegalStateException observerFailed = new IllegalStateException("synthetic observer failure");
+        when(store.unconfirmed()).thenThrow(new IllegalStateException("synthetic"));
+        doThrow(observerFailed).when(observer).runFinished(any(), any(), any(), any(), any());
+
+        final Throwable thrown = catchThrowable(() -> runner(reader, 3).run(lease));
+
+        assertThat(thrown).as("the run's own failure").hasMessage("synthetic");
+        assertThat(thrown.getSuppressed()).as("the observer's failure added as suppressed")
+                .containsExactly(observerFailed);
+    }
+
+    @Test
+    @DisplayName("A run line and runFinished both failing on a run that did not fail: the line's failure is thrown, "
+            + "the observer's added to it as suppressed")
+    void a_run_finished_that_throws_should_not_hide_the_lines_failure() {
+        final IllegalStateException lineFailed = new IllegalStateException("synthetic line failure");
+        final IllegalStateException observerFailed = new IllegalStateException("synthetic observer failure");
+        doThrow(observerFailed).when(observer).runFinished(any(), any(), any(), any(), any());
+
+        final Throwable thrown = withFailingRunLine(lineFailed, () -> catchThrowable(() -> runner(reader, 3).run(lease)));
+
+        assertThat(thrown).as("the line's failure").isSameAs(lineFailed);
+        assertThat(thrown.getSuppressed()).as("the observer's failure added as suppressed")
+                .containsExactly(observerFailed);
+    }
+
+    @Test
+    @DisplayName("A failed run's line carries its cause as one bounded field: the SQLSTATE the fence classified, "
+            + "'unknown' when the failure carried none or one not shaped as a SQLSTATE, 'none' when the run failed "
+            + "on anything else; a run that did not fail carries none")
+    void a_failed_run_line_should_carry_the_sqlstate_the_fence_classified() {
+        when(store.takenSlots()).thenReturn(List.of(slot(3, false)));
+        when(store.freeOrphan(any(), any())).thenThrow(new RunFailedException("23514"), new RunFailedException(null),
+                new RunFailedException("synthetic text, not a state"), new IllegalStateException("synthetic"))
+                .thenReturn(true);
+
+        final List<Map<String, String>> lines = new ArrayList<>();
+        for (int run = 0; run < 5; run++) {
+            lines.add(runLineFields());
+        }
+
+        assertThat(lines).extracting(fields -> fields.get("runResult"))
+                .containsExactly("failed", "failed", "failed", "failed", "completed");
+        assertThat(lines).extracting(fields -> fields.get("sqlState")).as("the cause of each failed run, bounded")
+                .containsExactly("23514", "unknown", "unknown", "none", null);
+    }
+
+    @Test
+    @DisplayName("An unexpected failure escaping the run: the run line is still written, once, WARN, runResult failed")
+    void an_unexpected_failure_should_still_write_the_run_line() {
+        when(store.unconfirmed()).thenThrow(new IllegalStateException("synthetic"));
+        final List<ILoggingEvent> events;
+        final Throwable thrown;
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+            thrown = catchThrowable(() -> runner(reader, 3).run(lease));
+            events = capture.quietEvents();
+        }
+
+        assertThat(thrown).as("the failure thrown on").hasMessage("synthetic");
+        assertThat(events.stream().filter(event -> RUN_LINE.equals(event.getMessage())).toList())
+                .as("one run line").singleElement().satisfies(line -> {
+                    assertThat(line.getLevel()).isEqualTo(Level.WARN);
+                    assertThat(line.getMDCPropertyMap()).containsEntry("runResult", "failed");
+                });
+    }
+
+    @Test
+    @DisplayName("An orphaned slot whose free answers false is not counted as freed")
+    void an_orphan_whose_free_answers_false_should_not_be_counted_as_freed() {
+        final TakenSlot lost = slot(3, false);
+        final TakenSlot freed = slot(4, false);
+        when(store.takenSlots()).thenReturn(List.of(lost, freed));
+        when(store.freeOrphan(lease, lost)).thenReturn(false);
+        when(store.freeOrphan(lease, freed)).thenReturn(true);
+
+        assertThat(runner(reader, 3).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+        verify(store).freeOrphan(lease, lost);
+        assertThat(finished(RunOutcome.COMPLETED).slotsFreed()).as("only the slot freed counted").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("An orphaned slot whose free is lost to another writer (or skipped, its lock held) is carried "
+            + "forward, as a lost write is in every other pass")
+    void an_orphan_whose_free_is_lost_should_be_carried_forward() {
+        final TakenSlot lost = slot(3, false);
+        final TakenSlot freed = slot(4, false);
+        when(store.takenSlots()).thenReturn(List.of(lost, freed));
+        when(store.freeOrphan(lease, lost)).thenReturn(false);
+        when(store.freeOrphan(lease, freed)).thenReturn(true);
+
+        assertThat(runner(reader, 3).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+        assertThat(finished(RunOutcome.COMPLETED)).as("one slot freed, the lost one carried forward")
+                .isEqualTo(counts(1, 1, 0, 0));
+    }
+
+    /** One run's {@code job run finished} line: its MDC fields; a failure thrown on by the run is set aside. */
+    private Map<String, String> runLineFields() {
+        final List<ILoggingEvent> events;
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+            catchThrowable(() -> runner(reader, 3).run(lease));
+            events = capture.quietEvents();
+        }
+        return events.stream().filter(event -> RUN_LINE.equals(event.getMessage())).toList().getLast()
+                .getMDCPropertyMap();
     }
 
     @Test

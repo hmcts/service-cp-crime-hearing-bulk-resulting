@@ -90,7 +90,9 @@ public class ReconcileConfiguration {
     /**
      * The transactions each fenced change runs in: always a new one ({@code PROPAGATION_REQUIRES_NEW}),
      * so a change never joins a transaction its caller has open; {@code Done} means committed, and the
-     * cutoff is checked at the change's own commit.
+     * cutoff is checked at the change's own commit. At {@code READ COMMITTED} whatever the data source's
+     * default, so each statement after a row lock (a slot's holder and the active rows checked again under
+     * the slot's lock) reads what committed before it.
      *
      * @param transactionManager the transaction manager
      * @return the template
@@ -98,6 +100,7 @@ public class ReconcileConfiguration {
     public static TransactionTemplate fenceTransactions(final PlatformTransactionManager transactionManager) {
         final TransactionTemplate transactions = new TransactionTemplate(transactionManager);
         transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         return transactions;
     }
 
