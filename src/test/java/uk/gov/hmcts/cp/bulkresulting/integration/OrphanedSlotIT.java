@@ -16,7 +16,10 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Function;
@@ -74,6 +77,8 @@ class OrphanedSlotIT {
     private static final UUID SUBMITTER = UUID.fromString("77777777-7777-4777-8777-777777777d01");
     private static final UUID COURT = UUID.fromString("11111111-1111-4111-8111-111111111d01");
     private static final UUID BULK = UUID.fromString("b0000000-0000-4000-8000-000000000d01");
+    private static final UUID BULK_OTHER = UUID.fromString("b0000000-0000-4000-8000-000000000d02");
+    private static final Duration PATIENCE = Duration.ofSeconds(30);
     private static final int CAP = 10;
     private static final int LOWERED_CAP = 5;
     private static final AtomicReference<RunCounts> FINISHED = new AtomicReference<>();
@@ -121,6 +126,10 @@ class OrphanedSlotIT {
         for (final String table : List.of("bulk_draft_owner", "bulk_resulting_hearing", "bulk_resulting")) {
             client.sql("DELETE FROM " + table).update();
         }
+        batch(BULK);
+    }
+
+    private static void batch(final UUID bulkId) {
         client.sql("""
                         INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
                                                     hearing_date, template, attendance_type, court_clerk, status,
@@ -128,7 +137,7 @@ class OrphanedSlotIT {
                         VALUES (:b, :u, 'hash', :c, DATE '2026-12-01', DATE '2026-12-01', CAST('[{}]' AS jsonb),
                                 'NOT_PRESENT', CAST('{"firstName": "Synthetic"}' AS jsonb), 'IN_PROGRESS', 1,
                                 'enforce')""")
-                .param("b", BULK).param("u", SUBMITTER).param("c", COURT).update();
+                .param("b", bulkId).param("u", SUBMITTER).param("c", COURT).update();
     }
 
     @AfterEach
@@ -327,6 +336,105 @@ class OrphanedSlotIT {
     }
 
     @Test
+    @DisplayName("US5 sc 2: a slot read as an orphan but recorded by a PENDING row by the time of the change is kept: "
+            + "PENDING counts as active in the check under the slot's lock")
+    void a_slot_recorded_by_a_pending_row_at_the_change_should_be_kept() {
+        final UUID pending = activeHolder("PENDING", 4, "5 minutes");
+        final TakenSlot holder = taken(4);
+        final TakenSlot staleRead = new TakenSlot(holder.tokenId(), holder.hearingId(), holder.bulkId(),
+                holder.takenAt(), false);
+
+        final boolean freed = underLease(lease -> store.freeOrphan(lease, staleRead));
+
+        assertThat(freed).as("the change is lost").isFalse();
+        assertThat(slot(4)).containsEntry("hearing_id", pending).containsEntry("taken", true);
+        assertThat(recordedSlot(pending)).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("US5 sc 2: an orphan whose holder hearing changed since the read, its taken time the same, is kept "
+            + "(the read's hearing is matched under the slot's lock), and freed by the next run")
+    void an_orphan_held_by_another_hearing_with_the_same_taken_time_should_be_kept() {
+        final UUID first = row("SUCCESS");
+        hold(3, first, "1 minute");
+        final TakenSlot read = taken(3);
+        final UUID second = row("NOT_SHARED");
+        client.sql("UPDATE bulk_inflight SET hearing_id = :h WHERE token_id = 3").param("h", second).update();
+        assertThat(taken(3).takenAt()).as("the taken time unchanged").isEqualTo(read.takenAt());
+
+        final boolean freed = underLease(lease -> store.freeOrphan(lease, read));
+
+        assertThat(freed).as("the change is lost").isFalse();
+        assertThat(slot(3)).containsEntry("hearing_id", second).containsEntry("bulk_id", BULK)
+                .containsEntry("taken", true);
+
+        assertThat(run(runner).slotsFreed()).as("the next run reads it again and frees it").isEqualTo(1);
+        assertThat(free(3)).as("expected slot 3 free").isTrue();
+    }
+
+    @Test
+    @DisplayName("US5 sc 2: an orphan whose holder batch changed since the read, its hearing and taken time the same, "
+            + "is kept (the read's batch is matched under the slot's lock), and freed by the next run")
+    void an_orphan_held_for_another_batch_with_the_same_taken_time_should_be_kept() {
+        final UUID hearing = row("SUCCESS");
+        hold(3, hearing, "1 minute");
+        final TakenSlot read = taken(3);
+        batch(BULK_OTHER);
+        client.sql("""
+                        INSERT INTO bulk_resulting_hearing (bulk_id, hearing_id, status, step, attempt, version_read,
+                                                            updated_at, row_version)
+                        VALUES (:b, :h, 'SUCCESS', 'SHARE_SENT', 1, 3, now() - interval '10 minutes', 5)""")
+                .param("b", BULK_OTHER).param("h", hearing).update();
+        client.sql("UPDATE bulk_inflight SET bulk_id = :b WHERE token_id = 3").param("b", BULK_OTHER).update();
+        assertThat(taken(3).takenAt()).as("the taken time unchanged").isEqualTo(read.takenAt());
+
+        final boolean freed = underLease(lease -> store.freeOrphan(lease, read));
+
+        assertThat(freed).as("the change is lost").isFalse();
+        assertThat(slot(3)).containsEntry("hearing_id", hearing).containsEntry("bulk_id", BULK_OTHER)
+                .containsEntry("taken", true);
+
+        assertThat(run(runner).slotsFreed()).as("the next run reads it again and frees it").isEqualTo(1);
+        assertThat(free(3)).as("expected slot 3 free").isTrue();
+    }
+
+    @Test
+    @DisplayName("US5 sc 2: an orphan taken again by its own hearing in a transaction that commits while the free waits "
+            + "on the slot's lock is kept: the slot is locked before the rows are checked, so the free sees the new "
+            + "taken time")
+    void an_orphan_taken_again_while_the_free_waits_on_the_slot_should_be_kept() throws SQLException,
+            InterruptedException, ExecutionException, TimeoutException {
+        final UUID hearing = row("SUCCESS");
+        hold(3, hearing, "1 minute");
+        final TakenSlot read = taken(3);
+        final CompletableFuture<Boolean> freeing;
+        try (Connection other = dataSource.getConnection()) {
+            other.setAutoCommit(false);
+            try (PreparedStatement lockSlot = other.prepareStatement(
+                         "SELECT token_id FROM bulk_inflight WHERE token_id = 3 FOR UPDATE");
+                 PreparedStatement retake = other.prepareStatement(
+                         "UPDATE bulk_inflight SET taken_at = clock_timestamp() WHERE token_id = 3");
+                 PreparedStatement record = other.prepareStatement("""
+                         UPDATE bulk_resulting_hearing SET status = 'IN_PROGRESS', inflight_slot = 3
+                         WHERE bulk_id = ? AND hearing_id = ?""")) {
+                lockSlot.executeQuery().close();
+                retake.executeUpdate();
+                record.setObject(1, BULK);
+                record.setObject(2, hearing);
+                record.executeUpdate();
+                freeing = CompletableFuture.supplyAsync(() -> underLease(lease -> store.freeOrphan(lease, read)));
+                awaitALockWait();
+                other.commit();
+            }
+        }
+
+        assertThat(freeing.get(PATIENCE.toSeconds(), TimeUnit.SECONDS)).as("the change is lost").isFalse();
+        assertThat(slot(3)).as("held by the hearing that took it again").containsEntry("hearing_id", hearing)
+                .containsEntry("bulk_id", BULK).containsEntry("taken", true);
+        assertThat(recordedSlot(hearing)).as("its row still records the slot").isEqualTo(3);
+    }
+
+    @Test
     @DisplayName("FR-023: a slot above a lowered cap with no active holder is freed; one above it held by an active "
             + "row is kept")
     void a_slot_above_a_lowered_cap_with_no_active_holder_should_be_freed() {
@@ -426,6 +534,15 @@ class OrphanedSlotIT {
         } finally {
             lock.release(lease);
             client.sql("DELETE FROM bulk_job_lock").update();
+        }
+    }
+
+    /** Waits, polling every 20 ms for at most the patience given, until some session waits on a lock. */
+    private static void awaitALockWait() {
+        final long until = System.nanoTime() + PATIENCE.toNanos();
+        while (client.sql("SELECT count(*) FROM pg_locks WHERE NOT granted").query(Long.class).single() == 0) {
+            assertThat(System.nanoTime()).as("a session waits on a lock").isLessThan(until);
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
         }
     }
 
