@@ -403,7 +403,7 @@ class OrphanedSlotIT {
     @DisplayName("US5 sc 2: an orphan taken again by its own hearing in a transaction still open when the free reaches "
             + "the slot is kept: the slot is locked before the rows are checked, so the free skips the slot whose lock "
             + "is held (or, with no lock, would see the new taken time only after it commits)")
-    void an_orphan_taken_again_while_the_free_waits_on_the_slot_should_be_kept() throws SQLException,
+    void an_orphan_taken_again_while_its_slot_is_locked_should_be_kept() throws SQLException,
             InterruptedException, ExecutionException, TimeoutException {
         final UUID hearing = row("SUCCESS");
         hold(3, hearing, "1 minute");

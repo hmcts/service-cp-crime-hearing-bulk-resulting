@@ -1563,6 +1563,14 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   (`./gradlew jacocoTestReport`, which ran the suite again: 3164 tests, 0 failed): line 99.51 % (6319 of 6350),
   branch 96.36 % (2856 of 2964), against the 0.88 / 0.85 gate.
 
+- [x] T101k [US6] Red then green: `finish` keeps the run's own failure whatever the run line or `runFinished` throws,
+  an Error included: a failure already leaving the run stays the one thrown, the line's and the observer's added to it
+  as suppressed; with none, the line's is thrown and the observer's added to it. Red `91525aa`
+  (`./gradlew test --tests '*ReconcileRunnerTest'`): 77 tests, 3 failed, each "[the run's own failure]" or
+  "[the line's failure]" getting the line's Error or the observer's failure instead. Green: `ReconcileRunnerTest` and
+  `ReconcileLoggingIT`, 81 tests, 0 failed. `OrphanedSlotIT`'s case for a slot taken again is renamed to what it now
+  shows (the free skips a locked slot).
+
 ## Dependencies and execution order
 
 - Phase 1 first (T001 before any code). T002 and T003 in parallel.

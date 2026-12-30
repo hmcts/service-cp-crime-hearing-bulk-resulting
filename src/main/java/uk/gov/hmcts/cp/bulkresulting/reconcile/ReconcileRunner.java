@@ -212,25 +212,52 @@ public class ReconcileRunner {
     }
 
     /**
-     * Writes the run line, then calls {@link ReconcileObserver#runFinished} in its own {@code finally}, so a line that
+     * Writes the run line, then calls {@link ReconcileObserver#runFinished} whatever the line did, so a line that
      * fails to write (a failing logging filter) never keeps the observer from hearing that the run ended. A failure
-     * already leaving the run stays the one thrown, the line's added to it as suppressed; with none, the line's own
-     * failure is thrown on.
+     * already leaving the run stays the one thrown, with the line's and the observer's failures, an Error included,
+     * added to it as suppressed; with none, the first of those two is thrown on, the other added to it.
      */
-    // The logging path may fail with any unchecked failure; it is added to the run's own failure or thrown on.
+    // The logging path and the observer may fail with anything; each failure is added to the one already leaving.
     @SuppressWarnings("PMD.AvoidCatchingGenericException")
     private void finish(final RunLease lease, final Ended ended, final Instant end, final RunCounts counts,
                         final Throwable escaping) {
+        Throwable failed = escaping;
         try {
             runLine(lease.runId(), ended, lease.lockedAt(), end, counts);
-        } catch (final RuntimeException lineFailed) {
-            if (escaping == null) {
-                throw lineFailed;
-            }
-            escaping.addSuppressed(lineFailed);
-        } finally {
-            observer.runFinished(lease.runId(), ended.outcome(), lease.lockedAt(), end, counts);
+        } catch (final Throwable lineFailed) {
+            failed = joined(failed, lineFailed);
         }
+        try {
+            observer.runFinished(lease.runId(), ended.outcome(), lease.lockedAt(), end, counts);
+        } catch (final Throwable observerFailed) {
+            failed = joined(failed, observerFailed);
+        }
+        if (escaping == null && failed != null) {
+            throwUnchecked(failed);
+        }
+    }
+
+    /** The failure already held, with the next added to it as suppressed; or the next when none is held. */
+    private static Throwable joined(final Throwable held, final Throwable next) {
+        final Throwable result;
+        if (held == null) {
+            result = next;
+        } else {
+            held.addSuppressed(next);
+            result = held;
+        }
+        return result;
+    }
+
+    /** Throws an unchecked failure as it is; anything else (never expected here) wrapped, so it is never lost. */
+    private static void throwUnchecked(final Throwable failure) {
+        if (failure instanceof RuntimeException unchecked) {
+            throw unchecked;
+        }
+        if (failure instanceof Error error) {
+            throw error;
+        }
+        throw new IllegalStateException("Run finish failed", failure);
     }
 
     /** The SQLSTATE given when it is shaped as one, else {@code unknown}: never free text. */
