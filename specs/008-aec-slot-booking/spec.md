@@ -15,8 +15,9 @@ Specs 002 to 007 stay as written; where they say "deferred to a later AEC slice"
 |---|---|---|
 | 002 | FR-013, FR-019, assumption on SLOTS_UNAVAILABLE | SLOTS_UNAVAILABLE sets `failedToShare` and counts as failed in failed-first ordering (FR-028) |
 | 002, 003 | 002 FR-024, 003 FR-035 | Every batch: the contract is the release named in FR-030 |
-| 003 | FR-003, FR-024 | `aecSession` is part of a submission's content and is recorded on the batch, with the reservation request (FR-007) |
-| 003 | FR-013, FR-014, FR-017, FR-019 | AECB is accepted (FR-001, FR-003); FR-014's refusal applies only to other next-hearing lines. The check order is FR-005 |
+| 003 | FR-001 to FR-004, FR-024 | AECB requires `aecSession` and accepts up to 100 hearings within the configured limit (FR-002). The session counts towards replay identity. The original order and immutable reservation request are stored at submit (FR-008). |
+| 003 | FR-029 | Only the courtscheduler calls listed in FR-025 use the system user. |
+| 003 | FR-013 to FR-017, FR-019 | Every batch must pass the AECB identity check in FR-003 in every mode. AECB and its NHMC child are supported. FR-014's refusal applies only to unsupported next-hearing lines. FR-005 sets the check order. |
 | 003 | FR-020 | Taken rows of an AECB batch are PENDING at step `RESERVE` with no due time (FR-009) |
 | 004 | FR-001 | A PENDING row at step `RESERVE` has no due time; the row poller never takes it |
 | 004 | FR-008a | The reserve step's poller is under the same readiness, dispatch and shutdown rules (FR-010) |
@@ -29,22 +30,28 @@ Specs 002 to 007 stay as written; where they say "deferred to a later AEC slice"
 
 ## User Scenarios & Testing *(mandatory)*
 
-User Stories 1 to 3 are one increment: no AECB batch may be accepted before its slots can be held and carried into the share. Scenarios that depend on courtscheduler's or hearing's own behaviour (US2 scenario 8, US3 scenario 4) are integrated or performance tests; the rest run against stubs.
+User Stories 1 to 3 are one increment: no AECB batch may be accepted before its slots can be held and carried into the share. Scenarios that depend on courtscheduler's or hearing's own behaviour (US2 scenarios 8 and 12, US3 scenario 4) are integrated or performance tests; the rest run against stubs.
 
 ### User Story 1 - Submit an AECB batch with one session for every hearing (Priority: P1)
 
-A legal adviser selects enforcement hearings, chooses AECB, picks one session in the bulk picker and presses "Continue and share results". The picker (the user interface, CRA-416) lists slot-based magistrates' sessions with at least as many free slots as hearings selected, plus every session that allows overbooking. The service checks the session and the next-hearing prompts and answers 202 at once.
+A legal adviser selects enforcement hearings, chooses AECB, picks one session in the bulk picker and presses "Continue and share results". The picker (the user interface, CRA-416) lists slot-based magistrates' sessions with at least as many free slots as hearings selected, plus slot-based magistrates' sessions that allow overbooking. The service checks the session and the next-hearing prompts and answers 202 at once.
 
 **Why this priority**: AECB is in go-live scope; without it the user must adjourn each case individually. **Independent Test**: call `POST /batches` with an AECB template and a session, with the Common Platform and courtscheduler stubbed; check the answer, the stored batch, its reservation request and its rows.
 
 **Acceptance Scenarios**:
 1. **Given** three hearings, an AECB template whose next-hearing prompts are complete, and a session at a magistrates' court dated after the hearing date, **When** they are submitted, **Then** the answer is 202 with 3 taken. The batch stores the session and one reservation request: its id, the session, start time, duration and 3 slots. Each row is PENDING at step `RESERVE`, not yet due. No slot is reserved before the 202.
 2. **Given** an AECB template with no session, or a session with a template that has no AECB, **Then** 400 `INVALID_REQUEST` and nothing is taken.
-3. **Given** a session that courtscheduler does not return, that is inactive, not at a magistrates' court, dated before the earliest allowed date, or whose start time or duration differ from the request, **Then** 400 with that check's code (FR-004) and nothing is taken.
-4. **Given** the next-hearing courthouse or date prompts do not match the session, or a required next-hearing prompt is missing, **Then** 400 `TEMPLATE_INVALID`, in every template check mode. A `bookingReference` value in the template is refused the same way.
+3. **Given** a missing, inactive, non-magistrates or duration-based session, a session dated before the earliest allowed date, or a hearing start before the session opens, at or after its end, or on a different UTC date, **Then** the answer is 400 with the first applicable session code (FR-004) and nothing is taken.
+4. **Given** a missing required NHMC prompt or a courthouse, date, time or estimated duration that disagrees with the selection, **Then** the answer is 400 `TEMPLATE_INVALID` in every template check mode. Supplying `bookingReference` in the template fails the same way.
 5. **Given** a session at a magistrates' court other than the batch's court, **Then** it is accepted. No business-type check is made on the session.
 6. **Given** one of five hearings is in flight in another batch, **Then** 4 are taken and the reservation asks for 4 slots. The NOT_TAKEN row never becomes SLOTS_UNAVAILABLE.
-7. **Given** an accepted AECB batch, **When** it is resent with the same `bulkId` and content, **Then** the answer is the same 202 and the stored reservation request is unchanged. A resend with a different `aecSession` gives 409 `BULK_ID_REUSED`.
+7. **Given** an accepted AECB batch, **When** the same user resends the same content and `bulkId` with the hearing ids reordered, **Then** the original 202, reservation request and allocation priority are unchanged. Changing any `aecSession` value gives 409 `BULK_ID_REUSED`.
+8. **Given** a configured limit above 100, **When** 101 hearings are submitted with AECB, **Then** 400 `BATCH_SIZE_EXCEEDED` and no reservation. With a limit of 50, the same applies to 51. With a limit of 100 or higher, 100 taken hearings require one request for 100 slots.
+9. **Given** a slot-based session lasting three hours, **When** the submitted estimate and NHMC prompt both specify 20 minutes, **Then** the duration check passes. A zero or missing `aecSession.duration` gives 400 `INVALID_REQUEST`. A 30-minute prompt against a 20-minute estimate gives 400 `TEMPLATE_INVALID`.
+10. **Given** a session from 10:00 to 13:00 with no hourly options in the session lookup, **When** the clerk selects 10:00 or 11:00, **Then** either start passes and the reservation uses the selected time. A start of 09:59 or 13:00 gives 400 `SESSION_TIME_MISMATCH`.
+11. **Given** an NHMC estimate of `1 DAYS`, **When** `aecSession.duration` is 360, **Then** the check passes in every mode. A value of 1440 gives 400 `TEMPLATE_INVALID`. Likewise `1 WEEKS` matches 1800 minutes.
+12. **Given** a line sent as TEXT whose definition on the hearing date is AECB and no `aecSession`, **Then** the template check returns 400 `TEMPLATE_INVALID` with `LINE_FIELD` on `shortCode` in `enforce`, `log-only` and `off`. The reverse mismatch (sent AECB, defined TEXT, valid session supplied) fails the same way. Neither submission takes hearings or reserves slots.
+13. **Given** a session whose court name in courtscheduler is spelt differently from reference data, **When** the NHMC courthouse is reference data's name for the session's OU code, **Then** the courthouse check passes. The name of a different court gives 400 `TEMPLATE_INVALID` in every mode.
 
 ### User Story 2 - One bulk reservation holds a slot for each taken hearing (Priority: P1)
 
@@ -53,14 +60,19 @@ After the 202, the reserve step asks courtscheduler for as many slots in the ses
 **Why this priority**: the next hearing must carry a booking id, or listing cannot place it in the enforcement session. **Independent Test**: stub courtscheduler's bulk reservation to return every id, fewer ids, `SESSION_FULL`, errors and timeouts. Check each row's status, booking id and due time, the step and the batch roll-up.
 
 **Acceptance Scenarios**:
-1. **Given** 50 taken hearings and a session with 60 free slots, **When** the reserve step runs, **Then** one bulk reservation for 50 slots is made as the service's system user. Each hearing stores one distinct booking id, in the order the hearings were sent, and is due at once.
+1. **Given** 50 taken hearings and a session with 60 free slots, **When** the reserve step runs, **Then** one bulk reservation for 50 slots is made as the service's system user. The 200 response includes `_metadata` alongside `bookingIds`. Each hearing stores one distinct booking id, in the order the hearings were sent, and is due at once.
 2. **Given** 50 taken hearings and 30 free slots, **Then** the first 30 hearings in the order sent get ids and go on. The other 20 become SLOTS_UNAVAILABLE (`NO_SLOT_AT_RESERVE`). The holds made are kept.
 3. **Given** `SESSION_FULL`, **Then** every taken hearing becomes SLOTS_UNAVAILABLE (`NO_SLOT_AT_RESERVE`), the step is done, and the batch rolls up to FAILED.
 4. **Given** the reservation times out, answers 5xx, 408 or 429, or fails before it was sent, **When** the retry is made, **Then** it carries the same request id and body. When it succeeds, the ids are applied as in scenario 1, with no slot held twice.
 5. **Given** retryable failures continue past the retry budget, **Then** the hearings still at `RESERVE` become TECHNICAL_FAILURE (`RESERVE_UNCERTAIN`) and are alerted. Reconcile later replays the request and releases every id it returns (FR-016).
 6. **Given** the instance running the reserve step stops while the call is in flight, or after courtscheduler answered and before the ids were stored, **Then** another instance resumes the step, replays the same request, receives the same ids and stores them once.
 7. **Given** a reserve step whose claim was lost while its call was in flight, **When** its answer arrives, **Then** it stores nothing and releases nothing.
-8. **Given** two AECB batches into the same session at the same time, on several instances, **Then** both reservations are made, and between them they hold no more slots than the session has free.
+8. **Given** two AECB batches competing for the same session on several instances, **Then** the combined grants respect the session's capacity unless it allows overbooking.
+9. **Given** a session withdrawn after acceptance, **When** courtscheduler returns 422 `{"error":"SESSION_NOT_AVAILABLE"}`, **Then** the waiting hearings become SLOTS_UNAVAILABLE (`SESSION_GONE_AT_RESERVE`) and a non-paging alert is raised.
+10. **Given** 422 with `error` equal to `SESSION_NOT_SUPPORTED`, `REQUEST_ID_REUSED` or an unknown value, or a body containing only `code`, **Then** the reserve step fails with `RESERVE_REJECTED` without retry.
+11. **Given** an uncertain request in recovery, **When** replay returns ids, **Then** record them for release even if the original holds were released or expired, or the replay created fresh holds after an earlier refusal. No hearing is restarted. A terminal refusal ends recovery with no release.
+12. **Given** a bulk hold racing a single reservation for the last slots in a session without overbooking, **Then** their combined grants cannot exceed the available slots.
+13. **Given** hearings C, A, B in that order, with A not taken, **When** a replay lists B first and only one slot is granted, **Then** C gets the id, B gets `NO_SLOT_AT_RESERVE` and A remains NOT_TAKEN.
 
 ### User Story 3 - Each hearing's next hearing carries its own booking id (Priority: P1)
 
@@ -88,10 +100,10 @@ A hearing that bulk will not result does not keep its slot: the service releases
 
 ### Edge Cases
 
-- A session that allows overbooking: enforcement sessions do not allow it, so picking one is a user error (business-confirmed, 14 Dec 2026). The service relies on neither behaviour: it applies whatever ids courtscheduler returns (FR-012), so the batch either goes ahead in full or partly, or gets `NO_SLOT_AT_RESERVE`.
-- A session withdrawn between the submit and the reserve step: if courtscheduler answers with a code that names the session as unknown or inactive, the hearings become SLOTS_UNAVAILABLE (`SESSION_GONE_AT_RESERVE`) with a non-paging alert. Without such a code, the answer is a defect (FR-017). A withdrawn session is a business outcome, not a fault, so nobody is paged (business-confirmed, 14 Dec 2026).
-- A replay returns ids whose holds were purged in the meantime: they are stored like fresh ids. Hearing's session check at share re-holds them if the session has room; otherwise US3 scenario 2 applies.
-- The same request sent twice at once (a retry reaching courtscheduler while the first is still running): courtscheduler's concern. Whatever ids come back, only the claim holder's write is stored; a 5xx is retried (FR-015) and `REQUEST_ID_REUSED` is a defect (FR-017).
+- Courtscheduler grants all requested slots when the session allows overbooking. Enforcement sessions are expected to disallow it. The service applies the returned ids in either case (FR-012).
+- If the session is withdrawn after acceptance, 422 `SESSION_NOT_AVAILABLE` follows FR-018. This is a business outcome with a non-paging alert (business-confirmed, 14 Dec 2026).
+- A successful replay returns the original ids in grant order, even if released, confirmed or expired. It does not renew holds. During normal processing, hearing checks the booking at share and can re-hold an expired booking if capacity remains. Recovery after `RESERVE_UNCERTAIN` only releases ids (FR-016).
+- Concurrent identical requests can grant only once. Only the current claim holder may apply the answer. Refusals are not retained, so a later replay after a lost refusal can create a new grant. Do not retry a known terminal refusal.
 - A hearing reselected after SLOTS_UNAVAILABLE comes in a new batch, with a new reservation request. If a leftover draft carries the old id, hearing releases that id when the new draft is saved without it.
 - AECB together with other bulk results in one template: accepted, and every hearing still gets one booking id.
 - A submit whose every hearing is NOT_TAKEN: 409 `NO_HEARINGS_TAKEN`, as in 003, and no reservation request is stored.
@@ -102,25 +114,51 @@ A hearing that bulk will not result does not keep its slot: the service releases
 
 **Submit (US1)**
 - **FR-001**: Once this feature is deployed, AECB MUST be accepted; 003 FR-014's refusal of AECB is retired, with no setting to restore it. No service setting gates it: AECB is not tested until LPT-2770 Part A is delivered, and in production no user holds the bulk resulting permission until the functionality is ready. In an environment without Part A, an AECB batch's reservation is refused and its hearings become TECHNICAL_FAILURE (`RESERVE_REJECTED`) and are alerted (FR-017); nothing is shared without a slot.
-- **FR-002**: `POST /batches` MUST accept an optional `aecSession` (court schedule id, hearing start time, duration). It MUST be present when the template has a line whose result's short code is AECB, and absent otherwise; else 400 `INVALID_REQUEST`.
-- **FR-003**: An AECB line and its next-hearing child (NHMC) MUST pass 003 FR-013. The child is exempt from the `BulkResulting` group check only as AECB's child, and FR-015's structure checks apply to it. Any other next-hearing line (NHMC on its own, NHCC, NHCCS, NEXH or AEC) MUST get 400 `AECB_NOT_SUPPORTED` with a `NEXT_HEARING_RESULT` problem, as 003 FR-014 says.
-- **FR-004**: Before taking any hearing, the service MUST read the session from courtscheduler by its id, as its own system user. It MUST refuse with 400, in this order and each with its own code: a session not returned (`SESSION_NOT_FOUND`); inactive (`SESSION_INACTIVE`); not at a magistrates' court (`SESSION_NOT_MAGISTRATES`); dated before the later of today and the day after the hearing date (`SESSION_DATE_NOT_ALLOWED`); or a start time or duration that differ from `aecSession` (`SESSION_TIME_MISMATCH`). "Today" is the date in the UK. The session MAY be at any magistrates' court; its business type MUST NOT be checked.
+- **FR-002**: Before reading reference data, `POST /batches` MUST require `aecSession` exactly when a submitted line's `shortCode` is AECB (case-insensitive). The session MUST contain only `courtScheduleId` (UUID), `hearingStartTime` (RFC 3339 date-time including offset or Z) and `duration` (positive integer minutes per hearing). All three fields are required. A missing, unexpected or malformed session gives 400 `INVALID_REQUEST`. For AECB, more hearing ids than the smaller of `GET /config`'s `maxBatchSize` and 100 MUST give 400 `BATCH_SIZE_EXCEEDED`. Other batches keep the configured limit.
+- **FR-003**: During template validation, the service MUST check every line of every submission, including those without `aecSession`, against the definition for its `resultDefinitionId` on the hearing date. The submitted and defined short codes MUST agree on whether the line is AECB (case-insensitive). If exactly one is AECB, return 400 `TEMPLATE_INVALID` with a `LINE_FIELD` problem on `shortCode` in every mode, including `log-only` and `off`. This check uses the first definition read independently of the optional consistency checks in 003 FR-015. A missing definition still fails 003 FR-013. A failed definition read follows 003 FR-019 and FR-030.
+
+  An AECB line and its next-hearing child (NHMC) MUST pass 003 FR-013. The child is exempt from the `BulkResulting` group check only as AECB's child, and 003 FR-015's structure checks apply to it. Any other next-hearing line (NHMC on its own, NHCC, NHCCS, NEXH or AEC) MUST get 400 `AECB_NOT_SUPPORTED` with a `NEXT_HEARING_RESULT` problem, as 003 FR-014 says.
+- **FR-004**: Before taking any hearing, the service MUST call `GET /sessions?ids={courtScheduleId}` as its system user and check the matching entry in `courtSchedules`. The first failing check MUST give 400 `SessionCheckProblem`, in this order:
+  1. No matching id → `SESSION_NOT_FOUND`.
+  2. Inactive → `SESSION_INACTIVE`.
+  3. Outside a magistrates' court → `SESSION_NOT_MAGISTRATES`.
+  4. Duration-based (`slotBased=false`) → `SESSION_NOT_SLOT_BASED`.
+  5. Session date before the later of today in Europe/London and the day after the hearing date → `SESSION_DATE_NOT_ALLOWED`.
+  6. Compare the three times as instants. Require `sessionStartTime <= hearingStartTime < sessionEndTime` and the UTC date of `hearingStartTime` to equal `sessionDate`. Otherwise return `SESSION_TIME_MISMATCH`. The lookup by id does not populate hourly options. Accept any start in this interval without checking `slotStartTimes`.
+
+  The session MAY be at any magistrates' court. The service MUST NOT filter by business type, refuse for lack of capacity at submit or compare the per-hearing estimate with the length of the whole session.
 - **FR-005**: The order of checks MUST be: FR-002 with the checks that need no Common Platform call (003 FR-002 to FR-004); then the submitter, court and hearing checks (003 FR-006 to FR-011); then the session (FR-004); then the template, with FR-003 and FR-006 inside `TEMPLATE_INVALID` or `AECB_NOT_SUPPORTED` as 003 FR-019 orders them. The first refusal decides the answer.
-- **FR-006**: In every template check mode, the next-hearing prompts courts need (hearing type, courthouse, estimated duration and date) MUST be present, and the courthouse and date MUST match the session; else 400 `TEMPLATE_INVALID`. A `bookingReference` value in the template MUST be refused the same way.
+- **FR-006**: In every template check mode, NHMC MUST include hearing type, courthouse, date, time and estimated duration. The date MUST match the selected session. For the courthouse, the service MUST look up the session's `ouCode` in reference data as the submitter and compare `hCHOUSEOrganisationName` with that court's `oucodeL3Name`, the name the picker writes, ignoring case and surrounding spaces. It MUST NOT compare the prompt with courtscheduler's own copy of the court name. A failed lookup follows 003 FR-030; a session with no OU code, or one reference data does not hold, MUST give 502 `DEPENDENCY_FAILED`. The hearing time MUST match the selected `aecSession.hearingStartTime` in Europe/London. For the estimated duration, sum the prompt's quantity and unit pairs using the picker's court-day convention. Multiply each quantity by 1 for `MINUTES`, 60 for `HOURS`, 360 for `DAYS` (six hours) or 1800 for `WEEKS` (five court days). The total MUST equal `aecSession.duration`. This conversion is for comparison only. A missing, malformed or mismatched prompt or a caller-supplied `bookingReference` MUST give 400 `TEMPLATE_INVALID`.
 - **FR-007**: A session read that gets no answer MUST give 503 `DEPENDENCY_UNAVAILABLE`. "No answer" means a connect failure, timeout, 408, 429, 503 or 504 after the read retries 003 FR-029 allows. A refusal of the system user (401 or 403), or any other failure, MUST give 502 `DEPENDENCY_FAILED` and be alerted, never 403 to the user. Nothing is taken.
-- **FR-008**: When the submit takes at least one hearing, the same change MUST store one reservation request for the batch, and MUST NOT change it afterwards. The request holds a request id generated once, the session's court schedule id, start time and duration, and the number of taken hearings. A replay of the submit (003 FR-003) MUST NOT create another.
+- **FR-008**: The service MUST include `aecSession` in the submission content compared under 003 FR-003. When at least one hearing is taken, the same transaction MUST persist the first submission's hearing order and one immutable reservation request for the batch (FR-011). Generate the reservation `requestId` once, independently of the client's `bulkId`. Reordering hearing ids on replay MUST preserve the original priority and MUST NOT create a second reservation. Changing the session with the same `bulkId` MUST give 409 `BULK_ID_REUSED`.
 - **FR-009**: Taken rows of an AECB batch MUST be PENDING at step `RESERVE` with no due time, and the batch's reserve step MUST be due at once. NOT_TAKEN rows MUST NOT count towards the reservation, and the reserve step MUST NOT change them. No slot is reserved before the 202.
 
 **Reserve step (US2)**
 - **FR-010**: Each batch's reserve step MUST be claimed with an expiring claim, as rows are (004). It is run by its own poller on its own bounded executor (2 runs per instance to start), under 004 FR-008a's readiness, dispatch and shutdown rules, and takes no in-flight slot. The claim's expiry MUST exceed the reservation timeout (FR-027) plus a margin; start-up MUST fail otherwise.
-- **FR-011**: The reserve step MUST make one bulk reservation, `POST /unconfirmedBookings/bulk` as LPT-2770's published contract defines it, as the service's system user. It sends the stored request: request id, court schedule id, hearing start time, duration and number of slots. It reads the booking ids from the answer. Every retry MUST send the same request id and body.
-- **FR-012**: Every final outcome of the reserve step MUST be stored in one change, valid only while the step's claim is held. That change sets each hearing's status and failure code, marks the step done, records recovery work where FR-016 needs it, and recomputes the batch roll-up (004 FR-014). When the reservation returns booking ids, the change MUST also give each id to one taken hearing, in the order the hearings were sent. Those hearings are due at once, and every hearing left without an id becomes SLOTS_UNAVAILABLE (`NO_SLOT_AT_RESERVE`). The ids MAY arrive in any order.
-- **FR-013**: `SESSION_FULL` MUST make every hearing at `RESERVE` SLOTS_UNAVAILABLE (`NO_SLOT_AT_RESERVE`).
+- **FR-011**: After acceptance the reserve step MUST send one `POST /unconfirmedBookings/bulk` as the service's system user, with `Content-Type: application/vnd.courtscheduler.create.unconfirmed.bookings.bulk+json` and `Accept: application/json`. Every retry and recovery replay MUST send the same stored body.
+
+  | Field | Stored value |
+  |---|---|
+  | `requestId` | Service-generated UUID string (FR-008) |
+  | `courtScheduleId` | Selected session UUID |
+  | `hearingStartTime` | Selected start with offset or Z, on the session's UTC date |
+  | `duration` | Estimated minutes per hearing. Courtscheduler ignores this for slot-based capacity. |
+  | `numberOfSlots` | Count of hearings taken, from 1 to 100, excluding NOT_TAKEN |
+
+  A 200 response MUST contain `bookingIds`, an ordered array of 1 to `numberOfSlots` distinct UUID strings. Ignore `_metadata`. A 422 refusal MUST be classified by the entire string in `error`. A missing or malformed `error` follows FR-017. Never parse 400 free text.
+- **FR-012**: Every final outcome of the reserve step MUST be stored in one change, valid only while the step's claim is held. That change sets each hearing's status and failure code, marks the step done, records recovery work where FR-016 needs it, and recomputes the batch roll-up (004 FR-014). On a valid 200, pair ids in grant order with taken hearings in the original submission order, skipping NOT_TAKEN. Clear `RESERVE` on the rows with ids and make them due immediately for the normal pipeline. A shorter list is a partial grant. Keep the granted holds and mark the remaining taken hearings SLOTS_UNAVAILABLE (`NO_SLOT_AT_RESERVE`) without another reservation.
+- **FR-013**: A 422 `{"error":"SESSION_FULL"}` MUST make every hearing at `RESERVE` SLOTS_UNAVAILABLE (`NO_SLOT_AT_RESERVE`). No free-slot count is required.
 - **FR-014**: A worker that no longer holds the step's claim when its answer arrives MUST store nothing, and MUST NOT release the ids it received: another worker's replay holds the same ids.
 - **FR-015**: These MUST be retried with the same request and the row back-off (5 s doubling to 2 min): a timeout, a connect failure, a failure before the request was sent, 5xx, 408 or 429. The retry budget is 15 minutes from the first such failure; that time is stored on the batch and the budget is a start-up setting.
-- **FR-016**: When the retry budget is spent, the hearings at `RESERVE` MUST become TECHNICAL_FAILURE (`RESERVE_UNCERTAIN`) and be alerted, and the batch MUST record recovery work. Reconcile MUST then replay the stored request until it gets a final answer, within a recovery window (a start-up setting, 24 hours to start, which must stay inside courtscheduler's retention of a request id). When the answer names booking ids, they MUST be recorded as release work before any release (FR-024). `SESSION_FULL` or a defect (FR-017) ends recovery with nothing to release. When the window ends without a final answer, recovery MUST stop and be alerted, and courtscheduler's purge clears any holds. No replay is made after the window.
-- **FR-017**: These MUST make the hearings at `RESERVE` TECHNICAL_FAILURE (`RESERVE_REJECTED`), with no retry, and be alerted: `REQUEST_ID_REUSED`; 400; 401 or 403; any other 4xx (404, 409 and 415 included); any 422 code other than those FR-013 and FR-018 name; or a successful answer with no ids, a repeated id, an id that is not a UUID, or more ids than slots requested. Ids in a malformed answer MUST NOT be released, because the answer cannot be trusted to name the holds; courtscheduler's purge clears them.
-- **FR-018**: A 422 code from the published contract that names the session as unknown or inactive MUST make the hearings at `RESERVE` SLOTS_UNAVAILABLE (`SESSION_GONE_AT_RESERVE`), with a non-paging alert (see Edge Cases).
+- **FR-016**: When the retry budget is spent, the hearings at `RESERVE` MUST become TECHNICAL_FAILURE (`RESERVE_UNCERTAIN`) and be alerted. The batch MUST record recovery work. Reconcile MUST replay the stored request within a configurable recovery window (initially 24 hours). The retry budget (FR-015) and recovery window together MUST be shorter than the 30 days for which courtscheduler guarantees to keep successful grants; start-up MUST fail otherwise. No replay is allowed outside the window.
+  - A valid 200 MUST record all returned ids as release work before any release (FR-024), including fresh holds created by replay after a lost refusal. Recovery MUST NOT resume processing the failed hearings.
+  - `SESSION_FULL`, `SESSION_NOT_AVAILABLE` or any terminal rejection under FR-017 ends recovery with nothing to release. A malformed success MUST NOT trigger releases.
+  - If the window ends without a final answer, recovery MUST stop and raise an alert. Courtscheduler's purge clears any outstanding holds.
+- **FR-017**: The service MUST mark the waiting hearings TECHNICAL_FAILURE (`RESERVE_REJECTED`), alert and stop without retry for any of the following outcomes.
+  - A 422 other than FR-013 or FR-018, including `REQUEST_ID_REUSED`, `SESSION_NOT_SUPPORTED` and an unknown or malformed error.
+  - A 4xx other than 408, 422 or 429, including system-user access failures.
+  - A success that violates FR-011, including missing, empty, duplicate, non-UUID or excess booking ids. Never release ids from a malformed answer. Courtscheduler's purge clears any outstanding holds.
+- **FR-018**: A 422 `{"error":"SESSION_NOT_AVAILABLE"}` means the session is missing or inactive. The service MUST mark the waiting hearings SLOTS_UNAVAILABLE (`SESSION_GONE_AT_RESERVE`) and raise a non-paging alert.
 
 **Pipeline (US3)**
 - **FR-019**: A row's booking id MUST be written as `bookingReference` on every AECB next-hearing line of every offence, both in the saved draft (on a line that is not deleted) and in the share. Replayed booking ids MUST be treated exactly as first-time ids.
@@ -142,23 +180,23 @@ A hearing that bulk will not result does not keep its slot: the service releases
 - **FR-027**: The courtscheduler client MUST have connect and read timeouts. The reservation's read timeout is a start-up setting, 60 seconds to start, for performance testing to tune.
 - **FR-028**: SLOTS_UNAVAILABLE MUST be a final, not-done status with failure code `NO_SLOT_AT_RESERVE`, `SESSION_GONE_AT_RESERVE` or `SESSION_LOST_AT_SHARE`. It sets "Failed to share" and counts as failed in failed-first ordering. This feature's TECHNICAL_FAILURE codes are `RESERVE_UNCERTAIN`, `RESERVE_REJECTED` and `SESSION_CHECK_UNAVAILABLE`.
 - **FR-029**: Telemetry MUST add the reserve step's outcome per batch (all held, partial, full, gone, rejected or uncertain) and its duration. It MUST count `NO_SLOT_AT_RESERVE`, `SESSION_LOST_AT_SHARE`, `RESERVE_UNCERTAIN`, `RESERVE_REJECTED`, recovery outcomes and failed releases. It MUST alert: TECHNICAL_FAILURE from the reserve step (with 007 A1); a reserve step due for more than 10 minutes (with 007 A8); and, without paging, `SESSION_GONE_AT_RESERVE`, recovery stopped at the end of the window, and failed releases. Reserve-step log lines carry the batch reference and no hearing id; no line carries a booking id with defendant data (003 FR-033).
-- **FR-030**: Requests, answers and problem details MUST follow the `api-cp-crime-hearing-bulk-resulting` release that adds `aecSession`, the session refusal codes of FR-004 and SLOTS_UNAVAILABLE, and keeps `AECB_NOT_SUPPORTED` for the other next-hearing lines of FR-003. Schema changes MUST be additive and forward-only (Principle VIII); the plan chooses the migration.
+- **FR-030**: Requests, answers and problem details MUST follow the `api-cp-crime-hearing-bulk-resulting` contract targeted for 0.5.0. It adds `aecSession`, the AECB limit and allocation order, `SessionCheckProblem` (FR-004), `RESERVE` in `BatchHearingStep` and `SLOTS_UNAVAILABLE` in `BatchHearingStatus` and failed-first search. It keeps `AECB_NOT_SUPPORTED` for the unsupported lines of FR-003. The 202 format stays unchanged. Reservation ids, booking ids and courtscheduler error bodies MUST remain internal. Database changes MUST be additive and forward-only (Principle VIII).
 
 ### Key Entities
 
-- **AEC session**: one court schedule for the whole batch (id, start time and duration), checked at submit.
+- **AEC session**: one court schedule and start for the whole batch, with the estimated duration of each hearing.
 - **Reservation request**: one per AECB batch, stored at submit, never changed, and replayed as is. It holds the request id, court schedule id, start time, duration and number of slots.
 - **Reserve step**: per AECB batch, due and then done. It records its claim, the time of the first retryable failure, and its recovery work and window.
-- **Booking id**: one per taken hearing, from the reservation. It is carried into the draft and share, and released when FR-021, FR-023 or FR-016 says.
+- **Booking id**: one per granted slot, assigned to a single taken hearing. It is carried into the draft and share, and released when FR-021, FR-023 or FR-016 says.
 - **Release work**: a booking id to release, with its attempts; it survives a restart.
-- **Hearing row**: adds step `RESERVE`, the booking id, and status SLOTS_UNAVAILABLE with its failure codes.
+- **Hearing row**: adds its original submission position, step `RESERVE`, the booking id when granted, and status SLOTS_UNAVAILABLE with its failure codes.
 
 ## Success Criteria *(mandatory)*
 
 ### Measurable Outcomes
 
 - **SC-001**: 100 AECB hearings into one session with room: every hearing gets its own booking id and its next hearing in that session, and the session's free slots fall by exactly 100.
-- **SC-002**: Three batches of 100 into three sessions at once, and two batches into one session at once on several instances: no session that does not allow overbooking holds more than its slots from bulk reservations.
+- **SC-002**: Exercise three batches of 100 into three sessions at once, two batches competing for one session on several instances, and a bulk hold competing with single holds. Combined grants MUST respect the available capacity of sessions that disallow overbooking.
 - **SC-003**: Stopping the reserve step's instance at any point (before the call, during it, or between courtscheduler's answer and the stored ids) leaves each hearing with at most one booking id and no slot held twice.
 - **SC-004**: Every reserve-step outcome of FR-012 to FR-018, the share outcomes of FR-020, and every release case of FR-021 to FR-024 (including a stop just before and just after the release call) are exercised by an automated test, through the public interface or the courtscheduler and hearing stubs.
 - **SC-005**: In performance testing, 95% of 100-slot reservations are answered within 10 seconds (a starting value), well inside the reservation timeout.
@@ -168,18 +206,17 @@ A hearing that bulk will not result does not keep its slot: the service releases
 ## Assumptions
 
 - AECB is used only where LPT-2770 Part A is live: test environments by instruction to testers, production because no user holds the bulk resulting permission until the functionality is ready. There is no fallback to one reservation per hearing, and the service keeps no per-session lock: courtscheduler's bulk reservation is safe under concurrent calls.
-- Courtscheduler keeps a request id for days or longer, beyond the reserve step's retry budget and reconcile's recovery window.
-- No upper limit on slots per reservation is needed beyond the batch size (100). `SESSION_FULL` carries no free-slot count, and none is needed.
-- Holds last until courtscheduler's purge after their date, so a batch is saved and shared on the day it is submitted. A hold lost overnight is re-held at share if the session has room.
+- Courtscheduler retains successful grants for at least 30 days. Refusals leave no record. A forgotten request can be granted again.
+- Courtscheduler accepts 1 to 100 slots per reservation. AECB batches are limited at submit (FR-002) and MUST NOT be split into multiple requests.
+- A hold expires at the first purge after the UTC day it was made. The grant record survives expiry. Hearing can re-hold an expired booking at share if there is room.
 - The AECB next-hearing child (NHMC) cannot be given the `BulkResulting` group: it is the general next-hearing result used outside bulk. So FR-003 exempts it from the group check only as AECB's child (business-confirmed, 14 Dec 2026).
 
 ## Dependencies and prerequisites
 
-- **Courtscheduler bulk reservation** (LPT-2770 Part A, CRA-468): a go-live dependency, with its contract published for the ticket's request and answer (route, media type, request fields and booking-id list). Whether a bulk reservation can race a single reservation or a share-time re-hold, and how a request id sent again while its first call is still running is handled, are courtscheduler's concern, not this feature's. Also required of courtscheduler:
-  - a 422 code for an unknown or inactive session (FR-018).
-- **Session search by free slots** (LPT-2770 Part B, CRA-469): for the picker. Only slot-based sessions with at least the asked number of free slots are returned (unconfirmed holds count as taken), plus every session that allows overbooking, with totals and pages counted after the filter. Listing's route that the hearing user interface uses must pass `minAvailableSlots` through.
+- **Courtscheduler bulk reservation** (LPT-2770 Part A, CRA-468) is a go-live dependency. Implement against hmcts/cpp-context-listing-courtscheduler#140, whose contract is `POST /unconfirmedBookings/bulk` in `courtscheduler-api.openapi.yml`, read at commit `d7c5a286f`. That pull request is not merged: when it merges, recheck FR-011 to FR-018 against the merged contract before relying on them. Courtscheduler serialises bulk, single and share-time re-holds for each session and handles duplicate request ids. Confirm the endpoint is deployed before integrated AECB testing.
+- **Session search by free slots** (LPT-2770 Part B, CRA-469): for the picker. Only slot-based sessions with at least the asked number of free slots are returned (unconfirmed holds count as taken), plus slot-based sessions that allow overbooking, with totals and pages counted after the filter. Listing's route that the hearing user interface uses must pass `minAvailableSlots` through.
 - **Hearing**: a dedicated code when its session check could not reach courtscheduler (open item O61); until then, the classification of FR-020.
-- **System user**: the service's system user is in courtscheduler's `SYSTEM_USERS` in every environment (CRA-434).
+- **System user**: the service's system user is in the group courtscheduler admits as `SYSTEM_USERS` in every environment (CRA-434). Users and groups code elsewhere names the system group `System Users`, so membership alone is not proof. In each environment, before AECB is used there, confirm with the real user and authorisation switched on that the session read, the bulk reservation and the release are each accepted, not refused with 401 or 403.
 - **Reference data**: the bulk adjournment result AECB, with its next-hearing child, in every environment.
 - **Draft form evidence**: `specs/004-hearing-pipeline/draft-spike/` (second round): Manage Hearing's own AECB draft, a service-built one that loaded and shared, and the reference data read (18 Dec 2026, STE-42).
 - **Session set-up**: enforcement sessions are slot based, do not allow overbooking, and are sized by listing.
