@@ -28,11 +28,12 @@ Not built yet, each a separate feature specified and planned before any of its c
 order: the rest of `002-search-alignment` (User Story 5's gate and the SC-003 run, T042), the rest of
 `004-hearing-pipeline` (save draft, attendance and share through the existing hearing commands, as the
 submitter, are on `main` through PR #32; the resumed-attempt ownership check, the cap and fairness
-tests and polish are on its branch, PR #40; dispatch `off` by default, `on` now possible where 005's
-outcome source is active, since 006 supplies the expired-wait pair) and `007-observability`
+tests and polish are on its branch, PR #40; dispatch `off` by default; `on` needs both 006's expired-wait
+pair and 005's outcome source (`BULK_EVENTS_ENABLED=true`), or start-up refuses it, and then opens only while
+that source is active) and `007-observability`
 (readiness, privacy-safe telemetry, alerts that page only when an engineer must act at once, and a
-runbook). `006-reconcile` (waits, give-ups and unconfirmed hearings) is built, T001 to T057, on its
-stacked branches (through PR #54 and `dev/006-polish`). Batch reads also admit the existing usersgroups group
+runbook). `006-reconcile` (waits, give-ups and unconfirmed hearings) is built, T001 to T057: on `main`
+through PRs #43, #44, #46, #49, #52 and #54, with Phase 9 on `dev/006-polish` (PR #55). Batch reads also admit the existing usersgroups group
 "Second Line Support" for support. `003-batch-submit` (`POST /batches`, the batch reads, the
 REFUSED batch status and the template check mode setting; open: T057, an informational run) and
 `005-outcome-events` (outcomes from the shared durable event subscription, behind one outcome
@@ -88,10 +89,10 @@ Constitution Principle X. Built: `001-hearing-search`, on `main`; `002-search-al
 to 9, on `main` (PR #39, `c361563`); `003-batch-submit` T001 to T087 except T057 (open), on `main`
 (PR #37, `35705e2`); `005-outcome-events` T001 to T026, on `main` (PR #35 and #38);
 `004-hearing-pipeline` T001 to T047: T001 to T036 and T041 to T043 on `main` through PR #32, T037 to
-T040 and T044 to T047 on `dev/004-remaining` (PR #40) (dispatch `off` by default; `on` possible where
-005's outcome source is active); `006-reconcile` T001 to T057, on its stacked branches (through PR #54
-and `dev/006-polish`). Still open on built features: 002's User Story 5 gate and T042, 003's T057,
-004's PR #40. Next, in order, each a separate feature with its own `specs/<NNN>-<slug>/` folder:
+T040 and T044 to T047 on `dev/004-remaining` (PR #40) (dispatch `off` by default; `on` needs 006's
+expired-wait pair and 005's outcome source enabled, or start-up refuses it); `006-reconcile` T001 to T057,
+on `main` through PRs #43, #44, #46, #49, #52 and #54, with Phase 9 on `dev/006-polish` (PR #55).
+Still open on built features: 002's User Story 5 gate and T042, 003's T057, 004's PR #40. Next, in order, each a separate feature with its own `specs/<NNN>-<slug>/` folder:
 `007-observability`, `008-aec-slot-booking`. None of their
 behaviour is built ahead of its spec. The batch tables are read only until `003-batch-submit`; from
 then on each feature writes only what its spec names. AEC next-hearing slot booking is feature
@@ -202,8 +203,8 @@ Features, in order (constitution 1.2.0, Increments):
    `OwnershipSearchJourneyIT`, on `main` with PR #39. Its one open item, `BulkJourneyIT` on dispatch `on`,
    is closed by 006 (T054).
 6. `006-reconcile` — reconcile: waits, give-up and unconfirmed hearings. Tasked; T001 to T057 built
-   on its stacked branches (through PR #54 and `dev/006-polish`): 004's expired-wait pair replaced
-   (repeat or move to UNCONFIRMED), runs one at a time under a lease on the database clock that settle,
+   on `main` through PRs #43, #44, #46, #49, #52 and #54, with Phase 9 on `dev/006-polish` (PR #55): 004's
+   expired-wait pair replaced (repeat or move to UNCONFIRMED), runs one at a time under a lease on the database clock that settle,
    resume or give up UNCONFIRMED hearings and check unverified give-ups, and the orphaned-slot free
    (the slot taken `FOR UPDATE SKIP LOCKED`, so a slot whose lock is held is carried forward to the
    next run); a failed run's `job run finished` line carries its `sqlState` (the SQLSTATE, `unknown`

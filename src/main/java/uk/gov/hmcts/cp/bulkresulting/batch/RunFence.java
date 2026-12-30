@@ -184,7 +184,7 @@ public class RunFence {
      * @param failure the failure
      * @return its first SQLSTATE, or null
      */
-    /* default */ static String sqlState(final Throwable failure) {
+    public static String sqlState(final Throwable failure) {
         String sqlState = null;
         if (failure instanceof TransactionSystemException system && system.getApplicationException() != null) {
             sqlState = firstSqlState(system.getApplicationException());

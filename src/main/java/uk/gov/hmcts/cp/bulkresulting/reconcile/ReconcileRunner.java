@@ -19,6 +19,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -113,7 +114,7 @@ public class ReconcileRunner {
     private static final Pattern SQLSTATE = Pattern.compile("[0-9A-Z]{5}");
     /** The cause of a fenced change's failure that carried no SQLSTATE, or one not shaped as one. */
     private static final String UNKNOWN_STATE = "unknown";
-    /** The cause of a run that failed on anything other than a fenced change. */
+    /** The cause of a run that failed outside a fenced change on a failure carrying no SQLSTATE. */
     private static final String NO_STATE = "none";
     /** The longest single wait on a read before the run looks again for a stop and the time left. */
     private static final long WAIT_SLICE_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
@@ -125,6 +126,7 @@ public class ReconcileRunner {
     private final ReconcileObserver observer;
     private final ReconcileSettings settings;
     private final LongSupplier nanoTime;
+    private final Function<Throwable, String> sqlStateOf;
     private volatile boolean stopping;
 
     /**
@@ -140,6 +142,25 @@ public class ReconcileRunner {
     public ReconcileRunner(final ReconcileStore store, final HearingRecordReader reader, final ReconcileDecider decider,
                            final ReconcileObserver observer, final ReconcileSettings settings,
                            final LongSupplier nanoTime) {
+        this(store, reader, decider, observer, settings, nanoTime, failure -> null);
+    }
+
+    /**
+     * Creates the runner with the classifier that finds the SQLSTATE of a failure escaping the run outside a
+     * fenced change (a store query failing), for the run line's {@code sqlState}.
+     *
+     * @param store      the store
+     * @param reader     hearing's record
+     * @param decider    the decisions
+     * @param observer   the observation hook
+     * @param settings   the settings
+     * @param nanoTime   the monotonic clock
+     * @param sqlStateOf the SQLSTATE a failure carries, or null when it carries none
+     */
+    public ReconcileRunner(final ReconcileStore store, final HearingRecordReader reader, final ReconcileDecider decider,
+                           final ReconcileObserver observer, final ReconcileSettings settings,
+                           final LongSupplier nanoTime, final Function<Throwable, String> sqlStateOf) {
+        this.sqlStateOf = sqlStateOf;
         this.store = store;
         this.reader = reader;
         this.decider = decider;
@@ -200,7 +221,8 @@ public class ReconcileRunner {
             cause = bounded(failed.sqlState());
         } catch (final Throwable other) {
             escaping = other;
-            cause = NO_STATE;
+            final String state = sqlStateOf.apply(other);
+            cause = state == null ? NO_STATE : bounded(state);
             throw other;
         } finally {
             reads.shutdownNow();
@@ -237,13 +259,18 @@ public class ReconcileRunner {
         }
     }
 
-    /** The failure already held, with the next added to it as suppressed; or the next when none is held. */
+    /**
+     * The failure already held, with the next added to it as suppressed; or the next when none is held. The same
+     * failure thrown again is held once, never suppressed into itself (which {@link Throwable#addSuppressed} refuses).
+     */
     private static Throwable joined(final Throwable held, final Throwable next) {
         final Throwable result;
         if (held == null) {
             result = next;
         } else {
-            held.addSuppressed(next);
+            if (!held.equals(next)) {
+                held.addSuppressed(next);
+            }
             result = held;
         }
         return result;
@@ -270,7 +297,7 @@ public class ReconcileRunner {
      * with the job, the run's id, how it ended, its start and end and every count in the MDC for that line only, and,
      * on a failed run only, its cause as one bounded field, {@code sqlState}: the SQLSTATE {@code RunFence} classified
      * the failed change by, {@code unknown} when the failure carried none (or one not shaped as a SQLSTATE), or
-     * {@code none} when the run failed on anything other than a fenced change; never exception text. Once it is
+     * for a failure escaping the run outside a fenced change (a store query failing), the SQLSTATE it carries, or {@code none} when it carries none; never exception text. Once it is
      * written, what the MDC held under each name before is put back in {@code finally}, as the store's
      * and the reader's lines do. Counts and times only: no identifier of a batch, hearing
      * or user.

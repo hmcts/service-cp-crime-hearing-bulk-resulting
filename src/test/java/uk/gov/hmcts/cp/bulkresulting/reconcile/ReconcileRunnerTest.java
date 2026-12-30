@@ -39,6 +39,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -923,6 +924,49 @@ class ReconcileRunnerTest {
     }
 
     @Test
+    @DisplayName("The run line throwing the very failure already leaving the run: that failure is thrown once, "
+            + "with nothing suppressed, and runFinished is called once")
+    void a_run_line_throwing_the_runs_own_failure_should_throw_it_once() {
+        final IllegalStateException failure = new IllegalStateException("synthetic");
+        when(store.unconfirmed()).thenThrow(failure);
+
+        final Throwable thrown = withFailingRunLine(failure, () -> catchThrowable(() -> runner(reader, 3).run(lease)));
+
+        assertThat(thrown).as("the run's own failure").isSameAs(failure);
+        assertThat(thrown.getSuppressed()).as("never suppressed into itself").isEmpty();
+        assertThat(finished(RunOutcome.FAILED)).isEqualTo(counts(0, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("The run line and runFinished throwing the same failure on a run that did not fail: thrown once, "
+            + "with nothing suppressed")
+    void a_run_finished_throwing_the_lines_own_failure_should_throw_it_once() {
+        final IllegalStateException failure = new IllegalStateException("synthetic");
+        doThrow(failure).when(observer).runFinished(any(), any(), any(), any(), any());
+
+        final Throwable thrown = withFailingRunLine(failure, () -> catchThrowable(() -> runner(reader, 3).run(lease)));
+
+        assertThat(thrown).as("the line's failure").isSameAs(failure);
+        assertThat(thrown.getSuppressed()).as("never suppressed into itself").isEmpty();
+    }
+
+    @Test
+    @DisplayName("A failure escaping the run outside a fenced change (a store query failing): the run line carries "
+            + "the SQLSTATE the classifier finds, 'unknown' when it is not shaped as one, 'none' when there is none")
+    void a_failed_query_should_carry_its_sqlstate_on_the_run_line() {
+        when(store.unconfirmed()).thenThrow(new IllegalStateException("synthetic"));
+
+        final List<String> states = List.of("08006", "not a state").stream()
+                .map(state -> runLineFields(new ReconcileRunner(store, reader, decider, observer, settings(3),
+                        clock::get, failure -> state)).get("sqlState"))
+                .collect(Collectors.toCollection(ArrayList::new));
+        states.add(runLineFields(new ReconcileRunner(store, reader, decider, observer, settings(3), clock::get,
+                failure -> null)).get("sqlState"));
+
+        assertThat(states).as("the query's SQLSTATE, bounded").containsExactly("08006", "unknown", "none");
+    }
+
+    @Test
     @DisplayName("A failed run's line carries its cause as one bounded field: the SQLSTATE the fence classified, "
             + "'unknown' when the failure carried none or one not shaped as a SQLSTATE, 'none' when the run failed "
             + "on anything else; a run that did not fail carries none")
@@ -995,9 +1039,14 @@ class ReconcileRunnerTest {
 
     /** One run's {@code job run finished} line: its MDC fields; a failure thrown on by the run is set aside. */
     private Map<String, String> runLineFields() {
+        return runLineFields(runner(reader, 3));
+    }
+
+    /** The given runner's {@code job run finished} line for one run: its MDC fields; a failure thrown on is set aside. */
+    private Map<String, String> runLineFields(final ReconcileRunner runner) {
         final List<ILoggingEvent> events;
         try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
-            catchThrowable(() -> runner(reader, 3).run(lease));
+            catchThrowable(() -> runner.run(lease));
             events = capture.quietEvents();
         }
         return events.stream().filter(event -> RUN_LINE.equals(event.getMessage())).toList().getLast()

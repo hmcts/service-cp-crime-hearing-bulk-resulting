@@ -42,6 +42,7 @@ This batch's line ids, from 004's `ResultLineIds` (`bulkresulting:{bulkId}:{hear
 seed() {  # $1 = age in minutes, $2 = park ('' for none)
 docker compose exec -T postgres psql -U bulkresulting -d bulkresulting \
   -v age="$1" -v park="$2" <<'SQL'
+UPDATE bulk_inflight SET hearing_id = NULL, bulk_id = NULL, taken_at = NULL;
 DELETE FROM bulk_draft_owner; DELETE FROM bulk_resulting_hearing; DELETE FROM bulk_resulting;
 INSERT INTO bulk_resulting (bulk_id, created_by, request_hash, court_centre_id, hearing_day,
                             hearing_date, template, template_validation_mode, status, hearing_count)

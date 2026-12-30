@@ -1592,6 +1592,46 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   `ReconcileDecider`, reverted: the `resumed_at` guard removed (2 failed: the resume and resend "never again"
   cases); this batch's lines read as another sharer's (2 failed: both SUCCESS cases); a give-up always UNVERIFIED (2
   failed); a resend on a draft a version on (1 failed).
+## Phase 20: Follow-ups from the approval of PR #54 (30 Dec 2026)
+
+- [x] T103a [US6] Red then green: a failure is never suppressed into itself. `finish` holds the same failure once
+  when the run line, or `runFinished`, throws the very failure already held (`Throwable.addSuppressed` refuses
+  self-suppression with `IllegalArgumentException`, which would have skipped `runFinished` and hidden the run's own
+  failure). Red `f635650`: "[the run's own failure]" and "[the line's failure]" each getting `IllegalArgumentException:
+  Self-suppression not permitted`.
+- [x] T103b [US6] Red then green: a failure escaping the run outside a fenced change (a store query failing, with the
+  database down for example) carries its SQLSTATE on the failed run line, not `none`: the runner takes a classifier,
+  and the configuration gives it `RunFence.sqlState`, so the core imports no JDBC type; `unknown` when the value is not
+  shaped as a SQLSTATE, `none` when the failure carries none. The failure is still thrown on, as before. plan.md
+  (Logging), 007's telemetry.md run line row and the package docs say so. Red `f635650`: "[the query's SQLSTATE,
+  bounded]" got `["none", "none", "none"]`, and the configuration's classifier answered null for a
+  `DataAccessResourceFailureException` caused by SQLSTATE `08006`. Green: `ReconcileRunnerTest`,
+  `ReconcileConfigurationTest`, `ReconcileLoggingIT` and the fence suites, 108 tests, 0 failed; Checkstyle and PMD
+  clean.
+
+## Phase 21: Review of PR #55 (30 Dec 2026)
+
+- [x] T104a Docs: dispatch `on` needs both 006's expired-wait pair and 005's outcome source
+  (`BULK_EVENTS_ENABLED=true`), or start-up refuses it (`PipelineDefaultsAutoConfiguration.dispatchGate`
+  passes `defaultRule || source instanceof InactiveOutcomeSource`), and then opens only while that source is
+  active: README's `BULK_PIPELINE_DISPATCH` row, `CLAUDE.md` (feature 4, in both places) and the config package
+  docs, which now name 005's half too.
+- [x] T104b quickstart.md's `seed` frees every slot before it deletes the rows (a slot the Resume case left on the
+  hearing broke `bulk_inflight_row_fk`), and `ReconcileQuickstartIT`'s `seed` does the same. Shown by taking the
+  slot clearing out of the suite's `reset()` (reverted): with the old `seed` 18 tests, 13 failed on the foreign
+  key; with the new one 18 tests, 0 failed.
+- [x] T104c `ReconcileFaultIT` claims only what it shows: the SC-003 check says reconcile sends no command (dispatch
+  is off), and the suite's Javadoc names where the rest is shown (the pipeline never sharing twice,
+  `MixedOutcomeRestartIT`; no change half applied, `ReconcileLockIT`; the free and take race, `OrphanedSlotIT`;
+  one event id's de-duplication, 005). The killed-runner case is a runner killed between two changes; the replayed
+  case is late and repeated successes, each with a new event id; the slot re-taken case asserts `held_slot` = 1.
+- [x] T104d `ReconcileFaultIT`'s killed-runner case takes a two-minute lease, so a stall of a busy machine cannot
+  cut the run off, and lapses it by moving `lock_until` into the past on the database clock, as `ReconcileLockIT`
+  does, instead of waiting out a 6 s lease. `ReconcileFaultIT` and `ReconcileQuickstartIT`: 27 tests, 0 failed.
+- [x] T104e README's `BULK_RECONCILE_LOCK_AT_LEAST_FOR`: the least a lease is held counts from when it was taken
+  (`JdbcRunLock.release` sets `lock_until` to `locked_at` plus the setting), not from when its run ends.
+- [x] T104f `CLAUDE.md`: 006 is on `main` through PRs #43, #44, #46, #49, #52 and #54, with Phase 9 on
+  `dev/006-polish` (PR #55).
 
 ## Dependencies and execution order
 
