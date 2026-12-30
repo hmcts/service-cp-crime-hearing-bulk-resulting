@@ -415,6 +415,30 @@ class ReconcileLoggingIT {
     }
 
     @Test
+    @DisplayName("The run line's fields are in the MDC for that line only: what the MDC held under those names "
+            + "before the run is put back once it is written, as the store's and the reader's lines do")
+    void the_run_line_should_put_back_what_the_mdc_held() {
+        orphan();
+        MDC.put(RUN_RESULT, "outer-result");
+        MDC.put("slotsFreed", "outer-count");
+        final Captured run;
+        final String resultAfter;
+        final String countAfter;
+        try {
+            run = run(lease -> {});
+            resultAfter = MDC.get(RUN_RESULT);
+            countAfter = MDC.get("slotsFreed");
+        } finally {
+            MDC.remove(RUN_RESULT);
+            MDC.remove("slotsFreed");
+        }
+
+        assertRunLine(run.only(RUN_LINE), run.lease(), "completed", Map.of("slotsFreed", "1"));
+        assertThat(resultAfter).as("what the MDC held put back").isEqualTo("outer-result");
+        assertThat(countAfter).as("what the MDC held put back").isEqualTo("outer-count");
+    }
+
+    @Test
     @DisplayName("A run failed (its change refused by the database, P0001): one WARN run line, runResult failed")
     void a_failed_run_should_write_one_warn_run_line() {
         orphan();

@@ -191,8 +191,9 @@ public class ReconcileRunner {
 
     /**
      * The run's one {@code job run finished} line (plan.md, Logging; FR-027): INFO, or WARN when the run failed,
-     * with the job, the run's id, how it ended, its start and end and every count in the MDC for that line only,
-     * each removed in {@code finally} once it is written. Counts and times only: no identifier of a batch, hearing
+     * with the job, the run's id, how it ended, its start and end and every count in the MDC for that line only:
+     * once it is written, what the MDC held under each name before is put back in {@code finally}, as the store's
+     * and the reader's lines do. Counts and times only: no identifier of a batch, hearing
      * or user.
      */
     private static void runLine(final UUID runId, final RunOutcome outcome, final Instant start, final Instant end,
@@ -216,6 +217,8 @@ public class ReconcileRunner {
         fields.put("slotsFreed", Integer.toString(counts.slotsFreed()));
         fields.put("readsFailed", Integer.toString(counts.readsFailed()));
         fields.put("readsRefused", Integer.toString(counts.readsRefused()));
+        final Map<String, String> before = new HashMap<>();
+        fields.keySet().forEach(name -> before.put(name, MDC.get(name)));
         try {
             fields.forEach(MDC::put);
             if (outcome == RunOutcome.FAILED) {
@@ -224,7 +227,16 @@ public class ReconcileRunner {
                 LOGGER.info("job run finished");
             }
         } finally {
-            fields.keySet().forEach(MDC::remove);
+            before.forEach(ReconcileRunner::restore);
+        }
+    }
+
+    /** Puts back what the MDC held under the name given before a line's fields were put, or removes the name. */
+    private static void restore(final String name, final String value) {
+        if (value == null) {
+            MDC.remove(name);
+        } else {
+            MDC.put(name, value);
         }
     }
 
