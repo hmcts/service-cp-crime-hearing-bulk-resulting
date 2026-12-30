@@ -22,9 +22,13 @@
  * {@code ReadTargetsJson} is the one parser of a row's {@code read_targets}, used by 004's row store,
  * 005's applying transaction and 006's store.
  *
- * <p>006: {@code JdbcReconcileStore} implements {@code reconcile.ReconcileStore} (so far its candidate
- * reads, on the database clock) and 004's {@code pipeline.port.UnconfirmedMove} (an expired wait's move
- * to UNCONFIRMED, in a transaction of its own bounded from the row's processing deadline); {@code RunFence} wraps each change of a reconcile run in one transaction
- * bounded by the run's cutoff and its lease row, answering a {@code Fenced} outcome.</p>
+ * <p>006: {@code JdbcReconcileStore} implements {@code reconcile.ReconcileStore} (its candidate reads, on
+ * the database clock; the orphaned-slot free; and each settle, give-up, give-up check, correction,
+ * expiry, resume and save resend, each behind {@code RunFence}) and 004's
+ * {@code pipeline.port.UnconfirmedMove} (an expired wait's move to UNCONFIRMED, in a transaction of its
+ * own bounded from the row's processing deadline, lost and writing nothing when the row moved on under
+ * the claim); {@code RunFence} wraps each change of a reconcile run in one transaction bounded by the
+ * run's cutoff and its lease row, answering a {@code Fenced} outcome. Its log lines are written only
+ * once a change has committed.</p>
  */
 package uk.gov.hmcts.cp.bulkresulting.batch;

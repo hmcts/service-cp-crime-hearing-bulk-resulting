@@ -73,7 +73,7 @@ import org.slf4j.MDC;
  * (INFO, WARN when failed) with the job ({@code reconcile}), the run's id, how it ended, its start and end and every
  * count in the MDC for that line only.</p>
  *
- * <p>Built so far (006 tasks.md, T019, T032 and T036): the passes, admission and outcome. Pass 2 and pass 4
+ * <p>The passes, admission and outcome (006 tasks.md, T019, T032 and T036). Pass 2 and pass 4
  * read each check, decide it ({@link ReconcileDecider#check}) and write it through
  * {@link ReconcileStore#correct} (CORRECTED) or {@link ReconcileStore#recordCheck}; a give-up past its
  * verification period is expired through {@link ReconcileStore#expire}, never read. Pass 3 writes each

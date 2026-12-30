@@ -63,7 +63,7 @@ Settings; 005 `data-model.md`, Configuration; 006 `plan.md`, Settings). None is 
 | Variable | Default | Purpose |
 |---|---|---|
 | `BULK_INFLIGHT_MAX_HEARINGS` | `10` | The instance's cap on hearings in flight: start-up inserts slots 1 to the cap (never deleting one) and the instance takes only slots at or below it; at most 32767 |
-| `BULK_PIPELINE_DISPATCH` | `off` | `off` (the default in every environment: no row is claimed, nothing is sent), `on` (refused at start-up unless 005's outcome source and 006's expired-wait beans are in place) or `unguarded` (local runs and tests only; logs a WARN at start-up). The local compose stack leaves it unset; 004's quickstart sets it `unguarded` for `bootRun` |
+| `BULK_PIPELINE_DISPATCH` | `off` | `off` (the default in every environment: no row is claimed, nothing is sent), `on` (refused at start-up unless 006's expired-wait beans, always bound when 006 is built, are in place, and opened only while 005's outcome source is active) or `unguarded` (local runs and tests only; logs a WARN at start-up). The local compose stack leaves it unset; 004's quickstart sets it `unguarded` for `bootRun` |
 | `BULK_PIPELINE_POLL_INTERVAL` | `2s` | Between polls for due rows; the first poll comes one interval after start |
 | `BULK_PIPELINE_WORKERS` | `10` | Rows the instance claims and runs at once, one step each, per poll |
 | `BULK_PIPELINE_CLAIM` | `2m` | How long a claim lasts; a row whose claim expires unreleased is claimed again |
@@ -97,6 +97,11 @@ Settings; 005 `data-model.md`, Configuration; 006 `plan.md`, Settings). None is 
 | `BULK_RECONCILE_GIVE_UP_CHECKS_PER_RUN` | `10` | The least give-up checks a run reserves; at most `BULK_RECONCILE_GIVE_UP_CHECKS_MAX_PER_RUN` |
 | `BULK_RECONCILE_GIVE_UP_CHECKS_MAX_PER_RUN` | `50` | The most give-up checks a run reserves, sized from the give-ups not read yet and the runs left in their verification period |
 | `BULK_RECONCILE_VERIFICATION_PERIOD` | `24h` | How long an unverified give-up is checked again; at least the interval plus the lease |
+
+Reconcile runs on every instance whatever the dispatch setting, one run at a time across instances
+under a lease held on the database clock (`bulk_job_lock`); it sends no command, and reads hearing's
+share result and draft as each batch's submitter. A resumed hearing stays due until dispatch is `on`.
+The local walk-through, row by row, is `specs/006-reconcile/quickstart.md` (`ReconcileQuickstartIT`).
 
 `CP_PARALLELISM` also bounds the save's reads of reference data's notepad parse: the short codes of a
 template not yet held are read in parallel, at most `CP_PARALLELISM` (10) at once across the instance

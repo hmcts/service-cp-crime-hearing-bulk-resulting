@@ -17,7 +17,7 @@ import uk.gov.hmcts.cp.bulkresulting.search.HearingDraft;
  * Decides what one row's reads mean (006 data-model.md, Settling; FR-012, FR-013). Pure: it writes
  * nothing and reads nothing but its arguments.
  *
- * <p>Built so far (006 tasks.md, T030 and T034): settling, the give-up and the give-up check. The share
+ * <p>Settling, the give-up and the give-up check (006 tasks.md, T030 and T034). The share
  * lines are judged by 004's {@link SharedDayRule} over the row's target offences, a line being this
  * batch's by {@link ResultLineIds#isThisBatchs} with the batch template's line count. The first rule that
  * holds: (a) shared, one of the lines this batch's: SUCCESS, with the submitter as the sharer and the
