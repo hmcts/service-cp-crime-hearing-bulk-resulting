@@ -391,9 +391,10 @@ class ReconcileFaultIT {
     }
 
     /**
-     * SC-003: no command sent, so no hearing shared twice; at most one SUCCESS per hearing; for each batch
-     * given, every row final, the batch final and its counts equal to its rows; no ownership record back at an
-     * older version, nor gone; and {@link PipelineInvariants} at rest under the suite's cap.
+     * SC-003, as far as this suite can show it: reconcile sends no command (dispatch is off); at most one SUCCESS per
+     * hearing on a day; for each batch given, every row final, the batch final and its counts equal to its rows; no
+     * ownership record back at an older version, nor gone; and {@link PipelineInvariants} at rest under the suite's
+     * cap.
      */
     private void assertSc003(final UUID... finishedBatches) {
         assertThat(WIREMOCK.findAll(postRequestedFor(anyUrl()))).as("reconcile sends no command (dispatch is off)")

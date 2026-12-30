@@ -144,8 +144,6 @@ class ReconcileQuickstartIT {
     void reset() {
         WIREMOCK.resetAll();
         client.sql("DELETE FROM bulk_job_lock").update();
-        client.sql("UPDATE bulk_resulting_hearing SET inflight_slot = NULL").update();
-        client.sql("UPDATE bulk_inflight SET hearing_id = NULL, bulk_id = NULL, taken_at = NULL").update();
     }
 
     // ---------------------------------------------------------------- quickstart.md's seed and stub
