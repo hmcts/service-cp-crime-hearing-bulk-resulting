@@ -3,8 +3,11 @@ package uk.gov.hmcts.cp.bulkresulting.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
+import java.sql.SQLException;
+import java.util.function.Function;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -37,5 +40,16 @@ class ReconcileConfigurationTest {
 
         assertThat(move.getPropagationBehavior()).isEqualTo(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         assertThat(move.getIsolationLevel()).isEqualTo(TransactionDefinition.ISOLATION_READ_COMMITTED);
+    }
+
+    @Test
+    @DisplayName("A failure escaping a run is classified as the fence classifies it: the first SQLSTATE in its causes, "
+            + "or none")
+    void failure_sqlstate_should_be_the_fences() {
+        final Function<Throwable, String> classifier = ReconcileConfiguration.failureSqlState();
+
+        assertThat(classifier.apply(new DataAccessResourceFailureException("synthetic",
+                new SQLException("synthetic", "08006")))).as("the query's SQLSTATE").isEqualTo("08006");
+        assertThat(classifier.apply(new IllegalStateException("synthetic"))).as("no SQLSTATE").isNull();
     }
 }

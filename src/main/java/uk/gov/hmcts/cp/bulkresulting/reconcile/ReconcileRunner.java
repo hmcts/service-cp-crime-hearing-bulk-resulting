@@ -19,6 +19,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -125,6 +126,7 @@ public class ReconcileRunner {
     private final ReconcileObserver observer;
     private final ReconcileSettings settings;
     private final LongSupplier nanoTime;
+    private final Function<Throwable, String> sqlStateOf;
     private volatile boolean stopping;
 
     /**
@@ -140,6 +142,25 @@ public class ReconcileRunner {
     public ReconcileRunner(final ReconcileStore store, final HearingRecordReader reader, final ReconcileDecider decider,
                            final ReconcileObserver observer, final ReconcileSettings settings,
                            final LongSupplier nanoTime) {
+        this(store, reader, decider, observer, settings, nanoTime, failure -> null);
+    }
+
+    /**
+     * Creates the runner with the classifier that finds the SQLSTATE of a failure escaping the run outside a
+     * fenced change (a store query failing), for the run line's {@code sqlState}.
+     *
+     * @param store      the store
+     * @param reader     hearing's record
+     * @param decider    the decisions
+     * @param observer   the observation hook
+     * @param settings   the settings
+     * @param nanoTime   the monotonic clock
+     * @param sqlStateOf the SQLSTATE a failure carries, or null when it carries none
+     */
+    public ReconcileRunner(final ReconcileStore store, final HearingRecordReader reader, final ReconcileDecider decider,
+                           final ReconcileObserver observer, final ReconcileSettings settings,
+                           final LongSupplier nanoTime, final Function<Throwable, String> sqlStateOf) {
+        this.sqlStateOf = sqlStateOf;
         this.store = store;
         this.reader = reader;
         this.decider = decider;

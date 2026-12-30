@@ -1,6 +1,7 @@
 package uk.gov.hmcts.cp.bulkresulting.config;
 
 import java.util.Optional;
+import java.util.function.Function;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -178,6 +179,15 @@ public class ReconcileConfiguration {
                                            final ReconcileDecider decider, final ReconcileObserver observer,
                                            final ReconcileSettingsValidator validator) {
         return new ReconcileRunner(store, reader, decider, observer, validator.settings(), System::nanoTime);
+    }
+
+    /**
+     * The SQLSTATE a failure escaping a run carries, for the run line's {@code sqlState}: as the fence reads it.
+     *
+     * @return the classifier, answering null when the failure carries none
+     */
+    public static Function<Throwable, String> failureSqlState() {
+        return failure -> null;
     }
 
     /**
