@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -229,14 +230,17 @@ class ReconcileRunnerTest {
      * Runs the block with a Logback turbo filter that throws the failure given from the run line ({@code job run
      * finished}), as a failing filter on the logging path would, and removes the filter after.
      */
-    private static <T> T withFailingRunLine(final RuntimeException failure, final Supplier<T> block) {
+    private static <T> T withFailingRunLine(final Throwable failure, final Supplier<T> block) {
         final LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
         final TurboFilter failing = new TurboFilter() {
             @Override
             public FilterReply decide(final Marker marker, final Logger logger, final Level level, final String format,
                                       final Object[] params, final Throwable thrown) {
                 if (RUN_LINE.equals(format)) {
-                    throw failure;
+                    if (failure instanceof Error error) {
+                        throw error;
+                    }
+                    throw (RuntimeException) failure;
                 }
                 return FilterReply.NEUTRAL;
             }
@@ -872,6 +876,50 @@ class ReconcileRunnerTest {
         assertThat(thrown).as("the run's own failure").hasMessage("synthetic");
         assertThat(thrown.getSuppressed()).as("the line's failure added as suppressed").containsExactly(lineFailed);
         assertThat(finished(RunOutcome.FAILED)).isEqualTo(counts(0, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A run failing and its run line failing with an Error: the run's failure stays the one thrown, "
+            + "the Error added to it as suppressed, and runFinished is called once")
+    void a_run_line_error_should_not_hide_the_runs_own_failure() {
+        final LinkageError lineFailed = new LinkageError("synthetic line error");
+        when(store.unconfirmed()).thenThrow(new IllegalStateException("synthetic"));
+
+        final Throwable thrown = withFailingRunLine(lineFailed, () -> catchThrowable(() -> runner(reader, 3).run(lease)));
+
+        assertThat(thrown).as("the run's own failure").hasMessage("synthetic");
+        assertThat(thrown.getSuppressed()).as("the line's Error added as suppressed").containsExactly(lineFailed);
+        assertThat(finished(RunOutcome.FAILED)).isEqualTo(counts(0, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A run failing and runFinished failing too: the run's failure stays the one thrown, the observer's "
+            + "added to it as suppressed")
+    void a_run_finished_that_throws_should_not_hide_the_runs_own_failure() {
+        final IllegalStateException observerFailed = new IllegalStateException("synthetic observer failure");
+        when(store.unconfirmed()).thenThrow(new IllegalStateException("synthetic"));
+        doThrow(observerFailed).when(observer).runFinished(any(), any(), any(), any(), any());
+
+        final Throwable thrown = catchThrowable(() -> runner(reader, 3).run(lease));
+
+        assertThat(thrown).as("the run's own failure").hasMessage("synthetic");
+        assertThat(thrown.getSuppressed()).as("the observer's failure added as suppressed")
+                .containsExactly(observerFailed);
+    }
+
+    @Test
+    @DisplayName("A run line and runFinished both failing on a run that did not fail: the line's failure is thrown, "
+            + "the observer's added to it as suppressed")
+    void a_run_finished_that_throws_should_not_hide_the_lines_failure() {
+        final IllegalStateException lineFailed = new IllegalStateException("synthetic line failure");
+        final IllegalStateException observerFailed = new IllegalStateException("synthetic observer failure");
+        doThrow(observerFailed).when(observer).runFinished(any(), any(), any(), any(), any());
+
+        final Throwable thrown = withFailingRunLine(lineFailed, () -> catchThrowable(() -> runner(reader, 3).run(lease)));
+
+        assertThat(thrown).as("the line's failure").isSameAs(lineFailed);
+        assertThat(thrown.getSuppressed()).as("the observer's failure added as suppressed")
+                .containsExactly(observerFailed);
     }
 
     @Test
