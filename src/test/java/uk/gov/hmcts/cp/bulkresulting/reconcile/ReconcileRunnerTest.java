@@ -895,6 +895,40 @@ class ReconcileRunnerTest {
                 .containsExactly("23514", "unknown", "unknown", "none", null);
     }
 
+    @Test
+    @DisplayName("An unexpected failure escaping the run: the run line is still written, once, WARN, runResult failed")
+    void an_unexpected_failure_should_still_write_the_run_line() {
+        when(store.unconfirmed()).thenThrow(new IllegalStateException("synthetic"));
+        final List<ILoggingEvent> events;
+        final Throwable thrown;
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+            thrown = catchThrowable(() -> runner(reader, 3).run(lease));
+            events = capture.quietEvents();
+        }
+
+        assertThat(thrown).as("the failure thrown on").hasMessage("synthetic");
+        assertThat(events.stream().filter(event -> RUN_LINE.equals(event.getMessage())).toList())
+                .as("one run line").singleElement().satisfies(line -> {
+                    assertThat(line.getLevel()).isEqualTo(Level.WARN);
+                    assertThat(line.getMDCPropertyMap()).containsEntry("runResult", "failed");
+                });
+    }
+
+    @Test
+    @DisplayName("An orphaned slot whose free answers false is not counted as freed")
+    void an_orphan_whose_free_answers_false_should_not_be_counted_as_freed() {
+        final TakenSlot lost = slot(3, false);
+        final TakenSlot freed = slot(4, false);
+        when(store.takenSlots()).thenReturn(List.of(lost, freed));
+        when(store.freeOrphan(lease, lost)).thenReturn(false);
+        when(store.freeOrphan(lease, freed)).thenReturn(true);
+
+        assertThat(runner(reader, 3).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+        verify(store).freeOrphan(lease, lost);
+        assertThat(finished(RunOutcome.COMPLETED).slotsFreed()).as("only the slot freed counted").isEqualTo(1);
+    }
+
     /** One run's {@code job run finished} line: its MDC fields; a failure thrown on by the run is set aside. */
     private Map<String, String> runLineFields() {
         final List<ILoggingEvent> events;

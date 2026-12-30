@@ -1502,8 +1502,17 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   `./gradlew test --tests '*OrphanedSlotIT' -Dtest.noFailFast=true`): the slot's lock clause dropped: 14 tests, 3
   failed (T050c's "[the change is lost] Expecting value to be false but was true", and the two new cases, cut off
   waiting at the `UPDATE`).
-- [ ] T101e [US6] Pins: the run line is written when an unexpected exception escapes `run` (FAILED); the runner
-  with `freeOrphan` answering `false` does not count it in `slotsFreed`.
+- [x] T101e [US6] Pins: the run line is written when an unexpected exception escapes `run` (FAILED); the runner
+  with `freeOrphan` answering `false` does not count it in `slotsFreed`. Test only, over behaviour T050 and T046
+  built. `ReconcileRunnerTest` gains two cases: `unconfirmed()` throwing an unexpected failure writes one WARN run
+  line with `runResult` = `failed` and throws the failure on; two orphaned slots, the first's free answering false
+  and the second's true, count one slot freed. Mutations (not committed, reverted from a copy, in one run;
+  `./gradlew test --tests '*ReconcileRunnerTest' -Dtest.noFailFast=true`): the run line written only when no failure
+  is leaving the run, and every free attempted counted in `slotsFreed`: 73 tests, 4 failed, "[one run line] Expected
+  size: 1 but was: 0", "[only the slot freed counted] expected: 1 but was: 2", and two earlier cases that read the
+  line (T101b's, `NoSuchElementException` finding no run line; T101a's, "[the line's failure added as suppressed]").
+  Green (`./gradlew test --tests '*ReconcileRunnerTest' checkstyleTest pmdTest --continue -Dtest.noFailFast=true`):
+  73 tests, 0 failed; Checkstyle and PMD on the test sources clean.
 - [ ] T101f [US5] Red then green: a slot whose free is lost to another writer is counted as carried forward, as a
   lost write is in every other pass; `RunCounts` Javadoc says what `slotsFreed` and `carriedForward` count.
 - [ ] T101g Red-or-pin then green: `ReconcileConfiguration.fenceTransactions` sets `READ COMMITTED`, as
