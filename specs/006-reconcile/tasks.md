@@ -1527,8 +1527,17 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   (`./gradlew test --tests '*ReconcileRunnerTest' --tests '*OrphanedSlotIT' --tests '*ReconcileLoggingIT' --tests
   '*ReconcileLockIT' checkstyleMain checkstyleTest pmdMain pmdTest --continue -Dtest.noFailFast=true`): 102 tests
   (74 + 14 + 4 + 10), 0 failed; Checkstyle and PMD (main and test) clean.
-- [ ] T101g Red-or-pin then green: `ReconcileConfiguration.fenceTransactions` sets `READ COMMITTED`, as
-  `moveTransactions`' Javadoc says the fence's is.
+- [x] T101g Red-or-pin then green: `ReconcileConfiguration.fenceTransactions` sets `READ COMMITTED`, as
+  `moveTransactions`' Javadoc says the fence's is. Red: `{test}/config/ReconcileConfigurationTest.java` (plain unit,
+  no Spring context), two cases: the fence's template and the move's are each `PROPAGATION_REQUIRES_NEW` at
+  `ISOLATION_READ_COMMITTED` (the move's case passes, as it must). Red (`./gradlew test --tests
+  '*ReconcileConfigurationTest' -Dtest.noFailFast=true`, on `5e77726`): 2 tests, 1 failed, "[READ COMMITTED, as the
+  move's Javadoc says the fence's is] expected: 2 but was: -1" (`ISOLATION_DEFAULT`). Green:
+  `fenceTransactions` sets `ISOLATION_READ_COMMITTED`, so the re-checks under a row's lock read what committed before
+  them whatever the data source's default; its Javadoc says so. Green (`./gradlew test --tests
+  '*ReconcileConfigurationTest' --tests '*RunFenceIT' --tests '*OrphanedSlotIT' --tests '*ReconcileLockIT'
+  checkstyleMain checkstyleTest pmdMain pmdTest --continue -Dtest.noFailFast=true`): 47 tests (2 + 21 + 14 + 10), 0
+  failed; Checkstyle and PMD (main and test) clean.
 - [ ] T101h [US6] `ReconcileLockIT`'s fast-instance-clock case and T047 are reworded to what the case shows:
   deadlines are judged on the database clock and two readings of the monotonic clock, so an instance clock offset
   cancels out (FR-010).
