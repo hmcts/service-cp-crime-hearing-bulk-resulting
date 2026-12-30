@@ -4,6 +4,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import java.sql.Connection;
@@ -399,9 +400,9 @@ class OrphanedSlotIT {
     }
 
     @Test
-    @DisplayName("US5 sc 2: an orphan taken again by its own hearing in a transaction that commits while the free waits "
-            + "on the slot's lock is kept: the slot is locked before the rows are checked, so the free sees the new "
-            + "taken time")
+    @DisplayName("US5 sc 2: an orphan taken again by its own hearing in a transaction still open when the free reaches "
+            + "the slot is kept: the slot is locked before the rows are checked, so the free skips the slot whose lock "
+            + "is held (or, with no lock, would see the new taken time only after it commits)")
     void an_orphan_taken_again_while_the_free_waits_on_the_slot_should_be_kept() throws SQLException,
             InterruptedException, ExecutionException, TimeoutException {
         final UUID hearing = row("SUCCESS");
@@ -423,7 +424,7 @@ class OrphanedSlotIT {
                 record.setObject(2, hearing);
                 record.executeUpdate();
                 freeing = CompletableFuture.supplyAsync(() -> underLease(lease -> store.freeOrphan(lease, read)));
-                awaitALockWait();
+                awaitDoneOrALockWait(freeing);
                 other.commit();
             }
         }
@@ -487,9 +488,10 @@ class OrphanedSlotIT {
     }
 
     @Test
-    @DisplayName("Bounds: a free waiting on the slot's lock, held in another session past the cutoff, is cut off "
-            + "(TIMED_OUT) by the cutoff on the database clock, and the slot is left as it was")
-    void a_free_waiting_on_the_slot_past_the_cutoff_should_be_cut_off_by_the_cutoff() throws SQLException {
+    @DisplayName("Bounds: a free meeting the slot's lock held in another session skips the slot at once (FOR UPDATE "
+            + "SKIP LOCKED), well before the cutoff on the database clock: not cut off, nothing landed, and the slot "
+            + "is freed by the next run")
+    void a_free_meeting_the_slots_lock_held_should_skip_the_slot_at_once() throws SQLException {
         final UUID done = row("SUCCESS");
         hold(6, done, "1 minute");
         final TakenSlot read = taken(6);
@@ -497,6 +499,8 @@ class OrphanedSlotIT {
                 Duration.ofSeconds(1), "orphan-it-bounds", System::nanoTime);
         final OffsetDateTime cutoffAt;
         final OffsetDateTime endedAt;
+        final AtomicReference<Boolean> freed = new AtomicReference<>();
+        final Throwable thrown;
         try (Connection holder = dataSource.getConnection()) {
             holder.setAutoCommit(false);
             try (PreparedStatement lockSlot = holder.prepareStatement(
@@ -507,8 +511,7 @@ class OrphanedSlotIT {
             final RunLease lease = shortLock.acquire().orElseThrow();
             cutoffAt = OffsetDateTime.ofInstant(lease.cutoff(), ZoneOffset.UTC);
             try {
-                assertThatThrownBy(() -> store.freeOrphan(lease, read)).as("cut off waiting on the slot")
-                        .isInstanceOf(RunCutOffException.class).hasMessageContaining("TIMED_OUT");
+                thrown = catchThrowable(() -> freed.set(store.freeOrphan(lease, read)));
                 endedAt = client.sql("SELECT clock_timestamp()").query(OffsetDateTime.class).single();
             } finally {
                 holder.rollback();
@@ -517,11 +520,51 @@ class OrphanedSlotIT {
             }
         }
 
-        assertThat(endedAt).as("ended by the cutoff plus 1.5 s on the database clock")
-                .isBefore(cutoffAt.plus(Duration.ofMillis(1500)));
+        assertThat(thrown).as("not cut off: the slot whose lock is held is skipped").isNull();
+        assertThat(freed.get()).as("the slot skipped, not freed").isFalse();
+        assertThat(endedAt).as("ended at once, a second or more before the cutoff on the database clock")
+                .isBefore(cutoffAt.minus(Duration.ofSeconds(1)));
         assertThat(slot(6)).as("nothing landed").containsEntry("hearing_id", done).containsEntry("taken", true);
 
         run(runner);
+        assertThat(free(6)).as("expected slot 6 free on the next run").isTrue();
+    }
+
+    @Test
+    @DisplayName("FR-007: a slot whose lock is held in another session no longer cuts the run off: it is skipped and "
+            + "left for the next run, the slots after it are freed and the run goes on to its checks and completes")
+    void a_slot_whose_lock_is_held_should_not_cut_the_run_off() throws SQLException {
+        final UUID busy = row("SUCCESS");
+        hold(6, busy, "2 minutes");
+        final UUID done = row("NOT_SHARED");
+        hold(7, done, "1 minute");
+        final JdbcRunLock shortLock = new JdbcRunLock(client, Duration.ofSeconds(4), Duration.ofMillis(1),
+                Duration.ofSeconds(1), "orphan-it-busy", System::nanoTime);
+        final RunOutcome outcome;
+        try (Connection holder = dataSource.getConnection()) {
+            holder.setAutoCommit(false);
+            try (PreparedStatement lockSlot = holder.prepareStatement(
+                    "SELECT token_id FROM bulk_inflight WHERE token_id = ? FOR UPDATE")) {
+                lockSlot.setInt(1, 6);
+                lockSlot.executeQuery().close();
+            }
+            final RunLease lease = shortLock.acquire().orElseThrow();
+            try {
+                outcome = runner.run(lease);
+            } finally {
+                holder.rollback();
+                shortLock.release(lease);
+                client.sql("DELETE FROM bulk_job_lock").update();
+            }
+        }
+
+        assertThat(outcome).as("the run goes on past the busy slot to its checks").isEqualTo(RunOutcome.COMPLETED);
+        assertThat(slot(6)).as("the busy slot left as it was").containsEntry("hearing_id", busy)
+                .containsEntry("taken", true);
+        assertThat(free(7)).as("expected slot 7, after the busy one, free").isTrue();
+        assertThat(FINISHED.get().slotsFreed()).as("only the slot freed counted as freed").isEqualTo(1);
+
+        assertThat(run(runner).slotsFreed()).as("the next run frees the slot once its lock is let go").isEqualTo(1);
         assertThat(free(6)).as("expected slot 6 free on the next run").isTrue();
     }
 
@@ -537,11 +580,16 @@ class OrphanedSlotIT {
         }
     }
 
-    /** Waits, polling every 20 ms for at most the patience given, until some session waits on a lock. */
-    private static void awaitALockWait() {
+    /**
+     * Waits, polling every 20 ms for at most the patience, until the free given has returned or some session waits
+     * on a lock: a free that skips a slot whose lock is held returns at once; one that waited on it would be seen
+     * waiting.
+     */
+    private static void awaitDoneOrALockWait(final CompletableFuture<Boolean> freeing) {
         final long until = System.nanoTime() + PATIENCE.toNanos();
-        while (client.sql("SELECT count(*) FROM pg_locks WHERE NOT granted").query(Long.class).single() == 0) {
-            assertThat(System.nanoTime()).as("a session waits on a lock").isLessThan(until);
+        while (!freeing.isDone()
+                && client.sql("SELECT count(*) FROM pg_locks WHERE NOT granted").query(Long.class).single() == 0) {
+            assertThat(System.nanoTime()).as("the free returned or a session waits on a lock").isLessThan(until);
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
         }
     }

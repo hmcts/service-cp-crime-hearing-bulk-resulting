@@ -1477,9 +1477,31 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   360348818098375L to be less than: 360348815059708L" (before this task, the same mutation left the loop firing for
   ever). Green (`./gradlew test --tests '*ReconcileLockIT' checkstyleTest pmdTest --continue
   -Dtest.noFailFast=true`): 10 tests, 0 failed; Checkstyle and PMD on the test sources clean.
-- [ ] T101d [US5] Red then green: `freeOrphan` locks the slot `FOR UPDATE SKIP LOCKED`; a slot whose lock is held
+- [x] T101d [US5] Red then green: `freeOrphan` locks the slot `FOR UPDATE SKIP LOCKED`; a slot whose lock is held
   is carried forward to the next run and the run goes on to its checks (FR-007: work not reached does not stop
-  give-ups being checked). plan.md (Orphaned slots) says so.
+  give-ups being checked). plan.md (Orphaned slots) says so. Dev team decision, 30 Dec 2026: the free skips a busy
+  slot rather than waiting on it to the cutoff, which plan.md allowed before (a timeout at the cutoff ends the run
+  `cut_off`). `OrphanedSlotIT` (14 cases): one new case, a held slot lock no longer cuts the run off: slot 6's lock
+  held by a second connection (no sleep), slot 7 an orphan after it, the runner under a 4 s lease completes, slot 6
+  left as it was, slot 7 freed and counted alone in `slotsFreed`, and the next run frees slot 6 once its lock is let
+  go; T045's bounds case, which pinned the wait to the cutoff that this task retires, now pins the skip: the store's
+  free meeting the slot's lock held in another session answers false at once, not cut off, a second or more before
+  the cutoff on the database clock, nothing landed, freed by the next run; T050c's case of an orphan taken again by
+  its own hearing in a transaction still open keeps its assertions (the change is lost, the slot held, the row still
+  records it) but waits until the free has returned or a session waits on a lock (`awaitDoneOrALockWait`, bounded by
+  `PATIENCE`), since the free no longer waits. The run's count of the skipped slot as carried forward lands with
+  T101f. Red (`./gradlew test --tests '*OrphanedSlotIT' -Dtest.noFailFast=true`, on `c86b189`): 14 tests, 2 failed,
+  "[the run goes on past the busy slot to its checks] expected: COMPLETED but was: CUT_OFF" and "[not cut off: the
+  slot whose lock is held is skipped] expected: null but was: RunCutOffException: Reconcile change cut off:
+  TIMED_OUT"; T050c's case passed, as it must. Green: `JdbcReconcileStore.freeOrphan` locks the slot
+  `FOR UPDATE SKIP LOCKED`, false and nothing written when the lock is held; its Javadoc and the port's say so;
+  plan.md (One run, pass 1, and the fence's cut-off rule) and data-model.md (Orphaned slots) say so. Green
+  (`./gradlew test --tests '*OrphanedSlotIT' --tests '*ReconcileLoggingIT' --tests '*ReconcileRunnerTest'
+  checkstyleMain checkstyleTest pmdMain pmdTest --continue -Dtest.noFailFast=true`): 67 tests (14 + 4 + 49), 0
+  failed; Checkstyle and PMD (main and test) clean. Mutation (not committed, reverted from a copy;
+  `./gradlew test --tests '*OrphanedSlotIT' -Dtest.noFailFast=true`): the slot's lock clause dropped: 14 tests, 3
+  failed (T050c's "[the change is lost] Expecting value to be false but was true", and the two new cases, cut off
+  waiting at the `UPDATE`).
 - [ ] T101e [US6] Pins: the run line is written when an unexpected exception escapes `run` (FAILED); the runner
   with `freeOrphan` answering `false` does not count it in `slotsFreed`.
 - [ ] T101f [US5] Red then green: a slot whose free is lost to another writer is counted as carried forward, as a

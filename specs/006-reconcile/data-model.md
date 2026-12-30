@@ -347,7 +347,8 @@ now()`.
 ## Orphaned slots (FR-023)
 
 For each `bulk_inflight` row with `hearing_id` set: in one fenced transaction, lock the slot row
-`FOR UPDATE`, confirm it still holds the same `hearing_id`, `bulk_id` and `taken_at` that were read,
+`FOR UPDATE SKIP LOCKED` (a slot whose lock another session holds is skipped, left as it is and
+carried forward to the next run, never waited on), confirm it still holds the same `hearing_id`, `bulk_id` and `taken_at` that were read,
 and, under that lock, that no PENDING or IN_PROGRESS row has `inflight_slot` = this slot; then free
 it matched on `token_id`, `hearing_id` and `bulk_id`, clearing `hearing_id`, `bulk_id` and
 `taken_at` together, and in the same transaction set `inflight_slot` NULL on the holder's row
