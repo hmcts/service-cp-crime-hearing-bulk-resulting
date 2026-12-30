@@ -24,9 +24,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
@@ -121,7 +127,15 @@ class ReconcileGiveUpIT {
             [{"caseId": "%s", "defendants": [{"defendantId": "%s", "offenceIds": ["%s", "%s"]}]}]"""
             .formatted(CASE, DEFENDANT, O1, O2);
     private static final String SHARE_TYPE = "application/vnd.hearing.get-share-result-v2+json";
+    /** Not one of the service's correlation ids, so it gives the events no command reference. */
     private static final String COMMAND = "synthetic-command-reference";
+    private static final UUID DEFENDANT_2 = UUID.fromString("d0000000-0000-4000-8000-000000000d02");
+    /** Two defendants, the first read in both cases: the second is still at position 2. */
+    private static final String TWO_DEFENDANTS = """
+            [{"caseId": "%s", "defendants": [{"defendantId": "%s", "offenceIds": ["%s"]}]},
+             {"caseId": "ca000000-0000-4000-8000-000000000d02", "defendants": [
+                 {"defendantId": "%s", "offenceIds": []}, {"defendantId": "%s", "offenceIds": ["%s"]}]}]"""
+            .formatted(CASE, DEFENDANT, O1, DEFENDANT, DEFENDANT_2, O2);
     private static final String CONFLICT_PENDING = "CONFLICT_PENDING";
     private static final String ALL_TARGETS_SHARED_PENDING = "ALL_TARGETS_SHARED_PENDING";
     private static final String NOT_SHARED = "NOT_SHARED";
@@ -138,6 +152,11 @@ class ReconcileGiveUpIT {
     private static final String CHECKED_AT = "give_up_checked_at";
     private static final String ROW_VERSION = "row_version";
     private static final String UPDATED = "updated_recently";
+    private static final String STEP = "step";
+    /** 007 telemetry.md's name for the step of a row at SHARE_SENT. */
+    private static final String SHARE_TOKEN = "share";
+    private static final String GIVE_UP_VERIFIED = "giveUpVerified";
+    private static final String PARKING_REASON = "parkingReason";
     private static final String GIVEN_UP_LINE = "hearing given up";
     private static final String EXPIRED_LINE = "give-up unverified at period end";
     private static final String CORRECTED_LINE = "give-up corrected";
@@ -241,7 +260,8 @@ class ReconcileGiveUpIT {
 
     private static Rig rig(final ReconcileSettings settings) {
         final JdbcReconcileStore store = new JdbcReconcileStore(client, new TransactionTemplate(transactionManager),
-                settings.giveUpBudget(), settings.eventWait(), settings.verificationPeriod(), IDLE_LIMIT, fence,
+                settings.giveUpBudget(), settings.eventWait(), settings.verificationPeriod(), IDLE_LIMIT,
+                Duration.ofSeconds(5), fence,
                 new NoOpPipelineObserver(), 10);
         final JdbcRunLock lock = new JdbcRunLock(client, settings.lockAtMostFor(), settings.lockAtLeastFor(),
                 settings.runMargin(), "give-up-it", CLOCK);
@@ -452,7 +472,7 @@ class ReconcileGiveUpIT {
         assertThat(row.get(GIVE_UP_CHECK)).as("give-up check").isEqualTo(check);
         assertThat(row.get("given_up_recently")).as("given up now").isEqualTo(true);
         assertThat(instant(hearing, CHECKED_AT)).as("checked when given up").isEqualTo(instant(hearing, GIVEN_UP_AT));
-        assertThat(row.get("step")).as("step kept").isEqualTo(step);
+        assertThat(row.get(STEP)).as("step kept").isEqualTo(step);
         assertThat(row.get(ROW_VERSION)).as("row version + 1").isEqualTo(4);
         assertThat(row.get(UPDATED)).as("updated_at = now()").isEqualTo(true);
         assertThat(row.get("shared_by")).as("no sharer").isNull();
@@ -481,19 +501,19 @@ class ReconcileGiveUpIT {
         assertThat(counts.givenUpUnverified()).as("unverified").isEqualTo(1);
         final BulkRef ref = new BulkRef(BULK, BULK);
         assertThat(GIVEN_UP).containsExactlyInAnyOrder(
-                new GiveUpEvent(ref, none, Step.SHARE_SENT, 1, NOT_SHARED, OUTCOME_NOT_CONFIRMED, null, true, COMMAND,
+                new GiveUpEvent(ref, none, Step.SHARE_SENT, 1, NOT_SHARED, OUTCOME_NOT_CONFIRMED, null, true, null,
                         false),
                 new GiveUpEvent(ref, partly, Step.SHARE_SENT, 1, NOT_SHARED, OUTCOME_NOT_CONFIRMED, null, false,
-                        COMMAND, false));
+                        null, false));
         final List<ILoggingEvent> givenUp = lines(events, GIVEN_UP_LINE);
         assertThat(givenUp).as("one WARN line per give-up").hasSize(2)
                 .allSatisfy(event -> assertThat(event.getLevel()).isEqualTo(Level.WARN));
         assertThat(lineFor(givenUp, none).getMDCPropertyMap()).containsExactlyInAnyOrderEntriesOf(Map.of(
-                "bulkId", BULK.toString(), "hearingId", none.toString(), "step", "SHARE_SENT", "attempt", "1",
-                "toStatus", NOT_SHARED, "failureCode", OUTCOME_NOT_CONFIRMED, "verified", "true"));
+                "bulkId", BULK.toString(), "hearingId", none.toString(), STEP, SHARE_TOKEN, "attempt", "1",
+                "toStatus", NOT_SHARED, "failureCode", OUTCOME_NOT_CONFIRMED, GIVE_UP_VERIFIED, "true"));
         assertThat(lineFor(givenUp, partly).getMDCPropertyMap()).containsExactlyInAnyOrderEntriesOf(Map.of(
-                "bulkId", BULK.toString(), "hearingId", partly.toString(), "step", "SHARE_SENT", "attempt", "1",
-                "toStatus", NOT_SHARED, "failureCode", OUTCOME_NOT_CONFIRMED, "verified", "false"));
+                "bulkId", BULK.toString(), "hearingId", partly.toString(), STEP, SHARE_TOKEN, "attempt", "1",
+                "toStatus", NOT_SHARED, "failureCode", OUTCOME_NOT_CONFIRMED, GIVE_UP_VERIFIED, "false"));
     }
 
     @Test
@@ -509,9 +529,9 @@ class ReconcileGiveUpIT {
         assertThat(row(parked).get(FAILURE_DETAIL)).as("the park kept in the detail").isEqualTo(CONFLICT_PENDING);
         assertThat(lines(events, GIVEN_UP_LINE)).singleElement().satisfies(event ->
                 assertThat(event.getMDCPropertyMap()).containsExactlyInAnyOrderEntriesOf(Map.of(
-                        "batchRef", BATCH_REF.toString(), "hearingId", parked.toString(), "step", "SHARE_SENT",
+                        "batchRef", BATCH_REF.toString(), "hearingId", parked.toString(), STEP, SHARE_TOKEN,
                         "attempt", "1", "toStatus", NOT_SHARED, "failureCode", OUTCOME_NOT_CONFIRMED,
-                        "park", CONFLICT_PENDING, "verified", "false")));
+                        PARKING_REASON, CONFLICT_PENDING, GIVE_UP_VERIFIED, "false")));
         assertThat(GIVEN_UP).singleElement().satisfies(event -> {
             assertThat(event.bulkRef()).isEqualTo(new BulkRef(BULK_2, BATCH_REF));
             assertThat(event.park()).isEqualTo(CONFLICT_PENDING);
@@ -655,7 +675,7 @@ class ReconcileGiveUpIT {
         assertThat(counts.corrected()).isEqualTo(1);
         assertThat(counts.verified()).isEqualTo(1);
         assertThat(CORRECTED).containsExactly(new CorrectionEvent(new BulkRef(BULK, BULK), ours, NOT_SHARED, "SUCCESS",
-                Step.SHARE_SENT, 1, COMMAND));
+                Step.SHARE_SENT, 1, null));
         assertThat(lines(events, CORRECTED_LINE)).singleElement().satisfies(event -> {
             assertThat(event.getLevel()).isEqualTo(Level.INFO);
             assertThat(event.getMDCPropertyMap()).containsExactlyInAnyOrderEntriesOf(Map.of("bulkId", BULK.toString(),
@@ -677,12 +697,12 @@ class ReconcileGiveUpIT {
         assertThat(row(stale).get(GIVE_UP_CHECK)).isEqualTo("EXPIRED");
         assertThat(reads(stale)).as("not read").isZero();
         assertThat(FINISHED.get().expired()).isEqualTo(1);
-        assertThat(EXPIRED).containsExactly(new ExpiryEvent(new BulkRef(BULK, BULK), stale, Step.SHARE_SENT, 1, COMMAND,
+        assertThat(EXPIRED).containsExactly(new ExpiryEvent(new BulkRef(BULK, BULK), stale, Step.SHARE_SENT, 1, null,
                 OUTCOME_NOT_CONFIRMED, CONFLICT_PENDING));
         assertThat(lines(events, EXPIRED_LINE)).singleElement().satisfies(event -> {
             assertThat(event.getLevel()).isEqualTo(Level.WARN);
             assertThat(event.getMDCPropertyMap()).containsExactlyInAnyOrderEntriesOf(Map.of("bulkId", BULK.toString(),
-                    "hearingId", stale.toString(), "step", "SHARE_SENT", "park", CONFLICT_PENDING));
+                    "hearingId", stale.toString(), STEP, SHARE_TOKEN, PARKING_REASON, CONFLICT_PENDING));
         });
 
         final RunCounts again = run();
@@ -731,8 +751,9 @@ class ReconcileGiveUpIT {
         });
         assertThat(lines(events, GIVEN_UP_LINE)).hasSize(4).allSatisfy(event ->
                 assertThat(event.getMDCPropertyMap()).containsEntry("toStatus", "SHARED_ELSEWHERE")
-                        .containsEntry("failureCode", "UNATTRIBUTED").containsEntry("park", ALL_TARGETS_SHARED_PENDING)
-                        .doesNotContainKey("verified"));
+                        .containsEntry("failureCode", "UNATTRIBUTED")
+                        .containsEntry(PARKING_REASON, ALL_TARGETS_SHARED_PENDING)
+                        .doesNotContainKey(GIVE_UP_VERIFIED));
     }
 
     @Test
@@ -771,7 +792,7 @@ class ReconcileGiveUpIT {
     @DisplayName("US3 sc 11: at the supported backlog (R x the maximum) and an overdue backlog larger than a run "
             + "can read, every give-up is checked within its period and each run still reaches UNCONFIRMED rows")
     void every_give_up_should_be_checked_within_its_period_at_the_supported_backlog() {
-        final Saturated saturated = saturate(12);
+        final Saturated saturated = saturate(12, ReconcileGiveUpIT::failing);
 
         for (int run = 1; run <= 3; run++) {
             final RunCounts counts = run(saturated.rig());
@@ -788,10 +809,31 @@ class ReconcileGiveUpIT {
     }
 
     @Test
+    @DisplayName("US3 sc 11: at the supported backlog with every check verifying its give-up, so that fewer are "
+            + "unverified on each run, every give-up is still checked within its period")
+    void every_give_up_should_be_checked_within_its_period_when_the_checks_verify() {
+        final Saturated saturated = saturate(12, hearing -> share(hearing, resultLines()));
+
+        for (int run = 1; run <= 3; run++) {
+            final RunCounts counts = run(saturated.rig());
+            assertThat(counts.givenUpVerified()).as("run %d: UNCONFIRMED rows still reached", run).isPositive();
+            assertThat(counts.expired()).as("run %d: none expired", run).isZero();
+            timePasses(SATURATED_STEP_SECONDS);
+        }
+
+        assertThat(saturated.giveUps().stream().filter(hearing -> reads(hearing) == 0).toList())
+                .as("give-ups never read in their period").isEmpty();
+        for (final UUID hearing : saturated.giveUps()) {
+            assertThat(reads(hearing)).as("checked once within its period").isEqualTo(1);
+            assertThat(row(hearing).get(GIVE_UP_CHECK)).isEqualTo(VERIFIED);
+        }
+    }
+
+    @Test
     @DisplayName("US3 sc 11: beyond the supported backlog, the give-ups not reached in their period expire "
             + "unverified at its end, each with its WARN line")
     void give_ups_beyond_the_supported_backlog_should_expire_with_their_line() {
-        final Saturated saturated = saturate(16);
+        final Saturated saturated = saturate(16, ReconcileGiveUpIT::failing);
 
         for (int run = 1; run <= 3; run++) {
             assertThat(run(saturated.rig()).checksMade()).as("run %d: the most checks a run", run).isEqualTo(4);
@@ -1052,7 +1094,7 @@ class ReconcileGiveUpIT {
         final RunLease lease = lock.acquire().orElseThrow();
         final JdbcReconcileStore store = new JdbcReconcileStore(client, new TransactionTemplate(transactionManager),
                 SETTINGS.giveUpBudget(), SETTINGS.eventWait(), SETTINGS.verificationPeriod(), IDLE_LIMIT,
-                new LateCommitFence(lease.cutoffNanos()), new NoOpPipelineObserver(), 10);
+                Duration.ofSeconds(5), new LateCommitFence(lease.cutoffNanos()), new NoOpPipelineObserver(), 10);
         try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
             assertThatThrownBy(() -> named.write().write(store, lease)).as(named.name())
                     .isExactlyInstanceOf(RunCutOffException.class)
@@ -1096,22 +1138,373 @@ class ReconcileGiveUpIT {
         // told until the commit (007), so a recording hook's calls are not asserted here.
     }
 
+    // ---------------------------------------------------------------- the command reference and the step token
+
+    /** Sets the row's step, and the correlation id of its last command, over two defendants read. */
+    private static void lastCommand(final UUID hearing, final String step, final String correlationId) {
+        client.sql("""
+                        UPDATE bulk_resulting_hearing SET step = :step, command_correlation_id = :id,
+                               read_targets = CAST(:targets AS jsonb) WHERE hearing_id = :h""")
+                .param("step", step).param("id", correlationId).param("targets", TWO_DEFENDANTS).param("h", hearing)
+                .update();
+    }
+
+    /** The start of a real correlation id of the row's first attempt: a save, attendance or share token follows. */
+    private static String commandOf(final UUID batch, final UUID hearing) {
+        return batch + ":" + hearing + ":" + DAY + ":1:";
+    }
+
+    /** One row given up, one corrected and one expired in the next run. */
+    private static List<UUID> oneOfEachEvent(final UUID bulkId) {
+        final UUID overdue = overdue(bulkId, null);
+        final UUID shared = givenUp(bulkId, null, "interval '2 hours'", "interval '1 hour'");
+        final UUID stale = givenUp(bulkId, null, "interval '25 hours'", "interval '1 hour'");
+        share(overdue, resultLines());
+        share(shared, resultLines(ours(bulkId, shared, O1), ours(bulkId, shared, O2)));
+        return List.of(overdue, shared, stale);
+    }
+
+    /** The command reference each event was given, by hearing. */
+    private static Map<UUID, String> references() {
+        final Map<UUID, String> references = new HashMap<>();
+        GIVEN_UP.forEach(event -> references.put(event.hearingId(), event.lastCommandReference()));
+        CORRECTED.forEach(event -> references.put(event.hearingId(), event.lastCommandReference()));
+        EXPIRED.forEach(event -> references.put(event.hearingId(), event.lastCommandReference()));
+        return references;
+    }
+
+    /** Every event as text, less its {@link BulkRef}, which names a withheld bulkId beside what to log for it. */
+    private static List<String> eventValues() {
+        final List<String> values = new ArrayList<>();
+        GIVEN_UP.forEach(event -> values.add(event.toString().replace(event.bulkRef().toString(), "")));
+        CORRECTED.forEach(event -> values.add(event.toString().replace(event.bulkRef().toString(), "")));
+        EXPIRED.forEach(event -> values.add(event.toString().replace(event.bulkRef().toString(), "")));
+        return values;
+    }
+
+    @Test
+    @DisplayName("004 FR-043: each event's command reference names an attendance's defendant by its position and a "
+            + "withheld batch by its batchRef; a save or share of a batch shown has none")
+    void events_should_carry_the_checked_command_reference() {
+        batch(BULK);
+        batch(BULK_2, BATCH_REF);
+        final Map<UUID, String> expected = new HashMap<>();
+        for (final UUID bulkId : List.of(BULK, BULK_2)) {
+            for (final UUID hearing : oneOfEachEvent(bulkId)) {
+                lastCommand(hearing, "ATTENDANCE_SENT", commandOf(bulkId, hearing) + "att:" + DEFENDANT_2);
+                expected.put(hearing, commandOf(bulkId.equals(BULK_2) ? BATCH_REF : BULK, hearing) + "att:2");
+            }
+            for (final UUID hearing : oneOfEachEvent(bulkId)) {
+                lastCommand(hearing, "SHARE_SENT", commandOf(bulkId, hearing) + "share");
+                expected.put(hearing, bulkId.equals(BULK_2) ? commandOf(BATCH_REF, hearing) + "share" : null);
+            }
+            for (final UUID hearing : oneOfEachEvent(bulkId)) {
+                lastCommand(hearing, "DRAFT_SENT", commandOf(bulkId, hearing) + "save");
+                expected.put(hearing, bulkId.equals(BULK_2) ? commandOf(BATCH_REF, hearing) + "save" : null);
+            }
+        }
+
+        run();
+
+        assertThat(List.of(GIVEN_UP.size(), CORRECTED.size(), EXPIRED.size())).as("six of each event")
+                .containsExactly(6, 6, 6);
+        assertThat(references()).isEqualTo(expected);
+        assertThat(eventValues()).as("no defendant id and no withheld bulkId").hasSize(18).noneMatch(value ->
+                value.contains(DEFENDANT.toString()) || value.contains(DEFENDANT_2.toString())
+                        || value.contains(BULK_2.toString()));
+    }
+
+    @Test
+    @DisplayName("No command reference, and the change still made: an id that cannot be parsed, a defendant not among "
+            + "those read, a step that does not show the command sent")
+    void events_should_carry_no_reference_that_cannot_be_checked() {
+        batch(BULK_2, BATCH_REF);
+        final List<UUID> hearings = new ArrayList<>();
+        for (final UUID hearing : oneOfEachEvent(BULK_2)) {
+            lastCommand(hearing, "ATTENDANCE_SENT", commandOf(BULK_2, hearing) + "att:not-a-defendant");
+            hearings.add(hearing);
+        }
+        for (final UUID hearing : oneOfEachEvent(BULK_2)) {
+            lastCommand(hearing, "ATTENDANCE_SENT", commandOf(BULK_2, hearing) + "att:" + CLERK);
+            hearings.add(hearing);
+        }
+        for (final UUID hearing : oneOfEachEvent(BULK_2)) {
+            lastCommand(hearing, "DRAFT_SAVED", commandOf(BULK_2, hearing) + "save");
+            hearings.add(hearing);
+        }
+
+        run();
+
+        assertThat(List.of(GIVEN_UP.size(), CORRECTED.size(), EXPIRED.size())).as("every change made and told")
+                .containsExactly(3, 3, 3);
+        assertThat(references()).containsOnlyKeys(hearings);
+        assertThat(references().values()).as("no reference").containsOnlyNulls();
+    }
+
+    @Test
+    @DisplayName("A give-up of a row with no step is written, with no command reference and no step in its line")
+    void a_give_up_with_no_step_should_be_written() {
+        batch(BULK_2, BATCH_REF);
+        final UUID hearing = overdue(BULK_2, null);
+        lastCommand(hearing, null, commandOf(BULK_2, hearing) + "share");
+        share(hearing, resultLines());
+
+        final List<ILoggingEvent> events = loggedRun(rig());
+
+        assertGivenUp(hearing, VERIFIED, null);
+        assertThat(references()).containsOnlyKeys(hearing).containsEntry(hearing, null);
+        assertThat(lineFor(lines(events, GIVEN_UP_LINE), hearing).getMDCPropertyMap()).doesNotContainKey(STEP);
+    }
+
+    @Test
+    @DisplayName("A correction and an expiry of a give-up with no step are written, with no command reference")
+    void a_correction_and_an_expiry_with_no_step_should_be_written() {
+        batch(BULK_2, BATCH_REF);
+        final List<UUID> hearings = oneOfEachEvent(BULK_2);
+        hearings.forEach(hearing -> lastCommand(hearing, null, commandOf(BULK_2, hearing) + "share"));
+
+        run();
+
+        assertThat(List.of(GIVEN_UP.size(), CORRECTED.size(), EXPIRED.size())).as("every change made and told")
+                .containsExactly(1, 1, 1);
+        assertThat(references()).containsOnlyKeys(hearings);
+        assertThat(references().values()).as("no reference").containsOnlyNulls();
+    }
+
+    @Test
+    @DisplayName("The give-up and expiry lines name the step as 007's telemetry contract does")
+    void lines_should_name_the_step_by_its_token() {
+        batch(BULK);
+        final Map<UUID, String> givenUp = new HashMap<>();
+        final Map<UUID, String> expired = new HashMap<>();
+        final Map<String, String> tokens = Map.of("READ", "read", "DRAFT_SENT", "save", "DRAFT_SAVED", "save",
+                "ATTENDANCE_SENT", "att", "SHARE_SENT", SHARE_TOKEN);
+        tokens.forEach((step, token) -> {
+            final UUID overdue = overdue(BULK, null);
+            final UUID stale = givenUp(BULK, null, "interval '25 hours'", "interval '1 hour'");
+            share(overdue, resultLines());
+            lastCommand(overdue, step, COMMAND);
+            lastCommand(stale, step, COMMAND);
+            givenUp.put(overdue, token);
+            expired.put(stale, token);
+        });
+
+        final List<ILoggingEvent> events = loggedRun(rig());
+
+        givenUp.forEach((hearing, token) -> assertThat(lineFor(lines(events, GIVEN_UP_LINE), hearing)
+                .getMDCPropertyMap()).containsEntry(STEP, token));
+        expired.forEach((hearing, token) -> assertThat(lineFor(lines(events, EXPIRED_LINE), hearing)
+                .getMDCPropertyMap()).containsEntry(STEP, token));
+    }
+
+    // ---------------------------------------------------------------- the guards and locks of the store's writes
+
+    /** The one unverified give-up whose period has not ended, as a run reads it. */
+    private static GiveUpCheckRow liveCheck(final Rig rig) {
+        final Instant now = client.sql("SELECT clock_timestamp()").query(OffsetDateTime.class).single().toInstant();
+        return rig.store().giveUpChecks(now, 1).getFirst();
+    }
+
+    /** Makes the write under a fresh lease of the rig; whether it was made. */
+    private static boolean leased(final Rig rig, final FencedWrite write) {
+        final RunLease lease = rig.lock().acquire().orElseThrow();
+        try {
+            return write.write(rig.store(), lease);
+        } finally {
+            client.sql("DELETE FROM bulk_job_lock").update();
+        }
+    }
+
+    @Test
+    @DisplayName("An expiry re-checks the verification period on the database clock: a give-up still inside it is left")
+    void an_expiry_should_recheck_the_verification_period() {
+        batch(BULK);
+        final UUID hearing = givenUp(BULK, null, "interval '23 hours'", "interval '1 hour'");
+        final Instant checkedAt = instant(hearing, CHECKED_AT);
+        final Rig rig = rig();
+        final GiveUpCheckRow read = liveCheck(rig);
+
+        assertThat(leased(rig, (store, lease) -> store.expire(lease, read, new Recording())))
+                .as("inside its period: lost").isFalse();
+
+        assertGiveUpUnchanged(hearing, checkedAt);
+        assertThat(EXPIRED).isEmpty();
+    }
+
+    @Test
+    @DisplayName("FR-018a: a give-up re-checks the settle delay: a row past its budget but parked again lately is left")
+    void a_give_up_should_recheck_the_settle_delay() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, CONFLICT_PENDING, "SHARE_SENT", "interval '40 minutes'",
+                "interval '30 seconds'");
+        final Rig rig = rig();
+        final UnconfirmedRow read = rig.store().unconfirmed().getFirst();
+
+        assertThat(leased(rig, (store, lease) -> store.giveUp(lease, read, new RowDecision.GiveUp(
+                ReconcileStatus.NOT_SHARED, ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, GiveUpCheck.UNVERIFIED),
+                new Recording()))).as("within the settle delay: lost").isFalse();
+
+        assertUnchanged(hearing, CONFLICT_PENDING);
+        assertThat(GIVEN_UP).isEmpty();
+    }
+
+    @Test
+    @DisplayName("A check, correction or expiry of a give-up verified since it was read, its version kept, is lost")
+    void a_give_up_verified_since_it_was_read_should_be_left() {
+        batch(BULK);
+        final UUID hearing = givenUp(BULK, null, "interval '25 hours'", "interval '1 hour'");
+        final Rig rig = rig();
+        final GiveUpCheckRow read = rig.store().expiredGiveUps().getFirst();
+        client.sql("UPDATE bulk_resulting_hearing SET give_up_check = 'VERIFIED' WHERE hearing_id = :h")
+                .param("h", hearing).update();
+        final Instant checkedAt = instant(hearing, CHECKED_AT);
+
+        assertThat(leased(rig, (store, lease) -> store.recordCheck(lease, read,
+                new RowDecision.CheckOutcome(null, null, null), new Recording()))).as("check").isFalse();
+        assertThat(leased(rig, (store, lease) -> store.correct(lease, read,
+                new RowDecision.CheckOutcome(GiveUpCheck.CORRECTED, SUBMITTER, DAY_START), new Recording())))
+                .as("correction").isFalse();
+        assertThat(leased(rig, (store, lease) -> store.expire(lease, read, new Recording()))).as("expiry").isFalse();
+
+        final Map<String, Object> row = row(hearing);
+        assertThat(row.get(STATUS)).isEqualTo(NOT_SHARED);
+        assertThat(row.get(GIVE_UP_CHECK)).as("still verified").isEqualTo(VERIFIED);
+        assertThat(row.get(ROW_VERSION)).isEqualTo(5);
+        assertThat(instant(hearing, CHECKED_AT)).as("check time kept").isEqualTo(checkedAt);
+        assertThat(CORRECTED).isEmpty();
+        assertThat(EXPIRED).isEmpty();
+    }
+
+    private static void holdsSlot(final UUID hearing) {
+        client.sql("""
+                        UPDATE bulk_inflight SET bulk_id = :b, hearing_id = :h, taken_at = now() - interval '10 minutes'
+                        WHERE token_id = 1""").param("b", BULK).param("h", hearing).update();
+    }
+
+    private static int slotsTaken() {
+        return client.sql("SELECT count(*) FROM bulk_inflight WHERE hearing_id IS NOT NULL").query(Integer.class)
+                .single();
+    }
+
+    @Test
+    @DisplayName("A give-up of a row that holds a slot frees it in the same change")
+    void a_give_up_should_free_a_held_slot() {
+        batch(BULK);
+        final UUID hearing = overdue(BULK, null);
+        holdsSlot(hearing);
+        final Rig rig = rig();
+        final UnconfirmedRow read = rig.store().unconfirmed().getFirst();
+
+        assertThat(leased(rig, (store, lease) -> store.giveUp(lease, read, new RowDecision.GiveUp(
+                ReconcileStatus.NOT_SHARED, ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, GiveUpCheck.VERIFIED),
+                new Recording()))).as("given up").isTrue();
+
+        assertGivenUp(hearing, VERIFIED, "SHARE_SENT");
+        assertThat(slotsTaken()).as("its slot freed").isZero();
+    }
+
+    @Test
+    @DisplayName("A correction of a row that holds a slot frees it in the same change")
+    void a_correction_should_free_a_held_slot() {
+        batch(BULK);
+        final UUID hearing = givenUp(BULK, null, "interval '2 hours'", "interval '1 hour'");
+        holdsSlot(hearing);
+        final Rig rig = rig();
+        final GiveUpCheckRow read = liveCheck(rig);
+
+        assertThat(leased(rig, (store, lease) -> store.correct(lease, read,
+                new RowDecision.CheckOutcome(GiveUpCheck.CORRECTED, SUBMITTER, DAY_START), new Recording())))
+                .as("corrected").isTrue();
+
+        assertThat(row(hearing).get(STATUS)).isEqualTo("SUCCESS");
+        assertThat(slotsTaken()).as("its slot freed").isZero();
+    }
+
+    /**
+     * Makes the write while another transaction, having taken the row, holds it for two seconds; the database
+     * time just before it let the row go.
+     */
+    private static Instant heldByAnother(final Runnable takeRow, final BooleanSupplier write) throws Exception {
+        final CountDownLatch held = new CountDownLatch(1);
+        try (ExecutorService holder = Executors.newSingleThreadExecutor()) {
+            final Future<Instant> released = holder.submit(() -> new TransactionTemplate(transactionManager)
+                    .execute(status -> {
+                        takeRow.run();
+                        held.countDown();
+                        client.sql("SELECT pg_sleep(2)").query().listOfRows();
+                        return client.sql("SELECT clock_timestamp()").query(OffsetDateTime.class).single().toInstant();
+                    }));
+            assertThat(held.await(10, TimeUnit.SECONDS)).as("the other writer holds the row").isTrue();
+            assertThat(write.getAsBoolean()).as("written once the row was let go").isTrue();
+            return released.get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    private static void takeRow(final UUID hearing) {
+        client.sql("SELECT 1 FROM bulk_resulting_hearing WHERE hearing_id = :h FOR UPDATE").param("h", hearing)
+                .query(Integer.class).single();
+    }
+
+    @Test
+    @DisplayName("Timing: a give-up, check and correction that waited on the row write the time they got it")
+    void writes_should_read_their_time_after_the_row_lock() throws Exception {
+        batch(BULK);
+        final Rig rig = rig();
+        final UUID overdue = overdue(BULK, null);
+        final UnconfirmedRow unconfirmed = rig.store().unconfirmed().getFirst();
+        final Instant freeForGiveUp = heldByAnother(() -> takeRow(overdue), () -> leased(rig, (store, lease) ->
+                store.giveUp(lease, unconfirmed, new RowDecision.GiveUp(ReconcileStatus.NOT_SHARED,
+                        ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, GiveUpCheck.VERIFIED), new Recording())));
+        final UUID givenUp = givenUp(BULK, null, "interval '2 hours'", "interval '1 hour'");
+        final GiveUpCheckRow unread = liveCheck(rig);
+        final Instant freeForCheck = heldByAnother(() -> takeRow(givenUp), () -> leased(rig, (store, lease) ->
+                store.recordCheck(lease, unread, new RowDecision.CheckOutcome(null, null, null), new Recording())));
+        final Instant checkedAt = instant(givenUp, CHECKED_AT);
+        final GiveUpCheckRow checked = liveCheck(rig);
+        final Instant freeForCorrection = heldByAnother(() -> takeRow(givenUp), () -> leased(rig, (store, lease) ->
+                store.correct(lease, checked, new RowDecision.CheckOutcome(GiveUpCheck.CORRECTED, SUBMITTER, DAY_START),
+                        new Recording())));
+
+        assertThat(List.of(instant(overdue, GIVEN_UP_AT).isBefore(freeForGiveUp), checkedAt.isBefore(freeForCheck),
+                instant(givenUp, CHECKED_AT).isBefore(freeForCorrection)))
+                .as("give-up, check, correction: written with a time before the row was let go")
+                .containsExactly(false, false, false);
+    }
+
+    @Test
+    @DisplayName("Timing: an expiry that waited on the row decides on the time it got it, when the period had ended")
+    void an_expiry_should_read_its_time_after_the_row_lock() throws Exception {
+        batch(BULK);
+        final Rig rig = rig();
+        final UUID hearing = givenUp(BULK, null, "interval '23 hours'", "interval '1 hour'");
+        final GiveUpCheckRow read = liveCheck(rig);
+
+        heldByAnother(() -> client.sql("""
+                        UPDATE bulk_resulting_hearing
+                           SET given_up_at = clock_timestamp() - interval '24 hours' + interval '1 second'
+                         WHERE hearing_id = :h""").param("h", hearing).update(),
+                () -> leased(rig, (store, lease) -> store.expire(lease, read, new Recording())));
+
+        assertThat(row(hearing).get(GIVE_UP_CHECK)).isEqualTo("EXPIRED");
+    }
+
     /** The saturated rig, and the give-ups it starts with. */
     private record Saturated(Rig rig, List<UUID> giveUps) {
     }
 
     /**
-     * Seeds the given number of unverified give-ups, checked in turn and reads failing, and ten overdue
-     * UNCONFIRMED rows read not shared, under the saturated settings; each read moves the run's clock on
-     * 14.8 s, so a run makes six reads (the cutoff 90 s on, a read admitted while 2 s are left).
+     * Seeds the given number of give-ups, given up a second apart and not read since, their reads answered as
+     * given, and ten overdue UNCONFIRMED rows read not shared, under the saturated settings; each read moves
+     * the run's clock on 14.8 s, so a run makes six reads (the cutoff 90 s on, a read admitted while 2 s are
+     * left).
      */
-    private static Saturated saturate(final int giveUps) {
+    private static Saturated saturate(final int giveUps, final Consumer<UUID> answer) {
         batch(BULK);
         final List<UUID> seeded = new ArrayList<>();
         for (int index = 0; index < giveUps; index++) {
-            final UUID hearing = givenUp(BULK, null, "interval '1 second'",
-                    "interval '%d seconds'".formatted(100 - index));
-            failing(hearing);
+            final String age = "interval '%d seconds'".formatted(100 - index);
+            final UUID hearing = givenUp(BULK, null, age, age);
+            answer.accept(hearing);
             seeded.add(hearing);
         }
         for (int index = 0; index < 10; index++) {

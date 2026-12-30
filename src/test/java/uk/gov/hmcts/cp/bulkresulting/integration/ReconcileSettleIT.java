@@ -303,7 +303,8 @@ class ReconcileSettleIT {
     /** A store over the suite's schema and fence that tells the given 004 hook of each roll-up. */
     private static JdbcReconcileStore storeTelling(final PipelineObserver pipelineObserver) {
         return new JdbcReconcileStore(client, new TransactionTemplate(transactionManager), BUDGET, EVENT_WAIT,
-                SETTINGS.verificationPeriod(), Duration.ofSeconds(30), fence, pipelineObserver, 10);
+                SETTINGS.verificationPeriod(), Duration.ofSeconds(30), Duration.ofSeconds(5), fence, pipelineObserver,
+                10);
     }
 
     // ---------------------------------------------------------------- running and reading
@@ -525,6 +526,23 @@ class ReconcileSettleIT {
     }
 
     @Test
+    @DisplayName("US2 sc 6: a line whose sharedDate is not an ISO date makes the read a failed one: within its deadline "
+            + "the row is unchanged, though the lines name this batch, and one failed read is counted")
+    void a_malformed_shared_date_should_leave_the_row_unchanged_and_be_counted_as_a_failed_read() {
+        batch(BULK);
+        final UUID hearing = unconfirmed(BULK, null, SETTLED);
+        share(hearing, resultLines(ours(BULK, hearing, O1),
+                ours(BULK, hearing, O2).replace(DAY, DAY + "garbage")));
+
+        final RunCounts counts = run();
+
+        assertUnchanged(hearing, null);
+        assertThat(counts.readsFailed()).isEqualTo(1);
+        assertThat(counts.settledByStatus()).isEmpty();
+        assertThat(batchRow(BULK)).containsEntry(STATUS, "IN_PROGRESS");
+    }
+
+    @Test
     @DisplayName("US2 sc 6: a failed or unreadable read leaves the row unchanged and is counted; a refused one makes "
             + "it NOT_ELIGIBLE (NOT_PERMITTED)")
     void failed_and_refused_reads_should_be_judged_as_fr_012_says() {
@@ -648,14 +666,13 @@ class ReconcileSettleIT {
         client.sql("""
                         UPDATE bulk_inflight SET bulk_id = :b, hearing_id = :h, taken_at = now() - interval '10 minutes'
                         WHERE token_id = 1""").param("b", BULK).param("h", hearing).update();
-        share(hearing, resultLines(ours(BULK, hearing, O1), ours(BULK, hearing, O2)));
 
-        final RunCounts counts = run();
+        // Called directly: in a whole run, the orphaned-slot pass, which comes first, could free the slot instead.
+        assertThat(settleDirectly(store, hearing, SHARED, () -> {})).as("the settle applied").isTrue();
 
         assertSettled(hearing, "SUCCESS", null, SUBMITTER);
         assertThat(slotsTaken()).as("its slot freed").isZero();
         assertThat(batchRow(BULK)).containsEntry(STATUS, "COMPLETED").containsEntry(DONE, 1);
-        assertThat(counts.settledByStatus()).containsExactly(Map.entry("SUCCESS", 1));
     }
 
     @Test

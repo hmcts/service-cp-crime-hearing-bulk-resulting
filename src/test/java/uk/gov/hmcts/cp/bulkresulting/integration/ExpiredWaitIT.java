@@ -66,6 +66,7 @@ import uk.gov.hmcts.cp.bulkresulting.batch.JdbcDraftOwners;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcHearingRows;
 import uk.gov.hmcts.cp.bulkresulting.batch.JdbcReconcileStore;
 import uk.gov.hmcts.cp.bulkresulting.batch.RunFence;
+import uk.gov.hmcts.cp.bulkresulting.config.PipelineProperties;
 import uk.gov.hmcts.cp.bulkresulting.config.ReconcileConfiguration;
 import uk.gov.hmcts.cp.bulkresulting.cp.HearingCommandClient;
 import uk.gov.hmcts.cp.bulkresulting.cp.NotepadDefinitionsClient;
@@ -147,6 +148,9 @@ class ExpiredWaitIT {
     @Autowired
     private JdbcReconcileStore contextStore;
 
+    @Autowired
+    private PipelineProperties pipelineSettings;
+
     private final UUID hearing = UUID.randomUUID();
     private final RecordingObserver observer = new RecordingObserver();
     private final List<MoveCall> moves = new CopyOnWriteArrayList<>();
@@ -213,6 +217,9 @@ class ExpiredWaitIT {
         jdbc.sql("DROP TRIGGER IF EXISTS expired_wait_it_bounds ON bulk_resulting_hearing").update();
         jdbc.sql("DROP FUNCTION IF EXISTS expired_wait_it_note_bounds()").update();
         jdbc.sql("DROP TABLE IF EXISTS expired_wait_it_bounds").update();
+        jdbc.sql("DROP TRIGGER IF EXISTS expired_wait_it_release_bounds ON bulk_inflight").update();
+        jdbc.sql("DROP FUNCTION IF EXISTS expired_wait_it_note_release_bounds()").update();
+        jdbc.sql("DROP TABLE IF EXISTS expired_wait_it_release_bounds").update();
         jdbc.sql("DELETE FROM bulk_job_lock").update();
     }
 
@@ -220,7 +227,7 @@ class ExpiredWaitIT {
 
     private JdbcReconcileStore store() {
         return new JdbcReconcileStore(jdbc, ReconcileConfiguration.moveTransactions(transactionManager),
-                Duration.ofMinutes(30), EVENT_WAIT, Duration.ofHours(24), IDLE, new RunFence(jdbc,
+                Duration.ofMinutes(30), EVENT_WAIT, Duration.ofHours(24), IDLE, RESERVE, new RunFence(jdbc,
                         ReconcileConfiguration.fenceTransactions(transactionManager), System::nanoTime),
                 new NoOpPipelineObserver(), 10);
     }
@@ -228,7 +235,7 @@ class ExpiredWaitIT {
     /** The move with the given idle limit, pausing for the given time once it holds the slot and the row. */
     private JdbcReconcileStore pausingStore(final Duration idleLimit, final Duration pause) {
         return new JdbcReconcileStore(jdbc, ReconcileConfiguration.moveTransactions(transactionManager),
-                Duration.ofMinutes(30), EVENT_WAIT, Duration.ofHours(24), idleLimit, new RunFence(jdbc,
+                Duration.ofMinutes(30), EVENT_WAIT, Duration.ofHours(24), idleLimit, RESERVE, new RunFence(jdbc,
                         ReconcileConfiguration.fenceTransactions(transactionManager), System::nanoTime),
                 new NoOpPipelineObserver(), 10) {
             @Override
@@ -619,6 +626,25 @@ class ExpiredWaitIT {
             assertLost(new HearingRowRef(BULK, UUID.randomUUID()), row.rowVersion(), row.claimToken());
         }
 
+        @Test
+        void a_row_no_longer_in_progress_should_be_lost_with_nothing_written() {
+            final PipelineRow row = claimed();
+            // PENDING: the only other status the schema lets hold a slot.
+            jdbc.sql("UPDATE bulk_resulting_hearing SET status = 'PENDING' WHERE hearing_id = :h")
+                    .param("h", hearing).update();
+
+            assertLost(row.ref(), row.rowVersion(), row.claimToken());
+        }
+
+        @Test
+        void a_row_at_an_unsent_step_should_be_lost_with_nothing_written() {
+            final PipelineRow row = claimed();
+            jdbc.sql("UPDATE bulk_resulting_hearing SET step = 'READ' WHERE hearing_id = :h")
+                    .param("h", hearing).update();
+
+            assertLost(row.ref(), row.rowVersion(), row.claimToken());
+        }
+
         /** The move, started on the worker's thread while the test holds one of the hearing's locks. */
         private Future<Boolean> moveWaitingOnALock(final PipelineRow row) {
             return runs.submit(() -> store().moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken()));
@@ -795,6 +821,66 @@ class ExpiredWaitIT {
             assertThat(lockMillis).as("lock_timeout at the compare-and-set: what was left of D just before it, not"
                     + " the allowance of the move's first statement, 600 ms earlier").isPositive()
                     .isBetween(leftMillis - 1, leftMillis + 150);
+        }
+
+        /** Notes, at the move's slot release, its lock_timeout, its statement_timeout and the time. */
+        private void noteTheBoundsAtTheSlotRelease() {
+            jdbc.sql("""
+                            CREATE TABLE expired_wait_it_release_bounds
+                                (lock_ms BIGINT, statement_ms BIGINT, noted_at TIMESTAMPTZ)""").update();
+            jdbc.sql("""
+                            CREATE OR REPLACE FUNCTION expired_wait_it_note_release_bounds() RETURNS trigger AS $$
+                            BEGIN
+                                IF NEW.hearing_id IS NULL THEN
+                                    INSERT INTO expired_wait_it_release_bounds (lock_ms, statement_ms, noted_at)
+                                    VALUES ((SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'),
+                                            (SELECT setting::bigint FROM pg_settings WHERE name = 'statement_timeout'),
+                                            clock_timestamp());
+                                END IF;
+                                RETURN NEW;
+                            END $$ LANGUAGE plpgsql""").update();
+            jdbc.sql("""
+                            CREATE TRIGGER expired_wait_it_release_bounds BEFORE UPDATE ON bulk_inflight
+                            FOR EACH ROW EXECUTE FUNCTION expired_wait_it_note_release_bounds()""").update();
+        }
+
+        /** The noted bounds of the slot release: what was left of D just before it, plus the write reserve. */
+        private void assertReleaseBoundedByTheDeadlinePlus(final Duration reserve, final PipelineRow row) {
+            final Map<String, Object> bounds = jdbc.sql("""
+                            SELECT lock_ms, statement_ms,
+                                   floor(extract(epoch FROM CAST(:deadline AS timestamptz) - noted_at) * 1000)::bigint
+                                       AS left_ms
+                            FROM expired_wait_it_release_bounds""")
+                    .param("deadline", row.claimDeadlineAt()).query().singleRow();
+            final long allowed = ((Number) bounds.get("left_ms")).longValue() + reserve.toMillis();
+            assertThat(((Number) bounds.get("lock_ms")).longValue())
+                    .as("lock_timeout at the slot release: what was left of D, plus the write reserve")
+                    .isBetween(allowed - 1, allowed + 500);
+            assertThat(((Number) bounds.get("statement_ms")).longValue())
+                    .as("statement_timeout at the slot release: what was left of D, plus the write reserve")
+                    .isBetween(allowed - 1, allowed + 500);
+        }
+
+        @Test
+        void the_slot_release_should_be_bounded_afresh_by_the_deadline_plus_the_write_reserve() {
+            final PipelineRow row = claimed();
+            noteTheBoundsAtTheSlotRelease();
+
+            assertThat(store().moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken()))
+                    .as("the move committed").isTrue();
+
+            assertReleaseBoundedByTheDeadlinePlus(RESERVE, row);
+        }
+
+        @Test
+        void the_services_own_store_should_have_the_pipelines_write_reserve() {
+            final PipelineRow row = claimed();
+            noteTheBoundsAtTheSlotRelease();
+
+            assertThat(contextStore.moveToUnconfirmed(row.ref(), row.rowVersion(), row.claimToken()))
+                    .as("the move committed").isTrue();
+
+            assertReleaseBoundedByTheDeadlinePlus(pipelineSettings.writeReserve(), row);
         }
 
         @Test

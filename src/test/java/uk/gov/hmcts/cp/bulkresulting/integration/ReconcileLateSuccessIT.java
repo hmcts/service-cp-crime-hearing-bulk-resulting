@@ -15,6 +15,7 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 import jakarta.jms.ConnectionFactory;
 import jakarta.jms.TextMessage;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
@@ -42,7 +43,8 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 /**
  * 006 User Story 3, scenarios 8, 10 and 12 (FR-022): a late share success with this batch's correlation id,
  * taken by 005's listener from an embedded broker and applied by 005, always wins over reconcile, and
- * reconcile never changes it back. The service's own context, with 005's events on and dispatch off, so
+ * reconcile never changes it back; and User Story 4's resumes joined to 005's late answers (FR-017a, FR-018a,
+ * FR-020): a row resumed, or its save resent, by a real run, then attempt 1's own late event. The service's own context, with 005's events on and dispatch off, so
  * only reconcile's runs (fired here) and 005's applier touch the rows; hearing's share result is stubbed for
  * the batch's submitter. Every fixture is synthetic.
  */
@@ -50,16 +52,20 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 @SpringBootTest(properties = {"bulkresulting.events.enabled=true", "spring.artemis.mode=native",
     "bulkresulting.events.sweep-interval=1h", "bulkresulting.pipeline.dispatch=off",
     "bulkresulting.pipeline.poll-interval=1h"})
-@DisplayName("A late share success after a give-up or a resume (US3 sc 8, 10, 12; FR-022)")
+@DisplayName("Late events after a give-up or a resume (US3 sc 8, 10, 12; US4; FR-018a, FR-022)")
 class ReconcileLateSuccessIT {
 
     private static final Duration PATIENCE = Duration.ofSeconds(30);
     private static final String SUCCESS = "public.events.hearing.hearing-resulted-success";
+    private static final String SAVED = "public.hearing.draft-result-saved";
     private static final String MANAGE = "public.hearing.manage-results-failed";
     private static final String SHARE_TYPE = "application/vnd.hearing.get-share-result-v2+json";
     private static final UUID OFFENCE = UUID.fromString("f0000000-0000-4000-8000-000000000001");
     private static final String OVERDUE_TIMES = "first_unconfirmed_at = now() - interval '31 minutes', "
             + "last_unconfirmed_at = now() - interval '31 minutes', updated_at = now() - interval '31 minutes', ";
+    /** Past the 60 s settle delay and within the 30-minute budget, so a run may resume the row. */
+    private static final String RESUMABLE_TIMES = "first_unconfirmed_at = now() - interval '5 minutes', "
+            + "last_unconfirmed_at = now() - interval '5 minutes', next_attempt_at = NULL, version_read = 3, ";
     private static final String STATUS = "status";
 
     @Container
@@ -129,6 +135,14 @@ class ReconcileLateSuccessIT {
                 .willReturn(okJson("{\"resultLines\": [" + lines + "]}")));
     }
 
+    /** Hearing's draft for the day at the version given, with one line. */
+    private static void draftAt(final UUID hearing, final int version) {
+        WIREMOCK.stubFor(get(urlPathEqualTo("/hearing-query-api/query/api/rest/hearing/hearings/" + hearing + "/"
+                + PipelineRows.DAY + "/draft-result")).withHeader("CJSCPPUID", equalTo(PipelineRows.USER.toString()))
+                .willReturn(okJson("{\"version\": %d, \"resultLines\": {\"%s\": {}}}"
+                        .formatted(version, UUID.randomUUID()))));
+    }
+
     private static void failingShareResult(final UUID hearing) {
         WIREMOCK.stubFor(get(urlPathEqualTo(sharePath(hearing))).willReturn(aResponse().withStatus(503)));
     }
@@ -179,6 +193,31 @@ class ReconcileLateSuccessIT {
                                given_up_at IS NOT NULL AS given_up
                         FROM bulk_resulting_hearing WHERE hearing_id = :h""")
                 .param("h", hearing).query().singleRow();
+    }
+
+    /** What a resume or a save resend writes, and the slot table's own side of the slot. */
+    private Map<String, Object> resumedRow(final UUID hearing) {
+        return jdbc.sql("""
+                        SELECT h.status, h.step, h.attempt, h.version_read, h.attempts, h.failure_code,
+                               h.resumed_at IS NOT NULL AS resumed, h.next_attempt_at <= now() AS due,
+                               array_to_string(h.share_correlation_ids, ',') AS share_ids, h.inflight_slot,
+                               s.token_id AS held_slot
+                        FROM bulk_resulting_hearing h
+                        LEFT JOIN bulk_inflight s ON s.hearing_id = h.hearing_id AND s.bulk_id = h.bulk_id
+                        WHERE h.hearing_id = :h""")
+                .param("h", hearing).query().singleRow();
+    }
+
+    private List<Map<String, Object>> owners(final UUID hearing) {
+        return jdbc.sql("""
+                        SELECT version_written, bulk_id FROM bulk_draft_owner
+                        WHERE hearing_id = :h AND hearing_day = CAST(:d AS date)""")
+                .param("h", hearing).param("d", PipelineRows.DAY).query().listOfRows();
+    }
+
+    private String reasonApplied(final UUID eventId) {
+        return jdbc.sql("SELECT reason FROM bulk_event_inbox WHERE event_id = :e").param("e", eventId)
+                .query(String.class).single();
     }
 
     private Map<String, Object> batch() {
@@ -269,6 +308,71 @@ class ReconcileLateSuccessIT {
 
         assertSucceeded(eventId, hearing);
         assertReconcileLeavesIt(hearing);
+    }
+
+    @Test
+    @DisplayName("US3 sc 8, US4 sc 3: a row stopped at its share, resumed by a run, then attempt 1's late share success: "
+            + "SUCCESS, its slot freed; reconcile leaves it")
+    void a_late_success_after_a_resume_made_by_a_run_should_win() {
+        final UUID hearing = UUID.randomUUID();
+        PipelineRows.row(jdbc, hearing, "UNCONFIRMED", "SHARE_SENT", RESUMABLE_TIMES + "confirmed_defendant_ids = '{"
+                + PipelineRows.D1 + "," + PipelineRows.D2 + "}', command_correlation_id = '"
+                + PipelineRows.shareId(hearing) + "', share_correlation_ids = ARRAY['" + PipelineRows.shareId(hearing)
+                + "']");
+        jdbc.sql("""
+                        INSERT INTO bulk_draft_owner (hearing_id, hearing_day, version_written, bulk_id)
+                        VALUES (:h, CAST(:d AS date), 4, :b)""")
+                .param("h", hearing).param("d", PipelineRows.DAY).param("b", PipelineRows.BULK).update();
+        shareResult(hearing, "");
+        draftAt(hearing, 4);
+        reconcile();
+        final Map<String, Object> resumed = resumedRow(hearing);
+        assertThat(resumed).as("resumed by the run, attempt 1's share kept").containsEntry(STATUS, "IN_PROGRESS")
+                .containsEntry("step", "ATTENDANCE_SENT").containsEntry("attempt", 2).containsEntry("resumed", true)
+                .containsEntry("share_ids", PipelineRows.shareId(hearing));
+        assertThat(resumed.get("held_slot")).as("holding a slot").isNotNull().isEqualTo(resumed.get("inflight_slot"));
+
+        final UUID eventId = lateSuccess(hearing);
+
+        assertThat(reasonApplied(eventId)).isEqualTo("CHANGED");
+        assertSucceeded(eventId, hearing);
+        assertThat(resumedRow(hearing)).as("final: its slot freed on both sides, no longer due")
+                .containsEntry("attempt", 2).containsEntry("inflight_slot", null).containsEntry("held_slot", null)
+                .containsEntry("due", null);
+        assertReconcileLeavesIt(hearing);
+    }
+
+    @Test
+    @DisplayName("US4 sc 4, FR-018a: a save sent again by a run, then attempt 1's late draft-saved: the save confirmed "
+            + "in attempt 2, ownership recorded at the version read plus one")
+    void a_late_draft_saved_after_a_save_resend_made_by_a_run_should_confirm_the_save_and_record_ownership() {
+        final UUID hearing = UUID.randomUUID();
+        PipelineRows.row(jdbc, hearing, "UNCONFIRMED", "DRAFT_SENT", RESUMABLE_TIMES + "command_correlation_id = '"
+                + PipelineRows.saveId(hearing) + "'");
+        shareResult(hearing, "");
+        draftAt(hearing, 3);
+        reconcile();
+        final Map<String, Object> resent = resumedRow(hearing);
+        assertThat(resent).as("stepped back to its save by the run").containsEntry(STATUS, "IN_PROGRESS")
+                .containsEntry("step", "READ").containsEntry("attempt", 2).containsEntry("resumed", true)
+                .containsEntry("version_read", 3);
+        assertThat(resent.get("held_slot")).as("holding a slot").isNotNull().isEqualTo(resent.get("inflight_slot"));
+        assertThat(owners(hearing)).as("the resend records no ownership").isEmpty();
+        final UUID eventId = UUID.randomUUID();
+
+        publish(eventId, SAVED, PipelineRows.saveId(hearing), ", \"hearingId\": \"%s\"".formatted(hearing));
+        applied(eventId);
+
+        assertThat(reasonApplied(eventId)).isEqualTo("CHANGED");
+        assertThat(resumedRow(hearing)).as("the save confirmed, due for its first attendance, the slot kept")
+                .containsEntry(STATUS, "IN_PROGRESS").containsEntry("step", "DRAFT_SAVED").containsEntry("attempt", 2)
+                .containsEntry("version_read", 3).containsEntry("attempts", 0).containsEntry("failure_code", null)
+                .containsEntry("resumed", true).containsEntry("due", true)
+                .containsEntry("inflight_slot", resent.get("inflight_slot"))
+                .containsEntry("held_slot", resent.get("held_slot"));
+        assertThat(owners(hearing)).as("005's record: this batch, at the version read plus one")
+                .containsExactly(Map.of("version_written", 4, "bulk_id", PipelineRows.BULK));
+        assertThat(batch()).containsEntry(STATUS, "IN_PROGRESS");
     }
 
     @Test

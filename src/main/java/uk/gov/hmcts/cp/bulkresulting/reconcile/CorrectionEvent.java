@@ -15,7 +15,7 @@ import uk.gov.hmcts.cp.bulkresulting.pipeline.port.BulkRef;
  * @param newStatus            the status after (SUCCESS)
  * @param lastStep             the step the row stopped at
  * @param attempt              the row's attempt
- * @param lastCommandReference the last command's correlation id, only when the step shows it sent; or null
+ * @param lastCommandReference the last command's checked reference (004 FR-043), only when the step shows it sent; or null
  */
 public record CorrectionEvent(BulkRef bulkRef, UUID hearingId, String previousStatus, String newStatus,
                               Step lastStep, int attempt, String lastCommandReference) {

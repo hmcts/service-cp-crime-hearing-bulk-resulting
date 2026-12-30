@@ -6,7 +6,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 /**
  * The two locks every final move takes, in 004's order, before its compare-and-set: the batch
  * {@code FOR UPDATE}, then the row's slot {@code FOR UPDATE} if it holds one. Kept in one place for
- * 004's worker and 005's outcome events.
+ * 004's worker and 005's outcome events. 006's changes then lock the row itself, last, before they read
+ * their decision time.
  */
 final class BatchLocks {
 
@@ -37,5 +38,20 @@ final class BatchLocks {
                         SELECT token_id FROM bulk_inflight
                         WHERE bulk_id = :bulkId AND hearing_id = :hearingId FOR UPDATE""")
                 .param("bulkId", bulkId).param("hearingId", hearingId).query(Integer.class).optional().isPresent();
+    }
+
+    /**
+     * Locks the hearing row, after the batch and the slot where they are locked, so that a time read by the
+     * next statement is read after any wait on the row (006 data-model.md, Timing).
+     *
+     * @param jdbcClient the JDBC client, in the caller's transaction
+     * @param bulkId     the batch
+     * @param hearingId  the hearing
+     */
+    /* default */ static void lockRow(final JdbcClient jdbcClient, final UUID bulkId, final UUID hearingId) {
+        jdbcClient.sql("""
+                        SELECT 1 FROM bulk_resulting_hearing
+                        WHERE bulk_id = :bulkId AND hearing_id = :hearingId FOR UPDATE""")
+                .param("bulkId", bulkId).param("hearingId", hearingId).query(Integer.class).optional();
     }
 }

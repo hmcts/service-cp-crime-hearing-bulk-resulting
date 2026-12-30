@@ -12,8 +12,8 @@ Reconcile sends **no command** and consumes **no event**. It makes two `GET` rea
 Both reads go through 004's `cp.HearingReadClient` (`shareResult` and `draft` of the
 `pipeline.port.HearingQueries` port it implements), an instance of reconcile's own built through its
 public constructor with reconcile's connect timeout (2 s) and read timeout (10 s); it makes each call
-through the package-private `cp.PipelineQueryHttp`. No 004 class changes but T013b's and T092g's (plan.md,
-Logging: a read abandoned as a run ends writes no 004 line and no attempt), and reconcile's instance
+through the package-private `cp.PipelineQueryHttp`. No change to 004's classes for these reads but T013b's, T100e's and T092g's
+(plan.md, Logging: a read abandoned as a run ends writes no 004 line and no attempt), and reconcile's instance
 is not a `HearingQueries` bean. **One attempt**: the client has no in-process retry, and the next
 run reads again. At most 10 reads in flight. The client returns a `pipeline.QueryResult` (`Ok`,
 `Refused`, `Unavailable`, `Rejected`, `Unreadable`; `CallResult` is 004's result for commands only):
@@ -38,7 +38,9 @@ with 004's step `read`; the tag stays `read` (dev team decision, 23 Dec 2026).
 - A readable answer is a JSON object whose `resultLines` is an array (empty allowed), each line
   with a UUID `resultLineId`, a UUID `offenceId` (required on every share line, as 004's
   `HearingReadClient.shareLines` and 004's consumed-apis.md read it: a missing or non-UUID
-  `offenceId` makes the read a **failed read**), and `sharedDate`, where present, an ISO date. A
+  `offenceId` makes the read a **failed read**), and `sharedDate`, where present (not missing or
+  null), exactly an ISO date `yyyy-MM-dd`, the whole value: a date with a time, a non-text value or an
+  impossible date breaks the rule. A
   blank or non-JSON body, a missing or non-array `resultLines`, or a line breaking these rules is a
   **failed read**.
   004's `HearingReadClient.shareLines` read a missing or null `resultLines` as an empty list

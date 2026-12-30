@@ -98,6 +98,28 @@ public sealed interface RowDecision permits RowDecision.Unchanged, RowDecision.S
      * @param check       the give-up check state written, or null for none
      */
     record GiveUp(ReconcileStatus status, ReconcileFailureCode failureCode, GiveUpCheck check) implements RowDecision {
+
+        /**
+         * Refuses a combination no give-up writes (data-model.md, Give-up).
+         *
+         * @param status      the status written
+         * @param failureCode the failure code written
+         * @param check       the give-up check state written, or null for none
+         * @throws IllegalArgumentException when it is neither NOT_SHARED with OUTCOME_NOT_CONFIRMED, VERIFIED or
+         *                                  UNVERIFIED, nor SHARED_ELSEWHERE with UNATTRIBUTED and no check
+         */
+        public GiveUp {
+            final boolean notShared = status == ReconcileStatus.NOT_SHARED
+                    && failureCode == ReconcileFailureCode.OUTCOME_NOT_CONFIRMED
+                    && (check == GiveUpCheck.VERIFIED || check == GiveUpCheck.UNVERIFIED);
+            final boolean unattributed = status == ReconcileStatus.SHARED_ELSEWHERE
+                    && failureCode == ReconcileFailureCode.UNATTRIBUTED && check == null;
+            if (!notShared && !unattributed) {
+                throw new IllegalArgumentException("A give-up writes NOT_SHARED (OUTCOME_NOT_CONFIRMED, VERIFIED or "
+                        + "UNVERIFIED) or SHARED_ELSEWHERE (UNATTRIBUTED, no check), not " + status + " ("
+                        + failureCode + ", " + check + ")");
+            }
+        }
     }
 
     /**
@@ -108,5 +130,25 @@ public sealed interface RowDecision permits RowDecision.Unchanged, RowDecision.S
      * @param sharedAt the shared time recorded on a correction, or null
      */
     record CheckOutcome(GiveUpCheck check, UUID sharedBy, Instant sharedAt) implements RowDecision {
+
+        /**
+         * Refuses a combination no check writes (data-model.md, Give-up check states).
+         *
+         * @param check    the give-up check state written, or null when only the check time is recorded
+         * @param sharedBy the sharer recorded on a correction, or null
+         * @param sharedAt the shared time recorded on a correction, or null
+         * @throws IllegalArgumentException when it is neither CORRECTED with a sharer and a shared time, nor
+         *                                  VERIFIED or no state with neither
+         */
+        public CheckOutcome {
+            final boolean corrected = check == GiveUpCheck.CORRECTED && sharedBy != null && sharedAt != null;
+            final boolean notCorrected = (check == null || check == GiveUpCheck.VERIFIED) && sharedBy == null
+                    && sharedAt == null;
+            if (!corrected && !notCorrected) {
+                throw new IllegalArgumentException("A check writes CORRECTED with a sharer and shared time, or VERIFIED "
+                        + "or no state with neither, not " + check + " with sharer " + (sharedBy == null ? "absent"
+                        : "given") + " and shared time " + (sharedAt == null ? "absent" : "given"));
+            }
+        }
     }
 }

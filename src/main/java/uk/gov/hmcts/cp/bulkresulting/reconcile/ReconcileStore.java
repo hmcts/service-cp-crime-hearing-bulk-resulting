@@ -1,5 +1,6 @@
 package uk.gov.hmcts.cp.bulkresulting.reconcile;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
@@ -20,7 +21,10 @@ public interface ReconcileStore {
     List<UnconfirmedRow> unconfirmed();
 
     /**
-     * Unverified NOT_SHARED give-ups last checked before the run started, least recently checked first.
+     * Unverified NOT_SHARED give-ups whose verification period has not ended, last checked before the run
+     * started, least recently checked first. Ended ones are left out before the limit applies, so the limit is
+     * spent on the queue {@link #checksNeeded} sizes; one that ended since the run's expiries were read is
+     * expired by the next run.
      *
      * @param runStart the run's start
      * @param limit    the most rows
@@ -37,11 +41,17 @@ public interface ReconcileStore {
     List<GiveUpCheckRow> expiredGiveUps();
 
     /**
-     * How many NOT_SHARED give-ups are unverified.
+     * How many checks a run must make so that every give-up not read yet is read within its verification
+     * period (plan.md, Reserved checks; FR-021a). Over the unverified NOT_SHARED give-ups whose period has not
+     * ended, in the order {@link #giveUpChecks} reads them, {@code k} is a give-up's place, counting every one
+     * ahead of it, and its runs left are ⌊(given_up_at + verificationPeriod − now) ÷ longestBetweenRuns⌋, at
+     * least 1, on the database clock. The answer is the largest ⌈k ÷ runs left⌉ over the give-ups not checked
+     * since they were given up ({@code give_up_checked_at = given_up_at}).
      *
-     * @return the count
+     * @param longestBetweenRuns the longest time from one run's start to the next's
+     * @return the checks needed, 0 when every give-up has been read; the largest {@code int} at most
      */
-    int unverifiedCount();
+    int checksNeeded(Duration longestBetweenRuns);
 
     /**
      * Every taken in-flight slot, by slot number.

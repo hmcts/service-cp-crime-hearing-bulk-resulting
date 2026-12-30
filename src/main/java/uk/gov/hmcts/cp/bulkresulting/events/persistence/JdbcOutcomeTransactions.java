@@ -370,16 +370,29 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                                h.read_targets::text AS read_targets, h.row_version, h.share_correlation_ids,
                                h.version_read, h.inflight_slot, h.step_started_at, h.first_unconfirmed_at,
                                b.created_by, b.hearing_date, b.status AS batch_status,
-                               jsonb_array_length(b.template) AS template_lines, b.batch_ref
+                               CASE WHEN jsonb_typeof(b.template) = 'array' THEN jsonb_array_length(b.template) END
+                                   AS template_lines, b.batch_ref
                         FROM bulk_resulting_hearing h JOIN bulk_resulting b ON b.bulk_id = h.bulk_id
                         WHERE h.bulk_id = :bulkId AND h.hearing_id = :hearingId""")
                 .param(BULK_ID, id.bulkId())
                 .param(HEARING_ID, id.hearingId())
-                .query((rs, rowNum) -> rowState(rs))
+                .query((rs, rowNum) -> rowState(id, rs))
                 .single();
     }
 
-    private static HearingRowState rowState(final ResultSet rs) throws SQLException {
+    /**
+     * The row as the application judges it. A batch whose stored template is not a JSON array (changed after
+     * the claim, by a data fix or a restore) has no line count: the application fails, never judged, and the
+     * batch is named once in one ERROR line by its reference and the column; no other row is affected.
+     */
+    private static HearingRowState rowState(final CorrelationId id, final ResultSet rs) throws SQLException {
+        final Integer templateLines = rs.getObject("template_lines", Integer.class);
+        if (templateLines == null) {
+            final UUID batchRef = rs.getObject("batch_ref", UUID.class);
+            LOGGER.error("Kept event not applied: the stored batch template is not a JSON array: batch={}, "
+                    + "column=bulk_resulting.template", batchRef == null ? id.bulkId() : batchRef);
+            throw new IllegalStateException("The stored batch template is not a JSON array");
+        }
         final String step = rs.getString("step");
         final Array confirmed = rs.getArray("confirmed_defendant_ids");
         final Array shareIds = rs.getArray("share_correlation_ids");
@@ -395,7 +408,7 @@ public class JdbcOutcomeTransactions implements OutcomeTransactions {
                 rs.getObject("first_unconfirmed_at", OffsetDateTime.class),
                 new OutcomeBatchFacts(rs.getObject("created_by", UUID.class),
                         rs.getObject("hearing_date", LocalDate.class), rs.getString("batch_status"),
-                        rs.getInt("template_lines"), rs.getObject("batch_ref", UUID.class)));
+                        templateLines, rs.getObject("batch_ref", UUID.class)));
     }
 
     private static ReadTargets readTargets(final String json) {

@@ -45,6 +45,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -601,8 +603,9 @@ class ReconcileResumeIT {
         }
 
         @Test
-        @DisplayName("A resent save refused (VERSION \"101\") and parked CONFLICT_PENDING by 005: not CONFLICT before "
-                + "the settle delay has passed again, then CONFLICT, and never resumed again")
+        @DisplayName("A resent save refused (VERSION \"101\") and parked CONFLICT_PENDING by 005, its budget ended: "
+                + "neither given up nor CONFLICT before the settle delay has passed again, then CONFLICT, and never "
+                + "resumed again")
         void a_resent_save_parked_conflict_pending_should_wait_the_settle_delay_again() {
             final UUID hearing = stoppedAtSave();
             hearing(hearing).share(NOT_SHARED).draft(versioned(READ));
@@ -622,11 +625,16 @@ class ReconcileResumeIT {
                                    row_version = row_version + 1, updated_at = now()
                              WHERE hearing_id = :h""")
                     .param("h", hearing).update();
+            // First UNCONFIRMED longer ago than the 30-minute budget, so only the settle delay holds the give-up.
+            jdbc.sql("UPDATE bulk_resulting_hearing SET first_unconfirmed_at = now() - interval '31 minutes'"
+                    + " WHERE hearing_id = :h").param("h", hearing).update();
 
-            run();
+            final RunCounts withinTheDelay = run();
 
             assertThat(row(hearing)).as("within the settle delay of the park").containsEntry(STATUS, STILL_UNCONFIRMED)
                     .containsEntry("failure_code", "CONFLICT_PENDING");
+            assertThat(withinTheDelay.carriedForward()).as("left unchanged by its decision, no give-up tried and lost")
+                    .isZero();
             jdbc.sql("UPDATE bulk_resulting_hearing SET last_unconfirmed_at = now() - interval '2 minutes'"
                     + " WHERE hearing_id = :h").param("h", hearing).update();
 
@@ -803,8 +811,8 @@ class ReconcileResumeIT {
             final UUID hearing = stoppedAtSecondAttendance();
             final JdbcReconcileStore capFive = new JdbcReconcileStore(jdbc,
                     ReconcileConfiguration.moveTransactions(transactionManager), reconcile.giveUpBudget(),
-                    pipeline.eventWait(), reconcile.verificationPeriod(), pipeline.idleLimit(), fence, pipelineObserver,
-                    5);
+                    pipeline.eventWait(), reconcile.verificationPeriod(), pipeline.idleLimit(),
+                    pipeline.writeReserve(), fence, pipelineObserver, 5);
             final UnconfirmedRow read = candidate(hearing);
 
             final boolean resumed = underLease(lease -> capFive.resume(lease, read,
@@ -878,12 +886,13 @@ class ReconcileResumeIT {
             unchanged(atSave, underLease(lease -> store.resendSave(lease, saveRead)));
         }
 
-        @Test
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = {"CONFLICT_PENDING", "ALL_TARGETS_SHARED_PENDING"})
         @DisplayName("Parked since it was read, its version kept: lost")
-        void a_row_parked_since_it_was_read_should_lose() {
+        void a_row_parked_since_it_was_read_should_lose(final String park) {
             final UUID hearing = stoppedAtSecondAttendance();
             final UnconfirmedRow read = candidate(hearing);
-            change(hearing, "failure_code = 'CONFLICT_PENDING'");
+            change(hearing, "failure_code = '" + park + "'");
 
             unchanged(hearing, resume(read));
         }
@@ -912,6 +921,20 @@ class ReconcileResumeIT {
 
             unchanged(hearing, resume(read));
             change(hearing, "claim_owner = NULL, claim_token = NULL, claim_deadline_at = NULL, claim_expires_at = NULL");
+        }
+
+        @Test
+        @DisplayName("Under a claim that has expired: resumed, and the claim's owner, token, expiry and deadline cleared")
+        void a_row_under_an_expired_claim_should_be_resumed_with_its_claim_cleared() {
+            final UUID hearing = stoppedAtSecondAttendance();
+            change(hearing, "claim_owner = 'stopped-worker', claim_token = gen_random_uuid(), "
+                    + "claim_deadline_at = now() - interval '2 seconds', claim_expires_at = now() - interval '1 second'");
+
+            assertThat(resume(candidate(hearing))).as("an expired claim holds nothing back").isTrue();
+
+            assertThat(row(hearing)).containsEntry(STATUS, IN_PROGRESS).containsEntry(RESUMED, true)
+                    .containsEntry("claim_owner", null).containsEntry("claim_token", null)
+                    .containsEntry("claim_expires_at", null).containsEntry("claim_deadline_at", null);
         }
 
         @Test
@@ -986,6 +1009,17 @@ class ReconcileResumeIT {
                     r.deadlinePassed());
 
             unchanged(hearing, resume(noVersionRead));
+        }
+
+        @Test
+        @DisplayName("A save resend of a row with no version read: lost, as no save could be sent at the next version")
+        void a_save_resend_of_a_row_with_no_version_read_should_lose() {
+            final UUID hearing = stoppedAtSave();
+            change(hearing, "version_read = NULL");
+            final UnconfirmedRow read = candidate(hearing);
+            assertThat(read.versionRead()).as("read with no version").isNull();
+
+            unchanged(hearing, underLease(lease -> store.resendSave(lease, read)));
         }
 
         @Test
