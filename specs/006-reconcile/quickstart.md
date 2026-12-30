@@ -157,8 +157,8 @@ Each run ends with one `job run finished` line giving its outcome and counts; ea
   locked_by, lock_until FROM bulk_job_lock;` shows. Stop the instance named there mid-run (Ctrl-C);
   the other acquires once `lock_until` has passed (at most `lock-at-most-for`, 110 s here, plus one
   interval) and no change is half-applied.
-- **Joint journey across 003 to 006**: `./gradlew test --tests '*MixedOutcomeRestartIT'` (004's
-  suite) runs three hearings through the real `POST /batches`, 005's listener
+- **Joint journey across 003 to 006**: `./gradlew test --tests '*MixedOutcomeRestartIT'` (the
+  joint suite 004's plan names) runs three hearings through the real `POST /batches`, 005's listener
 and 006's writers, with 002's ownership reader bound: A saves, attends and shares, its worker is
 stopped after the share is sent and before its result is recorded, and hearing's share success
 arrives after the row has gone UNCONFIRMED (late success, SUCCESS); B's save is confirmed and its
