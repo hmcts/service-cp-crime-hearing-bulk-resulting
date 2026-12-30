@@ -141,7 +141,7 @@ class OrphanedSlotIT {
 
     private static JdbcReconcileStore storeWithCap(final int cap) {
         return new JdbcReconcileStore(client, new TransactionTemplate(transactionManager), SETTINGS.giveUpBudget(),
-                SETTINGS.eventWait(), SETTINGS.verificationPeriod(), Duration.ofSeconds(5),
+                SETTINGS.eventWait(), SETTINGS.verificationPeriod(), Duration.ofSeconds(5), Duration.ofSeconds(5),
                 new RunFence(client, ReconcileConfiguration.fenceTransactions(transactionManager), System::nanoTime),
                 new NoOpPipelineObserver(), cap);
     }
@@ -362,7 +362,7 @@ class OrphanedSlotIT {
         };
         final JdbcReconcileStore pausedStore = new JdbcReconcileStore(client,
                 new TransactionTemplate(transactionManager), SETTINGS.giveUpBudget(), SETTINGS.eventWait(),
-                SETTINGS.verificationPeriod(), Duration.ofSeconds(5), pausing, new NoOpPipelineObserver(), CAP);
+                SETTINGS.verificationPeriod(), Duration.ofSeconds(5), Duration.ofSeconds(5), pausing, new NoOpPipelineObserver(), CAP);
         try {
             assertThatThrownBy(() -> pausedStore.freeOrphan(lease, read)).as("cut off at commit")
                     .isInstanceOf(RunCutOffException.class).hasMessageContaining("COMMIT_REFUSED");

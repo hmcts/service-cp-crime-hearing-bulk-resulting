@@ -202,7 +202,7 @@ class ReconcileLockIT {
             };
             final JdbcReconcileStore store = new JdbcReconcileStore(jdbc, new TransactionTemplate(manager),
                     settings.giveUpBudget(), settings.eventWait(), settings.verificationPeriod(), Duration.ofSeconds(5),
-                    fence, new NoOpPipelineObserver(), 10);
+                    Duration.ofSeconds(5), fence, new NoOpPipelineObserver(), 10);
             final ReconcileHearingReader reader = new ReconcileHearingReader(Loopback.baseUrl(WIREMOCK),
                     settings.connectTimeout(), settings.readTimeout(), new NoOpCallObserver()) {
                 @Override
