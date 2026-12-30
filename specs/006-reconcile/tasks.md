@@ -1546,8 +1546,14 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   the lease case, and T047's text (the case list and case 7) is reworded in place. No red run: no behaviour
   changed. Green (`./gradlew test --tests '*ReconcileLockIT' checkstyleTest pmdTest --continue
   -Dtest.noFailFast=true`): 10 tests, 0 failed; Checkstyle and PMD on the test sources clean.
-- [ ] T101i [US6] The run line's `settled` counts: follow 007's telemetry.md for their shape; if it names one field
-  holding the map, keep it and record why here.
+- [x] T101i [US6] The run line's `settled` counts: follow 007's telemetry.md for their shape; if it names one field
+  holding the map, keep it and record why here. Kept as it is: one field, `settled`, holding status to count
+  (`{SUCCESS=1}`), as T050d pins it. 007's telemetry.md gives the `job run finished` line "`job`, `runId`,
+  `runResult`, start, end, 006's counts" and names no field per status, and wherever it writes counts keyed by a
+  value it writes one field holding the map: `calls` (dependency to count) on the search and submit lines, and
+  `settings` (setting name to value) on the start-up line. 007 owns the field shapes, so one field per status would
+  add names 007 has not given; how the map is rendered for queries is its encoder's (dev team decision, 30 Dec
+  2026). plan.md's run line row says so. No code or test changed.
 - [ ] T101j Full build and coverage, recorded here with the commit.
 
 ## Dependencies and execution order
