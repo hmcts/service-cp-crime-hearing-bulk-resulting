@@ -16,7 +16,9 @@
  * {@code ExpiredWaitRule}; and {@code ReconcileRunner}, one run's passes (orphaned slots, expired and
  * due give-up checks, UNCONFIRMED rows, further checks), its admission against the cutoff and its
  * outcome, with {@code RunCutOffException} and {@code RunFailedException} for a fenced change cut off
- * or failed.</p>
+ * or failed. An orphaned slot whose free is lost or skipped (its lock held) is carried forward, never
+ * counted freed; the run's one {@code job run finished} line carries, on a failed run only, its
+ * {@code sqlState} (the failed change's SQLSTATE, {@code unknown} or {@code none}).</p>
  *
  * <p>Depends only on 004's {@code pipeline} records and rules, {@code pipeline.port} and
  * {@code search.HearingDraft}; never on JDBC, HTTP, Spring Web, {@code config}, a generated contract

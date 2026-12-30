@@ -204,7 +204,10 @@ Features, in order (constitution 1.2.0, Increments):
 6. `006-reconcile` — reconcile: waits, give-up and unconfirmed hearings. Tasked; T001 to T057 built
    on its stacked branches (through PR #54 and `dev/006-polish`): 004's expired-wait pair replaced
    (repeat or move to UNCONFIRMED), runs one at a time under a lease on the database clock that settle,
-   resume or give up UNCONFIRMED hearings and check unverified give-ups, and the orphaned-slot free.
+   resume or give up UNCONFIRMED hearings and check unverified give-ups, and the orphaned-slot free
+   (the slot taken `FOR UPDATE SKIP LOCKED`, so a slot whose lock is held is carried forward to the
+   next run); a failed run's `job run finished` line carries its `sqlState` (the SQLSTATE, `unknown`
+   or `none`).
    Settings: README, "Pipeline, outcome event and reconcile settings"; local run:
    `specs/006-reconcile/quickstart.md` (`ReconcileQuickstartIT`).
 7. `007-observability` — observability, alerting and operability. Specified and planned; next:

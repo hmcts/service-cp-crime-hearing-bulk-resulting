@@ -23,8 +23,9 @@
  * 005's applying transaction and 006's store.
  *
  * <p>006: {@code JdbcReconcileStore} implements {@code reconcile.ReconcileStore} (its candidate reads, on
- * the database clock; the orphaned-slot free; and each settle, give-up, give-up check, correction,
- * expiry, resume and save resend, each behind {@code RunFence}) and 004's
+ * the database clock; the orphaned-slot free, its slot taken {@code FOR UPDATE SKIP LOCKED} so a slot whose
+ * lock another session holds is skipped and left for the next run; and each settle, give-up, give-up check,
+ * correction, expiry, resume and save resend, each behind {@code RunFence}) and 004's
  * {@code pipeline.port.UnconfirmedMove} (an expired wait's move to UNCONFIRMED, in a transaction of its
  * own bounded from the row's processing deadline, lost and writing nothing when the row moved on under
  * the claim); {@code RunFence} wraps each change of a reconcile run in one transaction bounded by the
