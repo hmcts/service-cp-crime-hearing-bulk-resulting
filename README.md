@@ -63,7 +63,7 @@ Settings; 005 `data-model.md`, Configuration; 006 `plan.md`, Settings). None is 
 | Variable | Default | Purpose |
 |---|---|---|
 | `BULK_INFLIGHT_MAX_HEARINGS` | `10` | The instance's cap on hearings in flight: start-up inserts slots 1 to the cap (never deleting one) and the instance takes only slots at or below it; at most 32767 |
-| `BULK_PIPELINE_DISPATCH` | `off` | `off` (the default in every environment: no row is claimed, nothing is sent), `on` (refused at start-up unless 005's outcome source and 006's expired-wait beans are in place) or `unguarded` (local runs and tests only; logs a WARN at start-up). The local compose stack leaves it unset; 004's quickstart sets it `unguarded` for `bootRun` |
+| `BULK_PIPELINE_DISPATCH` | `off` | `off` (the default in every environment: no row is claimed, nothing is sent), `on` (refused at start-up unless both 006's expired-wait beans, always bound when 006 is built, and 005's outcome source (`BULK_EVENTS_ENABLED=true`) are in place; with the default `BULK_EVENTS_ENABLED=false` the service does not start. Once started it opens only while that source is active) or `unguarded` (local runs and tests only; logs a WARN at start-up). The local compose stack leaves it unset; 004's quickstart sets it `unguarded` for `bootRun` |
 | `BULK_PIPELINE_POLL_INTERVAL` | `2s` | Between polls for due rows; the first poll comes one interval after start |
 | `BULK_PIPELINE_WORKERS` | `10` | Rows the instance claims and runs at once, one step each, per poll |
 | `BULK_PIPELINE_CLAIM` | `2m` | How long a claim lasts; a row whose claim expires unreleased is claimed again |
@@ -89,7 +89,7 @@ Settings; 005 `data-model.md`, Configuration; 006 `plan.md`, Settings). None is 
 | `BULK_RECONCILE_INTERVAL` | `5m` | Between reconcile runs; longer than `BULK_RECONCILE_LOCK_AT_MOST_FOR` |
 | `BULK_RECONCILE_GIVE_UP_BUDGET` | `30m` | From a hearing's first UNCONFIRMED to its give-up ("Failed to share"); longer than `BULK_PIPELINE_EVENT_WAIT`, which is reconcile's settle delay |
 | `BULK_RECONCILE_LOCK_AT_MOST_FOR` | `255s` | A run's lease on the database clock (4 min 15 s); at least the run margin plus the worst-case run at the most give-up checks, each round of reads costing connect timeout + read timeout + 1 s |
-| `BULK_RECONCILE_LOCK_AT_LEAST_FOR` | `30s` | The least a lease is held after its run ends; shorter than the lease |
+| `BULK_RECONCILE_LOCK_AT_LEAST_FOR` | `30s` | The least a lease is held, counted from when it was taken: a run that ends sooner keeps the lease until then; shorter than the lease |
 | `BULK_RECONCILE_RUN_MARGIN` | `30s` | How long before the lease ends a run stops committing changes (its cutoff) |
 | `BULK_RECONCILE_CONNECT_TIMEOUT` | `2s` | Connect timeout of reconcile's reads of hearing |
 | `BULK_RECONCILE_READ_TIMEOUT` | `10s` | Read timeout of reconcile's reads of hearing; one attempt, no retry |
@@ -97,6 +97,11 @@ Settings; 005 `data-model.md`, Configuration; 006 `plan.md`, Settings). None is 
 | `BULK_RECONCILE_GIVE_UP_CHECKS_PER_RUN` | `10` | The least give-up checks a run reserves; at most `BULK_RECONCILE_GIVE_UP_CHECKS_MAX_PER_RUN` |
 | `BULK_RECONCILE_GIVE_UP_CHECKS_MAX_PER_RUN` | `50` | The most give-up checks a run reserves, sized from the give-ups not read yet and the runs left in their verification period |
 | `BULK_RECONCILE_VERIFICATION_PERIOD` | `24h` | How long an unverified give-up is checked again; at least the interval plus the lease |
+
+Reconcile runs on every instance whatever the dispatch setting, one run at a time across instances
+under a lease held on the database clock (`bulk_job_lock`); it sends no command, and reads hearing's
+share result and draft as each batch's submitter. A resumed hearing stays due until dispatch is `on`.
+The local walk-through, row by row, is `specs/006-reconcile/quickstart.md` (`ReconcileQuickstartIT`).
 
 `CP_PARALLELISM` also bounds the save's reads of reference data's notepad parse: the short codes of a
 template not yet held are read in parallel, at most `CP_PARALLELISM` (10) at once across the instance
