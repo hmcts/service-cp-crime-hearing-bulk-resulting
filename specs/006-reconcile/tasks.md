@@ -1430,6 +1430,34 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
   -Dtest.noFailFast=true` (BUILD SUCCESSFUL): 3105 tests, 0 failed, 0 skipped; Checkstyle, PMD (main and test) and
   the coverage check passed.
 
+## Phase 18: Review of PR #54 (30 Dec 2026)
+
+Each red task lands before its green one; a pin's red run is a recorded mutation, reverted.
+
+- [ ] T101a [US6] Red then green: `observer.runFinished` is called even when writing the run line throws, and an
+  exception already leaving `run` stays the primary one (the line's own failure added as suppressed). `runFinished`
+  goes in its own `finally`.
+- [ ] T101b [US6] Red then green: a FAILED run line carries the cause: the SQLSTATE `RunFence` classified, carried
+  on `RunFailedException`, as one bounded field (no message text). plan.md (Logging) and 007's telemetry.md name
+  the field on the run line.
+- [ ] T101c [US6] `ReconcileLockIT`'s wait for the successor's lease is bounded by `PATIENCE`, as
+  `OrphanedSlotIT.awaitALockWait` is, so a regression fails the case instead of hanging the build.
+- [ ] T101d [US5] Red then green: `freeOrphan` locks the slot `FOR UPDATE SKIP LOCKED`; a slot whose lock is held
+  is carried forward to the next run and the run goes on to its checks (FR-007: work not reached does not stop
+  give-ups being checked). plan.md (Orphaned slots) says so.
+- [ ] T101e [US6] Pins: the run line is written when an unexpected exception escapes `run` (FAILED); the runner
+  with `freeOrphan` answering `false` does not count it in `slotsFreed`.
+- [ ] T101f [US5] Red then green: a slot whose free is lost to another writer is counted as carried forward, as a
+  lost write is in every other pass; `RunCounts` Javadoc says what `slotsFreed` and `carriedForward` count.
+- [ ] T101g Red-or-pin then green: `ReconcileConfiguration.fenceTransactions` sets `READ COMMITTED`, as
+  `moveTransactions`' Javadoc says the fence's is.
+- [ ] T101h [US6] `ReconcileLockIT`'s fast-instance-clock case and T047 are reworded to what the case shows:
+  deadlines are judged on the database clock and two readings of the monotonic clock, so an instance clock offset
+  cancels out (FR-010).
+- [ ] T101i [US6] The run line's `settled` counts: follow 007's telemetry.md for their shape; if it names one field
+  holding the map, keep it and record why here.
+- [ ] T101j Full build and coverage, recorded here with the commit.
+
 ## Dependencies and execution order
 
 - Phase 1 first (T001 before any code). T002 and T003 in parallel.
