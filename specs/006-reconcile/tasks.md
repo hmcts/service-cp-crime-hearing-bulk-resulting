@@ -1572,6 +1572,27 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   `ReconcileLoggingIT`, 81 tests, 0 failed. `OrphanedSlotIT`'s case for a slot taken again is renamed to what it now
   shows (the free skips a locked slot).
 
+## Phase 19: Reconcile scenarios as unit tests (30 Dec 2026)
+
+- [x] T102 Pin: `{test}/reconcile/ReconcileScenariosTest.java`, the six journeys of a hearing whose outcome never
+  arrives, one nested group each, with the real `ReconcileExpiredWaitRule` and `ReconcileDecider` inside a real
+  `ReconcileRunner` and the store, hearing's record and the observer mocked (no Spring context, no database): (1) no
+  outcome arrives: each expired save wait moved to UNCONFIRMED, and a run within the settle delay writing nothing;
+  (2) give up: left within the budget, given up past the deadline as NOT_SHARED with OUTCOME_NOT_CONFIRMED,
+  VERIFIED when its day read not shared and UNVERIFIED when the read failed, and the starting values giving 30 to
+  35 minutes; (3) shared by a clerk: SHARED_ELSEWHERE with the clerk and the hearing day, before and past the
+  deadline; (4) shared but the event lost: SUCCESS with the submitter as `shared_by`, never given up or sent again;
+  (5) resume after a confirmed save: resumed once at DRAFT_SAVED, or at ATTENDANCE_SENT with a defendant
+  confirmed, never again once `resumed_at` is set, and not at all without the ownership record; (6) save never
+  reached hearing: resent once with the draft or none at the version read, never with a draft a version on, never
+  again once `resumed_at` is set. What the store's writes do to the database (slots freed, batch status and counts,
+  search hiding a row) is outside a mock and stays with the integration suites (`ExpiredWaitIT`,
+  `ReconcileGiveUpIT`, `ReconcileSettleIT`, `ReconcileResumeIT`, `ReconcileQuickstartIT`, `MixedOutcomeRestartIT`).
+  Green on its first run: 18 tests, 0 failed; Checkstyle and PMD clean. Each scenario bites under a mutation of
+  `ReconcileDecider`, reverted: the `resumed_at` guard removed (2 failed: the resume and resend "never again"
+  cases); this batch's lines read as another sharer's (2 failed: both SUCCESS cases); a give-up always UNVERIFIED (2
+  failed); a resend on a draft a version on (1 failed).
+
 ## Dependencies and execution order
 
 - Phase 1 first (T001 before any code). T002 and T003 in parallel.
