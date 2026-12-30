@@ -58,7 +58,7 @@ class ReconcileScenariosTest {
     private static final Instant HEARING_DAY_START = Instant.parse("2026-12-01T00:00:00Z");
     private static final Instant SUBMITTED = Instant.parse("2026-12-01T10:00:00Z");
     private static final Instant LOCKED_AT = Instant.parse("2026-12-01T10:05:00Z");
-    private static final Duration MOST = Duration.ofMinutes(4);
+    private static final Duration MOST = Duration.ofSeconds(255);
     private static final Duration MARGIN = Duration.ofSeconds(30);
     private static final long ACQUIRED = 1_000_000_000_000L;
     private static final int VERSION_READ = 2;
@@ -77,11 +77,21 @@ class ReconcileScenariosTest {
     private final RunLease lease = new RunLease(LOCKED_AT, LOCKED_AT.plus(MOST),
             "pod-a/0f0f0f0f-0000-4000-8000-00000000c001", MARGIN, ACQUIRED);
 
-    /** The starting values (dev team decision, 23 Dec 2026): interval 5 min, budget 30 min, event wait 60 s. */
+    /**
+     * The starting values (dev team decision, 23 Dec 2026) as {@code application.yaml} gives them: interval 5 min,
+     * budget 30 min, a 255 s lease held at least 30 s with a 30 s margin, timeouts 2 s and 10 s, 10 reads in flight,
+     * 10 give-up checks a run (50 at most), a 24 h verification period and a 60 s event wait.
+     */
     private static ReconcileSettings settings() {
         return new ReconcileSettings(Duration.ofMinutes(5), Duration.ofMinutes(30), MOST, Duration.ofSeconds(30),
                 MARGIN, Duration.ofSeconds(2), Duration.ofSeconds(10), 10, 10, 50, Duration.ofHours(24),
                 Duration.ofSeconds(60));
+    }
+
+    @Test
+    @DisplayName("The scenarios' settings are ones start-up accepts")
+    void the_settings_should_be_ones_start_up_accepts() {
+        assertThat(ReconcileSettingsRules.violations(settings())).isEmpty();
     }
 
     private ReconcileRunner runner() {
@@ -132,8 +142,11 @@ class ReconcileScenariosTest {
         JUST_MOVED(false, false, false),
         /** Past its settle delay, within its 30-minute budget. */
         SETTLED_IN(true, false, false),
-        /** Its budget ended, its give-up deadline not yet passed. */
-        BUDGET_ENDED(true, true, false),
+        /**
+         * Back in UNCONFIRMED after a resume or resend: its budget ended but within its new settle delay, so its
+         * give-up deadline (the later of the two) not yet passed.
+         */
+        BUDGET_ENDED(false, true, false),
         /** Its budget ended and its give-up deadline passed. */
         PAST_DEADLINE(true, true, true);
 
@@ -216,9 +229,11 @@ class ReconcileScenariosTest {
         }
 
         @Test
-        @DisplayName("Its budget ended but its give-up deadline not yet passed: not given up yet")
+        @DisplayName("Resumed and back in UNCONFIRMED with its budget ended but within its settle delay, so before its "
+                + "give-up deadline: not given up yet")
         void an_unshared_hearing_whose_budget_ended_before_its_deadline_should_not_be_given_up() {
-            when(store.unconfirmed()).thenReturn(List.of(atSave(HEARING_1, Phase.BUDGET_ENDED)));
+            when(store.unconfirmed()).thenReturn(List.of(row(HEARING_1, Step.ATTENDANCE_SENT, 2, List.of(), false,
+                    true, Instant.parse("2026-12-01T10:29:30Z"), Phase.BUDGET_ENDED)));
             when(reader.readShare(any())).thenReturn(NOT_SHARED);
 
             assertThat(runner().run(lease)).isEqualTo(RunOutcome.COMPLETED);

@@ -951,6 +951,46 @@ class ReconcileRunnerTest {
     }
 
     @Test
+    @DisplayName("The classifier failing on a failure escaping the run: the run line carries 'unknown', the run's own "
+            + "failure is thrown on with the classifier's added to it, and runFinished is called once")
+    void a_failing_classifier_should_leave_unknown_and_throw_the_runs_own_failure() {
+        final IllegalStateException failure = new IllegalStateException("synthetic");
+        final IllegalArgumentException classifierFailed = new IllegalArgumentException("synthetic classifier");
+        when(store.unconfirmed()).thenThrow(failure);
+        final ReconcileRunner runner = new ReconcileRunner(store, reader, decider, observer, settings(3), clock::get,
+                thrown -> {
+                    throw classifierFailed;
+                });
+        final List<ILoggingEvent> events;
+        final Throwable thrown;
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+            thrown = catchThrowable(() -> runner.run(lease));
+            events = capture.quietEvents();
+        }
+
+        assertThat(thrown).as("the run's own failure").isSameAs(failure);
+        assertThat(thrown.getSuppressed()).as("the classifier's failure kept").containsExactly(classifierFailed);
+        assertThat(events.stream().filter(event -> RUN_LINE.equals(event.getMessage())).toList()).singleElement()
+                .satisfies(line -> assertThat(line.getMDCPropertyMap()).containsEntry("sqlState", "unknown"));
+        assertThat(finished(RunOutcome.FAILED)).isEqualTo(counts(0, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("The run line throwing a different failure equal to the one leaving the run: added to it as "
+            + "suppressed, as only the very same failure is held once")
+    void a_run_line_throwing_an_equal_failure_should_be_suppressed() {
+        final EqualToAll failure = new EqualToAll();
+        final EqualToAll lineFailed = new EqualToAll();
+        when(store.unconfirmed()).thenThrow(failure);
+
+        final Throwable thrown = withFailingRunLine(lineFailed, () -> catchThrowable(() -> runner(reader, 3).run(lease)));
+
+        assertThat(thrown).as("the run's own failure").isSameAs(failure);
+        assertThat(thrown.getSuppressed()).as("the line's failure, equal but not the same, kept").hasSize(1)
+                .allSatisfy(suppressed -> assertThat(suppressed).isSameAs(lineFailed));
+    }
+
+    @Test
     @DisplayName("A failure escaping the run outside a fenced change (a store query failing): the run line carries "
             + "the SQLSTATE the classifier finds, 'unknown' when it is not shaped as one, 'none' when there is none")
     void a_failed_query_should_carry_its_sqlstate_on_the_run_line() {
@@ -1035,6 +1075,26 @@ class ReconcileRunnerTest {
 
         assertThat(finished(RunOutcome.COMPLETED)).as("one slot freed, the lost one carried forward")
                 .isEqualTo(counts(1, 1, 0, 0));
+    }
+
+    /** A synthetic failure equal to every other of its kind, so only identity tells two apart. */
+    private static final class EqualToAll extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        EqualToAll() {
+            super("synthetic");
+        }
+
+        @Override
+        public boolean equals(final Object other) {
+            return other instanceof EqualToAll;
+        }
+
+        @Override
+        public int hashCode() {
+            return 1;
+        }
     }
 
     /** One run's {@code job run finished} line: its MDC fields; a failure thrown on by the run is set aside. */
