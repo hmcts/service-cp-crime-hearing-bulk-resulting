@@ -71,7 +71,9 @@ import org.slf4j.MDC;
  * ALL_TARGETS_SHARED_PENDING is counted as failed, as FR-012 makes it a failed read for that park.
  * {@link ReconcileObserver#runFinished} is called exactly once, after the run's one {@code job run finished} line
  * (INFO, WARN when failed) with the job ({@code reconcile}), the run's id, how it ended, its start and end and every
- * count in the MDC for that line only.</p>
+ * count in the MDC for that line only; it is called in its own {@code finally}, so a line that fails to write does
+ * not keep it from being called, and a failure already leaving the run stays the one thrown, the line's added to it
+ * as suppressed.</p>
  *
  * <p>Built so far (006 tasks.md, T019, T032 and T036): the passes, admission and outcome. Pass 2 and pass 4
  * read each check, decide it ({@link ReconcileDecider#check}) and write it through
@@ -160,12 +162,14 @@ public class ReconcileRunner {
      * @param lease the run's lease
      * @return how the run ended
      */
-    // The read executor is shut down, not awaited, in finally: a read still open at a stop is never acted on.
-    @SuppressWarnings("PMD.CloseResource")
+    // The read executor is shut down, not awaited, in finally: a read still open at a stop is never acted on. Any
+    // other failure, an Error included, is held only so that a failing run line is added to it, and thrown on.
+    @SuppressWarnings({"PMD.CloseResource", "PMD.AvoidCatchingGenericException"})
     public RunOutcome run(final RunLease lease) {
         final Tally tally = new Tally();
         final ExecutorService reads = Executors.newFixedThreadPool(settings.readsInFlight(), READ_THREADS);
         RunOutcome outcome = RunOutcome.FAILED;
+        Throwable escaping = null;
         try {
             final Set<Key> seen = new HashSet<>();
             freeOrphans(lease, tally);
@@ -183,15 +187,38 @@ public class ReconcileRunner {
             outcome = RunOutcome.CUT_OFF;
         } catch (final RunFailedException failed) {
             outcome = RunOutcome.FAILED;
+        } catch (final Throwable other) {
+            escaping = other;
+            throw other;
         } finally {
             reads.shutdownNow();
             // Start is the lease's time on the database clock; end adds the run's monotonic elapsed time.
             final Instant end = lease.lockedAt().plusNanos(nanoTime.getAsLong() - lease.acquiredNanos());
-            final RunCounts counts = tally.counts();
-            runLine(lease.runId(), outcome, lease.lockedAt(), end, counts);
-            observer.runFinished(lease.runId(), outcome, lease.lockedAt(), end, counts);
+            finish(lease, outcome, end, tally.counts(), escaping);
         }
         return outcome;
+    }
+
+    /**
+     * Writes the run line, then calls {@link ReconcileObserver#runFinished} in its own {@code finally}, so a line that
+     * fails to write (a failing logging filter) never keeps the observer from hearing that the run ended. A failure
+     * already leaving the run stays the one thrown, the line's added to it as suppressed; with none, the line's own
+     * failure is thrown on.
+     */
+    // The logging path may fail with any unchecked failure; it is added to the run's own failure or thrown on.
+    @SuppressWarnings("PMD.AvoidCatchingGenericException")
+    private void finish(final RunLease lease, final RunOutcome outcome, final Instant end, final RunCounts counts,
+                        final Throwable escaping) {
+        try {
+            runLine(lease.runId(), outcome, lease.lockedAt(), end, counts);
+        } catch (final RuntimeException lineFailed) {
+            if (escaping == null) {
+                throw lineFailed;
+            }
+            escaping.addSuppressed(lineFailed);
+        } finally {
+            observer.runFinished(lease.runId(), outcome, lease.lockedAt(), end, counts);
+        }
     }
 
     /**

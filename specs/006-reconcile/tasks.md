@@ -1434,9 +1434,19 @@ User Story 2's settling, as reviewed. Line numbers are as of the review; find th
 
 Each red task lands before its green one; a pin's red run is a recorded mutation, reverted.
 
-- [ ] T101a [US6] Red then green: `observer.runFinished` is called even when writing the run line throws, and an
+- [x] T101a [US6] Red then green: `observer.runFinished` is called even when writing the run line throws, and an
   exception already leaving `run` stays the primary one (the line's own failure added as suppressed). `runFinished`
-  goes in its own `finally`.
+  goes in its own `finally`. `ReconcileRunnerTest` gains two cases, each with a Logback turbo filter throwing from
+  the `job run finished` line (as a failing filter on the logging path would): a run that completes still calls
+  `runFinished(COMPLETED)` once and throws the line's failure on; a run failing on its own (`unconfirmed()`
+  throwing) throws its own failure, the line's added as suppressed, and calls `runFinished(FAILED)` once. Red
+  (`./gradlew test --tests '*ReconcileRunnerTest' -Dtest.noFailFast=true`, on `0f2e062`): 70 tests, 2 failed,
+  "Wanted but not invoked: observer.runFinished(...)" and "Expecting message to be: \"synthetic\" but was:
+  \"synthetic line failure\"". Green: `run` holds any other failure leaving it (an `Error` included) and throws it
+  on; its `finally` calls `finish`, which writes the line and calls `runFinished` in its own `finally`, adding a
+  line failure to the run's own as suppressed or, with none, throwing it on. Green
+  (`./gradlew test --tests '*ReconcileRunnerTest' checkstyleMain checkstyleTest pmdMain pmdTest --continue
+  -Dtest.noFailFast=true`): 70 tests, 0 failed; Checkstyle and PMD (main and test) clean.
 - [ ] T101b [US6] Red then green: a FAILED run line carries the cause: the SQLSTATE `RunFence` classified, carried
   on `RunFailedException`, as one bounded field (no message text). plan.md (Logging) and 007's telemetry.md name
   the field on the run line.

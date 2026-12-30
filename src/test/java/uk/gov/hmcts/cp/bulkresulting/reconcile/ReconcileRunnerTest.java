@@ -15,7 +15,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.turbo.TurboFilter;
+import ch.qos.logback.core.spi.FilterReply;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -33,6 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -42,6 +47,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
+import org.slf4j.Marker;
 import uk.gov.hmcts.cp.bulkresulting.pipeline.Step;
 import uk.gov.hmcts.cp.bulkresulting.search.HearingDraft;
 import uk.gov.hmcts.cp.bulkresulting.support.CapturedLogs;
@@ -68,6 +75,7 @@ class ReconcileRunnerTest {
     private static final int MAX_PER_RUN = 50;
     private static final ReadOutcome NO_LINES = new ReadOutcome.ShareLines(List.of());
     private static final UUID RUN_ID = UUID.fromString("0f0f0f0f-0000-4000-8000-000000000001");
+    private static final String RUN_LINE = "job run finished";
     private static final RowDecision.CheckOutcome CHECKED_ONLY = new RowDecision.CheckOutcome(null, null, null);
 
     @Mock
@@ -214,6 +222,31 @@ class ReconcileRunnerTest {
         final long until = System.nanoTime() + Duration.ofSeconds(5).toNanos();
         while (runThread.getState() != Thread.State.TIMED_WAITING && System.nanoTime() - until < 0) {
             Thread.onSpinWait();
+        }
+    }
+
+    /**
+     * Runs the block with a Logback turbo filter that throws the failure given from the run line ({@code job run
+     * finished}), as a failing filter on the logging path would, and removes the filter after.
+     */
+    private static <T> T withFailingRunLine(final RuntimeException failure, final Supplier<T> block) {
+        final LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
+        final TurboFilter failing = new TurboFilter() {
+            @Override
+            public FilterReply decide(final Marker marker, final Logger logger, final Level level, final String format,
+                                      final Object[] params, final Throwable thrown) {
+                if (RUN_LINE.equals(format)) {
+                    throw failure;
+                }
+                return FilterReply.NEUTRAL;
+            }
+        };
+        failing.start();
+        context.addTurboFilter(failing);
+        try {
+            return block.get();
+        } finally {
+            context.getTurboFilterList().remove(failing);
         }
     }
 
@@ -812,6 +845,32 @@ class ReconcileRunnerTest {
         assertThatThrownBy(() -> runner(reader, 3).run(lease)).isInstanceOf(IllegalStateException.class)
                 .hasMessage("synthetic");
 
+        assertThat(finished(RunOutcome.FAILED)).isEqualTo(counts(0, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("The run line failing to write: runFinished is still called once, and the line's failure is "
+            + "thrown on")
+    void a_run_line_that_throws_should_still_call_run_finished() {
+        final IllegalStateException lineFailed = new IllegalStateException("synthetic line failure");
+
+        final Throwable thrown = withFailingRunLine(lineFailed, () -> catchThrowable(() -> runner(reader, 3).run(lease)));
+
+        assertThat(thrown).as("the line's failure thrown on").isSameAs(lineFailed);
+        assertThat(finished(RunOutcome.COMPLETED)).isEqualTo(counts(0, 0, 0, 0));
+    }
+
+    @Test
+    @DisplayName("A run failing and its run line failing too: the run's failure stays the one thrown, the line's "
+            + "added to it as suppressed, and runFinished is called once")
+    void a_run_line_that_throws_should_not_hide_the_runs_own_failure() {
+        final IllegalStateException lineFailed = new IllegalStateException("synthetic line failure");
+        when(store.unconfirmed()).thenThrow(new IllegalStateException("synthetic"));
+
+        final Throwable thrown = withFailingRunLine(lineFailed, () -> catchThrowable(() -> runner(reader, 3).run(lease)));
+
+        assertThat(thrown).as("the run's own failure").hasMessage("synthetic");
+        assertThat(thrown.getSuppressed()).as("the line's failure added as suppressed").containsExactly(lineFailed);
         assertThat(finished(RunOutcome.FAILED)).isEqualTo(counts(0, 0, 0, 0));
     }
 
