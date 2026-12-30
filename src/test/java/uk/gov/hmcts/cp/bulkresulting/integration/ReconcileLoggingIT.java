@@ -350,6 +350,8 @@ class ReconcileLoggingIT {
         final UUID readFailed = unconfirmed(BULK, "5 minutes");
         share(readFailed, 500, "{\"error\": \"" + BODY_MARKER + "\", \"user\": \"" + SUBMITTER + "\"}");
         final UUID badTemplate = unconfirmed(BULK_BAD_TEMPLATE, "5 minutes");
+        final UUID settled = unconfirmed(BULK, "5 minutes");
+        share(settled, 200, sharedByThisBatch(settled));
         orphan();
 
         final Captured run = run(lease -> {});
@@ -357,9 +359,11 @@ class ReconcileLoggingIT {
         assertThat(run.outcome()).isEqualTo(RunOutcome.COMPLETED);
         final ILoggingEvent runLine = run.only(RUN_LINE);
         assertThat(runLine.getLevel()).isEqualTo(Level.INFO);
-        assertRunLine(runLine, run.lease(), "completed", Map.of("givenUpVerified", "1", "corrected", "1",
-                "checksMade", "1", "expired", "1", "readsFailed", "1", "slotsFreed", "1", "carriedForward", "1",
-                "readsRefused", "0", "resumed", "0", "settled", "{}"));
+        assertRunLine(runLine, run.lease(), "completed", Map.ofEntries(Map.entry("givenUpVerified", "1"),
+                Map.entry("givenUpUnverified", "0"), Map.entry("corrected", "1"), Map.entry("verified", "0"),
+                Map.entry("checksMade", "1"), Map.entry("expired", "1"), Map.entry("readsFailed", "1"),
+                Map.entry("slotsFreed", "1"), Map.entry("carriedForward", "1"), Map.entry("readsRefused", "0"),
+                Map.entry("resumed", "0"), Map.entry("savesResent", "0"), Map.entry("settled", "{SUCCESS=1}")));
 
         final ILoggingEvent givenUpLine = run.only("hearing given up");
         assertThat(givenUpLine.getLevel()).isEqualTo(Level.WARN);
