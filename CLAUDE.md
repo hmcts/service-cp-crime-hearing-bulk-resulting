@@ -25,15 +25,13 @@ defendant's surname, then courtroom groups by surname; 100 per page (fixed). Acc
 from progression for the page shown. `GET /config` returns `maxBatchSize` (100) only.
 
 Not built yet, each a separate feature specified and planned before any of its code lands, in
-order: the rest of `002-search-alignment` (User Story 5's gate and the SC-003 run, T042), the rest of
-`004-hearing-pipeline` (save draft, attendance and share through the existing hearing commands, as the
-submitter, are on `main` through PR #32; the resumed-attempt ownership check, the cap and fairness
-tests and polish are on its branch, PR #40; dispatch `off` by default; `on` needs both 006's expired-wait
-pair and 005's outcome source (`BULK_EVENTS_ENABLED=true`), or start-up refuses it, and then opens only while
-that source is active) and `007-observability`
-(readiness, privacy-safe telemetry, alerts that page only when an engineer must act at once, and a
-runbook). `006-reconcile` (waits, give-ups and unconfirmed hearings) is built, T001 to T057: on `main`
-through PRs #43, #44, #46, #49, #52 and #54, with Phase 9 on `dev/006-polish` (PR #55). Batch reads also admit the existing usersgroups group
+order: the rest of `002-search-alignment` (User Story 5's gate and the SC-003 run, T042) and
+`007-observability` (readiness, privacy-safe telemetry, alerts that page only when an engineer must act at
+once, and a runbook). `004-hearing-pipeline` (save draft, attendance and share through the existing hearing
+commands, as the submitter) is on `main` through PRs #32 and #40; dispatch is `off` by default, and `on` needs
+both 006's expired-wait pair and 005's outcome source (`BULK_EVENTS_ENABLED=true`), or start-up refuses it, and
+then opens only while that source is active. `006-reconcile` (waits, give-ups and unconfirmed hearings) is
+built, T001 to T057, on `main` through PRs #43, #44, #46, #49, #52, #54 and #55. Batch reads also admit the existing usersgroups group
 "Second Line Support" for support. `003-batch-submit` (`POST /batches`, the batch reads, the
 REFUSED batch status and the template check mode setting; open: T057, an informational run) and
 `005-outcome-events` (outcomes from the shared durable event subscription, behind one outcome
@@ -88,11 +86,10 @@ checked against the spec after implementation.
 Constitution Principle X. Built: `001-hearing-search`, on `main`; `002-search-alignment` phases 1
 to 9, on `main` (PR #39, `c361563`); `003-batch-submit` T001 to T087 except T057 (open), on `main`
 (PR #37, `35705e2`); `005-outcome-events` T001 to T026, on `main` (PR #35 and #38);
-`004-hearing-pipeline` T001 to T047: T001 to T036 and T041 to T043 on `main` through PR #32, T037 to
-T040 and T044 to T047 on `dev/004-remaining` (PR #40) (dispatch `off` by default; `on` needs 006's
-expired-wait pair and 005's outcome source enabled, or start-up refuses it); `006-reconcile` T001 to T057,
-on `main` through PRs #43, #44, #46, #49, #52 and #54, with Phase 9 on `dev/006-polish` (PR #55).
-Still open on built features: 002's User Story 5 gate and T042, 003's T057, 004's PR #40. Next, in order, each a separate feature with its own `specs/<NNN>-<slug>/` folder:
+`004-hearing-pipeline` T001 to T047, on `main` through PRs #32 and #40 (dispatch `off` by default; `on` needs
+006's expired-wait pair and 005's outcome source enabled, or start-up refuses it); `006-reconcile` T001 to
+T057, on `main` through PRs #43, #44, #46, #49, #52, #54 and #55.
+Still open on built features: 002's User Story 5 gate and T042, 003's T057. Next, in order, each a separate feature with its own `specs/<NNN>-<slug>/` folder:
 `007-observability`, `008-aec-slot-booking`. None of their
 behaviour is built ahead of its spec. The batch tables are read only until `003-batch-submit`; from
 then on each feature writes only what its spec names. AEC next-hearing slot booking is feature
@@ -181,8 +178,7 @@ Features, in order (constitution 1.2.0, Increments):
    false. Built against api 0.4.0 (T058, FR-035 and SC-006 closed). Open: T057 (the informational
    p95 run on STE-42, once #37 is deployed there).
 4. `004-hearing-pipeline` — per-hearing pipeline: save draft, attendance, share, as the submitter.
-   Tasked; T001 to T047 built: T001 to T036 and T041 to T043 on `main` through PR #32
-   (`dev/CRA-477`), T037 to T040 and T044 to T047 on `dev/004-remaining` (PR #40), on Flyway V3. Every 2 s an instance's poller claims due rows from the batch store
+   Tasked; T001 to T047 built and on `main` through PRs #32 and #40, on Flyway V3. Every 2 s an instance's poller claims due rows from the batch store
    (`FOR UPDATE SKIP LOCKED`, up to 10 workers, at most `BULK_INFLIGHT_MAX_HEARINGS` hearings in
    flight through numbered slots, rows already holding a slot first) and each run does one step,
    as the submitter: the read (`get.hearing`, the shared day through
@@ -193,9 +189,9 @@ Features, in order (constitution 1.2.0, Increments):
    deadline, and its outcome comes from 005; failures that may pass back off (5, 10, 20, 40 s,
    then 2 min, within 15 min), the rest end the row in a final status with its slot released and
    the batch rolled up. A template pass fails batches with broken links before they take a slot.
-   Dispatch is `off` by default; with 006 built its expired-wait beans are always in place, so `on`
-   starts, and opens only while 005's outcome source is active (without 006's pair `on` is refused at
-   start-up); `unguarded` is for local runs and tests only. Settings: README, "Pipeline, outcome event and reconcile settings";
+   Dispatch is `off` by default; `on` needs both 006's expired-wait pair (always in place with 006 built)
+   and 005's outcome source (`BULK_EVENTS_ENABLED=true`), or start-up refuses it, and then opens only while
+   that source is active; `unguarded` is for local runs and tests only. Settings: README, "Pipeline, outcome event and reconcile settings";
    local run: `specs/004-hearing-pipeline/quickstart.md` against the `docker/wiremock` stubs
    (`PipelineQuickstartIT`).
 5. `005-outcome-events` — learn each step's outcome from hearing's public events. Tasked; T001 to
@@ -203,7 +199,7 @@ Features, in order (constitution 1.2.0, Increments):
    `OwnershipSearchJourneyIT`, on `main` with PR #39. Its one open item, `BulkJourneyIT` on dispatch `on`,
    is closed by 006 (T054).
 6. `006-reconcile` — reconcile: waits, give-up and unconfirmed hearings. Tasked; T001 to T057 built
-   on `main` through PRs #43, #44, #46, #49, #52 and #54, with Phase 9 on `dev/006-polish` (PR #55): 004's
+   on `main` through PRs #43, #44, #46, #49, #52, #54 and #55: 004's
    expired-wait pair replaced (repeat or move to UNCONFIRMED), runs one at a time under a lease on the database clock that settle,
    resume or give up UNCONFIRMED hearings and check unverified give-ups, and the orphaned-slot free
    (the slot taken `FOR UPDATE SKIP LOCKED`, so a slot whose lock is held is carried forward to the

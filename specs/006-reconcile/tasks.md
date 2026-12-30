@@ -1588,10 +1588,8 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   again once `resumed_at` is set. What the store's writes do to the database (slots freed, batch status and counts,
   search hiding a row) is outside a mock and stays with the integration suites (`ExpiredWaitIT`,
   `ReconcileGiveUpIT`, `ReconcileSettleIT`, `ReconcileResumeIT`, `ReconcileQuickstartIT`, `MixedOutcomeRestartIT`).
-  Green on its first run: 18 tests, 0 failed; Checkstyle and PMD clean. Each scenario bites under a mutation of
-  `ReconcileDecider`, reverted: the `resumed_at` guard removed (2 failed: the resume and resend "never again"
-  cases); this batch's lines read as another sharer's (2 failed: both SUCCESS cases); a give-up always UNVERIFIED (2
-  failed); a resend on a draft a version on (1 failed).
+  Green on its first run: 18 tests, 0 failed; Checkstyle and PMD clean. The mutations each group bites under are
+  listed in T102a, as corrected by T102b.
 - [x] T102a Review of PR #56 (30 Dec 2026): the cases use only rows the store can hold (UNCONFIRMED at DRAFT_SENT,
   ATTENDANCE_SENT or SHARE_SENT; a resumed row at attempt 2). The case adding up the test's own starting values is
   removed: it could not fail, and SC-002 gives 39 minutes (43 if the previous runner has gone down). The resumes
@@ -1605,6 +1603,25 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   the expired-wait rule repeating a save (1, group 1); a clerk's share recorded as the submitter's (2, group 3);
   SUCCESS taking the line's sharer (2, group 4); the `resumed_at` guard removed (2); this batch's lines read as
   another sharer's (2); every give-up UNVERIFIED (2); a resend on a draft a version on (1).
+- [x] T102b Second review of PR #56, and the follow-ups from PR #55's review moved here (30 Dec 2026):
+  - The budget-ended case is a row the store can return: resumed (attempt 2, `resumed_at` set) and back in
+    UNCONFIRMED, its budget ended but within its new settle delay, so its deadline (the later of the two) not yet
+    passed (`Phase.BUDGET_ENDED(false, true, false)`). A give-up on `budgetEnded()` still fails it (1 failed).
+  - The scenarios' settings are the starting values as `application.yaml` gives them (a 255 s lease, not 4 min),
+    and a new case shows `ReconcileSettingsRules` accepts them.
+  - Red `e46f475`, then green: `ReconcileRunner` keeps the run's own failure when the classifier fails (the run
+    line carries `unknown`, the classifier's failure added to the run's as suppressed), and `joined` compares by
+    identity, so a different failure equal to the one held is still added. `PMD.CompareObjectsWithEquals` is
+    suppressed on `joined`, as identity is what `addSuppressed` refuses and a failure may override `equals`. Red
+    run: 123 tests, 2 failed, both on their assertions.
+  - Pin: the runner bean is given `failureSqlState()`, shown through `ReconcileConfiguration.reconcileRunner` with a
+    store query failing on SQLSTATE 08006; with the bean built without the classifier, it fails (1 failed).
+  - `ReconcileQuickstartIT.reset()` no longer clears the slots, so the suite fails if `seed` stops doing so (18
+    tests, 0 failed without them).
+  - Wording: `lockAtLeastFor` in `ReconcileSettings` and `ReconcileProperties` is counted from when the lease was
+    taken; `Ended`'s and the run line's `none` and `unknown`; `ReconcileFaultIT.assertSc003` says reconcile sends no
+    command, not that nothing is shared twice; `CLAUDE.md` says PRs #40 and #55 are merged and, for feature 4,
+    that `on` needs 005's outcome source too.
 
 ## Phase 20: Follow-ups from the approval of PR #54 (30 Dec 2026)
 

@@ -9,7 +9,7 @@ import java.time.Duration;
  * @param interval              between runs
  * @param giveUpBudget          from a row's first UNCONFIRMED to its give-up
  * @param lockAtMostFor         a run's lease
- * @param lockAtLeastFor        the least a lease is held after its run ends
+ * @param lockAtLeastFor        the least a lease is held, counted from when it was taken
  * @param runMargin             the cutoff's distance before the lease ends
  * @param connectTimeout        a read's connect timeout
  * @param readTimeout           a read's read timeout
