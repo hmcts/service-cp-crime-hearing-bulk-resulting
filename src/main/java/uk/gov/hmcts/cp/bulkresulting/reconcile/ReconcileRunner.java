@@ -89,6 +89,11 @@ import org.slf4j.MDC;
  * {@link ReconcileStore#resume} and each {@link RowDecision.SaveResend} through {@link ReconcileStore#resendSave},
  * counted as resumed or as a save resent, or carried forward when another writer won. A draft read's failure or
  * refusal is counted as a share read's is.</p>
+ *
+ * <p>Built with User Stories 5 and 6 (006 tasks.md, T046 and T050): before the passes, each taken slot that no
+ * row records is freed through {@link ReconcileStore#freeOrphan} and counted when the free took effect, the slots
+ * not reached being carried forward; and every run ends with its one {@code job run finished} line, written
+ * whatever its outcome.</p>
  */
 public class ReconcileRunner {
 
