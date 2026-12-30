@@ -563,6 +563,7 @@ class OrphanedSlotIT {
                 .containsEntry("taken", true);
         assertThat(free(7)).as("expected slot 7, after the busy one, free").isTrue();
         assertThat(FINISHED.get().slotsFreed()).as("only the slot freed counted as freed").isEqualTo(1);
+        assertThat(FINISHED.get().carriedForward()).as("the busy slot carried forward").isEqualTo(1);
 
         assertThat(run(runner).slotsFreed()).as("the next run frees the slot once its lock is let go").isEqualTo(1);
         assertThat(free(6)).as("expected slot 6 free on the next run").isTrue();

@@ -94,8 +94,8 @@ import org.slf4j.MDC;
  * refusal is counted as a share read's is.</p>
  *
  * <p>Built with User Stories 5 and 6 (006 tasks.md, T046 and T050): before the passes, each taken slot that no
- * row records is freed through {@link ReconcileStore#freeOrphan} and counted when the free took effect, the slots
- * not reached being carried forward; and every run ends with its one {@code job run finished} line, written
+ * row records is freed through {@link ReconcileStore#freeOrphan} and counted when the free took effect; a free lost
+ * to another writer or skipped because its slot's lock is held, and the slots not reached, are carried forward; and every run ends with its one {@code job run finished} line, written
  * whatever its outcome.</p>
  */
 public class ReconcileRunner {
@@ -306,6 +306,9 @@ public class ReconcileRunner {
                 stopIfAsked();
                 if (store.freeOrphan(lease, orphans.get(index))) {
                     tally.slotsFreed++;
+                } else {
+                    // Lost to another writer, or its lock held: left for the next run, as a lost write in every pass.
+                    tally.carriedForward++;
                 }
                 index++;
             }

@@ -929,6 +929,22 @@ class ReconcileRunnerTest {
         assertThat(finished(RunOutcome.COMPLETED).slotsFreed()).as("only the slot freed counted").isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("An orphaned slot whose free is lost to another writer (or skipped, its lock held) is carried "
+            + "forward, as a lost write is in every other pass")
+    void an_orphan_whose_free_is_lost_should_be_carried_forward() {
+        final TakenSlot lost = slot(3, false);
+        final TakenSlot freed = slot(4, false);
+        when(store.takenSlots()).thenReturn(List.of(lost, freed));
+        when(store.freeOrphan(lease, lost)).thenReturn(false);
+        when(store.freeOrphan(lease, freed)).thenReturn(true);
+
+        assertThat(runner(reader, 3).run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+        assertThat(finished(RunOutcome.COMPLETED)).as("one slot freed, the lost one carried forward")
+                .isEqualTo(counts(1, 1, 0, 0));
+    }
+
     /** One run's {@code job run finished} line: its MDC fields; a failure thrown on by the run is set aside. */
     private Map<String, String> runLineFields() {
         final List<ILoggingEvent> events;

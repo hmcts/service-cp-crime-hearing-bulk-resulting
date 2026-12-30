@@ -1513,8 +1513,20 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   line (T101b's, `NoSuchElementException` finding no run line; T101a's, "[the line's failure added as suppressed]").
   Green (`./gradlew test --tests '*ReconcileRunnerTest' checkstyleTest pmdTest --continue -Dtest.noFailFast=true`):
   73 tests, 0 failed; Checkstyle and PMD on the test sources clean.
-- [ ] T101f [US5] Red then green: a slot whose free is lost to another writer is counted as carried forward, as a
-  lost write is in every other pass; `RunCounts` Javadoc says what `slotsFreed` and `carriedForward` count.
+- [x] T101f [US5] Red then green: a slot whose free is lost to another writer is counted as carried forward, as a
+  lost write is in every other pass; `RunCounts` Javadoc says what `slotsFreed` and `carriedForward` count. Since
+  T101d, a slot skipped because its lock is held answers false too, and is counted the same way.
+  `ReconcileRunnerTest` gains a case: two orphaned slots, the first's free answering false, count one freed and one
+  carried forward; `OrphanedSlotIT`'s busy-slot case (T101d) asserts the busy slot carried forward. Red
+  (`./gradlew test --tests '*ReconcileRunnerTest' --tests '*OrphanedSlotIT' -Dtest.noFailFast=true`, on
+  `8a80e4c`): 88 tests, 2 failed, "[one slot freed, the lost one carried forward] expected: RunCounts[...,
+  carriedForward=1, slotsFreed=1, ...] but was: RunCounts[..., carriedForward=0, slotsFreed=1, ...]" and "[the busy
+  slot carried forward] expected: 1 but was: 0". Green: the runner's pass 1 counts a free answering false as carried
+  forward; `RunCounts` says `slotsFreed` counts only frees that took effect and `carriedForward` also each write
+  lost to another writer (a slot's free lost or skipped, a lost compare-and-set, a row left undecided). Green
+  (`./gradlew test --tests '*ReconcileRunnerTest' --tests '*OrphanedSlotIT' --tests '*ReconcileLoggingIT' --tests
+  '*ReconcileLockIT' checkstyleMain checkstyleTest pmdMain pmdTest --continue -Dtest.noFailFast=true`): 102 tests
+  (74 + 14 + 4 + 10), 0 failed; Checkstyle and PMD (main and test) clean.
 - [ ] T101g Red-or-pin then green: `ReconcileConfiguration.fenceTransactions` sets `READ COMMITTED`, as
   `moveTransactions`' Javadoc says the fence's is.
 - [ ] T101h [US6] `ReconcileLockIT`'s fast-instance-clock case and T047 are reworded to what the case shows:

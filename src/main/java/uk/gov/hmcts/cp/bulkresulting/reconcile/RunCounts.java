@@ -21,8 +21,12 @@ import java.util.TreeMap;
  * @param corrected          checks that corrected a give-up to SUCCESS
  * @param expired            unverified give-ups past their verification period
  * @param carriedForward     of the work loaded (slots, checks and rows read from the store), what was not
- *                           reached or acted on before the run ended
- * @param slotsFreed         orphaned slots freed
+ *                           reached or acted on before the run ended, and each write lost to another writer: a
+ *                           slot whose free was lost or skipped (its lock held), a check, expiry, settlement,
+ *                           give-up, resume or save resend whose compare-and-set was lost, and a row left
+ *                           undecided
+ * @param slotsFreed         orphaned slots whose free took effect; one lost or skipped is counted as carried
+ *                           forward, never here
  * @param readsFailed        reads that failed
  * @param readsRefused       reads refused (401 or 403)
  */
