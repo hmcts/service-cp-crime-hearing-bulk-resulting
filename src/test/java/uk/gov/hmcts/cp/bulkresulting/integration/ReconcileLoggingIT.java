@@ -99,6 +99,7 @@ class ReconcileLoggingIT {
     private static final String RUN_RESULT = "runResult";
     private static final String BULK_ID = "bulkId";
     private static final String HEARING_ID = "hearingId";
+    private static final String PARKING_REASON = "parkingReason";
     private static final Duration PATIENCE = Duration.ofSeconds(15);
     private static final Duration QUIET = Duration.ofMillis(250);
 
@@ -363,10 +364,10 @@ class ReconcileLoggingIT {
         final ILoggingEvent givenUpLine = run.only("hearing given up");
         assertThat(givenUpLine.getLevel()).isEqualTo(Level.WARN);
         assertThat(givenUpLine.getMDCPropertyMap()).containsEntry("batchRef", BATCH_REF.toString())
-                .containsEntry(HEARING_ID, gaveUp.toString()).containsEntry("step", "SHARE_SENT")
+                .containsEntry(HEARING_ID, gaveUp.toString()).containsEntry("step", "share")
                 .containsEntry("attempt", "1").containsEntry("toStatus", "NOT_SHARED")
-                .containsEntry("failureCode", "OUTCOME_NOT_CONFIRMED").containsEntry("verified", "true")
-                .doesNotContainKey(BULK_ID);
+                .containsEntry("failureCode", "OUTCOME_NOT_CONFIRMED").containsEntry("giveUpVerified", "true")
+                .doesNotContainKey(BULK_ID).as("not parked: no parking reason").doesNotContainKey(PARKING_REASON);
         final ILoggingEvent correctedLine = run.only("give-up corrected");
         assertThat(correctedLine.getLevel()).isEqualTo(Level.INFO);
         assertThat(correctedLine.getMDCPropertyMap()).containsEntry(BULK_ID, BULK.toString())
@@ -375,7 +376,8 @@ class ReconcileLoggingIT {
         final ILoggingEvent expiredLine = run.only("give-up unverified at period end");
         assertThat(expiredLine.getLevel()).isEqualTo(Level.WARN);
         assertThat(expiredLine.getMDCPropertyMap()).containsEntry(BULK_ID, BULK.toString())
-                .containsEntry(HEARING_ID, expired.toString()).containsEntry("step", "SHARE_SENT");
+                .containsEntry(HEARING_ID, expired.toString()).containsEntry("step", "share")
+                .as("not parked: no parking reason").doesNotContainKey(PARKING_REASON);
         final ILoggingEvent readLine = run.only("hearing read failed");
         assertThat(readLine.getLevel()).isEqualTo(Level.WARN);
         assertThat(readLine.getMDCPropertyMap()).containsEntry(BULK_ID, BULK.toString())
