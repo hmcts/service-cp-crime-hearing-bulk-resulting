@@ -812,6 +812,7 @@ recorded; STE-42's waiting events carry on after deployment.
   `bulkresulting.pipeline.dispatch=on`. Full build on `2835403` (`./gradlew build
   -Dtest.noFailFast=true`): exit 0; then `./gradlew jacocoTestReport` on the same commit: 199 result
   files, 1436 tests, 0 failed, 0 skipped; line 99.02% (3923 of 3962), branch 94.80% (1585 of 1672)
+  Follow-up done by 006 (its tasks.md T054): `BulkJourneyIT` runs with `bulkresulting.pipeline.dispatch=on`.
 
 ## Phase 10: Polish
 

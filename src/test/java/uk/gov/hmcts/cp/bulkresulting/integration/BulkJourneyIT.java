@@ -68,7 +68,7 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "bulkresulting.submit.enabled=true", "bulkresulting.events.enabled=true", "spring.artemis.mode=embedded",
-    "bulkresulting.events.sweep-interval=1h", "bulkresulting.pipeline.dispatch=unguarded",
+    "bulkresulting.events.sweep-interval=1h", "bulkresulting.pipeline.dispatch=on",
     "bulkresulting.pipeline.poll-interval=1h", "bulkresulting.cp.initial-backoff=1ms"})
 class BulkJourneyIT {
 
