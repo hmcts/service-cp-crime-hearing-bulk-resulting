@@ -1574,13 +1574,13 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
 
 ## Phase 19: Reconcile scenarios as unit tests (30 Dec 2026)
 
-- [x] T102 Pin: `{test}/reconcile/ReconcileScenariosTest.java`, the six journeys of a hearing whose outcome never
-  arrives, one nested group each, with the real `ReconcileExpiredWaitRule` and `ReconcileDecider` inside a real
-  `ReconcileRunner` and the store, hearing's record and the observer mocked (no Spring context, no database): (1) no
+- [x] T102 Pin (corrected by T102a): `{test}/reconcile/ReconcileScenariosTest.java`, the six journeys of a hearing whose outcome never
+  arrives, one nested group each, with the real `ReconcileDecider` inside a real `ReconcileRunner`, the store,
+  hearing's record and the observer mocked, and the real `ReconcileExpiredWaitRule` called directly (no Spring
+  context, no database): (1) no
   outcome arrives: each expired save wait moved to UNCONFIRMED, and a run within the settle delay writing nothing;
   (2) give up: left within the budget, given up past the deadline as NOT_SHARED with OUTCOME_NOT_CONFIRMED,
-  VERIFIED when its day read not shared and UNVERIFIED when the read failed, and the starting values giving 30 to
-  35 minutes; (3) shared by a clerk: SHARED_ELSEWHERE with the clerk and the hearing day, before and past the
+  VERIFIED when its day read not shared and UNVERIFIED when the read failed; (3) shared by a clerk: SHARED_ELSEWHERE with the clerk and the hearing day, before and past the
   deadline; (4) shared but the event lost: SUCCESS with the submitter as `shared_by`, never given up or sent again;
   (5) resume after a confirmed save: resumed once at DRAFT_SAVED, or at ATTENDANCE_SENT with a defendant
   confirmed, never again once `resumed_at` is set, and not at all without the ownership record; (6) save never
@@ -1592,6 +1592,20 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   `ReconcileDecider`, reverted: the `resumed_at` guard removed (2 failed: the resume and resend "never again"
   cases); this batch's lines read as another sharer's (2 failed: both SUCCESS cases); a give-up always UNVERIFIED (2
   failed); a resend on a draft a version on (1 failed).
+- [x] T102a Review of PR #56 (30 Dec 2026): the cases use only rows the store can hold (UNCONFIRMED at DRAFT_SENT,
+  ATTENDANCE_SENT or SHARE_SENT; a resumed row at attempt 2). The case adding up the test's own starting values is
+  removed: it could not fail, and SC-002 gives 39 minutes (43 if the previous runner has gone down). The resumes
+  start from ATTENDANCE_SENT with nobody confirmed (resumed at DRAFT_SAVED) and SHARE_SENT with the defendant
+  confirmed (resumed at ATTENDANCE_SENT), so the expected step is never the row's own; the "already resumed" and
+  "not recorded as bulk's" cases stop at ATTENDANCE_SENT. The "within its budget" case is a SHARE_SENT row with no
+  ownership record, never resumed, whose draft is never read. New case: the budget ended with the deadline not yet
+  passed, not given up. This batch's lines carry no sharer, so SUCCESS must take the submitter from the batch. 18
+  tests, 0 failed; Checkstyle and PMD clean. Each group bites under a mutation, reverted: a resume at the row's own
+  step (2 failed); a give-up on the budget ended instead of the deadline (1); the settle delay ignored (1, group 1);
+  the expired-wait rule repeating a save (1, group 1); a clerk's share recorded as the submitter's (2, group 3);
+  SUCCESS taking the line's sharer (2, group 4); the `resumed_at` guard removed (2); this batch's lines read as
+  another sharer's (2); every give-up UNVERIFIED (2); a resend on a draft a version on (1).
+
 ## Phase 20: Follow-ups from the approval of PR #54 (30 Dec 2026)
 
 - [x] T103a [US6] Red then green: a failure is never suppressed into itself. `finish` holds the same failure once

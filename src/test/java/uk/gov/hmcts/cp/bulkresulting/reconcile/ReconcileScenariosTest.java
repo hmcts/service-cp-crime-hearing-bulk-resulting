@@ -31,8 +31,10 @@ import uk.gov.hmcts.cp.bulkresulting.search.HearingDraft;
 
 /**
  * The reconcile journeys of a hearing whose outcome never arrives, one case per scenario, as plain unit tests: the
- * real {@link ReconcileExpiredWaitRule} and {@link ReconcileDecider} inside a real {@link ReconcileRunner}, with the
- * store, hearing's record and the observer mocked. Each case shows the decision a run makes and what it writes
+ * real {@link ReconcileDecider} inside a real {@link ReconcileRunner}, with the store, hearing's record and the
+ * observer mocked, and the real {@link ReconcileExpiredWaitRule} called directly for the move to UNCONFIRMED. Rows
+ * are only those the store can hold: an UNCONFIRMED row stopped at DRAFT_SENT, ATTENDANCE_SENT or SHARE_SENT, and
+ * a resumed one at attempt 2. Each case shows the decision a run makes and what it writes
  * through the store, and that no hearing is shared twice or resumed more than once. What the store's writes do to
  * the database (slots freed, batch status and counts, search hiding a row) is outside a mock and is covered by the
  * integration suites. Every fixture is synthetic.
@@ -107,9 +109,12 @@ class ReconcileScenariosTest {
         verify(store, never()).resendSave(any(), any());
     }
 
-    /** This batch's own result line for the offence, shared by the submitter on the hearing date. */
+    /**
+     * This batch's own result line for the offence, shared on the hearing date, with no sharer given: SUCCESS must
+     * take its sharer from the batch's submitter, not from the line.
+     */
     private static ShareLine bulksLine(final UUID hearingId, final UUID offenceId) {
-        return new ShareLine(ResultLineIds.lineId(BULK, hearingId, offenceId, 0), offenceId, HEARING_DATE, SUBMITTER);
+        return new ShareLine(ResultLineIds.lineId(BULK, hearingId, offenceId, 0), offenceId, HEARING_DATE, null);
     }
 
     /** A clerk's own result line for the offence, shared on the hearing date. */
@@ -127,6 +132,8 @@ class ReconcileScenariosTest {
         JUST_MOVED(false, false, false),
         /** Past its settle delay, within its 30-minute budget. */
         SETTLED_IN(true, false, false),
+        /** Its budget ended, its give-up deadline not yet passed. */
+        BUDGET_ENDED(true, true, false),
         /** Its budget ended and its give-up deadline passed. */
         PAST_DEADLINE(true, true, true);
 
@@ -195,14 +202,28 @@ class ReconcileScenariosTest {
     class GiveUp {
 
         @Test
-        @DisplayName("Within its budget an unshared hearing is left as it is")
+        @DisplayName("Within its budget an unshared hearing that cannot be resumed (stopped at its share, no ownership "
+                + "record, never resumed) is left as it is, its draft never read")
         void an_unshared_hearing_within_its_budget_should_be_left() {
-            when(store.unconfirmed()).thenReturn(List.of(row(HEARING_1, Step.DRAFT_SENT, 1, List.of(), false, false,
-                    Instant.parse("2026-12-01T10:02:00Z"), Phase.SETTLED_IN)));
+            when(store.unconfirmed()).thenReturn(List.of(row(HEARING_1, Step.SHARE_SENT, 1, List.of(DEFENDANT), true,
+                    false, null, Phase.SETTLED_IN)));
             when(reader.readShare(any())).thenReturn(NOT_SHARED);
 
             assertThat(runner().run(lease)).isEqualTo(RunOutcome.COMPLETED);
 
+            verify(reader, never()).readDraft(any());
+            nothingWritten();
+        }
+
+        @Test
+        @DisplayName("Its budget ended but its give-up deadline not yet passed: not given up yet")
+        void an_unshared_hearing_whose_budget_ended_before_its_deadline_should_not_be_given_up() {
+            when(store.unconfirmed()).thenReturn(List.of(atSave(HEARING_1, Phase.BUDGET_ENDED)));
+            when(reader.readShare(any())).thenReturn(NOT_SHARED);
+
+            assertThat(runner().run(lease)).isEqualTo(RunOutcome.COMPLETED);
+
+            verify(reader, never()).readDraft(any());
             nothingWritten();
         }
 
@@ -239,17 +260,6 @@ class ReconcileScenariosTest {
                     ReconcileFailureCode.OUTCOME_NOT_CONFIRMED, GiveUpCheck.UNVERIFIED), observer);
             neverSentAgain();
             assertThat(completed().givenUpUnverified()).isEqualTo(1);
-        }
-
-        @Test
-        @DisplayName("The starting values give up a hearing between 30 and 35 minutes after it became UNCONFIRMED: "
-                + "a 30-minute budget, checked by a run every 5 minutes")
-        void the_starting_values_should_give_up_within_the_expected_window() {
-            final ReconcileSettings settings = settings();
-
-            assertThat(settings.giveUpBudget()).isEqualTo(Duration.ofMinutes(30));
-            assertThat(settings.giveUpBudget().plus(settings.interval())).isEqualTo(Duration.ofMinutes(35));
-            assertThat(settings.eventWait()).as("the wait before UNCONFIRMED").isEqualTo(Duration.ofSeconds(60));
         }
     }
 
@@ -342,10 +352,10 @@ class ReconcileScenariosTest {
     class ResumeAfterAConfirmedSave {
 
         @Test
-        @DisplayName("Stopped past its save, not shared, hearing's draft at the next version and recorded as bulk's: "
-                + "resumed once at DRAFT_SAVED, so only attendance and share are left to send")
+        @DisplayName("Stopped at its attendance with nobody confirmed, not shared, hearing's draft at the next version "
+                + "and recorded as bulk's: resumed once at DRAFT_SAVED, so attendance and share are left to send")
         void a_confirmed_save_should_be_resumed_once_after_the_save() {
-            final UnconfirmedRow row = row(HEARING_1, Step.DRAFT_SAVED, 1, List.of(), false, true, null,
+            final UnconfirmedRow row = row(HEARING_1, Step.ATTENDANCE_SENT, 1, List.of(), false, true, null,
                     Phase.SETTLED_IN);
             when(store.unconfirmed()).thenReturn(List.of(row));
             when(reader.readShare(any())).thenReturn(NOT_SHARED);
@@ -362,10 +372,10 @@ class ReconcileScenariosTest {
         }
 
         @Test
-        @DisplayName("A defendant's attendance already confirmed: resumed once at ATTENDANCE_SENT, so only the share "
-                + "is left to send")
+        @DisplayName("Stopped at its share with the defendant's attendance confirmed: resumed once at ATTENDANCE_SENT, "
+                + "so only the share is left to send")
         void a_confirmed_attendance_should_be_resumed_at_attendance() {
-            final UnconfirmedRow row = row(HEARING_1, Step.ATTENDANCE_SENT, 1, List.of(DEFENDANT), false, true, null,
+            final UnconfirmedRow row = row(HEARING_1, Step.SHARE_SENT, 1, List.of(DEFENDANT), true, true, null,
                     Phase.SETTLED_IN);
             when(store.unconfirmed()).thenReturn(List.of(row));
             when(reader.readShare(any())).thenReturn(NOT_SHARED);
@@ -383,10 +393,10 @@ class ReconcileScenariosTest {
                 + "draft not read; given up at its deadline instead")
         void a_row_already_resumed_should_never_be_resumed_again() {
             final Instant resumedAt = Instant.parse("2026-12-01T10:05:01Z");
-            final UnconfirmedRow withinBudget = row(HEARING_1, Step.DRAFT_SAVED, 2, List.of(), false, true, resumedAt,
-                    Phase.SETTLED_IN);
-            final UnconfirmedRow pastDeadline = row(HEARING_1, Step.DRAFT_SAVED, 2, List.of(), false, true, resumedAt,
-                    Phase.PAST_DEADLINE);
+            final UnconfirmedRow withinBudget = row(HEARING_1, Step.ATTENDANCE_SENT, 2, List.of(), false, true,
+                    resumedAt, Phase.SETTLED_IN);
+            final UnconfirmedRow pastDeadline = row(HEARING_1, Step.ATTENDANCE_SENT, 2, List.of(), false, true,
+                    resumedAt, Phase.PAST_DEADLINE);
             when(reader.readShare(any())).thenReturn(NOT_SHARED);
             when(store.giveUp(any(), any(), any(), any())).thenReturn(true);
 
@@ -405,7 +415,7 @@ class ReconcileScenariosTest {
         @DisplayName("A draft at the next version not recorded as bulk's is no confirmed save: not resumed, its draft "
                 + "not read")
         void a_draft_not_recorded_as_bulks_should_not_be_resumed() {
-            final UnconfirmedRow row = row(HEARING_1, Step.DRAFT_SAVED, 1, List.of(), false, false, null,
+            final UnconfirmedRow row = row(HEARING_1, Step.ATTENDANCE_SENT, 1, List.of(), false, false, null,
                     Phase.SETTLED_IN);
             when(store.unconfirmed()).thenReturn(List.of(row));
             when(reader.readShare(any())).thenReturn(NOT_SHARED);
