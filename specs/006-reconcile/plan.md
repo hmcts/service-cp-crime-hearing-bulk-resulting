@@ -188,7 +188,9 @@ decided evidence; 006's land with 006. Records are never deleted to repair an ea
   database to refuse a commit record by time, which PostgreSQL does not offer; it is not needed for
   FR-006 under this reading.
 - A change refused by the fence (no matching lease row, `BR001`, or a timeout at the cutoff) stops
-  the run as **`cut_off`**; the rest is carried forward. A deadlock (40P01) or serialisation failure
+  the run as **`cut_off`**; the rest is carried forward. The orphaned-slot free never meets a
+  timeout on its slot: it locks the slot `FOR UPDATE SKIP LOCKED` and skips a busy one (One run,
+  pass 1). A deadlock (40P01) or serialisation failure
   (40001) is retried in a new fenced transaction up to 3 times while time is left (006's own bound).
   Any other database failure stops the run as **`failed`**; a run that ends otherwise is
   **`completed`**.
@@ -197,7 +199,10 @@ decided evidence; 006's land with 006. Records are never deleted to repair an ea
 
 `runStart` = the lease's `locked_at` (database time).
 
-1. Free orphaned slots: each taken slot no PENDING or IN_PROGRESS row records.
+1. Free orphaned slots: each taken slot no PENDING or IN_PROGRESS row records. Each free locks its
+   slot `FOR UPDATE SKIP LOCKED`: a slot whose lock another session holds is skipped at once and
+   carried forward to the next run, never waited on to the cutoff, so the run goes on to its checks
+   (FR-007: work not reached does not stop give-ups being checked; dev team decision, 30 Dec 2026).
 2. Expire unverified give-ups past their verification period (no read; warning line each), then
    check up to the run's reserved number of unverified give-ups whose period has not ended, with
    `give_up_checked_at < runStart`, least recently checked first (sizing below). Ended ones are left
@@ -419,7 +424,7 @@ configuration) and the 15-minute notification bound are 007's.
 
 | Line | Level | Fields | `ReconcileObserver` call (007 records) |
 |---|---|---|---|
-| `job run finished` (`job` = reconcile) | INFO (WARN when `failed`) | `runId`, start, end, `runResult` (`completed`, `cut_off`, `failed`), counts: settled by status, resumed, saves resent, given up (verified, unverified), checks made, verified, corrected, expired, carried forward, slots freed, reads failed, reads refused | `runFinished` (job status, `bulk.job.runs`) |
+| `job run finished` (`job` = reconcile) | INFO (WARN when `failed`) | `runId`, start, end, `runResult` (`completed`, `cut_off`, `failed`), counts: settled by status (one field, `settled`, holding status to count, as 007's telemetry.md writes `calls` and `settings`), resumed, saves resent, given up (verified, unverified), checks made, verified, corrected, expired, carried forward, slots freed, reads failed, reads refused; on `failed` only, `sqlState`, the cause as one bounded value (the SQLSTATE `RunFence` classified the failed change by, `unknown` when it carried none, `none` when the run failed on anything other than a fenced change; never exception text) | `runFinished` (job status, `bulk.job.runs`) |
 | `hearing given up` | WARN | `bulkId`, `hearingId`, `step` (the last: `read`, `save`, `att` or `share`), `attempt`, `toStatus`, `failureCode` (OUTCOME_NOT_CONFIRMED or UNATTRIBUTED), `parkingReason` (if any), `giveUpVerified` (NOT_SHARED only) | `hearingGivenUp` (`hearing_not_shared` for NOT_SHARED; UNATTRIBUTED: counters only) |
 | `give-up corrected` | INFO | `bulkId`, `hearingId`, `fromStatus`, `toStatus` | `giveUpCorrected` (`late_success`) |
 | `give-up unverified at period end` | WARN | `bulkId`, `hearingId`, `step` (the last, as above), `parkingReason` (if any) | `giveUpExpired` (`give_up_unverified_expired`) |

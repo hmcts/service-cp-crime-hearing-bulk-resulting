@@ -8,6 +8,9 @@ public class RunFailedException extends RuntimeException {
 
     private static final long serialVersionUID = 1L;
 
+    /** The failure's SQLSTATE, or null. */
+    private final String classified;
+
     /**
      * Creates the exception.
      *
@@ -15,5 +18,15 @@ public class RunFailedException extends RuntimeException {
      */
     public RunFailedException(final String sqlState) {
         super("Reconcile change failed: sqlState=" + sqlState);
+        this.classified = sqlState;
+    }
+
+    /**
+     * The SQLSTATE the fence classified the failure by, as given.
+     *
+     * @return the SQLSTATE, or null when the failure carried none
+     */
+    public String sqlState() {
+        return classified;
     }
 }

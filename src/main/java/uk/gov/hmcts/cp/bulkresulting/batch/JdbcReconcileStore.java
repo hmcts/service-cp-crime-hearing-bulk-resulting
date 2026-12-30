@@ -552,26 +552,30 @@ public class JdbcReconcileStore implements ReconcileStore, UnconfirmedMove {
      *
      * <p>One fenced change (data-model.md, Orphaned slots), lock order lease row (the fence's) → slot → row, with
      * {@code lock_timeout} and {@code statement_timeout} set again before each statement to what is left before the
-     * run's cutoff (at least 1 ms): the slot {@code FOR UPDATE}, matched on its number and the holder, batch and
-     * taken time read; then, under that lock, no PENDING or IN_PROGRESS row may record it; then the slot is freed
+     * run's cutoff (at least 1 ms): the slot {@code FOR UPDATE SKIP LOCKED}, matched on its number and the holder,
+     * batch and taken time read, so a slot whose lock another session holds is skipped at once, never waited on to
+     * the cutoff, and the run goes on to its checks (FR-007); then, under that lock, no PENDING or IN_PROGRESS row may record it; then the slot is freed
      * matched on {@code token_id}, {@code hearing_id} and {@code bulk_id}, its three holder columns cleared together,
      * and the holder's {@code inflight_slot} cleared where it still names this slot, in the same transaction (V3's
      * slot check lets no other row record it, so that statement normally changes nothing; it keeps the release rule
-     * the same for every writer). A slot taken again since the read, or recorded by an active row, is left as it is,
-     * and false is answered. No line is written: the run line counts the slots freed.</p>
+     * the same for every writer). A slot whose lock is held, taken again since the read, or recorded by an active row
+     * is left as it is, and false is answered: the runner carries it forward to the next run. No line is written: the run line counts the slots freed.</p>
      */
     @Override
     public boolean freeOrphan(final RunLease lease, final TakenSlot slot) {
         return done(fence.run(lease, client -> freed(client, lease, slot)));
     }
 
-    /** The free inside the fence; false, nothing written, when the slot is no longer the orphan read. */
+    /**
+     * The free inside the fence; false, nothing written, when the slot's lock is held or it is no longer the orphan
+     * read.
+     */
     private static boolean freed(final JdbcClient client, final RunLease lease, final TakenSlot slot) {
         allowUntilCutoff(client, lease);
         final boolean locked = client.sql("""
                         SELECT token_id FROM bulk_inflight
                         WHERE token_id = :slot AND hearing_id = :hearingId AND bulk_id = :bulkId AND taken_at = :takenAt
-                        FOR UPDATE""")
+                        FOR UPDATE SKIP LOCKED""")
                 .param(SLOT, slot.tokenId()).param(HEARING_ID_PARAM, slot.hearingId()).param(BULK_ID_PARAM, slot.bulkId())
                 .param("takenAt", OffsetDateTime.ofInstant(slot.takenAt(), ZoneOffset.UTC))
                 .query(Integer.class).optional().isPresent();
