@@ -83,8 +83,8 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineInvariants;
  * test-only pause points of the fence ({@code RunFence.pauseAt}) and the reader
  * ({@code ReconcileHearingReader.pauseAt}); a wait for the cutoff polls the database clock. Cases covered at the
  * fence and lease alone are not repeated here: a successor's acquire waiting on a change that holds the lease row,
- * a deadlock retried near the cutoff and the lease judged on the database clock with a monotonic clock ten minutes
- * ahead ({@code RunFenceIT}, {@code JdbcRunLockIT}). Every fixture is synthetic.
+ * a deadlock retried near the cutoff and the lease judged on the database clock whatever the monotonic clock reads
+ * ({@code RunFenceIT}, {@code JdbcRunLockIT}). Every fixture is synthetic.
  */
 @Testcontainers
 @DisplayName("Reconcile runs once at a time and never fights the pipeline (US6; FR-005 to FR-010; SC-005)")
@@ -115,7 +115,10 @@ class ReconcileLockIT {
     private static final String NOT_ELIGIBLE = "NOT_ELIGIBLE";
     private static final String STILL_UNCONFIRMED = "UNCONFIRMED";
     private static final Duration PATIENCE = Duration.ofSeconds(30);
-    /** Ten minutes on the monotonic clock: a clock that far ahead changes no decision (FR-010). */
+    /**
+     * Ten minutes added to every reading of the monotonic clock: an offset that cancels out, since the run only
+     * ever subtracts two readings of it (FR-010).
+     */
     private static final long TEN_MINUTES = TimeUnit.MINUTES.toNanos(10);
 
     @Container
@@ -579,11 +582,14 @@ class ReconcileLockIT {
     }
 
     @Test
-    @DisplayName("FR-010: every instance's monotonic clock ten minutes ahead: nothing given up or settled early, "
-            + "every decision made on the database clock")
-    void a_clock_ten_minutes_ahead_should_decide_nothing_early() {
+    @DisplayName("FR-010: deadlines are judged on the database clock and on two readings of the monotonic clock, so "
+            + "an instance clock offset (ten minutes on every reading here) cancels out: nothing given up or settled "
+            + "early, and the run's start is the database's time")
+    void an_instance_clock_offset_should_cancel_out_and_decide_nothing_early() {
         WIREMOCK.stubFor(get(urlPathMatching(SHARE_RESULTS)).willReturn(okJson("{\"resultLines\": []}")));
-        // Its deadline D one minute ahead on the database clock: past it on a clock ten minutes ahead.
+        // Its deadline D one minute ahead on the database clock: past it on an instance clock ten minutes ahead,
+        // were D judged on it; the run judges D on the database clock and measures time left as the difference
+        // of two monotonic readings, where the offset cancels out.
         final UUID nearDeadline = unconfirmed("29 minutes", null);
         // Parked CONFLICT_PENDING 30 s ago: within the 60 s settle delay.
         final UUID withinDelay = unconfirmed("30 seconds", "CONFLICT_PENDING");
