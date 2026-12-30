@@ -178,7 +178,8 @@ public class ReconcileConfiguration {
     public ReconcileRunner reconcileRunner(final ReconcileStore store, final HearingRecordReader reader,
                                            final ReconcileDecider decider, final ReconcileObserver observer,
                                            final ReconcileSettingsValidator validator) {
-        return new ReconcileRunner(store, reader, decider, observer, validator.settings(), System::nanoTime);
+        return new ReconcileRunner(store, reader, decider, observer, validator.settings(), System::nanoTime,
+                failureSqlState());
     }
 
     /**
@@ -187,7 +188,7 @@ public class ReconcileConfiguration {
      * @return the classifier, answering null when the failure carries none
      */
     public static Function<Throwable, String> failureSqlState() {
-        return failure -> null;
+        return RunFence::sqlState;
     }
 
     /**

@@ -1572,6 +1572,23 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   `ReconcileLoggingIT`, 81 tests, 0 failed. `OrphanedSlotIT`'s case for a slot taken again is renamed to what it now
   shows (the free skips a locked slot).
 
+## Phase 20: Follow-ups from the approval of PR #54 (30 Dec 2026)
+
+- [x] T103a [US6] Red then green: a failure is never suppressed into itself. `finish` holds the same failure once
+  when the run line, or `runFinished`, throws the very failure already held (`Throwable.addSuppressed` refuses
+  self-suppression with `IllegalArgumentException`, which would have skipped `runFinished` and hidden the run's own
+  failure). Red `f635650`: "[the run's own failure]" and "[the line's failure]" each getting `IllegalArgumentException:
+  Self-suppression not permitted`.
+- [x] T103b [US6] Red then green: a failure escaping the run outside a fenced change (a store query failing, with the
+  database down for example) carries its SQLSTATE on the failed run line, not `none`: the runner takes a classifier,
+  and the configuration gives it `RunFence.sqlState`, so the core imports no JDBC type; `unknown` when the value is not
+  shaped as a SQLSTATE, `none` when the failure carries none. The failure is still thrown on, as before. plan.md
+  (Logging), 007's telemetry.md run line row and the package docs say so. Red `f635650`: "[the query's SQLSTATE,
+  bounded]" got `["none", "none", "none"]`, and the configuration's classifier answered null for a
+  `DataAccessResourceFailureException` caused by SQLSTATE `08006`. Green: `ReconcileRunnerTest`,
+  `ReconcileConfigurationTest`, `ReconcileLoggingIT` and the fence suites, 108 tests, 0 failed; Checkstyle and PMD
+  clean.
+
 ## Dependencies and execution order
 
 - Phase 1 first (T001 before any code). T002 and T003 in parallel.

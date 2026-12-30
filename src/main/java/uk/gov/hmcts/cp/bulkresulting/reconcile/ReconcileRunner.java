@@ -114,7 +114,7 @@ public class ReconcileRunner {
     private static final Pattern SQLSTATE = Pattern.compile("[0-9A-Z]{5}");
     /** The cause of a fenced change's failure that carried no SQLSTATE, or one not shaped as one. */
     private static final String UNKNOWN_STATE = "unknown";
-    /** The cause of a run that failed on anything other than a fenced change. */
+    /** The cause of a run that failed outside a fenced change on a failure carrying no SQLSTATE. */
     private static final String NO_STATE = "none";
     /** The longest single wait on a read before the run looks again for a stop and the time left. */
     private static final long WAIT_SLICE_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
@@ -221,7 +221,8 @@ public class ReconcileRunner {
             cause = bounded(failed.sqlState());
         } catch (final Throwable other) {
             escaping = other;
-            cause = NO_STATE;
+            final String state = sqlStateOf.apply(other);
+            cause = state == null ? NO_STATE : bounded(state);
             throw other;
         } finally {
             reads.shutdownNow();
@@ -258,13 +259,18 @@ public class ReconcileRunner {
         }
     }
 
-    /** The failure already held, with the next added to it as suppressed; or the next when none is held. */
+    /**
+     * The failure already held, with the next added to it as suppressed; or the next when none is held. The same
+     * failure thrown again is held once, never suppressed into itself (which {@link Throwable#addSuppressed} refuses).
+     */
     private static Throwable joined(final Throwable held, final Throwable next) {
         final Throwable result;
         if (held == null) {
             result = next;
         } else {
-            held.addSuppressed(next);
+            if (!held.equals(next)) {
+                held.addSuppressed(next);
+            }
             result = held;
         }
         return result;
@@ -291,7 +297,7 @@ public class ReconcileRunner {
      * with the job, the run's id, how it ended, its start and end and every count in the MDC for that line only, and,
      * on a failed run only, its cause as one bounded field, {@code sqlState}: the SQLSTATE {@code RunFence} classified
      * the failed change by, {@code unknown} when the failure carried none (or one not shaped as a SQLSTATE), or
-     * {@code none} when the run failed on anything other than a fenced change; never exception text. Once it is
+     * for a failure escaping the run outside a fenced change (a store query failing), the SQLSTATE it carries, or {@code none} when it carries none; never exception text. Once it is
      * written, what the MDC held under each name before is put back in {@code finally}, as the store's
      * and the reader's lines do. Counts and times only: no identifier of a batch, hearing
      * or user.
