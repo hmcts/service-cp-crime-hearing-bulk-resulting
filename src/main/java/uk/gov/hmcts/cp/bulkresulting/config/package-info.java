@@ -10,8 +10,9 @@
  * {@code SmartLifecycle} that stops after the JMS listener and drains the applications under way.
  *
  * <p>Start-up refuses an unsafe combination of settings, naming the setting: 004's dispatch {@code on}
- * without 006's expired-wait pair, for one; {@code ReconcileSettingsValidator} maps reconcile's bound
- * settings to the core's {@code ReconcileSettingsRules}. {@code ReconcileConfiguration} binds 006's
+ * without both 006's expired-wait pair and 005's outcome source ({@code bulkresulting.events.enabled}),
+ * for one; {@code ReconcileSettingsValidator} maps reconcile's bound settings to the core's
+ * {@code ReconcileSettingsRules}. {@code ReconcileConfiguration} binds 006's
  * {@code ReconcileExpiredWaitRule} and its store as 004's {@code UnconfirmedMove} unconditionally, so
  * 004's default pair steps aside together; no setting turns reconcile off. {@code AuthorisationRequired}
  * stops start-up unless the authorisation filter is switched on ({@code authz.http.enabled=true}).</p>

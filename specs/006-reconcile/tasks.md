@@ -1589,6 +1589,30 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   `ReconcileConfigurationTest`, `ReconcileLoggingIT` and the fence suites, 108 tests, 0 failed; Checkstyle and PMD
   clean.
 
+## Phase 21: Review of PR #55 (30 Dec 2026)
+
+- [x] T104a Docs: dispatch `on` needs both 006's expired-wait pair and 005's outcome source
+  (`BULK_EVENTS_ENABLED=true`), or start-up refuses it (`PipelineDefaultsAutoConfiguration.dispatchGate`
+  passes `defaultRule || source instanceof InactiveOutcomeSource`), and then opens only while that source is
+  active: README's `BULK_PIPELINE_DISPATCH` row, `CLAUDE.md` (feature 4, in both places) and the config package
+  docs, which now name 005's half too.
+- [x] T104b quickstart.md's `seed` frees every slot before it deletes the rows (a slot the Resume case left on the
+  hearing broke `bulk_inflight_row_fk`), and `ReconcileQuickstartIT`'s `seed` does the same. Shown by taking the
+  slot clearing out of the suite's `reset()` (reverted): with the old `seed` 18 tests, 13 failed on the foreign
+  key; with the new one 18 tests, 0 failed.
+- [x] T104c `ReconcileFaultIT` claims only what it shows: the SC-003 check says reconcile sends no command (dispatch
+  is off), and the suite's Javadoc names where the rest is shown (the pipeline never sharing twice,
+  `MixedOutcomeRestartIT`; no change half applied, `ReconcileLockIT`; the free and take race, `OrphanedSlotIT`;
+  one event id's de-duplication, 005). The killed-runner case is a runner killed between two changes; the replayed
+  case is late and repeated successes, each with a new event id; the slot re-taken case asserts `held_slot` = 1.
+- [x] T104d `ReconcileFaultIT`'s killed-runner case takes a two-minute lease, so a stall of a busy machine cannot
+  cut the run off, and lapses it by moving `lock_until` into the past on the database clock, as `ReconcileLockIT`
+  does, instead of waiting out a 6 s lease. `ReconcileFaultIT` and `ReconcileQuickstartIT`: 27 tests, 0 failed.
+- [x] T104e README's `BULK_RECONCILE_LOCK_AT_LEAST_FOR`: the least a lease is held counts from when it was taken
+  (`JdbcRunLock.release` sets `lock_until` to `locked_at` plus the setting), not from when its run ends.
+- [x] T104f `CLAUDE.md`: 006 is on `main` through PRs #43, #44, #46, #49, #52 and #54, with Phase 9 on
+  `dev/006-polish` (PR #55).
+
 ## Dependencies and execution order
 
 - Phase 1 first (T001 before any code). T002 and T003 in parallel.

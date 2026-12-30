@@ -67,15 +67,19 @@ import uk.gov.hmcts.cp.bulkresulting.support.PipelineRows;
 
 /**
  * 006 SC-003 and the Edge Cases: the fault-injection suite, with reconcile's runs fired through the service's own
- * scheduler and 005's listener applying hearing's events from an embedded broker. A runner killed mid-run, lost,
- * late and replayed events, a clerk sharing, a slot re-taken, the cap lowered (the suite's cap is 5, below the
- * default 10), reconcile not running, the submitter's permission withdrawn, and a clerk's draft saved over
- * bulk's while the row is UNCONFIRMED. Each case ends with the SC-003 checks: no command sent (so nothing is
- * shared twice, and at most one SUCCESS per hearing), each row of the case in exactly one final status where
- * the case ends it, batch counts equal to the rows, the draft-ownership record never back at an older version,
- * and no slot above the cap ({@link PipelineInvariants}). Dispatch is off, so only reconcile and 005 change the
- * rows. "A search racing a settlement may list a just-shared hearing once, with no label" is a stated tolerance
- * of the search's snapshot (spec Edge Cases), not tested here. The court, listing, reference data and hearing
+ * scheduler and 005's listener applying hearing's events from an embedded broker. A runner killed between two
+ * changes, lost, late and repeated events, a clerk sharing, a slot re-taken, the cap lowered (the suite's cap is 5,
+ * below the default 10), reconcile not running, the submitter's permission withdrawn, and a clerk's draft saved
+ * over bulk's while the row is UNCONFIRMED. Each case ends with the SC-003 checks: reconcile sends no command, at
+ * most one SUCCESS per hearing, each row of the case in exactly one final status where the case ends it, batch
+ * counts equal to the rows, the draft-ownership record never back at an older version, and no slot above the cap
+ * ({@link PipelineInvariants}). Dispatch is off, so only reconcile and 005 change the rows; for that reason this
+ * suite does not show that the pipeline never shares a hearing twice ({@code MixedOutcomeRestartIT} does), that a
+ * change cut off part way is never half applied ({@code ReconcileLockIT} does), or the race between an orphaned
+ * slot's free and its taking ({@code OrphanedSlotIT} does). The repeated successes each carry a new event id, so
+ * they show that a later success changes nothing; the inbox's de-duplication of one event id is 005's to test.
+ * "A search racing a settlement may list a just-shared hearing once, with no label" is a stated tolerance of the
+ * search's snapshot (spec Edge Cases), not tested here. The court, listing, reference data and hearing
  * answers not stubbed here are the local stack's ({@code docker/wiremock}); every fixture is synthetic.
  */
 @Testcontainers
@@ -392,7 +396,7 @@ class ReconcileFaultIT {
      * older version, nor gone; and {@link PipelineInvariants} at rest under the suite's cap.
      */
     private void assertSc003(final UUID... finishedBatches) {
-        assertThat(WIREMOCK.findAll(postRequestedFor(anyUrl()))).as("no command sent: nothing shared twice")
+        assertThat(WIREMOCK.findAll(postRequestedFor(anyUrl()))).as("reconcile sends no command (dispatch is off)")
                 .isEmpty();
         assertThat(jdbc.sql("""
                         SELECT count(*) FROM (SELECT hearing_id FROM bulk_resulting_hearing WHERE status = 'SUCCESS'
@@ -463,9 +467,9 @@ class ReconcileFaultIT {
     }
 
     @Test
-    @DisplayName("Killed instance: a runner killed mid-run leaves its lease to lapse; its change made stays whole, "
-            + "the rest is made by the next run once the lease lapses, and no row is given up twice")
-    void a_runner_killed_mid_run_should_leave_no_change_half_applied() {
+    @DisplayName("Killed instance: a runner killed between two changes leaves its lease; the change it made stands, "
+            + "the row not reached is given up by the next run once the lease has lapsed, and no row is given up twice")
+    void a_runner_killed_between_changes_should_leave_the_rest_to_the_next_run() {
         final UUID bulkId = UUID.randomUUID();
         batch(bulkId);
         final UUID first = UUID.randomUUID();
@@ -475,10 +479,11 @@ class ReconcileFaultIT {
         share(first, "");
         share(second, "");
         ownershipNoted();
-        // The service's budget, period and settle delay; one read at a time with short timeouts and a 6 s lease,
-        // so the kill falls between the two rows and the lease lapses soon after.
+        // The service's budget, period and settle delay; one read at a time with short timeouts, so the kill falls
+        // between the two rows; a two-minute lease, so no stall of a busy machine cuts the run off, lapsed below by
+        // moving it into the past on the database clock.
         final ReconcileSettings killedSettings = new ReconcileSettings(Duration.ofMinutes(5), Duration.ofMinutes(30),
-                Duration.ofSeconds(6), Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1),
+                Duration.ofMinutes(2), Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1),
                 Duration.ofSeconds(1), 1, 10, 50, Duration.ofHours(24), Duration.ofSeconds(60));
         final JdbcRunLock killedLock = new JdbcRunLock(jdbc, killedSettings.lockAtMostFor(),
                 killedSettings.lockAtLeastFor(), killedSettings.runMargin(), "killed-instance", System::nanoTime);
@@ -498,8 +503,7 @@ class ReconcileFaultIT {
         scheduler.fire();
         assertThat(row(second)).as("no run while the killed runner's lease holds").containsEntry(STATUS, STILL_UNCONFIRMED);
 
-        await().atMost(PATIENCE).until(() -> jdbc.sql("SELECT lock_until <= clock_timestamp() FROM bulk_job_lock")
-                .query(Boolean.class).single());
+        jdbc.sql("UPDATE bulk_job_lock SET lock_until = clock_timestamp() - interval '1 millisecond'").update();
         scheduler.fire();
 
         assertThat(row(second)).as("given up by the next run").containsEntry(STATUS, NOT_SHARED)
@@ -529,9 +533,9 @@ class ReconcileFaultIT {
     }
 
     @Test
-    @DisplayName("Late and replayed events: a give-up made while hearing could not be read, then bulk's share success "
-            + "late, then replayed twice: SUCCESS once, never changed back by reconcile")
-    void a_late_then_replayed_success_should_win_once_and_stay() {
+    @DisplayName("Late and repeated events: a give-up made while hearing could not be read, then bulk's share success "
+            + "late, then two more successes (new event ids): SUCCESS once, never changed back by reconcile")
+    void a_late_then_repeated_success_should_win_once_and_stay() {
         final UUID bulkId = UUID.randomUUID();
         batch(bulkId);
         final UUID hearing = UUID.randomUUID();
@@ -548,7 +552,7 @@ class ReconcileFaultIT {
                 .containsEntry("shared_by", SUBMITTER);
         success(bulkId, hearing);
         success(bulkId, hearing);
-        assertThat(row(hearing)).as("replays change nothing").isEqualTo(won);
+        assertThat(row(hearing)).as("later successes change nothing").isEqualTo(won);
         reconcile();
         assertThat(row(hearing)).as("reconcile never changes it back").isEqualTo(won);
         assertThat(batchRow(bulkId)).containsEntry(STATUS, "COMPLETED").containsEntry("done_count", 1)
@@ -593,7 +597,8 @@ class ReconcileFaultIT {
         final Map<String, Object> resumed = row(hearing);
         assertThat(resumed).as("resumed, holding a slot on both sides").containsEntry(STATUS, IN_PROGRESS)
                 .containsEntry("resumed", true).containsEntry("due", true);
-        assertThat(resumed.get("held_slot")).isNotNull().isEqualTo(resumed.get("inflight_slot"));
+        assertThat(resumed.get("held_slot")).as("slot 1, freed and taken again by the resume").isEqualTo(1)
+                .isEqualTo(resumed.get("inflight_slot"));
         PipelineInvariants.check(jdbc, CAP);
 
         reconcile();

@@ -152,6 +152,7 @@ class ReconcileQuickstartIT {
 
     /** quickstart.md's {@code seed}: $1 = age in minutes, $2 = park ('' for none). */
     private static void seed(final int age, final String park) {
+        client.sql("UPDATE bulk_inflight SET hearing_id = NULL, bulk_id = NULL, taken_at = NULL").update();
         client.sql("DELETE FROM bulk_draft_owner").update();
         client.sql("DELETE FROM bulk_resulting_hearing").update();
         client.sql("DELETE FROM bulk_resulting").update();
