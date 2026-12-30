@@ -426,8 +426,12 @@ class ReconcileLockIT {
                 .containsEntry(ROW_VERSION, 3);
         assertThat(batchStatus()).as("nor the batch's roll-up").isEqualTo("IN_PROGRESS");
 
-        // The successor's schedule, firing every 200 ms, runs as soon as the lease lapses, and not before.
+        // The successor's schedule, firing every 200 ms, runs as soon as the lease lapses (at most lockAtMostFor,
+        // 6 s, after it was taken), and not before; bounded by the patience, so a successor that never acquires
+        // fails the case rather than hanging the build.
+        final long until = System.nanoTime() + PATIENCE.toNanos();
         while (successor.finished.isEmpty()) {
+            assertThat(System.nanoTime()).as("the successor ran within the patience").isLessThan(until);
             successor.scheduler.fire();
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(200));
         }

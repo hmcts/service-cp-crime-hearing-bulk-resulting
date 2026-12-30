@@ -1466,8 +1466,17 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   '*ReconcileRunnerTest' --tests '*ReconcileLoggingIT' --tests '*ReconcileGiveUpIT' checkstyleMain checkstyleTest
   pmdMain pmdTest --continue -Dtest.noFailFast=true`): 82 tests (49 + 4 + 29), 0 failed; Checkstyle and PMD (main
   and test) clean.
-- [ ] T101c [US6] `ReconcileLockIT`'s wait for the successor's lease is bounded by `PATIENCE`, as
-  `OrphanedSlotIT.awaitALockWait` is, so a regression fails the case instead of hanging the build.
+- [x] T101c [US6] `ReconcileLockIT`'s wait for the successor's lease is bounded by `PATIENCE`, as
+  `OrphanedSlotIT.awaitALockWait` is, so a regression fails the case instead of hanging the build. Test only: the
+  killed-instance case's loop firing the successor every 200 ms asserts, before each firing, that the monotonic clock
+  is still within `PATIENCE` (30 s) of the loop's start ("[the successor ran within the patience]"); the lease lapses
+  at most `lockAtMostFor` (6 s) after it was taken, so the bound is never met by a working build. Red (a recorded
+  mutation, not committed, reverted from a copy: `JdbcRunLock.acquire`'s takeover made never to match, `AND false`
+  added to `lock_until <= clock_timestamp()`; `./gradlew test --tests '*ReconcileLockIT.an_instance_killed_mid_change*'
+  -Dtest.noFailFast=true`): 1 test, 1 failed after 30 s, "[the successor ran within the patience] Expecting actual:
+  360348818098375L to be less than: 360348815059708L" (before this task, the same mutation left the loop firing for
+  ever). Green (`./gradlew test --tests '*ReconcileLockIT' checkstyleTest pmdTest --continue
+  -Dtest.noFailFast=true`): 10 tests, 0 failed; Checkstyle and PMD on the test sources clean.
 - [ ] T101d [US5] Red then green: `freeOrphan` locks the slot `FOR UPDATE SKIP LOCKED`; a slot whose lock is held
   is carried forward to the next run and the run goes on to its checks (FR-007: work not reached does not stop
   give-ups being checked). plan.md (Orphaned slots) says so.
