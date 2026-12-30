@@ -1447,9 +1447,25 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   line failure to the run's own as suppressed or, with none, throwing it on. Green
   (`./gradlew test --tests '*ReconcileRunnerTest' checkstyleMain checkstyleTest pmdMain pmdTest --continue
   -Dtest.noFailFast=true`): 70 tests, 0 failed; Checkstyle and PMD (main and test) clean.
-- [ ] T101b [US6] Red then green: a FAILED run line carries the cause: the SQLSTATE `RunFence` classified, carried
+- [x] T101b [US6] Red then green: a FAILED run line carries the cause: the SQLSTATE `RunFence` classified, carried
   on `RunFailedException`, as one bounded field (no message text). plan.md (Logging) and 007's telemetry.md name
-  the field on the run line.
+  the field on the run line. The field is `sqlState`, as `RunFence`'s own `Reconcile change failed: sqlState=...`
+  line names it (007's telemetry.md named none for it); on a failed run only, its value is the SQLSTATE (five
+  digits or upper-case letters), `unknown` when the failed change carried none or one not shaped as a SQLSTATE, and
+  `none` when the run failed on anything other than a fenced change (that failure is thrown on); a run that did not
+  fail has no such field (dev team decision, 30 Dec 2026). Seam: `RunFailedException.sqlState()`.
+  `ReconcileRunnerTest` gains one case of five runs (a change failed with `23514`, with none, with free text, an
+  unexpected failure, then a completed run); `ReconcileLoggingIT`'s failed run (P0001) asserts `sqlState` = `P0001`
+  and its completed run asserts no `sqlState`. Red (`./gradlew test --tests '*ReconcileRunnerTest' --tests
+  '*ReconcileLoggingIT' -Dtest.noFailFast=true`, on `d78c278` with the seam): 75 tests, 2 failed, "[the cause of
+  each failed run, bounded] Expecting actual: [null, null, null, null, null] to contain exactly (and in same
+  order): [\"23514\", \"unknown\", \"unknown\", \"none\", null]" and "could not find the following map entries:
+  [\"sqlState\"=\"P0001\"]". Green: the runner keeps the cause with the outcome and `runLine` writes `sqlState` on a
+  failed run only, bounded by the SQLSTATE pattern; plan.md's run line row and 007's telemetry.md `job run
+  finished` row name the field (an addition only; no other 007 change). Green (`./gradlew test --tests
+  '*ReconcileRunnerTest' --tests '*ReconcileLoggingIT' --tests '*ReconcileGiveUpIT' checkstyleMain checkstyleTest
+  pmdMain pmdTest --continue -Dtest.noFailFast=true`): 82 tests (49 + 4 + 29), 0 failed; Checkstyle and PMD (main
+  and test) clean.
 - [ ] T101c [US6] `ReconcileLockIT`'s wait for the successor's lease is bounded by `PATIENCE`, as
   `OrphanedSlotIT.awaitALockWait` is, so a regression fails the case instead of hanging the build.
 - [ ] T101d [US5] Red then green: `freeOrphan` locks the slot `FOR UPDATE SKIP LOCKED`; a slot whose lock is held

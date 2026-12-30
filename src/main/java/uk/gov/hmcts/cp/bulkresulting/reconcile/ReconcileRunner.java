@@ -20,6 +20,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.LongSupplier;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -106,6 +107,14 @@ public class ReconcileRunner {
     /** The run line's field holding the run's id. */
     private static final String RUN_ID = "runId";
     private static final String STOPPED = "STOPPED";
+    /** The failed run line's field holding its cause, named as {@code RunFence}'s own failure line names it. */
+    private static final String SQL_STATE = "sqlState";
+    /** A SQLSTATE: five digits or upper-case letters (SQL standard, Class and Subclass). */
+    private static final Pattern SQLSTATE = Pattern.compile("[0-9A-Z]{5}");
+    /** The cause of a fenced change's failure that carried no SQLSTATE, or one not shaped as one. */
+    private static final String UNKNOWN_STATE = "unknown";
+    /** The cause of a run that failed on anything other than a fenced change. */
+    private static final String NO_STATE = "none";
     /** The longest single wait on a read before the run looks again for a stop and the time left. */
     private static final long WAIT_SLICE_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
     private static final ThreadFactory READ_THREADS = Thread.ofPlatform().name("reconcile-read-", 0).factory();
@@ -170,6 +179,7 @@ public class ReconcileRunner {
         final ExecutorService reads = Executors.newFixedThreadPool(settings.readsInFlight(), READ_THREADS);
         RunOutcome outcome = RunOutcome.FAILED;
         Throwable escaping = null;
+        String cause = null;
         try {
             final Set<Key> seen = new HashSet<>();
             freeOrphans(lease, tally);
@@ -187,14 +197,16 @@ public class ReconcileRunner {
             outcome = RunOutcome.CUT_OFF;
         } catch (final RunFailedException failed) {
             outcome = RunOutcome.FAILED;
+            cause = bounded(failed.sqlState());
         } catch (final Throwable other) {
             escaping = other;
+            cause = NO_STATE;
             throw other;
         } finally {
             reads.shutdownNow();
             // Start is the lease's time on the database clock; end adds the run's monotonic elapsed time.
             final Instant end = lease.lockedAt().plusNanos(nanoTime.getAsLong() - lease.acquiredNanos());
-            finish(lease, outcome, end, tally.counts(), escaping);
+            finish(lease, new Ended(outcome, cause), end, tally.counts(), escaping);
         }
         return outcome;
     }
@@ -207,33 +219,44 @@ public class ReconcileRunner {
      */
     // The logging path may fail with any unchecked failure; it is added to the run's own failure or thrown on.
     @SuppressWarnings("PMD.AvoidCatchingGenericException")
-    private void finish(final RunLease lease, final RunOutcome outcome, final Instant end, final RunCounts counts,
+    private void finish(final RunLease lease, final Ended ended, final Instant end, final RunCounts counts,
                         final Throwable escaping) {
         try {
-            runLine(lease.runId(), outcome, lease.lockedAt(), end, counts);
+            runLine(lease.runId(), ended, lease.lockedAt(), end, counts);
         } catch (final RuntimeException lineFailed) {
             if (escaping == null) {
                 throw lineFailed;
             }
             escaping.addSuppressed(lineFailed);
         } finally {
-            observer.runFinished(lease.runId(), outcome, lease.lockedAt(), end, counts);
+            observer.runFinished(lease.runId(), ended.outcome(), lease.lockedAt(), end, counts);
         }
+    }
+
+    /** The SQLSTATE given when it is shaped as one, else {@code unknown}: never free text. */
+    private static String bounded(final String sqlState) {
+        return sqlState != null && SQLSTATE.matcher(sqlState).matches() ? sqlState : UNKNOWN_STATE;
     }
 
     /**
      * The run's one {@code job run finished} line (plan.md, Logging; FR-027): INFO, or WARN when the run failed,
-     * with the job, the run's id, how it ended, its start and end and every count in the MDC for that line only:
-     * once it is written, what the MDC held under each name before is put back in {@code finally}, as the store's
+     * with the job, the run's id, how it ended, its start and end and every count in the MDC for that line only, and,
+     * on a failed run only, its cause as one bounded field, {@code sqlState}: the SQLSTATE {@code RunFence} classified
+     * the failed change by, {@code unknown} when the failure carried none (or one not shaped as a SQLSTATE), or
+     * {@code none} when the run failed on anything other than a fenced change; never exception text. Once it is
+     * written, what the MDC held under each name before is put back in {@code finally}, as the store's
      * and the reader's lines do. Counts and times only: no identifier of a batch, hearing
      * or user.
      */
-    private static void runLine(final UUID runId, final RunOutcome outcome, final Instant start, final Instant end,
+    private static void runLine(final UUID runId, final Ended ended, final Instant start, final Instant end,
                                 final RunCounts counts) {
         final Map<String, String> fields = new LinkedHashMap<>();
         fields.put(JOB, "reconcile");
         fields.put(RUN_ID, runId.toString());
-        fields.put("runResult", outcome.name().toLowerCase(Locale.ROOT));
+        fields.put("runResult", ended.outcome().name().toLowerCase(Locale.ROOT));
+        if (ended.cause() != null) {
+            fields.put(SQL_STATE, ended.cause());
+        }
         fields.put("start", start.toString());
         fields.put("end", end.toString());
         fields.put("settled", counts.settledByStatus().toString());
@@ -253,7 +276,7 @@ public class ReconcileRunner {
         fields.keySet().forEach(name -> before.put(name, MDC.get(name)));
         try {
             fields.forEach(MDC::put);
-            if (outcome == RunOutcome.FAILED) {
+            if (ended.outcome() == RunOutcome.FAILED) {
                 LOGGER.warn("job run finished");
             } else {
                 LOGGER.info("job run finished");
@@ -622,6 +645,16 @@ public class ReconcileRunner {
     @FunctionalInterface
     private interface Action<T> {
         void act(RunLease lease, Tally tally, T row, Reads reads);
+    }
+
+    /**
+     * How a run ended, for its run line.
+     *
+     * @param outcome how it ended
+     * @param cause   a failed run's cause ({@code sqlState}): the SQLSTATE of its failed change, {@code unknown}
+     *                when that carried none, {@code none} when it failed on anything else; null when it did not fail
+     */
+    private record Ended(RunOutcome outcome, String cause) {
     }
 
     /** A row's identity within a run. */

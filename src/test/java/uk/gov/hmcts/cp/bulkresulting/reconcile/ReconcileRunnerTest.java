@@ -875,6 +875,38 @@ class ReconcileRunnerTest {
     }
 
     @Test
+    @DisplayName("A failed run's line carries its cause as one bounded field: the SQLSTATE the fence classified, "
+            + "'unknown' when the failure carried none or one not shaped as a SQLSTATE, 'none' when the run failed "
+            + "on anything else; a run that did not fail carries none")
+    void a_failed_run_line_should_carry_the_sqlstate_the_fence_classified() {
+        when(store.takenSlots()).thenReturn(List.of(slot(3, false)));
+        when(store.freeOrphan(any(), any())).thenThrow(new RunFailedException("23514"), new RunFailedException(null),
+                new RunFailedException("synthetic text, not a state"), new IllegalStateException("synthetic"))
+                .thenReturn(true);
+
+        final List<Map<String, String>> lines = new ArrayList<>();
+        for (int run = 0; run < 5; run++) {
+            lines.add(runLineFields());
+        }
+
+        assertThat(lines).extracting(fields -> fields.get("runResult"))
+                .containsExactly("failed", "failed", "failed", "failed", "completed");
+        assertThat(lines).extracting(fields -> fields.get("sqlState")).as("the cause of each failed run, bounded")
+                .containsExactly("23514", "unknown", "unknown", "none", null);
+    }
+
+    /** One run's {@code job run finished} line: its MDC fields; a failure thrown on by the run is set aside. */
+    private Map<String, String> runLineFields() {
+        final List<ILoggingEvent> events;
+        try (CapturedLogs.Capture capture = CapturedLogs.capture()) {
+            catchThrowable(() -> runner(reader, 3).run(lease));
+            events = capture.quietEvents();
+        }
+        return events.stream().filter(event -> RUN_LINE.equals(event.getMessage())).toList().getLast()
+                .getMDCPropertyMap();
+    }
+
+    @Test
     @DisplayName("An orphaned slot's change throwing anything else: FAILED, the slots not freed carried forward")
     void an_orphan_change_throwing_anything_else_should_carry_the_slots_forward() {
         final TakenSlot first = slot(3, false);

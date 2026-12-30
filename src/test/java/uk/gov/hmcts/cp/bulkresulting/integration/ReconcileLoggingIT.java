@@ -364,6 +364,7 @@ class ReconcileLoggingIT {
                 Map.entry("checksMade", "1"), Map.entry("expired", "1"), Map.entry("readsFailed", "1"),
                 Map.entry("slotsFreed", "1"), Map.entry("carriedForward", "1"), Map.entry("readsRefused", "0"),
                 Map.entry("resumed", "0"), Map.entry("savesResent", "0"), Map.entry("settled", "{SUCCESS=1}")));
+        assertThat(runLine.getMDCPropertyMap()).as("no cause on a run that did not fail").doesNotContainKey("sqlState");
 
         final ILoggingEvent givenUpLine = run.only("hearing given up");
         assertThat(givenUpLine.getLevel()).isEqualTo(Level.WARN);
@@ -464,6 +465,6 @@ class ReconcileLoggingIT {
         assertThat(run.outcome()).isEqualTo(RunOutcome.FAILED);
         final ILoggingEvent runLine = run.only(RUN_LINE);
         assertThat(runLine.getLevel()).isEqualTo(Level.WARN);
-        assertRunLine(runLine, run.lease(), "failed", Map.of("slotsFreed", "0"));
+        assertRunLine(runLine, run.lease(), "failed", Map.of("slotsFreed", "0", "sqlState", "P0001"));
     }
 }

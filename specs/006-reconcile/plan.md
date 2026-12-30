@@ -419,7 +419,7 @@ configuration) and the 15-minute notification bound are 007's.
 
 | Line | Level | Fields | `ReconcileObserver` call (007 records) |
 |---|---|---|---|
-| `job run finished` (`job` = reconcile) | INFO (WARN when `failed`) | `runId`, start, end, `runResult` (`completed`, `cut_off`, `failed`), counts: settled by status, resumed, saves resent, given up (verified, unverified), checks made, verified, corrected, expired, carried forward, slots freed, reads failed, reads refused | `runFinished` (job status, `bulk.job.runs`) |
+| `job run finished` (`job` = reconcile) | INFO (WARN when `failed`) | `runId`, start, end, `runResult` (`completed`, `cut_off`, `failed`), counts: settled by status, resumed, saves resent, given up (verified, unverified), checks made, verified, corrected, expired, carried forward, slots freed, reads failed, reads refused; on `failed` only, `sqlState`, the cause as one bounded value (the SQLSTATE `RunFence` classified the failed change by, `unknown` when it carried none, `none` when the run failed on anything other than a fenced change; never exception text) | `runFinished` (job status, `bulk.job.runs`) |
 | `hearing given up` | WARN | `bulkId`, `hearingId`, `step` (the last: `read`, `save`, `att` or `share`), `attempt`, `toStatus`, `failureCode` (OUTCOME_NOT_CONFIRMED or UNATTRIBUTED), `parkingReason` (if any), `giveUpVerified` (NOT_SHARED only) | `hearingGivenUp` (`hearing_not_shared` for NOT_SHARED; UNATTRIBUTED: counters only) |
 | `give-up corrected` | INFO | `bulkId`, `hearingId`, `fromStatus`, `toStatus` | `giveUpCorrected` (`late_success`) |
 | `give-up unverified at period end` | WARN | `bulkId`, `hearingId`, `step` (the last, as above), `parkingReason` (if any) | `giveUpExpired` (`give_up_unverified_expired`) |

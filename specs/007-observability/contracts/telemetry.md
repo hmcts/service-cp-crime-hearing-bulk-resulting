@@ -56,7 +56,7 @@ message unless it is one of the service's own exception types.
 | `cp call failed` / `cp call retried` | ERROR on the final failure; WARN per retry | `dependency`, `cpOperation`, `httpStatus` or `failureKind`, `callAttempt`, `elapsedMs`, `origin`, `step` |
 | `hearing status changed` | INFO; WARN when it is an operational event | `bulkId`/`batchRef`, `hearingId`, `fromStatus`, `toStatus`, `step`, `attempt`, `commandRef` when a command or its event caused it, failure fields |
 | `batch rolled up` | INFO | written once, at the next sweep pass after the roll-up commits (within about 30 s), by whichever instance's sweep takes its record (data-model.md); `bulkId`/`batchRef`, `rollup`, counts by final status, `durationMs`, `firstStartWaitMs` (from the batch's first recorded start; absent when none is stored) |
-| `job run finished` | INFO; WARN on `failed` | `job`, `runId`, `runResult`, start, end, 006's counts |
+| `job run finished` | INFO; WARN on `failed` | `job`, `runId`, `runResult`, start, end, 006's counts; on `failed` only, `sqlState` (the SQLSTATE of 006's failed change, `unknown` when it carried none, `none` when the run failed on anything else; never exception text) |
 | `settings in force` | INFO, once per instance | `settings`: `maxBatchSize`, `inflightMaxHearings`, `templateValidationMode`, `eventWait`, `backoffBudget`, `reconcileInterval`, `giveUpBudget`, `cpMaxAttempts`, `cpReadTimeout`, `snapshotInterval`, `metricsExportRoute`, `authzEnabled`, `denyWhenNoRules`; never a URL, hostname, secret or connection string |
 | `authorisation rules failed to load` | ERROR, once | `ruleFile`, `reason` |
 | `telemetry failure` | WARN, at most once a minute per source | `telemetrySource`, exception class |
