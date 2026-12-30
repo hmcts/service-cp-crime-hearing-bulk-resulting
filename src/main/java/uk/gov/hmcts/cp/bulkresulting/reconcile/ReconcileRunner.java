@@ -112,7 +112,7 @@ public class ReconcileRunner {
     private static final String SQL_STATE = "sqlState";
     /** A SQLSTATE: five digits or upper-case letters (SQL standard, Class and Subclass). */
     private static final Pattern SQLSTATE = Pattern.compile("[0-9A-Z]{5}");
-    /** The cause of a fenced change's failure that carried no SQLSTATE, or one not shaped as one. */
+    /** The cause of a failure carrying a SQLSTATE not shaped as one, a fenced change's carrying none, or a failed classifier. */
     private static final String UNKNOWN_STATE = "unknown";
     /** The cause of a run that failed outside a fenced change on a failure carrying no SQLSTATE. */
     private static final String NO_STATE = "none";
@@ -221,8 +221,7 @@ public class ReconcileRunner {
             cause = bounded(failed.sqlState());
         } catch (final Throwable other) {
             escaping = other;
-            final String state = sqlStateOf.apply(other);
-            cause = state == null ? NO_STATE : bounded(state);
+            cause = escapingState(other);
             throw other;
         } finally {
             reads.shutdownNow();
@@ -260,15 +259,37 @@ public class ReconcileRunner {
     }
 
     /**
-     * The failure already held, with the next added to it as suppressed; or the next when none is held. The same
-     * failure thrown again is held once, never suppressed into itself (which {@link Throwable#addSuppressed} refuses).
+     * The run line's {@code sqlState} for a failure escaping the run outside a fenced change: the SQLSTATE the
+     * classifier finds, bounded, or {@code none} when it finds none. A classifier that fails gives {@code unknown},
+     * its failure added to the run's own, so the run's own failure is still the one thrown.
      */
+    // The classifier is configuration's and may fail with anything; its failure is kept on the run's, never lost.
+    @SuppressWarnings("PMD.AvoidCatchingGenericException")
+    private String escapingState(final Throwable escaping) {
+        String state;
+        try {
+            final String found = sqlStateOf.apply(escaping);
+            state = found == null ? NO_STATE : bounded(found);
+        } catch (final Throwable classifierFailed) {
+            joined(escaping, classifierFailed);
+            state = UNKNOWN_STATE;
+        }
+        return state;
+    }
+
+    /**
+     * The failure already held, with the next added to it as suppressed; or the next when none is held. The very
+     * same failure thrown again is held once, never suppressed into itself (which {@link Throwable#addSuppressed}
+     * refuses); a different failure is added even when it is equal to the one held.
+     */
+    // Identity, not equals: addSuppressed refuses only the same object, and a failure may override equals.
+    @SuppressWarnings("PMD.CompareObjectsWithEquals")
     private static Throwable joined(final Throwable held, final Throwable next) {
         final Throwable result;
         if (held == null) {
             result = next;
         } else {
-            if (!held.equals(next)) {
+            if (held != next) {
                 held.addSuppressed(next);
             }
             result = held;
@@ -296,11 +317,11 @@ public class ReconcileRunner {
      * The run's one {@code job run finished} line (plan.md, Logging; FR-027): INFO, or WARN when the run failed,
      * with the job, the run's id, how it ended, its start and end and every count in the MDC for that line only, and,
      * on a failed run only, its cause as one bounded field, {@code sqlState}: the SQLSTATE {@code RunFence} classified
-     * the failed change by, {@code unknown} when the failure carried none (or one not shaped as a SQLSTATE), or
-     * for a failure escaping the run outside a fenced change (a store query failing), the SQLSTATE it carries, or {@code none} when it carries none; never exception text. Once it is
-     * written, what the MDC held under each name before is put back in {@code finally}, as the store's
-     * and the reader's lines do. Counts and times only: no identifier of a batch, hearing
-     * or user.
+     * the failed change by, {@code unknown} when the failure carried none (or one not shaped as a SQLSTATE); or,
+     * for a failure escaping the run outside a fenced change (a store query failing), the SQLSTATE it carries,
+     * {@code none} when it carries none, or {@code unknown} when the classifier fails; never exception text. Once it
+     * is written, what the MDC held under each name before is put back in {@code finally}, as the store's and the
+     * reader's lines do. Counts and times only: no identifier of a batch, hearing or user.
      */
     private static void runLine(final UUID runId, final Ended ended, final Instant start, final Instant end,
                                 final RunCounts counts) {
@@ -708,8 +729,10 @@ public class ReconcileRunner {
      * How a run ended, for its run line.
      *
      * @param outcome how it ended
-     * @param cause   a failed run's cause ({@code sqlState}): the SQLSTATE of its failed change, {@code unknown}
-     *                when that carried none, {@code none} when it failed on anything else; null when it did not fail
+     * @param cause   a failed run's cause ({@code sqlState}): the SQLSTATE of its failed change, or of a failure
+     *                escaping the run outside a fenced change; {@code unknown} when that is not shaped as one, a
+     *                fenced change's failure carried none, or the classifier failed; {@code none} when a failure
+     *                escaping the run carries none; null when it did not fail
      */
     private record Ended(RunOutcome outcome, String cause) {
     }
