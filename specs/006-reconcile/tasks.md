@@ -1457,7 +1457,7 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   `ReconcileRunnerTest` gains one case of five runs (a change failed with `23514`, with none, with free text, an
   unexpected failure, then a completed run); `ReconcileLoggingIT`'s failed run (P0001) asserts `sqlState` = `P0001`
   and its completed run asserts no `sqlState`. Red (`./gradlew test --tests '*ReconcileRunnerTest' --tests
-  '*ReconcileLoggingIT' -Dtest.noFailFast=true`, on `d78c278` with the seam): 75 tests, 2 failed, "[the cause of
+  '*ReconcileLoggingIT' -Dtest.noFailFast=true`, on `49488c6` with the seam): 75 tests, 2 failed, "[the cause of
   each failed run, bounded] Expecting actual: [null, null, null, null, null] to contain exactly (and in same
   order): [\"23514\", \"unknown\", \"unknown\", \"none\", null]" and "could not find the following map entries:
   [\"sqlState\"=\"P0001\"]". Green: the runner keeps the cause with the outcome and `runLine` writes `sqlState` on a
@@ -1554,7 +1554,14 @@ Each red task lands before its green one; a pin's red run is a recorded mutation
   `settings` (setting name to value) on the start-up line. 007 owns the field shapes, so one field per status would
   add names 007 has not given; how the map is rendered for queries is its encoder's (dev team decision, 30 Dec
   2026). plan.md's run line row says so. No code or test changed.
-- [ ] T101j Full build and coverage, recorded here with the commit.
+- [x] T101j Full build and coverage, recorded here with the commit. Full build after T101a to T101i, on `4033655`
+  (`./gradlew build -Dtest.noFailFast=true`): the first run exited 1, 3164 tests, 1 failed, 004's
+  `HearingReadClientTest$CallHook.a_refused_connection_should_be_told_as_no_answer_connect_failure` (on the loaded
+  machine a refused connection was reported as a 5 s connect timeout; no class this phase changed takes part); that
+  class alone then passed (62 tests, 0 failed), and the full build once more: exit 0, 3164 tests, 0 failed, 0
+  skipped; Checkstyle and PMD (main and test) clean. JaCoCo from a report regenerated on that commit
+  (`./gradlew jacocoTestReport`, which ran the suite again: 3164 tests, 0 failed): line 99.51 % (6319 of 6350),
+  branch 96.36 % (2856 of 2964), against the 0.88 / 0.85 gate.
 
 ## Dependencies and execution order
 
