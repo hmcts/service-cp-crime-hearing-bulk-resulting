@@ -508,11 +508,11 @@ class HearingSearchIT {
     }
 
     @Test
-    void search_for_an_ou_code_reference_data_does_not_know_should_be_502_with_no_placement_read() throws Exception {
+    void search_for_an_ou_code_reference_data_does_not_know_should_be_400_with_no_placement_read() throws Exception {
         WIREMOCK.stubFor(get(urlPathEqualTo(COURTROOMS)).withQueryParam("oucode", equalTo("B01YY00"))
                 .willReturn(okJson("{\"organisationunits\":[]}")));
 
-        assertProblem(call("/hearings?ouCode=B01YY00&hearingDate=2026-12-01", USER), 502, "DEPENDENCY_FAILED");
+        assertProblem(call("/hearings?ouCode=B01YY00&hearingDate=2026-12-01", USER), 400, "INVALID_FILTER");
         WIREMOCK.verify(0, getRequestedFor(urlPathMatching(
                 "/usersgroups-query-api/(?!query/api/rest/usersgroups/users/logged-in-user/permissions$).*")));
         WIREMOCK.verify(0, getRequestedFor(urlPathMatching("/listing-query-api/.*")));

@@ -63,14 +63,18 @@ public class ReferenceDataClient implements Courts, CourtCentres, ResultDefiniti
      *
      * @param ouCode the OU code
      * @param caller the calling user
-     * @return the court, or empty when reference data has no such organisation unit
+     * @return the court, or empty when reference data lists no organisation unit with the OU code; an
+     *     answer with no list, or whose unit has no valid id, is a bad response (502)
      */
     @Override
     public Optional<Court> court(final String ouCode, final CallerContext caller) {
         final Map<String, Object> query = new HashMap<>();
         query.put("oucode", ouCode);
-        return http.getJson(DEPENDENCY, http.uri(PATH, query), ACCEPT, caller)
-                .flatMap(body -> toCourt(ouCode, JsonFields.array(body, "organisationunits")));
+        final JsonNode units = http.getJson(DEPENDENCY, http.uri(PATH, query), ACCEPT, caller)
+                .map(body -> body.get("organisationunits"))
+                .filter(JsonNode::isArray)
+                .orElseThrow(() -> malformed("reference data answered without an organisation units array"));
+        return toCourt(ouCode, units.valueStream().toList());
     }
 
     /**
@@ -189,7 +193,9 @@ public class ReferenceDataClient implements Courts, CourtCentres, ResultDefiniti
         return units.stream()
                 .filter(unit -> JsonFields.text(unit, "oucode").map(ouCode::equalsIgnoreCase).orElse(false))
                 .findFirst()
-                .flatMap(unit -> JsonFields.uuid(unit, "id").map(id -> new Court(id, ouCode, roomNames(unit))));
+                .map(unit -> new Court(JsonFields.uuid(unit, "id").orElseThrow(() -> malformed(
+                        "reference data answered with an organisation unit without a valid id")), ouCode,
+                        roomNames(unit)));
     }
 
     // A missing courtroom name is held as an empty one and a blank one as it is, so the courtroom is

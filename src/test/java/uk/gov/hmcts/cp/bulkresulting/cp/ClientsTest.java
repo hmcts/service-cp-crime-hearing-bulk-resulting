@@ -94,6 +94,18 @@ class ClientsTest {
         assertThat(new ReferenceDataClient(http).court("B01AA00", CALLER)).isEmpty();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "null", "[]", "{}", "{\"organisationunits\":null}", "{\"organisationunits\":{}}",
+        "{\"organisationunits\":[{\"oucode\":\"B01AA00\"}]}",
+        "{\"organisationunits\":[{\"id\":\"not-a-uuid\",\"oucode\":\"B01AA00\"}]}"})
+    void referencedata_with_no_usable_courtrooms_answer_should_be_a_bad_response_not_an_unknown_court(final String body) {
+        wireMock.stubFor(get(urlPathMatching(".*/courtrooms")).willReturn(okJson(body)));
+
+        assertThatThrownBy(() -> new ReferenceDataClient(http).court("B01AA00", CALLER))
+                .isInstanceOfSatisfying(CpDependencyException.class,
+                        failure -> assertThat(failure.getKind()).isEqualTo(CpDependencyException.Kind.BAD_RESPONSE));
+    }
+
     @Test
     void hearing_should_read_day_and_hearing_level_share_flags_and_applications() {
         final UUID dayShared = UUID.randomUUID();

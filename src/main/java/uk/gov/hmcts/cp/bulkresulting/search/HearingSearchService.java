@@ -20,7 +20,6 @@ import uk.gov.hmcts.cp.bulkresulting.search.port.CallerContext;
 import uk.gov.hmcts.cp.bulkresulting.search.port.CandidateSource;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Court;
 import uk.gov.hmcts.cp.bulkresulting.search.port.Courts;
-import uk.gov.hmcts.cp.bulkresulting.search.port.CpDependencyException;
 import uk.gov.hmcts.cp.bulkresulting.search.port.HearingDrafts;
 import uk.gov.hmcts.cp.bulkresulting.search.port.HearingShareState;
 import uk.gov.hmcts.cp.bulkresulting.search.port.ListingQuery;
@@ -227,8 +226,7 @@ public class HearingSearchService {
     private Court court(final CallerContext caller, final String ouCode) {
         // Atomic per OU code: concurrent searches for one court on a cold entry share one reference data read.
         return courtCache.get(ouCode, code -> referenceData.court(code, caller).orElseThrow(
-                () -> new CpDependencyException(Courts.DEPENDENCY, CpDependencyException.Kind.BAD_RESPONSE, 200,
-                        "reference data has no court centre for the OU code")));
+                () -> new InvalidFilterException("ouCode is not a court reference data knows")));
     }
 
     // One listing query per bulk business type searched.

@@ -26,7 +26,7 @@ it the service answers 401. Errors are RFC 9457 problem details with a `code`.
 
 The service calls each Common Platform API **as the user** (`CJSCPPUID` passed through):
 
-1. **reference data**: the bulk business types, the rota business types it flags `bulkResulting` (held 5 minutes, shared; none flagged is 502), then the court centre id and courtroom names for the OU code. The user's court placements are not checked (constitution Principle VI); usersgroups is read only by the authorisation filter, for permissions.
+1. **reference data**: the bulk business types, the rota business types it flags `bulkResulting` (held 5 minutes, shared; none flagged is 502), then the court centre id and courtroom names for the OU code (one it does not know is 400 `INVALID_FILTER`). The user's court placements are not checked (constitution Principle VI); usersgroups is read only by the authorisation filter, for permissions.
 2. **listing** range search, once per business type: the candidate hearing days. More than the configured maximum (4,000) is refused with 422. Multi-day hearings are dropped. Candidates are cached for 5 minutes per user, filter and business types searched.
 3. **hearing** `get.hearings`, once per date and courtroom: hearings shared for the day, or with a court application, are dropped.
 4. **batch store** (Postgres), first read: hearings in flight in a bulk batch, and hearings bulk shared for the date, are hidden.

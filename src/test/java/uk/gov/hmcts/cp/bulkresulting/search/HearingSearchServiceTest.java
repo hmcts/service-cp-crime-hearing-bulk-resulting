@@ -120,15 +120,12 @@ class HearingSearchServiceTest {
     }
 
     @Test
-    void search_should_fail_with_502_kind_when_reference_data_has_no_court() {
+    void search_should_refuse_an_ou_code_reference_data_does_not_know_as_an_invalid_filter() {
         when(referenceData.court("B01AA00", CALLER)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.search(CALLER, filter(1)))
-                .isInstanceOfSatisfying(CpDependencyException.class,
-                        failure -> {
-                            assertThat(failure.getKind()).isEqualTo(CpDependencyException.Kind.BAD_RESPONSE);
-                            assertThat(failure.getDependency()).isEqualTo("referencedata");
-                        });
+                .isExactlyInstanceOf(InvalidFilterException.class)
+                .hasMessage("ouCode is not a court reference data knows");
     }
 
     @Test
@@ -276,7 +273,7 @@ class HearingSearchServiceTest {
         when(referenceData.court("B01AA00", CALLER)).thenReturn(Optional.empty()).thenReturn(Optional.of(COURT));
         when(listing.rangeSearch(any(), any())).thenReturn(new ListingResult(0, List.of()));
 
-        assertThatThrownBy(() -> service.search(CALLER, filter(1))).isInstanceOf(CpDependencyException.class);
+        assertThatThrownBy(() -> service.search(CALLER, filter(1))).isInstanceOf(InvalidFilterException.class);
         assertThat(service.search(CALLER, filter(1)).totalMatched()).isZero();
 
         verify(referenceData, times(2)).court(anyString(), any());
