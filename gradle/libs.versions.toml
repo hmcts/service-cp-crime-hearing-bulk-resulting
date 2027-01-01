@@ -13,7 +13,7 @@ owasp-encoder = "1.6.0"
 lombok = "1.18.48"
 mapstruct = "1.6.3"
 testcontainers = "1.21.4"
-wiremock = "3.13.2"
+wiremock = "3.13.3"
 caffeine = "3.3.1"
 
 [libraries]
